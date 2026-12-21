@@ -585,6 +585,8 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
         builder.add_learned_mapping(named(source), named(destination), properties, SynapticDelay::new(delay).unwrap(), most_links).unwrap();
     }
 
+    modulators::add_made_up_modulators(&mut builder);
+
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
@@ -822,6 +824,7 @@ fn builder_error(error: GenomeFileLoadError) -> GenomeBuilderError {
         GenomeFileLoadError::BrainRegion { error, .. }
         | GenomeFileLoadError::CorticalArea { error, .. }
         | GenomeFileLoadError::ConnectivityRule { error, .. }
+        | GenomeFileLoadError::Modulator { error, .. }
         | GenomeFileLoadError::MappingEntry { error, .. }
         | GenomeFileLoadError::MemoryInput { error, .. }
         | GenomeFileLoadError::LearnedMapping { error, .. } => error,
@@ -1080,7 +1083,7 @@ fn made_up_genome_with_plastic_entries_changed(change: impl Fn(&mut SMV2VPlastic
             let is_frozen = change(&mut properties);
             let data = plastic_synaptogenesis(generator.connectivity_rule().clone(), properties, is_frozen);
             let (rule, delay) = (entry.connectivity_rule_id(), entry.delay());
-            *entry = CorticalMappingEntryContainer::new(rule, data, delay);
+            *entry = CorticalMappingEntryContainer::new(rule, data, delay, entry.modulators().to_vec());
         }
     }
     GenomeStorageLiteOrFull::Lite(genome)
@@ -1284,6 +1287,7 @@ fn a_learned_mapping_the_builder_would_refuse_is_an_error_at_load_and_names_its_
             properties: saved.learned_mappings[first].properties.clone(),
             delay: saved.learned_mappings[first].delay,
             most_links: saved.learned_mappings[first].most_links,
+            modulators: vec![],
         };
         saved.learned_mappings.push(copy);
     });
@@ -1476,7 +1480,7 @@ fn clone_region(region: &SavedInnerRegion) -> SavedInnerRegion {
 }
 
 fn clone_area(area: &SavedArea<Fiq>) -> SavedArea<Fiq> {
-    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area, leak: area.leak }
+    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area, leak: area.leak, modulators: area.modulators.clone() }
 }
 
 fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {
@@ -1489,6 +1493,7 @@ fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {
         destination_layout: mapping.destination_layout.clone(),
         synapse: mapping.synapse.clone(),
         delay: mapping.delay,
+        modulators: mapping.modulators.clone(),
     }
 }
 
@@ -1588,3 +1593,5 @@ fn a_leak_on_a_power_area_in_a_file_is_an_error() {
 }
 
 //endregion
+
+mod modulators;

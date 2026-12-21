@@ -72,6 +72,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             area.neurogenesis.copy_neurogenesis_as_generator(),
             None,
             area.leak,
+            Vec::new(),
         );
         let mappings = match with_mappings {
             true => self.prepare_mappings_of_copy(source, copy_id).map_err(Error::MappingsRefused)?,

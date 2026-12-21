@@ -1,5 +1,6 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
+use crate::basis::modulator::ModulatorID;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -25,6 +26,8 @@ where
     pub(crate) unit_area: Option<UnitArea>,
     /// The leak besides the leak share of the neuron model. None for an area that has only its share
     pub(crate) leak: Option<LeakRegulationSettings>,
+    /// The modulators that act on it, in the order their effects are combined
+    pub(crate) modulators: Vec<ModulatorID>,
     _p: core::marker::PhantomData<FIQ>,
 }
 
@@ -40,6 +43,7 @@ where
         neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
         unit_area: Option<UnitArea>,
         leak: Option<LeakRegulationSettings>,
+        modulators: Vec<ModulatorID>,
     ) -> Self {
         Self {
             metadata,
@@ -48,6 +52,7 @@ where
             neurogenesis,
             unit_area,
             leak,
+            modulators,
             _p: Default::default()
         }
     }
@@ -82,7 +87,13 @@ where
             self.neurogenesis.copy_neurogenesis_as_generator::<FIQ>(),
             None,
             self.leak,
+            Vec::new(),
         ))
+    }
+
+    /// The modulators that act on it, in the order their effects are combined
+    pub fn get_modulators(&self) -> &[ModulatorID] {
+        &self.modulators
     }
 }
 
@@ -100,6 +111,7 @@ where
             .field("neurogenesis", &self.neurogenesis)
             .field("unit_area", &self.unit_area)
             .field("leak", &self.leak)
+            .field("modulators", &self.modulators)
             .finish()
     }
 }

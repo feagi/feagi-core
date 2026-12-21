@@ -26,6 +26,7 @@ feagi_id! {
 pub mod container {
     use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
     use crate::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
+    use crate::basis::modulator::ModulatorID;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
@@ -81,7 +82,7 @@ pub mod container {
                     .mappings
                     .into_iter()
                     .map(|(id, entry)| {
-                        (id, CorticalMappingEntryContainer::new(entry.connectivity_rule_id, convert(entry.synapse_model_parameters), entry.delay))
+                        (id, CorticalMappingEntryContainer::new(entry.connectivity_rule_id, convert(entry.synapse_model_parameters), entry.delay, entry.modulators))
                     })
                     .collect(),
             }
@@ -120,6 +121,8 @@ pub mod container {
         synapse_model_parameters: SMV2VData<SYN>,
         /// How many bursts after its source fired the output of the synapses arrives
         delay: SynapticDelay,
+        /// The modulators that act on it, in the order their effects are combined
+        modulators: Vec<ModulatorID>,
         #[serde(skip)]
         _p: core::marker::PhantomData<FIQ>,
     }
@@ -130,11 +133,13 @@ pub mod container {
             connectivity_rule_id: ConnectivityRuleIdentifier,
             synapse_model_parameters: SMV2VData<SYN>,
             delay: SynapticDelay,
+            modulators: Vec<ModulatorID>,
         ) -> Self {
             Self {
                 connectivity_rule_id,
                 synapse_model_parameters,
                 delay,
+                modulators,
                 _p: Default::default()
             }
         }
@@ -149,6 +154,15 @@ pub mod container {
 
         pub fn delay(&self) -> SynapticDelay {
             self.delay
+        }
+
+        /// The modulators that act on it, in the order their effects are combined
+        pub fn modulators(&self) -> &[ModulatorID] {
+            &self.modulators
+        }
+
+        pub(crate) fn set_modulators(&mut self, modulators: Vec<ModulatorID>) {
+            self.modulators = modulators;
         }
 
         pub(crate) fn into_synapse_model_parameters(self) -> SMV2VData<SYN> {
@@ -167,6 +181,7 @@ pub mod container {
                 connectivity_rule_id: self.connectivity_rule_id.clone(),
                 synapse_model_parameters: self.synapse_model_parameters.clone(),
                 delay: self.delay,
+                modulators: self.modulators.clone(),
                 _p: core::marker::PhantomData,
             }
         }
@@ -181,6 +196,7 @@ pub mod container {
                 .field("connectivity_rule_id", &self.connectivity_rule_id)
                 .field("synapse_model_parameters", &self.synapse_model_parameters)
                 .field("delay", &self.delay)
+                .field("modulators", &self.modulators)
                 .finish()
         }
     }

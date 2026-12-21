@@ -13,6 +13,8 @@ use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVo
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::modulator::ModulatorContainer;
 // TODO naming disagreements with team, settle this asap!
 
 //region External Types
@@ -54,6 +56,7 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(super) mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, Density::SynaptogenesisTag<FIQ>>>,
     pub(super) memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
     pub(super) learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
+    pub(super) modulators: HashMap<ModulatorID, ModulatorContainer>,
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
@@ -88,6 +91,10 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
     pub fn get_learned_mappings(&self) -> &HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping> {
         &self.learned_mappings
+    }
+
+    pub fn get_modulators(&self) -> &HashMap<ModulatorID, ModulatorContainer> {
+        &self.modulators
     }
 
     /// Puts the given records of inner regions (all of one genome's, in any order, `root_id` being its root) in an order

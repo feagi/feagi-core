@@ -95,6 +95,7 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
         assert_eq!(format!("{area:?}"), format!("{:?}", loaded.get_cortical_areas()[id]), "area {id}");
         // By name, as the debug text is written by hand and could leave a field out
         assert_eq!(area.get_leak(), loaded.get_cortical_areas()[id].get_leak(), "leak of area {id}");
+        assert_eq!(area.get_modulators(), loaded.get_cortical_areas()[id].get_modulators(), "modulators of area {id}");
     }
 
     same_keys(
@@ -125,6 +126,15 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
     }
 
     same_keys(
+        "modulators",
+        original.get_modulators().keys().map(|k| key(k)),
+        loaded.get_modulators().keys().map(|k| key(k)),
+    );
+    for (id, modulator) in original.get_modulators() {
+        assert_eq!(modulator, &loaded.get_modulators()[id], "modulator {id}");
+    }
+
+    same_keys(
         "mapped area pairs",
         original.get_mappings_voxel_to_voxel().keys().map(|k| key(k)),
         loaded.get_mappings_voxel_to_voxel().keys().map(|k| key(k)),
@@ -144,6 +154,7 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
                 "rule of entry {entry_id}"
             );
             assert_eq!(entry.delay(), other_entry.delay(), "delay of entry {entry_id}");
+            assert_eq!(entry.modulators(), other_entry.modulators(), "modulators of entry {entry_id}");
             assert_eq!(
                 format!("{:?}", entry.synapse_model_parameters()),
                 format!("{:?}", other_entry.synapse_model_parameters()),

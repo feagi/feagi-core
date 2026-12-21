@@ -12,7 +12,11 @@ use crate::basis::cortical_area::{
 use crate::basis::cortical_unit::{new_area, AreaCoding, CorticalUnitSpawnRequest, CorticalUnitSpawnResponse, RequestError, Unit, UnitArea, UnitAreaRole, MAX_AREAS};
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::modulator::{check_modulator_list, ModulatorContainer, ModulatorListError};
 use core::num::NonZeroU32;
+use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorTarget};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError};
@@ -31,7 +35,7 @@ use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGenera
 use crate::data::genomes::storage::GenomeStorage;
 use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
@@ -67,6 +71,7 @@ pub struct GenomeBuilder<FIQ: FeagiIndexQuantization> {
     mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>>,
     memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
     learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
+    modulators: HashMap<ModulatorID, ModulatorContainer>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
@@ -97,6 +102,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             mappings_voxel_to_voxel: HashMap::new(),
             memory_inputs: HashMap::new(),
             learned_mappings: HashMap::new(),
+            modulators: HashMap::new(),
         }
     }
 
@@ -254,11 +260,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         let cortical_id = spawning_request
             .roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)
             .map_err(|e| GenomeBuilderError::FailedToParseCorticalIDArguments(e))?;
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(&cortical_id) {
+            return Err(GenomeBuilderError::ModulatorDriverWithoutModulator(cortical_id));
+        }
         self.verify_cortical_id_not_already_used(&cortical_id)?;
         let mut neurogenesis = spawning_request.export_internal_neurogenesis();
         Self::prepare_memory_area(&cortical_id, &mut neurogenesis)?;
 
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, None, None);
+        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, None, None, Vec::new());
 
         _ = self.cortical_areas.insert(cortical_id.clone(), container);
 
@@ -332,7 +341,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 ..Default::default()
             };
             let metadata = GenomeObjectMetadata::new(new.name().to_string(), String::new());
-            let container = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), Some(unit_area), None);
+            let container = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), Some(unit_area), None, Vec::new());
             prepared.push((cortical_id, container));
         }
 
@@ -349,8 +358,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
     }
 
     /// Adds an area with or without the facts of a unit area. The one way in for areas of a given ID,
-    /// including those read from a file
+    /// including those read from a file, except for the area a modulator made to be its driver
     pub(crate) fn add_area(
+        &mut self,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        parent_region: BrainRegionID,
+        cortical_id: CorticalIdentifier,
+        neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
+        unit_area: Option<UnitArea>,
+    ) -> Result<CorticalIdentifier, GenomeBuilderError> {
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(&cortical_id) {
+            return Err(GenomeBuilderError::ModulatorDriverWithoutModulator(cortical_id));
+        }
+        self.add_area_of_any_subtype(metadata, positioning, parent_region, cortical_id, neurogenesis, unit_area)
+    }
+
+    fn add_area_of_any_subtype(
         &mut self,
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,
@@ -380,7 +404,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         if let Some(unit_area) = &unit_area {
             self.taken_places.insert(unit_area.place());
         }
-        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, unit_area, None);
+        let container = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, unit_area, None, Vec::new());
 
         _ = self.cortical_areas.insert(cortical_id, container);
 
@@ -456,7 +480,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         }
         
         self.verify_connectivity_id_exists(&connectivity_rule_id)?;
-        
+        if matches!(synaptogenesis_enum, SMV2VData::Plastic(_)) {
+            self.verify_no_reward_from(&destination_id)?;
+        }
+
         let mapping_entry_id = mapping_entry_id.unwrap_or(MappingEntryID::new_random());
         
         let cortical_mapping_id = CorticalMappingVoxelToVoxelIdentifier {
@@ -481,6 +508,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 connectivity_rule_id,
                 synaptogenesis_enum,
                 delay,
+                Vec::new(),
             )
         );
         
@@ -608,8 +636,155 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         }
         plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone())
             .map_err(|error| GenomeBuilderError::LearnedMappingSettingsRefused(source, destination, error))?;
-        self.learned_mappings.insert(identifier, CorticalMappingLearnedMapping { properties, delay, most_links });
+        self.verify_no_reward_from(&destination)?;
+        self.learned_mappings.insert(identifier, CorticalMappingLearnedMapping { properties, delay, most_links, modulators: Vec::new() });
         Ok(())
+    }
+
+    //endregion
+
+    //region Modulators
+
+    /// Adds a modulator. `driver` is the area it watches, any of the genome that no modulator made for itself. None: nothing starts it.
+    /// Without an ID it gets a random one. Nothing is added on an error
+    pub fn add_modulator(
+        &mut self,
+        id: Option<ModulatorID>,
+        name: String,
+        settings: ModulatorSettings,
+        driver: Option<CorticalIdentifier>,
+    ) -> Result<ModulatorID, GenomeBuilderError> {
+        if let Some(driver) = &driver {
+            self.verify_cortical_id_exists(driver)?;
+            if CSTProcessingModulatorDriver::owns_cortical_identifier(driver) {
+                return Err(GenomeBuilderError::ModulatorDriverIsOfAnother(*driver));
+            }
+        }
+        let id = id.unwrap_or_else(ModulatorID::new_random);
+        self.verify_modulator_is_new(&id, &name)?;
+        self.modulators.insert(id, ModulatorContainer { name, settings, driver });
+        Ok(id)
+    }
+
+    /// Adds a modulator together with the area it makes to be its driver, as neither can be without the other. The area is one neuron of
+    /// the subtype `CSTProcessingModulatorDriver`, in any region. It may have no rest, limit or pause of its own, as the modulator has the
+    /// duration and the pause. Nothing is added on an error
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_modulator_with_own_driver(
+        &mut self,
+        id: Option<ModulatorID>,
+        name: String,
+        settings: ModulatorSettings,
+        driver: CorticalIdentifier,
+        driver_metadata: GenomeObjectMetadata,
+        driver_positioning: GenomeObjectPositioning,
+        driver_region: BrainRegionID,
+        driver_neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
+    ) -> Result<ModulatorID, GenomeBuilderError> {
+        if !CSTProcessingModulatorDriver::owns_cortical_identifier(&driver) {
+            return Err(GenomeBuilderError::NotAModulatorDriver(driver));
+        }
+        let id = id.unwrap_or_else(ModulatorID::new_random);
+        self.verify_modulator_is_new(&id, &name)?;
+        if !is_plain_modulator_driver(&driver_neurogenesis) {
+            return Err(GenomeBuilderError::ModulatorDriverNotPlain(driver));
+        }
+        self.add_area_of_any_subtype(driver_metadata, driver_positioning, driver_region, driver, driver_neurogenesis, None)?;
+        self.modulators.insert(id, ModulatorContainer { name, settings, driver: Some(driver) });
+        Ok(id)
+    }
+
+    /// Sets the modulators that act on an area, in the order their effects are combined. Nothing is changed on an error
+    pub fn set_area_modulators(&mut self, area: CorticalIdentifier, modulators: Vec<ModulatorID>) -> Result<(), GenomeBuilderError> {
+        let container = self.cortical_areas.get(&area).ok_or(GenomeBuilderError::MissingCorticalID(area))?;
+        let target = modulator_target_of_area(&area, &container.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties());
+        self.check_modulators(&modulators, target)?;
+        self.cortical_areas.get_mut(&area).ok_or(GenomeBuilderError::MissingCorticalID(area))?.modulators = modulators;
+        Ok(())
+    }
+
+    /// Sets the modulators that act on a mapping entry, in the order their effects are combined. Nothing is changed on an error
+    pub fn set_mapping_entry_modulators(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+        entry: MappingEntryID,
+        modulators: Vec<ModulatorID>,
+    ) -> Result<(), GenomeBuilderError> {
+        self.check_modulators(&modulators, Some(ModulatorTarget::Mapping))?;
+        let mapping = CorticalMappingVoxelToVoxelIdentifier { source, destination };
+        let missing = GenomeBuilderError::MissingMappingEntry(entry);
+        let Some(container) = self.mappings_voxel_to_voxel.get(&mapping).and_then(|mapping| mapping.get_mappings().get(&entry)) else { return Err(missing) };
+        if matches!(container.synapse_model_parameters(), SMV2VData::Plastic(_)) {
+            self.verify_no_learning_into_rewards(&modulators)?;
+        }
+        let Some(container) = self.mappings_voxel_to_voxel.get_mut(&mapping).and_then(|mapping| mapping.get_mappings_mut().get_mut(&entry)) else { return Err(missing) };
+        container.set_modulators(modulators);
+        Ok(())
+    }
+
+    /// Sets the modulators that act on a learned mapping, in the order their effects are combined. Nothing is changed on an error
+    pub fn set_learned_mapping_modulators(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+        modulators: Vec<ModulatorID>,
+    ) -> Result<(), GenomeBuilderError> {
+        self.check_modulators(&modulators, Some(ModulatorTarget::Mapping))?;
+        self.verify_no_learning_into_rewards(&modulators)?;
+        let identifier = CorticalMappingLearnedMappingIdentifier { source, destination };
+        let learned = self.learned_mappings.get_mut(&identifier).ok_or(GenomeBuilderError::MissingLearnedMapping(source, destination))?;
+        learned.modulators = modulators;
+        Ok(())
+    }
+
+    fn check_modulators(&self, modulators: &[ModulatorID], target: Option<ModulatorTarget>) -> Result<(), GenomeBuilderError> {
+        check_modulator_list(modulators, target, |id| self.modulators.get(id).map(|modulator| modulator.settings.kind()))
+            .map_err(GenomeBuilderError::ModulatorListRefused)
+    }
+
+    fn verify_modulator_is_new(&self, id: &ModulatorID, name: &str) -> Result<(), GenomeBuilderError> {
+        if self.modulators.contains_key(id) {
+            return Err(GenomeBuilderError::CollidingModulatorID(*id));
+        }
+        if self.modulators.values().any(|modulator| modulator.name == name) {
+            return Err(GenomeBuilderError::CollidingModulatorName(name.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Whether anything that learns ends at this area
+    fn is_learned_into(&self, area: &CorticalIdentifier) -> bool {
+        let mut mappings = self.mappings_voxel_to_voxel.iter().filter(|(mapping, _)| mapping.destination == *area);
+        self.learned_mappings.keys().any(|learned| learned.destination == *area)
+            || mappings.any(|(_, mapping)| mapping.get_mappings().values().any(|entry| matches!(entry.synapse_model_parameters(), SMV2VData::Plastic(_))))
+    }
+
+    /// Whether anything that learns lists this modulator
+    fn is_used_by_learning(&self, modulator: &ModulatorID) -> bool {
+        let mut entries = self.mappings_voxel_to_voxel.values().flat_map(|mapping| mapping.get_mappings().values());
+        self.learned_mappings.values().any(|learned| learned.modulators.contains(modulator))
+            || entries.any(|entry| entry.modulators().contains(modulator) && matches!(entry.synapse_model_parameters(), SMV2VData::Plastic(_)))
+    }
+
+    /// For something that learns and is about to end at this area: refused if the area gives a reward to something that learns. A brain could
+    /// learn to reward itself
+    fn verify_no_reward_from(&self, area: &CorticalIdentifier) -> Result<(), GenomeBuilderError> {
+        let rewards = self.modulators.iter().filter(|(_, modulator)| modulator.driver == Some(*area) && modulator.settings.kind() == ModulatorKind::Reward);
+        match rewards.into_iter().any(|(id, _)| self.is_used_by_learning(id)) {
+            true => Err(GenomeBuilderError::LearningIntoRewardDriver(*area)),
+            false => Ok(()),
+        }
+    }
+
+    /// The other way round, for something that learns and is about to list these
+    fn verify_no_learning_into_rewards(&self, modulators: &[ModulatorID]) -> Result<(), GenomeBuilderError> {
+        let listed = modulators.iter().filter_map(|id| self.modulators.get(id));
+        let mut drivers = listed.filter(|modulator| modulator.settings.kind() == ModulatorKind::Reward).filter_map(|modulator| modulator.driver);
+        match drivers.find(|driver| self.is_learned_into(driver)) {
+            Some(driver) => Err(GenomeBuilderError::LearningIntoRewardDriver(driver)),
+            None => Ok(()),
+        }
     }
 
     //endregion
@@ -706,6 +881,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 Density::convert_neurogenesis(area.neurogenesis),
                 area.unit_area,
                 area.leak,
+                area.modulators,
             );
 
             cortical_areas.insert(cortical_id, container);
@@ -726,6 +902,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             mappings_voxel_to_voxel,
             memory_inputs: self.memory_inputs,
             learned_mappings: self.learned_mappings,
+            modulators: self.modulators,
         }
     }
 
@@ -896,6 +1073,51 @@ pub enum GenomeBuilderError {
     LeakNotOfThisNeuronModel(CorticalIdentifier),
     #[error("The leak settings of cortical area {0} are refused: {1}!")]
     LeakRefused(CorticalIdentifier, LeakRegulationError),
+    #[error("Cortical area {0} is the driver a modulator made for itself, so it can only be added with its modulator!")]
+    ModulatorDriverWithoutModulator(CorticalIdentifier),
+    #[error("Cortical area {0} is the driver another modulator made for itself!")]
+    ModulatorDriverIsOfAnother(CorticalIdentifier),
+    #[error("Cortical area {0} has not the ID of a driver that a modulator made for itself!")]
+    NotAModulatorDriver(CorticalIdentifier),
+    #[error("Cortical area {0} can't be the driver of a modulator, as it is not one neuron without a rest, a limit or a pause of its own!")]
+    ModulatorDriverNotPlain(CorticalIdentifier),
+    #[error("Modulator ID {0} already exists and cannot be added again!")]
+    CollidingModulatorID(ModulatorID),
+    #[error("A modulator of the name {0} already exists!")]
+    CollidingModulatorName(String),
+    #[error("The list of modulators is refused: {0}!")]
+    ModulatorListRefused(ModulatorListError),
+    #[error("Cortical area {0} gives a reward to a connection that learns, so nothing that learns may end there!")]
+    LearningIntoRewardDriver(CorticalIdentifier),
+    #[error("Mapping Entry ID {0} does not exist between these areas!")]
+    MissingMappingEntry(MappingEntryID),
+    #[error("Cortical area {0} has no learned mapping to cortical area {1}!")]
+    MissingLearnedMapping(CorticalIdentifier, CorticalIdentifier),
+}
+
+/// Which kinds of modulators act on an area. None if none does
+pub(crate) fn modulator_target_of_area(id: &CorticalIdentifier, properties: &NMEnum<NMCorticalPropertiesTag>) -> Option<ModulatorTarget> {
+    if CSTProcessingMemory::owns_cortical_identifier(id) {
+        return Some(ModulatorTarget::MemoryArea);
+    }
+    matches!(properties, NMEnum::FeagiLegacy(_)).then_some(ModulatorTarget::NeuronArea)
+}
+
+/// Whether this is what a modulator makes to be its driver: a single neuron that fires in every burst its input reaches its threshold
+fn is_plain_modulator_driver<FIQ: FeagiIndexQuantization>(neurogenesis: &CorticalTypedStorageOrGenerator<FIQ>) -> bool {
+    let is_one_neuron = match neurogenesis.get_layout_cortical_context::<FIQ>() {
+        CorticalLayoutContextEnum::Voxel(dimensions) => dimensions.as_slice().iter().all(|side| side.quant_to_usize() == 1),
+        CorticalLayoutContextEnum::Linear(_) => false,
+    };
+    let properties = neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties();
+    is_one_neuron && has_no_timing_of_its_own(&properties)
+}
+
+/// Whether a neuron with these properties has no rest, limit or pause, which for the driver of a modulator belong to the modulator
+pub(crate) fn has_no_timing_of_its_own(properties: &NMEnum<NMCorticalPropertiesTag>) -> bool {
+    let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = properties else { return false };
+    let properties = &properties.cortical_properties;
+    properties.consecutive_fire_count_max == 0 && properties.snooze_period.quant_to_f32() == 0.0 && properties.refractory_period.quant_to_f32() == 0.0
 }
 
 fn unit_area_place_taken(unit_area: &UnitArea) -> GenomeBuilderError {
@@ -968,3 +1190,5 @@ impl BrainRegionIDBuilder {
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod modulator_tests;

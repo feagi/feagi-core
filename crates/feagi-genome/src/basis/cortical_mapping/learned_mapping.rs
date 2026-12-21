@@ -3,6 +3,7 @@
 //! together. A learned mapping is no voxel to voxel mapping: it has no connectivity rule and no entries
 
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::modulator::ModulatorID;
 use core::num::NonZeroU32;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleProperties;
@@ -36,4 +37,6 @@ pub struct CorticalMappingLearnedMapping {
     pub delay: SynapticDelay,
     /// The most links it holds. `None`: the engine's default of 1 million
     pub most_links: Option<NonZeroU32>,
+    /// The modulators that act on it, in the order their effects are combined
+    pub modulators: Vec<ModulatorID>,
 }

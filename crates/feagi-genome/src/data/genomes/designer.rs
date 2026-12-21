@@ -24,6 +24,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use feagi_basis::feagi_id::feagi_id::FeagiID;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::modulator::ModulatorContainer;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use crate::basis::brain_region::BrainRegionID;
@@ -44,6 +46,7 @@ mod learned_mapping_edit;
 mod learning_edit;
 mod mapping_edit;
 mod memory_edit;
+mod modulators;
 mod move_groups;
 mod regions;
 mod resize;
@@ -76,6 +79,9 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)>,
     pub memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
     pub learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
+    pub modulators: HashMap<ModulatorID, ModulatorContainer>,
+    /// Where the connectome has each modulator, from when they were last sent. So that it knows which of them go on
+    modulator_places: HashMap<ModulatorID, usize>,
     /// Set once an engine edit fails with a corrupted connectome, or its reply is lost, as nobody knows what the engine holds
     /// then. Every edit and resume is refused from then on. Private, so only the one function that sends to the engine sets it
     is_engine_damaged: bool,
@@ -109,6 +115,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             mappings_voxel_to_voxel,
             memory_inputs,
             learned_mappings,
+            modulators,
         } = storage;
 
         let mut designer = Self {
@@ -127,6 +134,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             mappings_voxel_to_voxel: HashMap::new(),
             memory_inputs: HashMap::new(),
             learned_mappings: HashMap::new(),
+            modulators,
+            modulator_places: HashMap::new(),
             is_engine_damaged: false,
             areas_used_by_agents: HashMap::new(),
         };
@@ -194,6 +203,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         learned_mappings.sort_by(|left, right| left.0.cmp(&right.0));
         for (_, learned_id, learned) in learned_mappings {
             designer.insert_learned_mapping(learned_id, learned).await.map_err(LoadGenomeError::LearnedMapping)?;
+        }
+
+        // After everything that can list one, and before the first burst, so that a gate is closed from the start
+        if !designer.modulators.is_empty() {
+            designer.send_modulators().await.map_err(LoadGenomeError::Modulators)?;
         }
 
         // Every edit above pauses the connectome. Without areas there are no mappings either
@@ -390,7 +404,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::CollidingCorticalID(cortical_id));
         }
 
-        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None, None);
+        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None, None, Vec::new());
         let edit_paused = self.edit_will_pause();
         // A connectome that may be corrupted stays paused
         let inserted = self.insert_cortical_area(cortical_id, area).await;
@@ -441,7 +455,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
         self.cortical_areas.insert(
             this_id.clone(),
-            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.leak), context),
+            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.leak, new_area.modulators), context),
         );
 
         if &parent_region_id == &self.root_brain_region.0.hierarchy.root_id {
@@ -568,11 +582,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (entry_id, entry) in new_entries {
             let connectivity_rule_id = entry.connectivity_rule_id();
             let delay = entry.delay();
+            let modulators = entry.modulators().to_vec();
             let synaptogenesis = entry.into_synapse_model_parameters();
             let generator = synaptogenesis.copy_as_generator();
             let axon_bundle_index = self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis, delay).await?;
             context.axon_bundle_indexes.insert(entry_id.clone(), axon_bundle_index);
-            genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator, delay));
+            genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator, delay, modulators));
         }
         let new_mapping = CorticalMappingVoxelToVoxelContainer::new(genome_entries);
 
@@ -757,6 +772,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &self.learned_mappings
     }
 
+    pub fn get_modulators(&self) -> &HashMap<ModulatorID, ModulatorContainer> {
+        &self.modulators
+    }
+
     //region Defined
 
     /// Returns the ID of the root brain region
@@ -829,6 +848,8 @@ pub(crate) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
     MemoryInput(GenomeConnectomeEditError<FIQ>),
     #[error("A learned mapping can't be added: {}", edit_error_reason(.0))]
     LearnedMapping(GenomeConnectomeEditError<FIQ>),
+    #[error("The modulators can't be added: {}", edit_error_reason(.0))]
+    Modulators(GenomeConnectomeEditError<FIQ>),
     #[error("The connectome does not run after loading: {0}")]
     Resume(GenomeConnectomeEditError<FIQ>),
 }
@@ -850,6 +871,8 @@ pub(crate) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuantization> {
     Edit(#[from] ConnectomeEditError<FIQ>),
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
+    #[error("The genome has more modulators, or more different lists of them, than the connectome can number")]
+    TooManyModulators,
 }
 
 /// How many bursts a pattern of a memory area spans. None for other areas

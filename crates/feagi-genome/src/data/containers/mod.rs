@@ -2,6 +2,7 @@
 pub mod brain_region;
 #[cfg(feature = "std")]
 pub mod cortical_area;
+pub mod modulator;
 
 // TODO we should make containers part of the type its containing, like we already did for connectivity rules
 

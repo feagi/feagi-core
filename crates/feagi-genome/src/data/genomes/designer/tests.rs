@@ -512,6 +512,7 @@ impl TestBrain {
                 container.neurogenesis.copy_neurogenesis_as_generator::<F>(),
                 None,
                 None,
+                Vec::new(),
             );
             // Not the areas that only the genome of this test could give a place
             block_on_thread(fresh.designer.insert_cortical_area(*area, copy)).unwrap();
@@ -786,7 +787,7 @@ fn deleting_a_mapping_takes_the_pair_its_uses_and_its_connection_notes_and_frees
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
     let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> = SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into();
     let entry = MappingEntryID::new_random();
-    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST))]));
+    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST, Vec::new()))]));
     block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap();
     block_on_thread(brain.designer.resume_connectome()).unwrap();
     assert_eq!(*brain.designer.mappings_voxel_to_voxel[&pair].1.axon_bundle_indexes.values().next().unwrap(), old_bundle);
@@ -1317,7 +1318,7 @@ fn a_brain_with_an_area_made_and_deleted_again_fires_as_before() {
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
         let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> = SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into();
         let entry = MappingEntryID::new_random();
-        let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST))]));
+        let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(entry, CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST, Vec::new()))]));
         block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(CorticalMappingVoxelToVoxelIdentifier { source: from, destination: to }, mapping)).unwrap();
     };
     connect(&mut brain, ids.power, power_layout, created, layout([3, 2, 2]));
@@ -1702,7 +1703,7 @@ impl TestBrain {
                     SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
                 }
             };
-            entries.insert(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST));
+            entries.insert(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST, Vec::new()));
         }
         block_on_thread(self.designer.insert_mapping_voxel_to_voxel(pair, CorticalMappingVoxelToVoxelContainer::new(entries))).unwrap();
         block_on_thread(self.designer.resume_connectome()).unwrap();
@@ -2041,7 +2042,7 @@ fn a_resized_area_keeps_a_frozen_mapping_frozen() {
     parameters.axon_bundle_internal.is_frozen = true;
     let generator = VoxelToVoxelSynaptogenesisGenerator::new(mapper, parameters);
     let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<F>> = SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into();
-    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST))]));
+    let mapping = CorticalMappingVoxelToVoxelContainer::new(HashMap::from([(MappingEntryID::new_random(), CorticalMappingEntryContainer::new(ConnectivityRuleIdentifier::AllToAll, data, SynapticDelay::SHORTEST, Vec::new()))]));
     block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap();
     let is_frozen = |brain: &TestBrain| {
         let entry = brain.designer.mappings_voxel_to_voxel[&pair].0.get_mappings().values().next().unwrap();
@@ -2289,7 +2290,7 @@ fn a_learned_mapping_is_changed_where_it_stands_and_removed_alone_in_the_genome_
     let delay = SynapticDelay::new(4).unwrap();
     let applied = block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.b, settings, delay)).unwrap();
     assert_eq!(applied, MappingApplied::InPlace);
-    let expected = CorticalMappingLearnedMapping { properties: associative(9, PlasticityMode::CoFiring), delay, most_links: NonZeroU32::new(77) };
+    let expected = CorticalMappingLearnedMapping { properties: associative(9, PlasticityMode::CoFiring), delay, most_links: NonZeroU32::new(77), modulators: Vec::new() };
     assert_eq!(brain.designer.learned_mappings[&pair], expected);
     // Its links, its limit and its switch stay
     assert_eq!(brain.learned_report(ids.memory, ids.b), Some(before));
@@ -2454,3 +2455,5 @@ fn an_area_in_use_does_not_move_to_another_group_until_it_is_released() {
     assert_eq!(group(&brain), 5);
     brain.stop();
 }
+
+mod modulators;

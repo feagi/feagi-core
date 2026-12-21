@@ -79,7 +79,7 @@ fn memory_ids_are_not_interconnect_ids() {
     assert_eq!(CorticalIdentifier::try_from_bytes(interconnect.to_bytes()).unwrap(), interconnect);
     // An unknown subtype is no ID
     let mut bytes = memory.to_bytes();
-    bytes[1] = 2;
+    bytes[1] = 3;
     assert!(CorticalIdentifier::try_from_bytes(bytes).is_err());
     // Base 64
     let text = memory.to_base_64();

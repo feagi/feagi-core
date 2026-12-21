@@ -378,8 +378,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for entry in rebuilt {
             if let Some((container, _)) = self.mappings_voxel_to_voxel.get_mut(&entry.mapping) {
                 let Some(old) = container.get_mappings().get(&entry.entry) else { continue };
-                let rule = old.connectivity_rule_id();
-                container.get_mappings_mut().insert(entry.entry, CorticalMappingEntryContainer::new(rule, entry.for_genome, entry.delay));
+                let (rule, modulators) = (old.connectivity_rule_id(), old.modulators().to_vec());
+                container.get_mappings_mut().insert(entry.entry, CorticalMappingEntryContainer::new(rule, entry.for_genome, entry.delay, modulators));
             }
         }
         self.resume_after_edit(edit_paused).await?;

@@ -64,6 +64,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 properties,
                 delay,
                 most_links: None,
+                modulators: Vec::new(),
             };
             let edit_paused = self.edit_will_pause();
             let result = self.insert_learned_mapping(pair, learned).await;

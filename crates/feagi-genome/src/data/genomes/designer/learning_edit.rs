@@ -214,6 +214,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             entry.connectivity_rule_id(),
             SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)),
             entry.delay(),
+            entry.modulators().to_vec(),
         );
     }
 

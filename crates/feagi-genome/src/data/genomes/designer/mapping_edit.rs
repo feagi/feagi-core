@@ -819,7 +819,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         for change in changes {
             if let Some(entry) = self.mappings_voxel_to_voxel.get_mut(&pair).and_then(|(mapping, _)| mapping.get_mappings_mut().get_mut(&change.entry)) {
-                *entry = CorticalMappingEntryContainer::new(change.rule, change.genome_entry, change.delay);
+                *entry = CorticalMappingEntryContainer::new(change.rule, change.genome_entry, change.delay, entry.modulators().to_vec());
             }
         }
         Ok(self.resume_after_edit(edit_paused).await.map(|()| MappingApplied::InPlace)?)
@@ -853,7 +853,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (new, bundle, generator) in added {
             let entry = MappingEntryID::new_random();
             context.axon_bundle_indexes.insert(entry, bundle);
-            entries.insert(entry, CorticalMappingEntryContainer::new(new.rule, generator, new.delay));
+            entries.insert(entry, CorticalMappingEntryContainer::new(new.rule, generator, new.delay, Vec::new()));
             if let Some((_, uses)) = self.connectivity_rules.get_mut(&new.rule) {
                 uses.number_uses += 1;
             }

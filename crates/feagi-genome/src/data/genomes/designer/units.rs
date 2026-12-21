@@ -150,6 +150,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     spawning_request.export_internal_neurogenesis(),
                     Some(unit_area),
                     None,
+                    Vec::new(),
                 ),
             ));
         }

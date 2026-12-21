@@ -1,10 +1,12 @@
 //! What a modulator is: its kind, how strong its signal is and how long it lasts
 
+use serde::{Deserialize, Serialize};
+
 /// What a modulator changes. Each kind acts on one kind of target
 ///
 /// The previous engine has two more, which wait for what they act on: recording in memory areas, and forgetting. They go at the end, so
-/// that the numbers of the others stay
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// that the numbers of the others stay, which genome files hold
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModulatorKind {
     /// Threshold of the neurons of an area
     FiringThreshold,
@@ -64,7 +66,7 @@ pub enum ModulatorStrength {
 }
 
 /// How long the effect of one fire of the driver lasts
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulatorTiming {
     /// The bursts the signal is there, from the one the driver fired in. At least 1
     pub duration_bursts: u16,

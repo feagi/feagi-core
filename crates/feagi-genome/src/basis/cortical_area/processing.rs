@@ -4,6 +4,7 @@ use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifier
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
@@ -31,18 +32,20 @@ pub trait CorticalTypeProcessing: CorticalSubType<
 pub enum CTProcessingKind {
     Interconnect(CSTProcessingInterconnect),
     Memory(CSTProcessingMemory),
+    ModulatorDriver(CSTProcessingModulatorDriver),
 }
 
 
 /// Data of subtype payload tag `S`, for any subtype of the Processing cortical type
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "S::Of<CSTProcessingInterconnect>: Serialize, S::Of<CSTProcessingMemory>: Serialize",
-    deserialize = "S::Of<CSTProcessingInterconnect>: Deserialize<'de>, S::Of<CSTProcessingMemory>: Deserialize<'de>"
+    serialize = "S::Of<CSTProcessingInterconnect>: Serialize, S::Of<CSTProcessingMemory>: Serialize, S::Of<CSTProcessingModulatorDriver>: Serialize",
+    deserialize = "S::Of<CSTProcessingInterconnect>: Deserialize<'de>, S::Of<CSTProcessingMemory>: Deserialize<'de>, S::Of<CSTProcessingModulatorDriver>: Deserialize<'de>"
 ))]
 pub enum CTProcessingEnum<S: CSTPayloadTag> {
     Interconnect(S::Of<CSTProcessingInterconnect>),
     Memory(S::Of<CSTProcessingMemory>),
+    ModulatorDriver(S::Of<CSTProcessingModulatorDriver>),
 }
 
 //region Cortical Subtype Enum Internal impls
@@ -53,6 +56,7 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
         match self {
             Self::Interconnect(data) => visitor.visit::<CSTProcessingInterconnect>(data),
             Self::Memory(data) => visitor.visit::<CSTProcessingMemory>(data),
+            Self::ModulatorDriver(data) => visitor.visit::<CSTProcessingModulatorDriver>(data),
         }
     }
 
@@ -61,6 +65,7 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
         match self {
             Self::Interconnect(data) => consumer.consume::<CSTProcessingInterconnect>(data),
             Self::Memory(data) => consumer.consume::<CSTProcessingMemory>(data),
+            Self::ModulatorDriver(data) => consumer.consume::<CSTProcessingModulatorDriver>(data),
         }
     }
 
@@ -69,6 +74,7 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
         match self {
             Self::Interconnect(data) => CTProcessingEnum::Interconnect(mapper.map::<CSTProcessingInterconnect>(data)),
             Self::Memory(data) => CTProcessingEnum::Memory(mapper.map::<CSTProcessingMemory>(data)),
+            Self::ModulatorDriver(data) => CTProcessingEnum::ModulatorDriver(mapper.map::<CSTProcessingModulatorDriver>(data)),
         }
     }
 
@@ -77,6 +83,7 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
         match self {
             Self::Interconnect(data) => CTProcessingEnum::Interconnect(mapper.map_ref::<CSTProcessingInterconnect>(data)),
             Self::Memory(data) => CTProcessingEnum::Memory(mapper.map_ref::<CSTProcessingMemory>(data)),
+            Self::ModulatorDriver(data) => CTProcessingEnum::ModulatorDriver(mapper.map_ref::<CSTProcessingModulatorDriver>(data)),
         }
     }
 }
@@ -85,11 +92,13 @@ impl<S: CSTPayloadTag> Clone for CTProcessingEnum<S>
 where
     S::Of<CSTProcessingInterconnect>: Clone,
     S::Of<CSTProcessingMemory>: Clone,
+    S::Of<CSTProcessingModulatorDriver>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
             Self::Interconnect(data) => Self::Interconnect(data.clone()),
             Self::Memory(data) => Self::Memory(data.clone()),
+            Self::ModulatorDriver(data) => Self::ModulatorDriver(data.clone()),
         }
     }
 }
@@ -98,11 +107,13 @@ impl<S: CSTPayloadTag> core::fmt::Debug for CTProcessingEnum<S>
 where
     S::Of<CSTProcessingInterconnect>: core::fmt::Debug,
     S::Of<CSTProcessingMemory>: core::fmt::Debug,
+    S::Of<CSTProcessingModulatorDriver>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Interconnect(data) => f.debug_tuple("Interconnect").field(data).finish(),
             Self::Memory(data) => f.debug_tuple("Memory").field(data).finish(),
+            Self::ModulatorDriver(data) => f.debug_tuple("ModulatorDriver").field(data).finish(),
         }
     }
 }
@@ -550,6 +561,8 @@ pub mod interconnect {
     //endregion
 }
 
+pub mod modulator_driver;
+
 /// The memory area: neurons that remember the patterns their inputs fired in, and fire when a
 /// pattern comes again
 pub mod memory {
@@ -890,6 +903,7 @@ pub mod memory {
 pub enum CorticalIdentifierProcessing {
     Interconnect(CorticalIdentifierInner<<CSTProcessingInterconnect as CorticalSubType>::InnerCorticalIDEncoder>),
     Memory(CorticalIdentifierInner<<CSTProcessingMemory as CorticalSubType>::InnerCorticalIDEncoder>),
+    ModulatorDriver(CorticalIdentifierInner<<CSTProcessingModulatorDriver as CorticalSubType>::InnerCorticalIDEncoder>),
 }
 
 impl CorticalIdentifierProcessing {
@@ -910,6 +924,11 @@ impl CorticalIdentifierProcessing {
                     let inner = CorticalIdentifierInner::try_new_from_bytes(last_six)?;
                     CorticalIdentifierProcessing::Memory(inner)
                 },
+                CSTProcessingModulatorDriver::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER => {
+                    let [_, _, last_six @ ..] = bytes;
+                    let inner = CorticalIdentifierInner::try_new_from_bytes(last_six)?;
+                    CorticalIdentifierProcessing::ModulatorDriver(inner)
+                },
                 err => {
                     return Err(CorticalIdentifierParseError::InvalidCorticalSubtype(err))
                 }
@@ -929,6 +948,10 @@ impl CorticalIdentifierProcessing {
                 *subtype = CSTProcessingMemory::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER;
                 inner.copy_to_bytes(inner_bytes);
             }
+            CorticalIdentifierProcessing::ModulatorDriver(inner) => {
+                *subtype = CSTProcessingModulatorDriver::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER;
+                inner.copy_to_bytes(inner_bytes);
+            }
         }
     }
 
@@ -940,6 +963,9 @@ impl CorticalIdentifierProcessing {
             }
             CorticalIdentifierProcessing::Memory(inner) => {
                 CorticalIdentifierProcessing::Memory(inner.reroll_inner(rng))
+            }
+            CorticalIdentifierProcessing::ModulatorDriver(inner) => {
+                CorticalIdentifierProcessing::ModulatorDriver(inner.reroll_inner(rng))
             }
         }
     }

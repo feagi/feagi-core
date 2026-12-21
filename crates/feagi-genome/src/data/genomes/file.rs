@@ -11,17 +11,22 @@
 
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalSubType, CorticalTypedEnum};
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     add_innate_connectivity_rules, ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum,
 };
+use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 pub use crate::basis::cortical_mapping::MappingEnd;
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::cortical_area::CorticalAreaContainer;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTiming};
 use feagi_io_units::UnitArea;
 use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -36,7 +41,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
-    SMVoxelToVoxelSynaptogenesisPropertiesTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag,
+    SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use core::num::NonZeroU32;
@@ -107,6 +112,8 @@ pub enum GenomeFileSaveError {
     MapperNotReproducible { entry: MappingEntryLocation, rule: ConnectivityRuleIdentifier },
     #[error("{entry}: its synapses learn as memory connections do, which a voxel to voxel mapping in a genome file cannot hold")]
     AssociativeMappingNotSupported { entry: MappingEntryLocation },
+    #[error("Modulator {modulator}: cortical area {area}, which it made to be its driver, is not in the genome")]
+    ModulatorMissingDriver { modulator: ModulatorID, area: CorticalIdentifier },
     #[error("Cannot put {object} in order, as its ID cannot be encoded: {error}")]
     CannotEncodeKey { object: &'static str, error: postcard::Error },
     #[error("Cannot encode the genome: {0}")]
@@ -160,6 +167,10 @@ pub enum GenomeFileLoadError {
     MemoryInput { source_area: CorticalIdentifier, memory: CorticalIdentifier, error: GenomeBuilderError },
     #[error("Learned mapping from area {source_area} to area {destination}: {error}")]
     LearnedMapping { source_area: CorticalIdentifier, destination: CorticalIdentifier, error: GenomeBuilderError },
+    #[error("Modulator {modulator}: {error}")]
+    Modulator { modulator: ModulatorID, error: GenomeBuilderError },
+    #[error("Modulator {modulator}: its settings are not possible: {error}")]
+    ModulatorSettings { modulator: ModulatorID, error: ModulatorSettingsError },
 }
 
 //endregion
@@ -195,6 +206,22 @@ struct SavedArea<FIQ: FeagiIndexQuantization> {
     neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>,
     unit_area: Option<UnitArea>,
     leak: Option<LeakRegulationSettings>,
+    modulators: Vec<ModulatorID>,
+}
+
+impl<FIQ: FeagiIndexQuantization> SavedArea<FIQ> {
+    fn of(id: CorticalIdentifier, area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> Self {
+        Self {
+            id,
+            metadata: area.metadata.clone(),
+            positioning: area.positioning,
+            parent: area.parent_region,
+            neurogenesis: area.neurogenesis.clone(),
+            unit_area: area.unit_area,
+            leak: area.leak,
+            modulators: area.modulators.clone(),
+        }
+    }
 }
 
 /// A connectivity rule that is not built in, as saved
@@ -222,6 +249,7 @@ struct SavedMappingEntry<FIQ: FeagiIndexQuantization> {
     /// is worked out from the properties are not saved
     synapse: SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
     delay: SynapticDelay,
+    modulators: Vec<ModulatorID>,
 }
 
 impl<FIQ: FeagiIndexQuantization> SavedMappingEntry<FIQ> {
@@ -246,6 +274,44 @@ struct SavedLearnedMapping {
     properties: SMV2VPlasticDataAxonBundleProperties,
     delay: SynapticDelay,
     most_links: Option<NonZeroU32>,
+    modulators: Vec<ModulatorID>,
+}
+
+/// A modulator as saved. The fields are stored by position, so a change of the fields changes the genome file. So does the order of the
+/// kinds, so new ones go at the end
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+struct SavedModulator<FIQ: FeagiIndexQuantization> {
+    id: ModulatorID,
+    name: String,
+    kind: ModulatorKind,
+    strength_percent: f32,
+    /// The charge of the driver at which a graded modulator has its full strength. None for one that isn't graded
+    graded: Option<f32>,
+    timing: ModulatorTiming,
+    driver: SavedModulatorDriver<FIQ>,
+}
+
+/// What a modulator watches, as saved
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+#[allow(clippy::large_enum_variant)] // Most of them are the large one
+enum SavedModulatorDriver<FIQ: FeagiIndexQuantization> {
+    /// Nothing, as the area it watched was deleted
+    Nothing,
+    /// An area of the genome that is there for something else too
+    Area(CorticalIdentifier),
+    /// The area it made for itself, which is saved only here, so neither can be without the other
+    Own(SavedArea<FIQ>),
+}
+
+impl<FIQ: FeagiIndexQuantization> SavedModulator<FIQ> {
+    /// The settings, checked
+    fn settings(&self) -> Result<ModulatorSettings, GenomeFileLoadError> {
+        let strength = self.graded.map_or(ModulatorStrength::Fixed, |full_scale| ModulatorStrength::Graded { full_scale });
+        ModulatorSettings::new(self.kind, self.strength_percent, strength, self.timing)
+            .map_err(|error| GenomeFileLoadError::ModulatorSettings { modulator: self.id, error })
+    }
 }
 
 /// What a genome file holds. Every list is sorted by the `postcard` bytes of the ID of each record
@@ -262,6 +328,7 @@ struct GenomeStorageSaved<FIQ: FeagiIndexQuantization> {
     mappings: Vec<SavedMappingEntry<FIQ>>,
     memory_inputs: Vec<SavedMemoryInput>,
     learned_mappings: Vec<SavedLearnedMapping>,
+    modulators: Vec<SavedModulator<FIQ>>,
 }
 
 //endregion
@@ -350,15 +417,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
 
         let mut areas = Vec::new();
         for (_, id, area) in sorted_by_key("a cortical area", genome.cortical_areas.iter())? {
-            areas.push(SavedArea {
-                id: *id,
-                metadata: area.metadata.clone(),
-                positioning: area.positioning,
-                parent: area.parent_region,
-                neurogenesis: area.neurogenesis.clone(),
-                unit_area: area.unit_area,
-                leak: area.leak,
-            });
+            // The driver a modulator made for itself is saved with the modulator
+            if !CSTProcessingModulatorDriver::owns_cortical_identifier(id) {
+                areas.push(SavedArea::of(*id, area));
+            }
         }
 
         let mut rules = Vec::new();
@@ -371,7 +433,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         let mut mappings = Vec::new();
         for (_, identifier, container) in sorted_by_key("a cortical mapping", genome.mappings_voxel_to_voxel.iter())? {
             for (_, entry_id, entry) in sorted_by_key("a mapping entry", container.get_mappings().iter())? {
-                mappings.push(Self::saved_mapping_entry(genome, identifier, *entry_id, entry.connectivity_rule_id(), entry.synapse_model_parameters(), entry.delay())?);
+                mappings.push(Self::saved_mapping_entry(genome, identifier, *entry_id, entry)?);
             }
         }
 
@@ -388,10 +450,35 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                 properties: learned.properties.clone(),
                 delay: learned.delay,
                 most_links: learned.most_links,
+                modulators: learned.modulators.clone(),
             });
         }
 
-        Ok(Self { target_frequency: genome.target_frequency, root_region, inner_regions, areas, rules, mappings, memory_inputs, learned_mappings })
+        let mut modulators = Vec::new();
+        for (_, id, modulator) in sorted_by_key("a modulator", genome.modulators.iter())? {
+            let driver = match (modulator.driver, modulator.get_own_driver()) {
+                (None, _) => SavedModulatorDriver::Nothing,
+                (Some(area), None) => SavedModulatorDriver::Area(area),
+                (Some(_), Some(own)) => {
+                    let area = genome.cortical_areas.get(&own).ok_or(GenomeFileSaveError::ModulatorMissingDriver { modulator: *id, area: own })?;
+                    SavedModulatorDriver::Own(SavedArea::of(own, area))
+                }
+            };
+            modulators.push(SavedModulator {
+                id: *id,
+                name: modulator.name.clone(),
+                kind: modulator.settings.kind(),
+                strength_percent: modulator.settings.magnitude_percent(),
+                graded: match modulator.settings.strength() {
+                    ModulatorStrength::Fixed => None,
+                    ModulatorStrength::Graded { full_scale } => Some(full_scale),
+                },
+                timing: modulator.settings.timing(),
+                driver,
+            });
+        }
+
+        Ok(Self { target_frequency: genome.target_frequency, root_region, inner_regions, areas, rules, mappings, memory_inputs, learned_mappings, modulators })
     }
 
     /// The inner regions, parents first, and by their keys within the same depth
@@ -416,10 +503,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         genome: &GenomeStorageLite<FIQ>,
         identifier: &CorticalMappingVoxelToVoxelIdentifier,
         entry_id: MappingEntryID,
-        rule_id: ConnectivityRuleIdentifier,
-        synapse: &SMV2VData<feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
-        delay: SynapticDelay,
+        container: &CorticalMappingEntryContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
     ) -> Result<SavedMappingEntry<FIQ>, GenomeFileSaveError> {
+        let (rule_id, synapse) = (container.connectivity_rule_id(), container.synapse_model_parameters());
         let entry = MappingEntryLocation { source: identifier.source, destination: identifier.destination, entry: entry_id };
         let mapper = match synapse {
             SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => generator.connectivity_rule(),
@@ -469,7 +555,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             source_layout: mapper.source_layout().clone(),
             destination_layout: mapper.destination_layout().clone(),
             synapse: synapse.copy_properties(),
-            delay,
+            delay: container.delay(),
+            modulators: container.modulators().to_vec(),
         })
     }
 }
@@ -503,6 +590,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         }
 
         let mut area_contexts: HashMap<CorticalIdentifier, CorticalLayoutContextEnum<FIQ>> = HashMap::new();
+        let mut area_lists: Vec<(CorticalIdentifier, Vec<ModulatorID>)> = Vec::new();
         for area in self.areas {
             let context = area.neurogenesis.get_layout_cortical_context::<FIQ>();
             builder
@@ -519,6 +607,32 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                 builder.set_area_leak(area.id, leak).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
             }
             area_contexts.insert(area.id, context);
+            area_lists.push((area.id, area.modulators));
+        }
+
+        // After the areas they watch, and before the mappings, which can end at the driver a modulator made for itself
+        for modulator in self.modulators {
+            let (id, settings) = (modulator.id, modulator.settings()?);
+            let refused = |error| GenomeFileLoadError::Modulator { modulator: id, error };
+            match modulator.driver {
+                SavedModulatorDriver::Nothing => builder.add_modulator(Some(id), modulator.name, settings, None).map_err(refused)?,
+                SavedModulatorDriver::Area(area) => builder.add_modulator(Some(id), modulator.name, settings, Some(area)).map_err(refused)?,
+                SavedModulatorDriver::Own(area) => {
+                    area_contexts.insert(area.id, area.neurogenesis.get_layout_cortical_context::<FIQ>());
+                    area_lists.push((area.id, area.modulators));
+                    let neurogenesis = area.neurogenesis.into_storage_or_generator::<FIQ>();
+                    builder
+                        .add_modulator_with_own_driver(Some(id), modulator.name, settings, area.id, area.metadata, area.positioning, area.parent, neurogenesis)
+                        .map_err(refused)?;
+                    if let Some(leak) = area.leak {
+                        builder.set_area_leak(area.id, leak).map_err(refused)?;
+                    }
+                    id
+                }
+            };
+        }
+        for (area, modulators) in area_lists {
+            builder.set_area_modulators(area, modulators).map_err(|error| GenomeFileLoadError::CorticalArea { area, error })?;
         }
 
         // The rules the entries are spawned from, which the builder does not give back
@@ -564,6 +678,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             let synaptogenesis = SMV2VData::<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>::from(generator);
             builder
                 .add_cortical_mapping_entry_voxel_to_voxel(mapping.source, mapping.destination, mapping.rule, synaptogenesis, Some(mapping.entry), mapping.delay)
+                .and_then(|_| builder.set_mapping_entry_modulators(mapping.source, mapping.destination, mapping.entry, mapping.modulators))
                 .map_err(|error| GenomeFileLoadError::MappingEntry { entry, error })?;
         }
 
@@ -578,6 +693,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         for learned in self.learned_mappings {
             builder
                 .add_learned_mapping(learned.source, learned.destination, learned.properties, learned.delay, learned.most_links)
+                .and_then(|_| builder.set_learned_mapping_modulators(learned.source, learned.destination, learned.modulators))
                 .map_err(|error| GenomeFileLoadError::LearnedMapping { source_area: learned.source, destination: learned.destination, error })?;
         }
 
