@@ -9,6 +9,7 @@ use super::categories::prelude::*;
 define_request_category_group! {
     group_name: GenomeManager,
     categories: {
+        agent: AgentRequestCategory,
         burst_engine: BurstEngineRequestCategory,
         connectome: ConnectomeRequestCategory,
         cortical_area: CorticalAreaRequestCategory,

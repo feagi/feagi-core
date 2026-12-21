@@ -1,6 +1,6 @@
 //! Connects bodies to the brain: registers agents, passes their sensor frames on to the burst loop, and sends them
-//! what fired in their motor areas after every burst. An agent can also stimulate areas of any kind, as for a reward. Never
-//! waits for any of the others
+//! what fired in their motor areas after every burst. An agent can also stimulate areas of any kind, as for a reward.
+//! What is stimulated by hand goes the same way. Never waits for any of the others
 
 use super::waiting_input::WaitingInput;
 use core::num::NonZeroU32;
@@ -26,7 +26,7 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
 };
 use feagi_genome::basis::cortical_unit::{AreaCoding, UnitArea, UnitAreaRole};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundStimulatedArea, FoundUnitArea, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
+    FoundStimulatedArea, FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
     UnitAreasRequester,
 };
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -321,6 +321,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 self.end_all_registrations();
                 continue;
             }
+            if answer.kind == UnitAreasAnswerKind::Stimulate {
+                self.stimulate_by_hand(&answer.stimuli);
+                continue;
+            }
             // None if it took too long, or the agent left. Its areas are released already
             let Some(index) = self
                 .waiting_registrations
@@ -353,6 +357,19 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         busy
     }
 
+    fn stimulate_by_hand(&mut self, stimuli: &Stimuli<FIQ>) {
+        let mut signals = stimuli.signals.as_slice();
+        for area in &stimuli.areas {
+            let (of_area, rest) = signals.split_at(area.number_signals);
+            signals = rest;
+            if area.is_forced {
+                self.waiting_input.force(area.area, of_area);
+            } else {
+                self.waiting_input.stimulate(area.area, of_area.iter().copied());
+            }
+        }
+    }
+
     /// The areas the agents know may be gone, or be others. Those that still fit are back as soon as their agents register again
     fn end_all_registrations(&mut self) {
         let ended = core::mem::take(&mut self.agents).into_agents();
@@ -360,6 +377,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.send_last_frame(agent, BrainState::AreasChanged);
         }
         self.waiting_input.forget_stimuli();
+        self.waiting_input.forget_forced();
         self.forget(&ended);
     }
 
@@ -483,7 +501,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     fn pass_input_on(&mut self) -> bool {
         let must_watch = self.must_watch();
         let outputs_changed = self.outputs_changed || must_watch != self.is_watching;
-        if !outputs_changed && !self.must_ask_again && self.waiting_frames.is_empty() {
+        if !outputs_changed && !self.must_ask_again && self.waiting_frames.is_empty() && !self.waiting_input.can_stimulate() {
             return false;
         }
         let now = Instant::now();

@@ -264,7 +264,8 @@ define_request_message_category! {
             alloc_only: true,
             payload: {
                 stimulation_payload: HashMap<String, Vec<Vec<i32>>>, "Map of cortical area IDs to lists of [x, y, z] coordinates",
-                mode: Option<String>, "\"candidate\" (default) or \"force_fire\"",
+                mode: Option<String>, "\"force_fire\" (default) or \"candidate\"",
+                potential: Option<f32>, "What the neurons fire with, or how much input they get. 100 if left out",
             },
             response: {
                 success: bool,
@@ -272,13 +273,16 @@ define_request_message_category! {
                 requested_coordinates: u64,
                 matched_coordinates: u64,
                 unique_neuron_ids: u64,
+                coordinates_not_found: u64,
                 mode: String,
+                applied_potential: f32,
                 successful_areas: u64,
                 failed_areas: Vec<String>,
                 error: Option<String>,
             },
             error: {
                 InvalidMode: "The stimulation mode is not candidate or force_fire",
+                InvalidPotential: "The potential is not a number above 0",
             },
         },
         "Configure": {

@@ -40,7 +40,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
         }
     }
 
-    /// Also answers which areas sensor and motor units have
+    /// Also answers which areas sensor and motor units have, and passes on what is stimulated by hand
     pub fn with_unit_areas(mut self, unit_areas: UnitAreasResponder<FIQ>) -> Self {
         self.unit_areas = Some(unit_areas);
         self
@@ -102,6 +102,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
     }
 
     fn spawn_related_channel_pairs(&self) -> Self::RequiredChannelPairs {
+        let (agent_req, agent_res) = AgentRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.agent_request_queue_length);
         let (burst_engine_req, burst_engine_res) = BurstEngineRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.burst_engine_request_queue_length);
         let (connectome_req, connectome_res) = ConnectomeRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.connectome_request_queue_length);
         let (cortical_area_req, cortical_area_res) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.cortical_area_request_queue_length);
@@ -111,6 +112,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         let (region_req, region_res) = RegionRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.region_queue_length);
 
         let requesters = GenomeManagerRequesters {
+            agent: agent_req,
             burst_engine: burst_engine_req,
             connectome: connectome_req,
             cortical_area: cortical_area_req,
@@ -120,6 +122,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
             region: region_req,
         };
         let responders = GenomeManagerResponders {
+            agent: agent_res,
             burst_engine: burst_engine_res,
             connectome: connectome_res,
             cortical_area: cortical_area_res,
@@ -149,6 +152,7 @@ impl From<std::io::Error> for GenomeManagerWorkerBuilderError {
 
 /// How long the queue for each channel should be. Default values are probably fine at this time
 pub struct WorkerChannelLengths {
+    pub agent_request_queue_length: usize,
     pub burst_engine_request_queue_length: usize,
     pub connectome_request_queue_length: usize,
     pub cortical_area_request_queue_length: usize,
@@ -161,6 +165,7 @@ pub struct WorkerChannelLengths {
 impl Default for WorkerChannelLengths {
     fn default() -> Self {
         Self {
+            agent_request_queue_length: 8,
             burst_engine_request_queue_length: 8,
             connectome_request_queue_length: 8,
             cortical_area_request_queue_length: 8,

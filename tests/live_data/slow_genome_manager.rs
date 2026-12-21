@@ -7,7 +7,7 @@ use feagi_basis::parallelism::feagi_channel::base_channels::implementations::all
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
 use feagi_core::runtimes::brain_server::peripheral_worker::{start_peripheral_worker, PeripheralWorker};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
+    Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
@@ -151,6 +151,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
         areas: Vec::new(),
         stimulated_areas: Vec::new(),
         refused: None,
+        stimuli: Stimuli::default(),
     };
     let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()], SafeStop::LeftToController).unwrap();
     let events = std::thread::spawn(move || {

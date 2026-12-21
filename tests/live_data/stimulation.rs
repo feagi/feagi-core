@@ -11,6 +11,7 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -21,23 +22,29 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInput, BurstLoopState, BurstOutput, BurstOutputChoice};
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
+use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::genome_worker::genome_server::unit_areas::{FoundStimulatedArea, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestionKind};
+use feagi_genome::data::genomes::genome_builder::BrainRegionIDBuilder;
+use feagi_genome::genome_worker::genome_server::unit_areas::{
+    FoundStimulatedArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestionKind,
+};
 
 /// Longer than the effect of a stimulus lasts
 const BURSTS_WATCHED: usize = 12;
 
-struct StimulatedBrain {
-    address: SocketAddr,
-    worker: DesignerBrainServerWorker,
-    pain: CorticalIdBytes,
-    power: CorticalIdBytes,
+pub(super) struct StimulatedBrain {
+    pub(super) address: SocketAddr,
+    pub(super) rest_address: SocketAddr,
+    pub(super) worker: DesignerBrainServerWorker,
+    pub(super) pain: CorticalIdBytes,
+    pub(super) power: CorticalIdBytes,
+    pub(super) memory: CorticalIdBytes,
     sensor: CorticalIdBytes,
 }
 
-fn layout(depth: usize) -> NeuronLayoutVoxel<Fiq> {
+pub(super) fn stimulated_layout(depth: usize) -> NeuronLayoutVoxel<Fiq> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
         1, 1, depth, 1,
     ]))
@@ -45,7 +52,7 @@ fn layout(depth: usize) -> NeuronLayoutVoxel<Fiq> {
 
 impl StimulatedBrain {
     /// The brain of the other tests, and Pain makes the last voxel of the servo fire
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let metadata = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
         let (mut builder, areas) = genome::connected_builder(BURSTS_PER_SECOND, &[proximity(), servo()], &[(0, 1)]);
         let (sensor, motor) = (areas[0], areas[1]);
@@ -58,7 +65,15 @@ impl StimulatedBrain {
         let power = builder
             .add_cortical_area_with_spawning_request(metadata("Power"), Default::default(), root, power)
             .unwrap();
-        let mapper = ConnectivityRuleMapperFirstToLast::init_generator(layout(1), layout(DEPTH as usize), ())
+        // Not allowed in the root region
+        let region = builder
+            .add_brain_region(metadata("Inner"), Default::default(), root, BrainRegionIDBuilder::default())
+            .unwrap();
+        let memory = CSTProcessingMemory::new_default_spawning_request_for::<Fiq, NMMemoryFireHashingQuantStandard32Bit>(());
+        let memory = builder
+            .add_cortical_area_with_spawning_request(metadata("Memory"), Default::default(), region, memory)
+            .unwrap();
+        let mapper = ConnectivityRuleMapperFirstToLast::init_generator(stimulated_layout(1), stimulated_layout(DEPTH as usize), ())
             .unwrap()
             .into_enum();
         let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
@@ -72,13 +87,15 @@ impl StimulatedBrain {
                 SynapticDelay::SHORTEST,
             )
             .unwrap();
-        let address = free_address();
+        let (address, rest_address) = (free_address(), free_address());
         let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
         Self {
             address,
-            worker: start_brain_with_genome(address, free_address(), genome),
+            rest_address,
+            worker: start_brain_with_genome(address, rest_address, genome),
             pain: pain.to_bytes(),
             power: power.to_bytes(),
+            memory: memory.to_bytes(),
             sensor: sensor.to_bytes(),
         }
     }
@@ -95,9 +112,9 @@ fn send(connection: &Connection, sequence: u32, area: u16, place: u32, strength:
 }
 
 /// The burst, the newest frame used, and the voxels of the servo's target that fired
-type Seen = (u32, Option<u32>, Vec<u32>);
+pub(super) type Seen = (u32, Option<u32>, Vec<u32>);
 
-fn next_seen(connection: &Connection) -> Seen {
+pub(super) fn next_seen(connection: &Connection) -> Seen {
     let start = Instant::now();
     loop {
         let seen = connection.read_next(|header, mut areas| {
@@ -114,7 +131,7 @@ fn next_seen(connection: &Connection) -> Seen {
     }
 }
 
-fn watch(connection: &Connection) -> Vec<Seen> {
+pub(super) fn watch(connection: &Connection) -> Vec<Seen> {
     (0..BURSTS_WATCHED).map(|_| next_seen(connection)).collect()
 }
 
@@ -204,6 +221,10 @@ fn only_areas_that_take_input_can_be_stimulated() {
     );
     assert_eq!(refused(&[[0; 8]]), RegistrationRefusal::StimulatedAreaMissing { place: 0 });
     assert_eq!(refused(&[brain.power]), RegistrationRefusal::StimulatedAreaNotSupported { place: 0 });
+    assert_eq!(
+        refused(&[brain.pain, brain.memory]),
+        RegistrationRefusal::StimulatedAreaNotSupported { place: 1 }
+    );
     stop_brain(brain.worker);
 }
 
@@ -221,15 +242,16 @@ fn stimulating_agent(stand: &Stand) -> Connection {
         stimulated_areas: vec![FoundStimulatedArea {
             size: [1, 1, 1],
             engine_index: EngineCorticalIndex::quant_from_usize_unchecked(0),
-            layout: layout(1),
+            layout: stimulated_layout(1),
         }],
         refused: None,
+        stimuli: Stimuli::default(),
     };
     FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().unwrap();
     agent.join().unwrap()
 }
 
-fn next_input(stand: &Stand) -> Option<BurstInput<Fiq>> {
+pub(super) fn next_input(stand: &Stand) -> Option<BurstInput<Fiq>> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(300) {
         if let Ok(input) = FeagiChannelReceiver::try_recv(&stand.burst_loop.input) {
@@ -265,30 +287,37 @@ fn report(stand: &Stand, state: BurstLoopState, newest_input: u32) {
     FeagiChannelTransmitter::try_send(&stand.burst_loop.output, output).ok().unwrap();
 }
 
+/// The connection may drop frames that come faster than it can send them. `WaitingInput` has a test that it loses none itself
 #[test]
-fn all_charge_arrives_however_fast_it_comes() {
-    const STIMULI: u32 = 1000;
+fn stimuli_that_come_fast_are_given_once_and_never_get_stuck() {
+    const BATCHES: u32 = 40;
+    const STIMULI: u32 = 25;
     let stand = Stand::start(4);
     let agent = stimulating_agent(&stand);
-    let sending = std::thread::spawn(move || {
-        for sequence in 1..=STIMULI {
-            send(&agent, sequence, 0, 0, 0.5);
-            std::thread::sleep(Duration::from_micros(200));
+    let (mut number_inputs, mut number_complete) = (0, 0);
+    for batch in 0..BATCHES {
+        for stimulus in 1..=STIMULI {
+            send(&agent, batch * STIMULI + stimulus, 0, 0, 0.5);
         }
-        agent
-    });
-    let (mut arrived, mut number_inputs) = (0.0, 0);
-    let start = Instant::now();
-    while arrived < STIMULI as f32 * 0.5 && start.elapsed() < LIMIT {
-        let Some(input) = next_input(&stand) else { continue };
-        number_inputs += u32::from(charge(&input) > 0.0);
-        arrived += charge(&input);
-        report(&stand, BurstLoopState::Running, input.number);
+        let sent = STIMULI as f32 * 0.5;
+        let mut arrived = 0.0;
+        while arrived < sent {
+            // Nothing more comes if some were dropped
+            let Some(input) = next_input(&stand) else { break };
+            number_inputs += u32::from(charge(&input) > 0.0);
+            arrived += charge(&input);
+            report(&stand, BurstLoopState::Running, input.number);
+        }
+        assert!(arrived > 0.0 && arrived <= sent, "batch {batch}: {arrived}");
+        number_complete += u32::from(arrived == sent);
     }
-    println!("{STIMULI} stimuli in {number_inputs} inputs");
-    assert_eq!(arrived, STIMULI as f32 * 0.5);
-    assert!(number_inputs < STIMULI);
-    sending.join().unwrap().close();
+    println!(
+        "{} stimuli in {number_inputs} inputs, {number_complete} of {BATCHES} batches complete",
+        BATCHES * STIMULI
+    );
+    assert!(number_complete >= BATCHES * 9 / 10);
+    assert!(number_inputs < BATCHES * STIMULI);
+    agent.close();
     stand.stop();
 }
 

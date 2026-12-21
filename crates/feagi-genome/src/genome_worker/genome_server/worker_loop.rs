@@ -5,6 +5,7 @@ use crate::genome_worker::genome_server::brain_summary::{answer_brain_summary, B
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
+use crate::genome_worker::genome_server::response_processing::agent::agent_response;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::connectome::connectome_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
@@ -56,7 +57,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     let mut learned_mapping_log = LearnedMappingLog::default();
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
-    let GenomeManagerResponders { burst_engine, connectome, cortical_area, cortical_mapping, genome, morphology, region } = genome_request_responders;
+    let GenomeManagerResponders { agent, burst_engine, connectome, cortical_area, cortical_mapping, genome, morphology, region } = genome_request_responders;
 
     loop {
         let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
@@ -73,6 +74,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         if !burst_metrics.holds_burst_requests() {
             busy |= burst_engine_response(&burst_engine, &mut designer_genome, &burst_metrics).await;
         }
+        busy |= agent_response(&agent, &designer_genome, unit_areas.as_ref()).await;
         busy |= connectome_response(&connectome, &designer_genome).await;
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= cortical_mapping_response(&cortical_mapping, &mut designer_genome).await;

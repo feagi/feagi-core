@@ -5,10 +5,12 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, Unit, UnitArea};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::genomes::designer::GenomeDesigner;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -17,10 +19,14 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_inde
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInputArea, NeuronSignal};
 use feagi_io_units::CoderRule;
 
-/// How many questions and answers can wait
-const CHANNEL_SLOTS: usize = 4;
+/// How many questions can wait
+const QUESTION_SLOTS: usize = 4;
+
+/// How many answers can wait. More, as what is stimulated by hand waits with them, and must not cost an agent its answer
+const ANSWER_SLOTS: usize = 64;
 
 /// What a question is for
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,6 +60,9 @@ pub enum UnitAreasAnswerKind {
     Find,
     /// Not an answer to a question. All areas found before may be gone or be others, so they must not be used any more
     AreasChanged,
+    /// Not an answer to a question. `stimuli` go to the burst loop once. In this channel, so that they can't overtake
+    /// `AreasChanged`, or it them
+    Stimulate,
 }
 
 pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
@@ -66,6 +75,23 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     pub stimulated_areas: Vec<FoundStimulatedArea<FIQ>>,
     /// Why not all areas could be found, if so
     pub refused: Option<UnitAreasError>,
+    /// Only for `Stimulate`
+    pub stimuli: Stimuli<FIQ>,
+}
+
+/// What is stimulated by hand. As in the input of a burst, the signals of the areas follow each other
+pub struct Stimuli<FIQ: FeagiIndexQuantization> {
+    pub areas: Vec<BurstInputArea<FIQ>>,
+    pub signals: Vec<NeuronSignal<FIQ>>,
+}
+
+impl<FIQ: FeagiIndexQuantization> Default for Stimuli<FIQ> {
+    fn default() -> Self {
+        Self {
+            areas: Vec::new(),
+            signals: Vec::new(),
+        }
+    }
 }
 
 /// An area of a unit, and where the burst engine has it
@@ -85,6 +111,28 @@ pub struct FoundStimulatedArea<FIQ: FeagiIndexQuantization> {
     pub size: [u32; 3],
     pub engine_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub layout: NeuronLayoutVoxel<FIQ>,
+}
+
+impl<FIQ: FeagiIndexQuantization> FoundStimulatedArea<FIQ> {
+    /// None if the area has no such voxel
+    pub(crate) fn neuron_at(&self, voxel: [u32; 3]) -> Option<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
+        let is_inside = voxel.iter().zip(&self.size).all(|(axis, side)| axis < side);
+        let voxel = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(voxel.map(|axis| axis as usize));
+        is_inside.then(|| self.layout.voxel_neuron_to_index(&voxel, 0))
+    }
+}
+
+/// Why an area can't be stimulated. Follows the name of the area in a sentence
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum NotStimulated {
+    #[error("does not exist")]
+    Missing,
+    #[error("is a memory area, which can't be stimulated")]
+    Memory,
+    #[error("is Power, which can't be stimulated, as it fires in every burst")]
+    Power,
+    #[error("is of a kind that can't be stimulated yet")]
+    NotSupportedYet,
 }
 
 /// `unit` is the place of the unit in the question, and `place` the one of the stimulated area
@@ -123,6 +171,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             areas: Vec::new(),
             stimulated_areas: Vec::new(),
             refused: None,
+            stimuli: Stimuli::default(),
         }
     }
 
@@ -131,6 +180,8 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.areas.clear();
         self.stimulated_areas.clear();
         self.refused = None;
+        self.stimuli.areas.clear();
+        self.stimuli.signals.clear();
     }
 }
 
@@ -150,8 +201,8 @@ pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
 }
 
 pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRequester<FIQ>, UnitAreasResponder<FIQ>) {
-    let (questions, questions_receiver) = FeagiChannelAllocBuilder::create_channels(CHANNEL_SLOTS);
-    let (answers, answers_receiver) = FeagiChannelAllocBuilder::create_channels(CHANNEL_SLOTS);
+    let (questions, questions_receiver) = FeagiChannelAllocBuilder::create_channels(QUESTION_SLOTS);
+    let (answers, answers_receiver) = FeagiChannelAllocBuilder::create_channels(ANSWER_SLOTS);
     (
         UnitAreasRequester {
             questions,
@@ -196,13 +247,17 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     // TODO nothing calls it yet, as no request can replace the genome
     #[must_use]
     pub fn tell_areas_changed(&self) -> bool {
-        let answer = UnitAreasAnswer {
-            number: 0,
-            kind: UnitAreasAnswerKind::AreasChanged,
-            areas: Vec::new(),
-            stimulated_areas: Vec::new(),
-            refused: None,
-        };
+        let mut answer = UnitAreasAnswer::new_for_recycler();
+        answer.kind = UnitAreasAnswerKind::AreasChanged;
+        self.answers.try_send(answer).is_ok()
+    }
+
+    /// Passes on what is stimulated by hand. False if there is no room, and nothing was passed on
+    #[must_use]
+    pub(crate) fn stimulate(&self, stimuli: Stimuli<FIQ>) -> bool {
+        let mut answer = UnitAreasAnswer::new_for_recycler();
+        answer.kind = UnitAreasAnswerKind::Stimulate;
+        answer.stimuli = stimuli;
         self.answers.try_send(answer).is_ok()
     }
 }
@@ -235,7 +290,7 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
             if !is_supported(&unit_area) {
                 return Err(not_supported);
             }
-            let (size, layout) = size_and_layout(container).ok_or(not_supported)?;
+            let (size, layout) = size_and_layout(container).map_err(|_| not_supported)?;
             let has_other_channels = unit_area.channels().is_some() && unit_area.channels() != asked_area.channels();
             if size != asked.size() || has_other_channels {
                 return Err(UnitAreasError::SizeDiffers {
@@ -270,33 +325,51 @@ fn find_stimulated_areas<FIQ: FeagiIndexQuantization>(
         let place = place as u8;
         let missing = UnitAreasError::StimulatedAreaMissing { place };
         let id = CorticalIdentifier::try_from_bytes(*bytes).map_err(|_| missing)?;
-        let (container, context) = genome.get_cortical_areas().get(&id).ok_or(missing)?;
-        let (size, layout) = size_and_layout(container).ok_or(UnitAreasError::StimulatedAreaNotSupported { place })?;
+        let area = find_stimulated_area(genome, &id).map_err(|reason| match reason {
+            NotStimulated::Missing => missing,
+            _ => UnitAreasError::StimulatedAreaNotSupported { place },
+        })?;
         ids.push(id);
-        found.push(FoundStimulatedArea {
-            size,
-            engine_index: context.cortical_area_index,
-            layout,
-        });
+        found.push(area);
     }
     Ok((found, ids))
 }
 
-/// None if input from outside can't reach the neurons, or voxels have several of them
+pub(crate) fn find_stimulated_area<FIQ: FeagiIndexQuantization>(
+    genome: &GenomeDesigner<FIQ>,
+    id: &CorticalIdentifier,
+) -> Result<FoundStimulatedArea<FIQ>, NotStimulated> {
+    let (container, context) = genome.get_cortical_areas().get(id).ok_or(NotStimulated::Missing)?;
+    let (size, layout) = size_and_layout(container)?;
+    Ok(FoundStimulatedArea {
+        size,
+        engine_index: context.cortical_area_index,
+        layout,
+    })
+}
+
+/// An error if input from outside can't reach the neurons, or voxels have several of them
 fn size_and_layout<FIQ: FeagiIndexQuantization>(
     container: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>,
-) -> Option<([u32; 3], NeuronLayoutVoxel<FIQ>)> {
+) -> Result<([u32; 3], NeuronLayoutVoxel<FIQ>), NotStimulated> {
     let neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> = container
         .neurogenesis
         .copy_neurogenesis_as_generator::<FIQ>()
         .into_storage_or_generator::<FIQ>()
         .into();
-    let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))) = neurogenesis else {
-        return None;
+    let generator = match neurogenesis {
+        NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))) => generator,
+        NMEnum::ExclusivePower(_) => return Err(NotStimulated::Power),
+        NMEnum::MemoryFireHashing(_) => return Err(NotStimulated::Memory),
+        _ => return Err(NotStimulated::NotSupportedYet),
     };
     let layout = generator.neuron_layout;
     let [x, y, z, density] = layout.get_cortical_layout_context().as_slice().map(|side| side.quant_to_usize() as u32);
-    (density == 1).then_some(([x, y, z], layout))
+    if density == 1 {
+        Ok(([x, y, z], layout))
+    } else {
+        Err(NotStimulated::NotSupportedYet)
+    }
 }
 
 /// Not connected yet: pictures and grids that say what changed since the last frame, which has to be added up, and units with

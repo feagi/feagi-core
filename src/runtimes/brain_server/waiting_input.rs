@@ -3,7 +3,8 @@
 //!
 //! The burst loop keeps one set of signals per area until a burst uses it, and a newer one replaces it. That is right for a
 //! sensor. A stimulus must be given once, whatever comes after it. So only one input with a stimulus for an area is on its way
-//! at a time, and what comes meanwhile is added up here
+//! at a time, and what comes meanwhile is added up here. Neurons that are forced to fire replace nothing and add to nothing,
+//! so they are only passed on
 
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -34,6 +35,9 @@ pub(super) struct WaitingInput<FIQ: FeagiIndexQuantization> {
     sensors: Vec<SensorValues<FIQ>>,
     /// Only areas something waits for or is on its way to
     stimuli: Vec<Stimulus<FIQ>>,
+    /// Neurons that must fire, and their areas in the same order
+    forced_areas: Vec<BurstInputArea<FIQ>>,
+    forced_signals: Vec<NeuronSignal<FIQ>>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for WaitingInput<FIQ> {
@@ -41,6 +45,8 @@ impl<FIQ: FeagiIndexQuantization> Default for WaitingInput<FIQ> {
         Self {
             sensors: Vec::new(),
             stimuli: Vec::new(),
+            forced_areas: Vec::new(),
+            forced_signals: Vec::new(),
         }
     }
 }
@@ -89,6 +95,26 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         if waiting.is_empty() && self.stimuli[index].sent_in.is_none() {
             self.stimuli.swap_remove(index);
         }
+    }
+
+    /// Makes neurons fire in the next burst, whatever their model says. If the burst loop is paused, in the first one after it
+    pub fn force(&mut self, area: AreaIndex<FIQ>, signals: &[NeuronSignal<FIQ>]) {
+        self.forced_areas.push(BurstInputArea {
+            area,
+            number_signals: signals.len(),
+            is_held_for_a_burst: false,
+            is_forced: true,
+        });
+        self.forced_signals.extend_from_slice(signals);
+    }
+
+    /// If something can be passed on that no frame of an agent came with now
+    pub fn can_stimulate(&self) -> bool {
+        let is_free = |stimulus: &Stimulus<FIQ>| {
+            let mut sensors = self.sensors.iter();
+            stimulus.sent_in.is_none() && !sensors.any(|sensor| sensor.area == stimulus.area && sensor.sent_in.is_some())
+        };
+        !self.forced_areas.is_empty() || self.stimuli.iter().any(is_free)
     }
 
     /// If a stimulus waits or is on its way. The burst loop has to say what it used as long as that is so
@@ -140,6 +166,8 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
             });
             input.signals.extend_from_slice(&sensor.signals);
         }
+        input.areas.append(&mut self.forced_areas);
+        input.signals.append(&mut self.forced_signals);
     }
 
     /// A burst used this input and all before it
@@ -160,6 +188,12 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         for sensor in &mut self.sensors {
             sensor.sent_in = None;
         }
+    }
+
+    /// The areas are others now. A pause is no reason to call this, as neurons forced during it fire after it
+    pub fn forget_forced(&mut self) {
+        self.forced_areas.clear();
+        self.forced_signals.clear();
     }
 
     pub fn keep_sensors(&mut self, is_kept: impl Fn(&AreaIndex<FIQ>) -> bool) {
@@ -282,6 +316,36 @@ mod tests {
         assert_eq!(send(&mut waiting, 2), []);
         stimulate(&mut waiting, 0, 0, 0.5);
         assert_eq!(send(&mut waiting, 3), [(0, vec![(0, 0.5)], false)]);
+    }
+
+    #[test]
+    fn forced_neurons_are_passed_on_once_and_outlast_a_pause() {
+        let mut waiting = WaitingInput::default();
+        stimulate(&mut waiting, 3, 0, 0.5);
+        send(&mut waiting, 1);
+        assert!(!waiting.can_stimulate());
+
+        // The area waits for the first stimulus to be used, but not for this
+        stimulate(&mut waiting, 3, 0, 0.5);
+        assert!(!waiting.can_stimulate());
+        waiting.force(area(3), &[signal(0, 100.0), signal(1, 100.0)]);
+        waiting.forget_stimuli();
+        assert!(waiting.can_stimulate());
+        stimulate(&mut waiting, 4, 0, 0.25);
+        let mut input = BurstInput::new_for_recycler();
+        waiting.write_into(&mut input);
+        let forced: Vec<_> = input
+            .areas
+            .iter()
+            .map(|sent| (sent.area.quant_to_usize(), sent.number_signals, sent.is_forced))
+            .collect();
+        assert_eq!(forced, [(4, 1, false), (3, 2, true)]);
+        assert_eq!(input.signals, [signal(0, 0.25), signal(0, 100.0), signal(1, 100.0)]);
+
+        assert!(!waiting.can_stimulate());
+        waiting.force(area(3), &[signal(0, 100.0)]);
+        waiting.forget_forced();
+        assert!(!waiting.can_stimulate());
     }
 
     #[test]
