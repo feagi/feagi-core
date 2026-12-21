@@ -532,6 +532,20 @@ impl RemoteConnection {
     }
 }
 
+/// What a run against a live FEAGI gave.
+#[cfg(feature = "remote-runtime")]
+#[derive(Debug)]
+pub struct RemoteRunOutcome {
+    /// Covers the earlier segments of a resumed run too, like the scorecard.
+    pub summary: crate::contracts::RunSummary,
+    pub scorecard: crate::contracts::Scorecard,
+    /// Where the segment ended.
+    pub resume: crate::resume::ResumeExport,
+    /// Samples of this segment that FEAGI got with gaps, because their frames kept coming too late. Their answers
+    /// count in the score.
+    pub samples_interrupted: u32,
+}
+
 #[cfg(feature = "remote-runtime")]
 impl RunConfig {
     /// Every FEAGI unit the encoder and decoder of this run use.
@@ -656,7 +670,7 @@ impl RunConfig {
             repeat,
             &crate::resume::ResumeFrom::default(),
         )
-        .map(|(summary, scorecard, _)| (summary, scorecard))
+        .map(|outcome| (outcome.summary, outcome.scorecard))
     }
 
     /// [`Self::execute_remote_with_data`] continuing from `resume` ("pause and save, resume
@@ -678,7 +692,7 @@ impl RunConfig {
         data: Option<&mut dyn crate::run_data::RunDataSink>,
         repeat: u64,
         resume: &crate::resume::ResumeFrom,
-    ) -> Result<(crate::contracts::RunSummary, crate::contracts::Scorecard, crate::resume::ResumeExport), TrainerError> {
+    ) -> Result<RemoteRunOutcome, TrainerError> {
         use crate::adapters::{ImageFolderSegmentationAdapter, TimeSeriesPackageAdapter};
         use crate::binding::{
             ClassDecoder, ImageFrameEncoder, MiscClassDecoder, MiscStreamEncoder, NoAffectReward, PopulationEncoder, RemoteFeagiRuntime,
@@ -863,6 +877,7 @@ impl RunConfig {
         };
 
         // Always deregister, even if the rollout failed; surface the rollout error first.
+        let samples_interrupted = runtime.samples_interrupted();
         let shutdown = runtime.shutdown();
         let outcome = rollout?;
         shutdown?;
@@ -884,7 +899,12 @@ impl RunConfig {
         let mut summary = outcome.summary;
         summary.scorecard_id = Some(scorecard_id);
 
-        Ok((summary, scorecard, outcome.resume))
+        Ok(RemoteRunOutcome {
+            summary,
+            scorecard,
+            resume: outcome.resume,
+            samples_interrupted,
+        })
     }
 }
 

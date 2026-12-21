@@ -4,6 +4,7 @@
 //! The brain has a Count Input area and a Count Output area, and every voxel of the first drives
 //! the same voxel of the second. The frames are made by the Count Input coder. Pleasure drives the last voxel of the output.
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::num::NonZeroU16;
@@ -42,12 +43,28 @@ use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayo
 use feagi_pns::connection::Connection;
 use feagi_pns::frames::{BrainHeader, FrameAreas};
 use feagi_pns::registration::FeagiAgentIdentifier;
+use feagi_trainer::adapters::TimeSeriesPackageAdapter;
+use feagi_trainer::binding::run_units::{count_output_units, join_units, population_encoder_units};
 use feagi_trainer::binding::{
-    AffectChannel, AreaPlace, ClassDecoder, DecoderBindingProfile, DecoderPlugin, FeagiRuntime, RemoteFeagiRuntime, RemoteRuntimeConfig,
-    RewardSignal, RewardTargets, VoxelFrame,
+    Action, AffectChannel, AreaPlace, BinSpacing, ClassDecoder, ContinuousDecodeScheme, ContinuousMotorDecoder, DecoderBindingProfile, DecoderPlugin,
+    EncoderBindingProfile, EncodingScheme, Environment, FeagiRuntime, Observation, PopulationEncoder, RemoteFeagiRuntime, RemoteRuntimeConfig,
+    RewardSignal, RewardTargets, StepOutcome, StreamBinding, StreamMode, SurvivalReward, VoxelFrame,
 };
+use feagi_trainer::contracts::common::{DatasetVersionId, Modality, OutputType, SampleId, Split};
+use feagi_trainer::contracts::ir_sample::{HoldEnd, Payload};
 use feagi_trainer::contracts::prediction_record::{ClassReadout, TypedPrediction};
+use feagi_trainer::contracts::{DatasetManifest, IRSample, RunId};
+use feagi_trainer::control::{CancelToken, NoopEventSink};
 use feagi_trainer::error::TrainerError;
+use feagi_trainer::executor::{run_control_rollout, ControlConfig};
+use feagi_trainer::metrics::{ClassificationMetricPack, EpisodicControlMetricPack};
+use feagi_trainer::planned_samples::PlannedSamples;
+use feagi_trainer::resume::ResumeFrom;
+use feagi_trainer::run_config::{
+    AgentIdentity, RemoteConnection, RunConfig, SUPPORTED_MISC_CLASS_DECODER_CODER_ID, SUPPORTED_MISC_STREAM_ENCODER_CODER_ID,
+    SUPPORTED_NONE_REWARD_ID,
+};
+use serde_json::json;
 
 type Fiq = FeagiIndexQuantizationLegacy;
 
@@ -148,13 +165,17 @@ fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {
 }
 
 fn start_brain_with_rest(address: SocketAddr, rest_address: SocketAddr) -> DesignerBrainServerWorker {
+    start_brain_of(genome(), address, rest_address)
+}
+
+fn start_brain_of(genome: GenomeStorageLiteOrFull<Fiq>, address: SocketAddr, rest_address: SocketAddr) -> DesignerBrainServerWorker {
     let mut zenoh_configuration = ZenohConfigurationBuilder::new();
     zenoh_configuration.set_ws_server_bind(address);
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh_configuration.build().unwrap(),
-        initial_genome: genome(),
+        initial_genome: genome,
         run_seed: 0,
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
@@ -409,7 +430,6 @@ fn the_last_reward_of_a_run_is_given() {
     runtime.deliver_waiting_rewards().unwrap();
     assert_eq!(runtime.rewards_unconfirmed(), 0);
 
-    // Seen before the next one, as Pleasure can't fire in two bursts in a row
     assert_eq!(onlooker.rewarded_classes().len(), 1);
     // Its frame was sent, but no step followed
     runtime.submit_reward(&[reward(1.0)]).unwrap();
@@ -698,3 +718,324 @@ fn a_sensor_another_program_feeds_is_refused_until_it_leaves() {
     connect(address, units()).unwrap().shutdown().unwrap();
     stop_brain(brain);
 }
+
+//region Whole runs
+
+/// Voxels along z of the areas in these runs.
+const LEVELS: u32 = 10;
+
+fn misc(unit: Unit, group: u16) -> CorticalUnitSpawnRequest {
+    CorticalUnitSpawnRequest::new(unit)
+        .with_group(group)
+        .with_channel_size(0, [1, 1, LEVELS])
+        .unwrap()
+}
+
+/// One value in, along z. The same voxel of the motor answers.
+fn one_value_genome(motor: CorticalUnitSpawnRequest) -> GenomeStorageLiteOrFull<Fiq> {
+    let metadata = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
+    let mut builder = GenomeBuilder::<Fiq>::init_void(
+        metadata("One value"),
+        TargetFrequency::new_from_frequency(BURSTS_PER_SECOND).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let region = builder
+        .add_brain_region(
+            metadata("Region"),
+            GenomeObjectPositioning::default(),
+            root,
+            BrainRegionIDBuilder::default(),
+        )
+        .unwrap();
+    let mut add = |unit| {
+        let origin = GenomeObjectCoordinate3D::new_from_array([0, 0, 0]);
+        let added = builder.add_cortical_unit(unit, origin, region).unwrap();
+        added.generated_cortical_identifiers()[0]
+    };
+    let sensor = add(misc(Unit::Sensor(SensorUnit::MiscInput), 0));
+    // The class teacher of a time series
+    add(misc(Unit::Sensor(SensorUnit::MiscInput), 1));
+    let motor = add(motor);
+    for signal in [CoreSignal::Pleasure, CoreSignal::Pain] {
+        let area = CSTFoundationSignal::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(signal);
+        builder
+            .add_cortical_area_with_spawning_request(metadata("Signal"), Default::default(), root, area)
+            .unwrap();
+    }
+    let layout = || {
+        let size = [1, 1, LEVELS as usize, 1];
+        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size))
+    };
+    let mapper = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
+        .unwrap()
+        .into_enum();
+    let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
+    builder
+        .add_cortical_mapping_entry_voxel_to_voxel(
+            sensor,
+            motor,
+            ConnectivityRuleIdentifier::Projector,
+            SMV2VMultiplierQuantEnum::Float32(synapses).into(),
+            None,
+            SynapticDelay::SHORTEST,
+        )
+        .unwrap();
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+}
+
+fn one_value_encoder(stream: Option<StreamBinding>) -> EncoderBindingProfile {
+    EncoderBindingProfile {
+        cortical_area_id: "misc_input".to_string(),
+        cortical_name: None,
+        input_unit: 0,
+        channels: 1,
+        scheme: EncodingScheme::PopulationSingleSpike {
+            bins: LEVELS,
+            spacing: BinSpacing::Linear,
+        },
+        image_width: None,
+        image_height: None,
+        vision_layout: Default::default(),
+        segmented_vision: None,
+        stream,
+        teacher: None,
+        segmentation_teacher: None,
+    }
+}
+
+fn one_value_decoder(class_count: u32) -> DecoderBindingProfile {
+    DecoderBindingProfile {
+        cortical_area_id: "motor".to_string(),
+        cortical_name: None,
+        class_count,
+        bins: LEVELS,
+        mask_width: None,
+        mask_height: None,
+    }
+}
+
+/// The middle of level `z`. Level 0 is the highest.
+fn value_of_level(z: u32) -> f64 {
+    1.0 - (f64::from(z) + 0.5) / f64::from(LEVELS)
+}
+
+/// A recording whose level is its class: every level is held for five values and scored at the last.
+fn recording(id: &str, levels: &[u32]) -> IRSample {
+    const HELD_FOR: usize = 5;
+    let hold_ends = levels.iter().enumerate().map(|(index, &class_id)| HoldEnd {
+        sample_index: ((index + 1) * HELD_FOR - 1) as u64,
+        class_id,
+    });
+    IRSample {
+        schema_version: feagi_trainer::contracts::ir_sample::SCHEMA_VERSION,
+        sample_id: SampleId(id.to_string()),
+        dataset_version_id: DatasetVersionId("levels@1".to_string()),
+        split: Split::Test,
+        modality: Modality::TimeSeries,
+        payload: Payload::TimeSeries {
+            sample_rate_hz: BURSTS_PER_SECOND,
+            channel_ids: vec!["lead_0".to_string()],
+            samples: levels.iter().flat_map(|&level| [value_of_level(level); HELD_FOR]).collect(),
+            hold_ends: Some(hold_ends.collect()),
+        },
+        target: None,
+        output_type: OutputType::Class,
+        coordinate_frame: None,
+        timestamp: None,
+        metadata: BTreeMap::new(),
+    }
+}
+
+/// The settings Studio gives for a time series that is shown value by value.
+fn time_series_run() -> RunConfig {
+    let plugin = |id: &str| json!({"id": id, "version": "1.0.0"});
+    let coder = |id: &str| json!({"io_type": "MiscData", "coder_id": id, "cortical_area_id": "misc", "properties": {}});
+    let labels: Vec<String> = (0..LEVELS).map(|level| level.to_string()).collect();
+    let stream = StreamBinding {
+        parallel_width: 1,
+        amplitude_unit: 0,
+        teacher_unit: 1,
+        teacher_cortical_area_id: "misc_teacher".to_string(),
+        teacher_cortical_name: None,
+        mode: StreamMode::Infer,
+    };
+    let config = json!({
+        "run_spec": {
+            "schema_version": feagi_trainer::contracts::run_spec::SCHEMA_VERSION,
+            "run_id": "time-series",
+            "dataset_version_id": "levels@1",
+            "split_id": "test",
+            "adapter": plugin(TimeSeriesPackageAdapter::PLUGIN_ID),
+            "sampler": {"plugin": plugin("sequential"), "seed": 0},
+            "transform_graph_version": null,
+            "binding": {
+                "encoder": coder(SUPPORTED_MISC_STREAM_ENCODER_CODER_ID),
+                "decoder": coder(SUPPORTED_MISC_CLASS_DECODER_CODER_ID),
+            },
+            "reward_policy": {"plugin": plugin(SUPPORTED_NONE_REWARD_ID), "config": {}},
+            "metric_pack": plugin(ClassificationMetricPack::PLUGIN_ID),
+            "evaluation_protocol_version": "clf-v1",
+            "connectome_hash": "sha256:connectome",
+            "genome_version_id": null,
+            "execution_mode": "remote",
+            "backend": "cpu",
+            "quantization": null,
+        },
+        "dataset": {
+            "path": "levels",
+            "adapter": {
+                "dataset_name": "levels",
+                "source_kind": "package",
+                "window": {"pre_samples": 1, "post_samples": 1, "stream_ids": ["lead_0"], "feature_count": 3},
+                "class_labels": labels,
+                "split": "test",
+                "split_id": "test",
+                "normalize": "min_max_dataset",
+                "amplitude_offset": 0.0,
+                "incomplete_window_policy": "exclude",
+                "unknown_label_policy": "exclude",
+                "presentation": "stream_infer",
+            },
+        },
+        "encoder_profile": one_value_encoder(Some(stream)),
+        "decoder_profile": one_value_decoder(LEVELS),
+        "executor": {"ticks_per_sample": 1, "silence_bursts": 0},
+        "scorecard": {"scorecard_id": "card", "backend_descriptor": "cpu", "feagi_core_version": "test"},
+    });
+    RunConfig::from_json(&config.to_string()).unwrap()
+}
+
+#[test]
+fn a_time_series_run_scores_every_hold() {
+    let address = free_address();
+    let brain = start_brain_of(one_value_genome(misc(Unit::Motor(MotorUnit::MiscOutput), 0)), address, free_address());
+    let config = time_series_run();
+    config.validate_supported().unwrap();
+    let manifest: DatasetManifest = serde_json::from_value(json!({
+        "schema_version": feagi_trainer::contracts::dataset_manifest::SCHEMA_VERSION,
+        "dataset_version_id": "levels@1",
+        "dataset_asset_id": "local:levels",
+        "dataset_version": "1.0.0",
+        "source_uri": "levels",
+        "content_hash": "sha256:levels",
+        "schema_fingerprint": "sha256:levels",
+        "modality": "time_series",
+        "output_type": "class",
+        "splits": [],
+        "metadata": {},
+    }))
+    .unwrap();
+    let forward: Vec<u32> = (0..LEVELS).collect();
+    let backward: Vec<u32> = (0..LEVELS).rev().collect();
+    let samples = PlannedSamples::from_ordered(vec![recording("forward", &forward), recording("backward", &backward)]);
+    let connection = RemoteConnection {
+        registration_endpoint: format!("ws://{address}"),
+        burst_frequency_hz: BURSTS_PER_SECOND,
+    };
+    let identity = AgentIdentity {
+        manufacturer: "test".to_string(),
+        agent_name: "trainer-test".to_string(),
+        agent_version: 1,
+        auth_token: [0; 32],
+    };
+    let outcome = config
+        .execute_remote_with_data_from(
+            &manifest,
+            &samples,
+            &connection,
+            &identity,
+            &mut NoopEventSink,
+            &CancelToken::new(),
+            None,
+            0,
+            &ResumeFrom::default(),
+        )
+        .unwrap();
+    assert_eq!(outcome.summary.evaluated_samples, 20);
+    assert_eq!(outcome.summary.metrics["accuracy"], 1.0);
+    assert_eq!(outcome.samples_interrupted, 0);
+    stop_brain(brain);
+}
+
+/// A value the brain moves. The brain gives back the value it is shown, and an action is twice its distance from the middle.
+struct Track {
+    position: f64,
+    steps: u32,
+}
+
+const STEPS_PER_EPISODE: u32 = 20;
+
+impl Environment for Track {
+    fn reset(&mut self, seed: u64) -> Result<Observation, TrainerError> {
+        self.steps = 0;
+        self.position = if seed.is_multiple_of(2) { 0.05 } else { 0.95 };
+        Ok(vec![self.position])
+    }
+
+    fn step(&mut self, action: &Action) -> Result<StepOutcome, TrainerError> {
+        let expected = 2.0 * self.position - 1.0;
+        // The value is off by a level at most, the action by two
+        assert!(
+            (action[0] - expected).abs() <= 2.0 / f64::from(LEVELS) + 1e-6,
+            "step {}: at {} got {action:?}",
+            self.steps,
+            self.position
+        );
+        self.position = (self.position - 0.3 * action[0]).clamp(0.0, 1.0);
+        self.steps += 1;
+        Ok(StepOutcome {
+            observation: vec![self.position],
+            reward: 1.0,
+            terminated: false,
+            truncated: self.steps == STEPS_PER_EPISODE,
+        })
+    }
+
+    fn action_bounds(&self) -> (Action, Action) {
+        (vec![-1.0], vec![1.0])
+    }
+}
+
+#[test]
+fn a_run_with_a_goal_acts_on_what_it_sees() {
+    let encoder_profile = one_value_encoder(None);
+    let mut decoder = ContinuousMotorDecoder::new(ContinuousDecodeScheme::BipolarSingleChannel, 1).unwrap();
+    let decoder_profile = one_value_decoder(decoder.channel_count());
+    let motor = count_output_units(decoder.channel_count(), LEVELS).unwrap();
+    let address = free_address();
+    let brain = start_brain_of(one_value_genome(motor[0]), address, free_address());
+    let units = join_units([population_encoder_units(&encoder_profile).unwrap(), motor]).unwrap();
+    let mut runtime = connect_as("trainer-test", address, units, &[AffectChannel::Pleasure, AffectChannel::Pain]).unwrap();
+    let mut track = Track { position: 0.5, steps: 0 };
+    let outcome = run_control_rollout(
+        &RunId("goal".to_string()),
+        &mut track,
+        &mut runtime,
+        &mut PopulationEncoder::new(),
+        &encoder_profile,
+        &mut decoder,
+        &decoder_profile,
+        &SurvivalReward::new(1.0, 1.0).unwrap(),
+        &EpisodicControlMetricPack::new(STEPS_PER_EPISODE).unwrap(),
+        &ControlConfig {
+            episodes: 4,
+            max_steps: STEPS_PER_EPISODE,
+            ticks_per_step: 3,
+            seed: 0,
+        },
+        None,
+    )
+    .unwrap();
+    assert!(outcome
+        .episodes
+        .iter()
+        .all(|episode| episode.step_rewards.len() == STEPS_PER_EPISODE as usize));
+    // It started at an end and was brought to the middle
+    assert!((track.position - 0.5).abs() <= 0.1, "ended at {}", track.position);
+    assert_eq!(runtime.rewards_unconfirmed(), 0);
+    assert_eq!(runtime.samples_interrupted(), 0);
+    runtime.shutdown().unwrap();
+    stop_brain(brain);
+}
+//endregion
