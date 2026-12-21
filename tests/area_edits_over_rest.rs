@@ -186,6 +186,21 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([5, 1, 11]));
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": motor, "cortical_dimensions": [6, 1, 11]})));
     assert_eq!((status, refused), (400, json!({"ChannelsDontDivideWidth": {"width": 6, "channels": 5}})));
+
+    // The keys Studio sends to resize, where the size of the area comes along with that of a channel
+    let studio = |total: [u32; 3]| json!({"cortical_id": motor, "dimensions": total, "cortical_dimensions_per_device": [1, 1, 11], "dev_count": 4});
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([5, 1, 11])));
+    assert_eq!((status, refused), (400, json!("SizesDisagree")));
+    let (status, resized) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([4, 1, 11])));
+    assert_eq!(status, 200, "{resized}");
+    assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([4, 1, 11]));
+
+    // Settings of memory areas, which can't be edited yet, and a name that could be
+    let memory = json!({"cortical_id": motor, "cortical_name": "Renamed", "neuron_init_lifespan": 9, "temporal_depth": 3});
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&memory));
+    println!("PUT cortical_area (memory settings) {status} {refused}");
+    assert_eq!((status, refused), (400, json!({"FieldsNotSupported": "neuron_init_lifespan, temporal_depth"})));
+    assert_ne!(geometry(address)[&motor]["cortical_name"], "Renamed");
     assert_visualization_follows_areas(address);
     assert_bursting(address);
 

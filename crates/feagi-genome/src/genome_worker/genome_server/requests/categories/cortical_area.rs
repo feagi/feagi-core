@@ -242,6 +242,19 @@ impl CorticalPosition3d {
     }
 }
 
+/// A whole number that may be written as a fraction, 2.0 for 2. The Brain Visualizer writes every number it has read that way. None if it
+/// is not whole, or does not fit
+fn whole_number(value: f64) -> Option<u32> {
+    let number = value as u32;
+    (f64::from(number) == value).then_some(number)
+}
+
+/// Reads a [`whole_number`]
+fn read_whole_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    let value: Option<f64> = serde::Deserialize::deserialize(deserializer)?;
+    value.map(|value| whole_number(value).ok_or_else(|| serde::de::Error::custom("not a whole number of 32 bits"))).transpose()
+}
+
 /// Dimensions, as `[x, y, z]` or as `{"x", "y", "z"}`. Whatever else is given, such as a fraction or a negative number, is kept as
 /// `Invalid`, so that the request is refused as invalid input and not as unreadable. Bridges the two forms of the old interface
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -249,6 +262,8 @@ impl CorticalPosition3d {
 pub enum CorticalDimensions {
     Array([u32; 3]),
     Axes { x: u32, y: u32, z: u32 },
+    /// Each a [`whole_number`], or else invalid too
+    Fractions([f64; 3]),
     Invalid(serde_json::Value),
 }
 
@@ -258,26 +273,30 @@ impl CorticalDimensions {
         match self {
             Self::Array(dimensions) => Some(*dimensions),
             Self::Axes { x, y, z } => Some([*x, *y, *z]),
+            Self::Fractions([x, y, z]) => Some([whole_number(*x)?, whole_number(*y)?, whole_number(*z)?]),
             Self::Invalid(_) => None,
         }
     }
 }
 
-/// What to change of a cortical area. Only what is given changes. Any other key is ignored
+/// What to change of a cortical area. Only what is given changes
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaChanges {
     pub cortical_name: Option<String>,
     /// Position [x, y, z] or {"x", "y", "z"}
     pub coordinates_3d: Option<CorticalPosition3d>,
     /// New dimensions, [x, y, z] or {"x", "y", "z"}. The same as now changes nothing. Not for core and memory areas, and not for areas that
-    /// feed a memory area. The width of a sensor or motor area is shared evenly by its channels. Not used if `cortical_dimensions_per_device`
-    /// is given
+    /// feed a memory area. The width of a sensor or motor area is shared evenly by its channels. Has to agree with
+    /// `cortical_dimensions_per_device` if both are given. Neurorobotics Studio calls it `dimensions`
+    #[serde(alias = "dimensions")]
     pub cortical_dimensions: Option<CorticalDimensions>,
     /// Sensor and motor areas only: new dimensions of one channel, which times the number of channels in x are those of the area
     pub cortical_dimensions_per_device: Option<CorticalDimensions>,
     /// Sensor and motor areas only: new number of channels. Each keeps its dimensions if no others are given
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub dev_count: Option<u32>,
-    /// Only 1 is supported
+    /// Only 1 is supported. The Brain Visualizer calls it `cortical_neuron_per_vox_count`
+    #[serde(default, deserialize_with = "read_whole_number", alias = "cortical_neuron_per_vox_count")]
     pub neurons_per_voxel: Option<u32>,
     /// Position [x, y] in the circuit builder. Ignored if either is null. The Brain Visualizer calls
     /// it `coordinate_2d` when moving areas there
@@ -289,14 +308,17 @@ pub struct CorticalAreaChanges {
     /// 0 for no limit
     pub neuron_firing_threshold_limit: Option<f64>,
     /// In bursts
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_refractory_period: Option<u32>,
     /// 0 to 1
     pub neuron_leak_coefficient: Option<f64>,
     /// 0 to 1
     pub neuron_leak_variability: Option<f64>,
     /// 0 for no limit
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_consecutive_fire_count: Option<u32>,
     /// In bursts
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_snooze_period: Option<u32>,
     pub neuron_mp_charge_accumulation: Option<bool>,
     /// 0 to 1
@@ -314,6 +336,20 @@ pub struct CorticalAreaEdit {
     pub cortical_id: CorticalIdentifierBase64,
     #[serde(flatten)]
     pub changes: CorticalAreaChanges,
+    /// Every other key. None of them can be changed, so the edit is refused unless each is null or what the area has already. Must be the
+    /// last field, as it takes whatever keys are left
+    #[serde(flatten)]
+    pub others: HashMap<String, serde_json::Value>,
+}
+
+/// The changes to only one area of a [`MultiCorticalAreaEdit`]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct OwnCorticalAreaChanges {
+    #[serde(flatten)]
+    pub changes: CorticalAreaChanges,
+    /// As in [`CorticalAreaEdit`]
+    #[serde(flatten)]
+    pub others: HashMap<String, serde_json::Value>,
 }
 
 /// The outcome of a `CorticalAreaEdit`
@@ -333,9 +369,9 @@ pub struct MultiCorticalAreaEdit {
     /// Applied to every listed area
     #[serde(flatten)]
     pub shared_changes: CorticalAreaChanges,
-    /// Every other key. Those that are the ID of a listed area hold its own `CorticalAreaChanges`,
-    /// which override the shared ones. The rest are ignored. Must be the last field, as it takes
-    /// whatever keys are left
+    /// Every other key. Those that are the ID of a listed area hold its [`OwnCorticalAreaChanges`],
+    /// which override the shared ones. The rest are as the other keys of a [`CorticalAreaEdit`], for
+    /// every listed area. Must be the last field, as it takes whatever keys are left
     #[serde(flatten)]
     pub per_area_changes: HashMap<String, serde_json::Value>,
 }
@@ -412,6 +448,9 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
+/// The names of keys of a request. A fixed size, so that the error holding it has one
+pub type FieldNames = heapless::String<96>;
+
 /// Why a cortical area could not be changed. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditCorticalAreaFeagiRequestMessageError {
@@ -421,6 +460,10 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     CorticalAreaNotFound,
     #[error("A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons")]
     InvalidInput,
+    #[error("These can't be changed by editing an area, or are not known: {0}")]
+    FieldsNotSupported(FieldNames),
+    #[error("The dimensions of the area are not those of a channel times the number of channels")]
+    SizesDisagree,
     #[error("Neural parameters can only be changed on Feagi Legacy areas for now")]
     UnsupportedNeuronModel,
     #[error("The connectome could not apply the change")]
@@ -818,7 +861,7 @@ define_request_message_category! {
     edit: {
         "CorticalArea": {
             path: "cortical_area",
-            description: "Update properties of a cortical area (name, position, dimensions, neural parameters). Only what is given changes. Neural values are applied first, then the dimensions, then name and position",
+            description: "Update properties of a cortical area (name, position, dimensions, neural parameters). Only what is given changes, and a key that can't be changed is refused by name. Neural values are applied first, then the dimensions, then name and position",
             alloc_only: true,
             flatten: true,
             payload: {
@@ -942,7 +985,7 @@ define_request_message_category! {
 // - CorticalAreaInfo mirrors feagi-services' serialized CorticalAreaInfo; usize fields mapped to u32/u64.
 // - cortical_map_detailed values and voxel neuron snapshots stay serde_json::Value (shape not fixed in old code).
 // - geometry coordinates_2d came from free-form properties (default [0, 0]); typed as [i32; 2] by guess.
-// - PUT cortical_area took a flat body of arbitrary property keys; now a flat body of the supported keys, any other is ignored.
+// - PUT cortical_area took a flat body of arbitrary property keys; now a flat body of the supported keys. Any other is refused by name, unless it is null or repeats what reading the area gives, as when the Brain Visualizer undoes a deletion.
 // - PUT multi/cortical_area mixes shared keys and per-ID objects in one flat body, see MultiCorticalAreaEdit.
 // - DELETE multi/cortical_area took a bare ID array; wrapped as cortical_ids.
 // - POST cortical_area: `cortical_id` is actually the IPU/OPU type key, not an area ID. The Brain Visualizer also sends cortical_type_info, which is ignored.

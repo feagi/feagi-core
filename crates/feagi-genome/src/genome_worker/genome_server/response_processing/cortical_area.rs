@@ -20,6 +20,7 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
+use core::fmt::Write;
 use core::num::NonZeroU16;
 use std::collections::{HashMap, HashSet};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
@@ -608,10 +609,68 @@ fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
     changes: &CorticalAreaChanges,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     edited_neural_properties(graph, cortical_id, changes)?;
+    let (area, _) = graph.get_cortical_area(cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
+    if changes.neurons_per_voxel.is_some_and(|density| density != dimensions_and_density(area).1) {
+        return Err(EditCorticalAreaFeagiRequestMessageError::DensityNotSupported);
+    }
     if let Some((dimensions, channels)) = requested_size(graph, cortical_id, changes)? {
         graph.check_resize(cortical_id, dimensions, channels, changes.neurons_per_voxel).map_err(resize_error)?;
     }
     Ok(())
+}
+
+/// Refuses keys that can't be changed, naming them. Programs send some along that ask for nothing: those that are null, and those that
+/// repeat what reading the area gives
+fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    others: impl Iterator<Item = (&'a String, &'a serde_json::Value)>,
+) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    let mut others = others.filter(|(_, value)| !value.is_null()).peekable();
+    if others.peek().is_none() {
+        return Ok(());
+    }
+    let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
+    let mut names: Vec<&str> = others.filter(|(key, value)| !area.get(key.as_str()).is_some_and(|now| is_same_value(now, value))).map(|(key, _)| key.as_str()).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    names.sort_unstable();
+    Err(Error::FieldsNotSupported(field_names(&names)))
+}
+
+/// If two JSON values are the same, where 1 is the same as 1.0. The Brain Visualizer writes every number as a fraction
+fn is_same_value(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same_value(a, b)),
+        (a, b) => a == b,
+    }
+}
+
+/// The names separated by commas. Those that don't fit are counted at the end
+fn field_names(names: &[&str]) -> FieldNames {
+    /// Enough for the count at the end
+    const COUNT_BYTES: usize = " and 4294967295 more".len();
+    let mut text = FieldNames::new();
+    for (index, name) in names.iter().enumerate() {
+        let separator = if index == 0 { "" } else { ", " };
+        let left = names.len() - index;
+        // The last name needs no room for a count after it
+        let kept_free = if left == 1 { 0 } else { COUNT_BYTES };
+        if text.len() + separator.len() + name.len() + kept_free > text.capacity() {
+            let _ = match index {
+                0 => write!(text, "{left} with long names"),
+                _ => write!(text, " and {left} more"),
+            };
+            break;
+        }
+        let _ = write!(text, "{separator}{name}");
+    }
+    text
 }
 
 /// The dimensions of an area, and its number of channels if that was given
@@ -646,6 +705,9 @@ fn requested_size<FIQ: FeagiIndexQuantization>(
     let channels = channels.or(unit_area.channels()).ok_or(Error::ChannelsUnknown)?;
     let [x, y, z] = per_channel.or_else(|| dimensions_per_channel(area)).ok_or(Error::ChannelsUnknown)?;
     let width = x.checked_mul(u32::from(channels.get())).ok_or(Error::InvalidInput)?;
+    if total.is_some_and(|total| total != [width, y, z]) {
+        return Err(Error::SizesDisagree);
+    }
     Ok(Some(([width, y, z], Some(channels))))
 }
 
@@ -738,6 +800,7 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
     edit: &CorticalAreaEdit,
 ) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
+    refuse_other_fields(graph, &cortical_id, edit.others.iter())?;
     change_cortical_area(graph, &cortical_id, &edit.changes).await?;
     Ok(CorticalAreaEdited {
         // The old core's text, which programs may compare against
@@ -757,10 +820,14 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
     let mut edits: Vec<(CorticalIdentifier, CorticalAreaChanges)> = Vec::with_capacity(edit.cortical_id_list.len());
     for id in &edit.cortical_id_list {
         let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
+        let shared_others = edit.per_area_changes.iter().filter(|(key, _)| !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()));
+        refuse_other_fields(graph, &cortical_id, shared_others)?;
         edits.push((cortical_id, edit.shared_changes.clone()));
         // After the shared changes, so that these override them
         if let Some(changes) = edit.per_area_changes.get(id.as_str()) {
-            edits.push((cortical_id, serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?));
+            let own: OwnCorticalAreaChanges = serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?;
+            refuse_other_fields(graph, &cortical_id, own.others.iter())?;
+            edits.push((cortical_id, own.changes));
         }
     }
     for (cortical_id, changes) in &edits {

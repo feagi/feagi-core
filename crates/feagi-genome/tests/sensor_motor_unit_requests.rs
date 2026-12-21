@@ -220,14 +220,14 @@ fn a_unit_area_is_resized_by_its_channels() {
         [1, 1, 5],
         3,
     );
-    // Those of one channel are used over the whole, which some programs send along
-    check(
-        json!({"dev_count": 2, "cortical_dimensions_per_device": [1, 1, 5], "cortical_dimensions": [3, 1, 5]}),
-        [2, 1, 5],
-        [1, 1, 5],
-        2,
-    );
+    // Some programs send the size of the whole along, under either name, and with every number as a fraction
+    check(json!({"dev_count": 2.0, "cortical_dimensions_per_device": [1.0, 1.0, 5.0], "cortical_dimensions": [2, 1, 5]}), [2, 1, 5], [1, 1, 5], 2);
+    check(json!({"dev_count": 3, "cortical_dimensions_per_device": [1, 1, 5], "dimensions": [3, 1, 5]}), [3, 1, 5], [1, 1, 5], 3);
     check(json!({"dev_count": 4, "cortical_dimensions": [4, 1, 6]}), [4, 1, 6], [1, 1, 6], 4);
+    // All that was read of it, which asks for nothing
+    let all = brain.area_properties(&id);
+    brain.edit(&id, all.clone()).unwrap();
+    assert_eq!(brain.area_properties(&id), all);
 
     let id = ids(&brain.create_unit(unit_message("iimg", "IPU", 1, &[(0, 9)])).unwrap()).remove(0);
     // Only the genome knows how many channels share a width
@@ -304,6 +304,8 @@ fn what_a_unit_cant_have_is_refused_and_changes_nothing() {
             json!({"dev_count": 3, "cortical_dimensions": [4, 1, 20]}),
             json!({"ChannelsDontDivideWidth": {"width": 4, "channels": 3}}),
         ),
+        (&servo, json!({"dev_count": 2, "cortical_dimensions_per_device": [1, 1, 5], "cortical_dimensions": [3, 1, 5]}), json!("SizesDisagree")),
+        (&servo, json!({"coding_signage": "another", "unit_id": 7}), json!({"FieldsNotSupported": "coding_signage, unit_id"})),
         (&custom, json!({"dev_count": 2}), json!("AreaHasNoChannels")),
         (&custom, json!({"cortical_dimensions_per_device": [1, 1, 1]}), json!("AreaHasNoChannels")),
     ] {
