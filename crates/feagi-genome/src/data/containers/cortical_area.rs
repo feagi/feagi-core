@@ -4,7 +4,11 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogen
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_io_units::UnitArea;
+use crate::data::containers::GenomeObjectCoordinate3D;
 
 /// A cortical area as held by a genome. `NeurogenesisTag` selects what form of neurogenesis it
 /// holds: the generator, the storage, or either
@@ -56,6 +60,29 @@ where
     /// The leak besides the leak share of the neuron model, if the area has one
     pub fn get_leak(&self) -> Option<LeakRegulationSettings> {
         self.leak
+    }
+
+    /// The area that plays back what a memory area saw in this one: with the settings and the layout of this area, named
+    /// `<name of this area>_twin` (spaces as `_`), to its right with a gap of a quarter of its width, in the same region, or in
+    /// that of the memory area if this one is in the root region. None for an area without voxels
+    pub(crate) fn new_replay_twin(
+        &self,
+        root_region: BrainRegionID,
+        memory_region: BrainRegionID,
+    ) -> Option<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>> {
+        let CorticalLayoutContextEnum::Voxel(dimensions) = self.neurogenesis.get_layout_cortical_context::<FIQ>() else { return None };
+        let width = dimensions.as_slice()[0].quant_to_usize() as i64;
+        let [x, y, z] = self.positioning.position_3d.as_slice() else { return None };
+        let mut positioning = self.positioning;
+        positioning.position_3d = GenomeObjectCoordinate3D::new_from_array([x.saturating_add(width + (width + 3) / 4), *y, *z]);
+        Some(CorticalAreaContainer::new(
+            GenomeObjectMetadata::new(format!("{}_twin", self.metadata.name.replace(' ', "_")), String::new()),
+            positioning,
+            if self.parent_region == root_region { memory_region } else { self.parent_region },
+            self.neurogenesis.copy_neurogenesis_as_generator::<FIQ>(),
+            None,
+            self.leak,
+        ))
     }
 }
 

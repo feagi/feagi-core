@@ -52,9 +52,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let Some(details) = self.cortical_areas.get(index.quant_to_usize()).and_then(Option::as_ref) else {
             return Some(CorticalAreaRemovalRefusal::AreaMissing);
         };
-        if data.memory_areas.is_twin(*index) {
-            return Some(CorticalAreaRemovalRefusal::AreaIsTwin);
-        }
         let (start, end) = details.occupied_phase_2_engine_neuron_slots;
         if data.modulation.drives(start.quant_to_usize(), end.quant_to_usize() - start.quant_to_usize()) {
             return Some(CorticalAreaRemovalRefusal::AreaDrivesModulator);
@@ -73,6 +70,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         };
         if details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles).any(has_list) || self.has_learned_mapping_list(*index, data) {
             return Some(CorticalAreaRemovalRefusal::BundleHasMappingList);
+        }
+        // Last, as a twin whose memory input goes first is no twin any more, and then only the reasons above would be left
+        if data.memory_areas.is_twin(*index) {
+            return Some(CorticalAreaRemovalRefusal::AreaIsTwin);
         }
         None
     }

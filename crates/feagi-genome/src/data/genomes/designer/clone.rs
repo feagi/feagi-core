@@ -17,7 +17,7 @@ pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
     /// The others are of a kind of which there can't be a second one, or are held together with other areas
     #[error("Cortical area {0} is not a custom area")]
     NotCustomArea(CorticalIdentifier),
-    /// Memory inputs can't be made yet once the brain runs
+    /// A copy of the input would need a twin of its own, which is not made here
     #[error("Cortical area {0} is connected to a memory area, and that connection can't be copied")]
     MemoryInputNotCloneable(CorticalIdentifier),
     #[error(transparent)]

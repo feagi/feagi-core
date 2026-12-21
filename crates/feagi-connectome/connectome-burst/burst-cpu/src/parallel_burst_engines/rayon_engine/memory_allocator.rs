@@ -7,8 +7,8 @@ use crate::parallel_burst_engines::rayon_engine::memory::{
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryReplayAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
-    ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeError, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryInputRemove, ConnectomeReshapeResultantMemoryReplayAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
+    ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
 };
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelCorticalQuantIndex};
@@ -123,11 +123,34 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                 memory_areas.sources.len() - 1
             }
         };
-        memory_areas.areas[area_place].inputs.push(RayonMemoryInput {
+        let area = &mut memory_areas.areas[area_place];
+        area.inputs.push(RayonMemoryInput {
             source: source_place,
             key: SourceKey::new(step.source_key),
         });
+        area.empty_window(area.window.len());
         Ok(ConnectomeReshapeResultantMemoryInputAdd)
+    }
+}
+
+/// Takes an input from a memory area. Every check comes before the first change, so an error changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepMemoryInputRemove<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepMemoryInputRemove<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeReshapeStepMemoryInputRemove<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+        for index in [step.source_index, step.memory_index] {
+            if self.cortical_areas.get(index.quant_to_usize()).and_then(Option::as_ref).is_none() {
+                return Err(ConnectomeReshapeError::InvalidCorticalAreaIndex(index));
+            }
+        }
+        if !data.memory_areas.remove_input(step.memory_index, step.source_index) {
+            return Err(ConnectomeReshapeError::MemoryInputMissing(step.source_index));
+        }
+        Ok(ConnectomeReshapeResultantMemoryInputRemove)
     }
 }
 

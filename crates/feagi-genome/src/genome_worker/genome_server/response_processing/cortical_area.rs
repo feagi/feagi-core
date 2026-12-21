@@ -37,8 +37,9 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag:
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use super::cortical_mapping::{find_cortical_id, rules_of_mapping};
 use super::area_parameters::{area_parameters, narrow_to_memory_area, values_out_of_range, AREA_PARAMETER_CATEGORIES};
+use super::cortical_mapping::{find_cortical_id, rules_between, rules_of_mapping};
+use super::memory_rule::{memory_input_pairs, memory_input_rule};
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
 pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
@@ -119,6 +120,9 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                         // Inserting a mapping checks its connectivity rules exist, so none should be skipped
                         let Some(rules) = rules_of_mapping(graph, mapping) else { continue };
                         mappings.entry(id.source.to_base_64()).or_default().insert(id.destination.to_base_64(), rules);
+                    }
+                    for (source, destination) in memory_input_pairs(graph) {
+                        mappings.entry(source.to_base_64()).or_default().insert(destination.to_base_64(), vec![memory_input_rule()]);
                     }
 
                     CorticalAreaResponses::ReadCorticalMapDetailed(Ok(ReadCorticalMapDetailedFeagiRequestMessageResponse {
@@ -1314,7 +1318,7 @@ fn coding_options(unit_area: &UnitArea) -> CorticalIOCodingOptions {
     options
 }
 
-/// The rules from an area to each of the areas it maps to, voxel to voxel
+/// The rules from an area to each of the areas it maps to, or feeds as a memory input or its playback
 fn rules_by_destination<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     source: CorticalIdentifier,
@@ -1323,9 +1327,9 @@ fn rules_by_destination<FIQ: FeagiIndexQuantization>(
     destinations
         .iter()
         .filter_map(|&destination| {
-            let (mapping, _) = graph.get_mappings_voxel_to_voxel().get(&CorticalMappingVoxelToVoxelIdentifier { source, destination })?;
-            // Inserting a mapping checks its connectivity rules exist, so none should be skipped
-            Some((destination.to_base_64(), rules_of_mapping(graph, mapping)?))
+            // Inserting a mapping checks its connectivity rules exist, so none should be skipped. A learned mapping has no rules here
+            let rules = rules_between(graph, source, destination)?;
+            (!rules.is_empty()).then(|| (destination.to_base_64(), rules))
         })
         .collect()
 }

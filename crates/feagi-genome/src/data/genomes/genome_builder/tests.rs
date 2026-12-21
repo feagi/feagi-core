@@ -432,6 +432,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::RemoveAreaDrivesModulator(_)
             | Error::RemoveAreaHasModulatorList(_)
             | Error::RemoveBundleHasMappingList(_)
+            | Error::MemoryInputMissing(_)
             | Error::RemoveAxonBundleMissing(_)
             | Error::RemoveAxonBundleHasMappingList(_)
             | Error::PlasticityReplaceBundleMissing(_)

@@ -1414,10 +1414,19 @@ pub(super) fn memory_case(with_twin_of_silent: bool, goes: impl Fn(&mut Brain)) 
     assert_eq!(after, expected, "the fingerprints stay with their sources");
     let real: Vec<_> = real.into_iter().filter(|(area, _)| *area != 50).collect();
     put_back(&mut edited, &real);
+    // Losing an input starts the window again
+    empty_windows(&mut reference);
     let second = edited.run(300);
     let second_reference = reference.run(300);
     compare_runs(&second, &second_reference, "after");
     assert_eq!(edited.state(), reference.state());
+}
+
+/// Has every memory area start its window again, as one whose inputs changed does
+pub(super) fn empty_windows(brain: &mut Brain) {
+    for area in &mut brain.engine.rayon_data.memory_areas.areas {
+        area.empty_window(area.window.len());
+    }
 }
 
 #[test]

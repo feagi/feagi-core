@@ -154,3 +154,20 @@ fn built_in_functions_are_listed_and_cannot_be_replaced() {
     }
     assert_eq!(responses[1 + built_in.len()], "UnknownMorphologyType");
 }
+
+#[test]
+fn the_rule_of_memory_inputs_is_listed_and_built_in() {
+    let name = "episodic_memory";
+    let responses = responses_to(vec![
+        MorphologyRequests::ReadMorphologyList(ReadMorphologyListFeagiRequestMessage {}),
+        MorphologyRequests::ReadInfo(ReadInfoFeagiRequestMessage { morphology_id: name.to_string() }),
+        MorphologyRequests::ReadMorphologies(ReadMorphologiesFeagiRequestMessage {}),
+        MorphologyRequests::ReadListTypes(ReadListTypesFeagiRequestMessage {}),
+        create(name, "vectors", json!({"vectors": [[1, 0, 0]]})),
+    ]);
+    assert!(responses[0]["morphology_list"].as_array().unwrap().contains(&json!(name)));
+    assert_eq!((&responses[1]["type"], &responses[1]["class"]), (&json!("functions"), &json!("core")));
+    assert_eq!(responses[2][name]["type"], "functions");
+    assert!(responses[3]["types"]["functions"].as_array().unwrap().contains(&json!(name)));
+    assert_eq!(responses[4], "MorphologyNameTaken");
+}

@@ -11,7 +11,8 @@ use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRulePatternParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleRandomizerParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use super::memory_rule::{memory_input_morphology, memory_input_pairs, MEMORY_INPUT_RULE};
 use crate::data::genomes::designer::{GenomeDesigner, ReplaceMappingError};
 
 pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
@@ -27,11 +28,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                 }
                 MorphologyRequests::ReadMorphologyList(_) => {
 
-                    let mut morphology_names: Vec<String> = graph.get_connectivity_rules().values().map(
-                        |(container, _context) | {
-                            container.get_name().to_string()
-                        }
-                    ).collect();
+                    let mut morphology_names: Vec<String> = morphology_definitions(graph).map(|definition| definition.name).collect();
                     morphology_names.sort(); // Expected in alphabetical order
 
                     MorphologyResponses::ReadMorphologyList(Ok(
@@ -56,8 +53,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                 MorphologyRequests::ReadListTypes(_) => {
 
                     let mut types: HashMap<String, Vec<String>> = HashMap::new();
-                    for (rule, _) in graph.connectivity_rules.values() {
-                        let def = morphology_definition(rule);
+                    for def in morphology_definitions(graph) {
                         types.entry(def.morphology_type).or_default().push(def.name);
                     }
                     for names in types.values_mut() {
@@ -74,10 +70,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
 
                     let mut morphologies: HashMap<String, MorphologyDefinition> = HashMap::new();
 
-                    for (rule, _) in graph.connectivity_rules.values() {
-
-                        let def = morphology_definition(rule);
-
+                    for def in morphology_definitions(graph) {
                         morphologies.insert(def.name.clone(), def);
 
                     }
@@ -130,7 +123,11 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                     }
                 }
                 MorphologyRequests::CreateMorphologyUsage(m) => {
-                    let usage = find_rule(graph, &m.morphology_name).map(|rule| usage_of(graph, rule)).unwrap_or_default();
+                    let usage = match find_rule(graph, &m.morphology_name) {
+                        Some(rule) => usage_of(graph, rule),
+                        None if m.morphology_name == MEMORY_INPUT_RULE => sorted_pairs(memory_input_pairs(graph)),
+                        None => Vec::new(),
+                    };
                     MorphologyResponses::CreateMorphologyUsage(Ok(CreateMorphologyUsageFeagiRequestMessageResponse { usage }))
                 }
                 MorphologyRequests::EditMorphology(m) => {
@@ -186,11 +183,14 @@ fn rule_from_request<FIQ: FeagiIndexQuantization>(
 
 /// The source and destination of every mapping entry that uses the rule, in the order of their IDs
 fn usage_of<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, rule: ConnectivityRuleIdentifier) -> Vec<[CorticalIdentifierBase64; 2]> {
-    let mut usage: Vec<[CorticalIdentifierBase64; 2]> = Vec::new();
-    for (pair, (mapping, _)) in &graph.mappings_voxel_to_voxel {
+    sorted_pairs(graph.mappings_voxel_to_voxel.iter().flat_map(|(pair, (mapping, _))| {
         let uses = mapping.get_mappings().values().filter(|entry| entry.connectivity_rule_id() == rule).count();
-        usage.extend(std::iter::repeat_n([pair.source.to_base_64(), pair.destination.to_base_64()], uses));
-    }
+        std::iter::repeat_n((pair.source, pair.destination), uses)
+    }))
+}
+
+fn sorted_pairs(pairs: impl Iterator<Item = (CorticalIdentifier, CorticalIdentifier)>) -> Vec<[CorticalIdentifierBase64; 2]> {
+    let mut usage: Vec<[CorticalIdentifierBase64; 2]> = pairs.map(|(from, to)| [from.to_base_64(), to.to_base_64()]).collect();
     usage.sort_by(|[a, b], [c, d]| (a.as_str(), b.as_str()).cmp(&(c.as_str(), d.as_str())));
     usage
 }
@@ -201,7 +201,7 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
     request: &EditMorphologyFeagiRequestMessage,
 ) -> Result<EditMorphologyFeagiRequestMessageResponse, EditMorphologyFeagiRequestMessageError> {
     use EditMorphologyFeagiRequestMessageError as Error;
-    let old_id = find_rule(graph, &request.morphology_name).ok_or(Error::MorphologyNotFound)?;
+    let old_id = find_rule(graph, &request.morphology_name).ok_or(missing(&request.morphology_name, Error::MorphologyBuiltIn, Error::MorphologyNotFound))?;
     let user_defined = user_defined_id(&old_id).ok_or(Error::MorphologyBuiltIn)?;
     let old = &graph.connectivity_rules[&old_id].0;
     let metadata = GenomeObjectMetadata { name: old.get_name().to_string(), description: old.get_description().to_string() };
@@ -218,6 +218,8 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::TooManySynapses(_)
         | ReplaceMappingError::NotVoxelArea(_)
         | ReplaceMappingError::MemoryInputNotEditable { .. }
+        | ReplaceMappingError::TwinUsedByAgent(_)
+        | ReplaceMappingError::TwinRefusedRemoval(_)
         | ReplaceMappingError::MultiplierNotFinite
         | ReplaceMappingError::PlasticSettings(_) => Error::DoesNotFitMapping,
         ReplaceMappingError::UnknownRule(_) => Error::MorphologyNotFound,
@@ -236,7 +238,7 @@ fn rename_morphology<FIQ: FeagiIndexQuantization>(
     request: &EditRenameFeagiRequestMessage,
 ) -> Result<EditRenameFeagiRequestMessageResponse, EditRenameFeagiRequestMessageError> {
     use EditRenameFeagiRequestMessageError as Error;
-    let id = find_rule(graph, &request.old_morphology_id).ok_or(Error::MorphologyNotFound)?;
+    let id = find_rule(graph, &request.old_morphology_id).ok_or(missing(&request.old_morphology_id, Error::MorphologyBuiltIn, Error::MorphologyNotFound))?;
     if id.is_built_in_connectivity_rule() {
         return Err(Error::MorphologyBuiltIn);
     }
@@ -244,7 +246,7 @@ fn rename_morphology<FIQ: FeagiIndexQuantization>(
     if new_name.is_empty() {
         return Err(Error::BlankName);
     }
-    if find_rule(graph, new_name).is_some() {
+    if find_morphology_definition(graph, new_name).is_some() {
         return Err(Error::MorphologyIdTaken);
     }
     let metadata = graph.connectivity_rules.get_mut(&id).and_then(|(rule, _)| rule.edit_metadata()).ok_or(Error::MorphologyBuiltIn)?;
@@ -261,7 +263,7 @@ fn delete_morphology<FIQ: FeagiIndexQuantization>(
     name: &str,
 ) -> Result<DeleteMorphologyFeagiRequestMessageResponse, DeleteMorphologyFeagiRequestMessageError> {
     use DeleteMorphologyFeagiRequestMessageError as Error;
-    let id = find_rule(graph, name).ok_or(Error::MorphologyNotFound)?;
+    let id = find_rule(graph, name).ok_or(missing(name, Error::MorphologyBuiltIn, Error::MorphologyNotFound))?;
     if id.is_built_in_connectivity_rule() {
         return Err(Error::MorphologyBuiltIn);
     }
@@ -274,6 +276,11 @@ fn delete_morphology<FIQ: FeagiIndexQuantization>(
 
 fn find_rule<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, name: &str) -> Option<ConnectivityRuleIdentifier> {
     graph.connectivity_rules.iter().find(|(_, (rule, _))| rule.get_name() == name).map(|(id, _)| *id)
+}
+
+/// Which error a name that is no rule of the genome gets: the rule of memory inputs is known, but built in
+fn missing<E>(name: &str, built_in: E, not_found: E) -> E {
+    if name == MEMORY_INPUT_RULE { built_in } else { not_found }
 }
 
 /// The ID in the identifier of a rule. None if it is built in
@@ -418,7 +425,11 @@ fn new_unused_identifier<FIQ: FeagiIndexQuantization>(
 
 /// The definition of the morphology of the given name, if there is one
 fn find_morphology_definition<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, morphology_name: &str) -> Option<MorphologyDefinition> {
-    graph.connectivity_rules.values()
-        .find(|(rule, _)| rule.get_name() == morphology_name)
-        .map(|(rule, _)| morphology_definition(rule))
+    morphology_definitions(graph).find(|definition| definition.name == morphology_name)
+}
+
+/// Every connectivity rule of the genome as a morphology, and the rule of memory inputs unless the genome has one of that name
+fn morphology_definitions<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> impl Iterator<Item = MorphologyDefinition> + '_ {
+    let memory_input = find_rule(graph, MEMORY_INPUT_RULE).is_none().then(memory_input_morphology);
+    graph.connectivity_rules.values().map(|(rule, _)| morphology_definition(rule)).chain(memory_input)
 }

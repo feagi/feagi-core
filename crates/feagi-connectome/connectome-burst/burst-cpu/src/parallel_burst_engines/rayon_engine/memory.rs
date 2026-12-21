@@ -678,14 +678,20 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         };
         let depth = temporal_depth.get() as usize;
         if area.window.len() != depth {
-            area.window = vec![0; depth];
-            area.window_position = PatternWindowPosition::default();
+            area.empty_window(depth);
         }
         area.keep_spike_trains(sources, firing, temporal_depth);
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
+    /// Starts the window again, with this many bursts. What it held was seen with another depth or with other inputs, and a memory of both
+    /// would be one of something that never happened
+    pub(super) fn empty_window(&mut self, depth: usize) {
+        self.window = vec![0; depth];
+        self.window_position = PatternWindowPosition::default();
+    }
+
     /// Has the firing phase keep spike trains as long as the window: of this area, and of each source that has a twin. With a window of one
     /// burst, who fired in the last burst is all it needs. Only between bursts
     pub(super) fn keep_spike_trains(&mut self, sources: &[RayonMemorySource<FIQ>], firing: &mut RayonFiring<FIQ>, depth: NonZeroU16) {
@@ -720,29 +726,28 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         self.sources.iter().any(|source| source.cortical_index == area)
     }
 
-    /// Takes an area out of everything memory keeps. A memory area goes with its inputs. A source goes from the inputs of the memory areas
-    /// that watch it, with the twin made for each, and from `sources`. The neurons of the areas behind it are `neurons.len()` earlier
-    /// now, and `model` is where its neurons were among those of the memory model, if it is a memory area. Only between bursts
-    pub(super) fn remove_area(
+    /// Takes one input from a memory area, with the twins made for it. False if there is no such input, and then nothing changed. Only
+    /// between bursts
+    pub(super) fn remove_input(
         &mut self,
-        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        neurons: Range<usize>,
-        model: Option<Range<usize>>,
-    ) {
-        let moved = neurons.len();
-        let Self { areas, sources, fingerprints } = self;
+        memory: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    ) -> bool {
+        let Self { areas, sources, .. } = self;
+        let Some(area) = areas.iter_mut().find(|area| area.cortical_index == memory) else {
+            return false;
+        };
+        let Some(input) = area.inputs.iter().position(|input| sources[input.source].cortical_index == source) else {
+            return false;
+        };
+        area.remove_input(input);
+        self.drop_unwatched_sources();
+        true
+    }
 
-        if let Some(place) = areas.iter().position(|memory| memory.cortical_index == area) {
-            areas.remove(place);
-        }
-        if let Some(source) = sources.iter().position(|watched| watched.cortical_index == area) {
-            for memory in areas.iter_mut() {
-                if let Some(input) = memory.inputs.iter().position(|input| input.source == source) {
-                    memory.remove_input(input);
-                }
-            }
-        }
-        // A source nobody watches any more goes too: from the last, so the places before it stay. `fingerprints` has the same place
+    /// A source nobody watches any more goes: from the last, so the places before it stay. `fingerprints` has the same place
+    fn drop_unwatched_sources(&mut self) {
+        let Self { areas, sources, fingerprints } = self;
         for source in (0..sources.len()).rev() {
             if areas.iter().any(|memory| memory.inputs.iter().any(|input| input.source == source)) {
                 continue;
@@ -755,6 +760,32 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
                 }
             }
         }
+    }
+
+    /// Takes an area out of everything memory keeps. A memory area goes with its inputs. A source goes from the inputs of the memory areas
+    /// that watch it, with the twin made for each, and from `sources`. The neurons of the areas behind it are `neurons.len()` earlier
+    /// now, and `model` is where its neurons were among those of the memory model, if it is a memory area. Only between bursts
+    pub(super) fn remove_area(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        neurons: Range<usize>,
+        model: Option<Range<usize>>,
+    ) {
+        let moved = neurons.len();
+        let Self { areas, sources, .. } = self;
+
+        if let Some(place) = areas.iter().position(|memory| memory.cortical_index == area) {
+            areas.remove(place);
+        }
+        if let Some(source) = sources.iter().position(|watched| watched.cortical_index == area) {
+            for memory in areas.iter_mut() {
+                if let Some(input) = memory.inputs.iter().position(|input| input.source == source) {
+                    memory.remove_input(input);
+                }
+            }
+        }
+        self.drop_unwatched_sources();
+        let Self { areas, sources, .. } = self;
 
         // Places of neurons, of everything that stays
         for memory in areas.iter_mut() {
@@ -783,9 +814,10 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
 #[cfg(feature = "allow-reshape-edits")]
 impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     /// Takes an input out, with the twins made for it. The blocks of a twin go back to the pool, and the twins behind it are one place
-    /// down, in the list and in the blocks. Inputs behind it stay in the list, one place down
+    /// down, in the list and in the blocks. Inputs behind it stay in the list, one place down. The window starts again
     fn remove_input(&mut self, place: usize) {
         self.inputs.remove(place);
+        self.empty_window(self.window.len());
         let Some(replay) = self.replay.as_mut() else {
             return;
         };

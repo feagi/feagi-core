@@ -78,6 +78,8 @@ enum Fate {
     RefuseAddAfter(u8),
     /// Refuses a step that replaces the plasticity of an axon bundle as if the memory limit was reached, once this many have gone through
     RefusePlasticityAfter(u8),
+    /// Refuses the step that adds the playback of a memory input as if the memory limit was reached
+    RefuseReplayAdd,
 }
 
 struct CountingEngineParameters {
@@ -163,6 +165,10 @@ impl BurstEngine<F, ()> for CountingEngine {
                     return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
                 }
                 self.pending_fate = Some(Fate::RefusePlasticityAfter(left - 1));
+            }
+            (Some(Fate::RefuseReplayAdd), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryReplayAdd(_))) => {
+                self.pending_fate = None;
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
             }
             _ => {}
         }
@@ -817,12 +823,10 @@ fn a_pair_without_a_mapping_is_left_as_it_is_and_the_refusals_change_nothing() {
     brain.delete_mapping(ids.d, ids.e).unwrap();
     brain.delete_mapping(ids.a, ids.a).unwrap();
     assert_eq!(dump(&brain.designer), before);
-    // Memory inputs and the playback of a twin are no mappings that can be deleted yet
+    // The playback of a twin only goes with its memory input
     let cases: Vec<(CorticalIdentifier, CorticalIdentifier, &str)> = vec![
         (ids.a, unknown, "CorticalAreaNotFound"),
         (unknown, ids.a, "CorticalAreaNotFound"),
-        (ids.a, ids.memory, "MemoryInputNotEditable"),
-        (ids.s, ids.memory, "MemoryInputNotEditable"),
         (ids.memory, ids.twin, "MemoryInputNotEditable"),
     ];
     for (from, to, name) in cases {
@@ -835,6 +839,116 @@ fn a_pair_without_a_mapping_is_left_as_it_is_and_the_refusals_change_nothing() {
     brain.check_counts();
     brain.stop();
 }
+
+//region Memory inputs
+
+impl TestBrain {
+    fn create_memory_input(&mut self, source: CorticalIdentifier, memory: CorticalIdentifier) -> Result<bool, CreateMemoryInputError<F>> {
+        block_on_thread(self.designer.create_memory_input(source, memory))
+    }
+
+    fn twin_of(&self, source: CorticalIdentifier, memory: CorticalIdentifier) -> Option<CorticalIdentifier> {
+        self.designer.memory_inputs[&CorticalMappingMemoryInputIdentifier { source, memory }].twin
+    }
+}
+
+#[test]
+fn a_memory_input_is_made_with_its_twin_and_goes_with_it() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let areas_before = brain.designer.cortical_areas.len();
+    assert!(brain.create_memory_input(ids.b, ids.memory).unwrap());
+    let twin = brain.twin_of(ids.b, ids.memory).unwrap();
+    assert_eq!(brain.designer.cortical_areas.len(), areas_before + 1);
+    let (source, source_context) = &brain.designer.cortical_areas[&ids.b];
+    let (copy, copy_context) = &brain.designer.cortical_areas[&twin];
+    assert_eq!(copy.metadata.name, "B_twin");
+    assert_eq!(copy.parent_region, source.parent_region);
+    // B is 3 wide, and a quarter of that is rounded up
+    assert_eq!(copy.positioning.position_3d.as_slice()[0], source.positioning.position_3d.as_slice()[0] + 4);
+    assert!(source_context.outgoing_mappings.contains(&ids.memory));
+    assert!(copy_context.incoming_mappings.contains(&ids.memory));
+    brain.check_counts();
+    brain.check_visualization();
+
+    // Asked again, nothing is made
+    let before = dump(&brain.designer);
+    assert!(!brain.create_memory_input(ids.b, ids.memory).unwrap());
+    assert_eq!(dump(&brain.designer), before);
+
+    brain.delete_mapping(ids.b, ids.memory).unwrap();
+    assert!(!brain.designer.cortical_areas.contains_key(&twin));
+    assert_eq!(brain.designer.cortical_areas.len(), areas_before);
+    assert!(!brain.designer.cortical_areas[&ids.b].1.outgoing_mappings.contains(&ids.memory));
+    assert!(!brain.designer.cortical_areas[&ids.memory].1.incoming_mappings.contains(&ids.b));
+    // An input without a twin, and one from the genome with its twin
+    brain.delete_mapping(ids.a, ids.memory).unwrap();
+    brain.delete_mapping(ids.s, ids.memory).unwrap();
+    assert!(brain.designer.memory_inputs.is_empty());
+    assert!(!brain.designer.cortical_areas.contains_key(&ids.twin));
+    assert!(brain.is_bursting());
+    brain.check_counts();
+    brain.check_visualization();
+    brain.stop();
+}
+
+#[test]
+fn a_refused_memory_input_changes_nothing() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let unknown = id::<CSTProcessingInterconnect>(99);
+    let before = dump(&brain.designer);
+    for (source, memory, name) in [
+        (unknown, ids.memory, "CorticalAreaNotFound"),
+        (ids.b, unknown, "CorticalAreaNotFound"),
+        (ids.b, ids.c, "DestinationNotMemory"),
+        (ids.memory, ids.memory, "OwnSource"),
+    ] {
+        let error = brain.create_memory_input(source, memory).unwrap_err();
+        assert!(format!("{error:?}").starts_with(name), "{error:?}, wanted {name}");
+        assert_eq!(dump(&brain.designer), before, "{name} changed the genome");
+    }
+
+    // The twin and the input are in the connectome when it refuses the playback. Both go again
+    let without_counter = |brain: &TestBrain| dump(&brain.designer).lines().filter(|line| !line.starts_with("counter")).map(str::to_string).collect::<Vec<_>>();
+    let before = without_counter(&brain);
+    brain.fates.send(Fate::RefuseReplayAdd).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    let error = brain.create_memory_input(ids.b, ids.memory).unwrap_err();
+    assert!(matches!(error, CreateMemoryInputError::InputRefused(_)), "{error:?}");
+    assert!(!brain.designer.is_engine_damaged());
+    assert_eq!(without_counter(&brain), before);
+    assert!(brain.is_bursting());
+    brain.check_counts();
+    brain.check_visualization();
+    assert!(brain.create_memory_input(ids.b, ids.memory).unwrap());
+    brain.stop();
+}
+
+#[test]
+fn a_twin_in_use_or_refused_by_the_engine_keeps_its_memory_input() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.designer.note_areas_used_by_agent(7, vec![ids.twin]);
+    let before = dump(&brain.designer);
+    let error = brain.delete_mapping(ids.s, ids.memory).unwrap_err();
+    assert!(matches!(error, DeleteMappingError::TwinUsedByAgent(_)), "{error:?}");
+    assert_eq!(dump(&brain.designer), before);
+    brain.designer.release_areas_used_by_agent(7);
+
+    let before = dump(&brain.designer);
+    brain.fates.send(Fate::RefuseRemoval).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    let error = brain.delete_mapping(ids.s, ids.memory).unwrap_err();
+    assert!(matches!(error, DeleteMappingError::TwinRefusedRemoval(_)), "{error:?}");
+    assert_eq!(dump(&brain.designer), before);
+    assert!(brain.is_bursting());
+    brain.delete_mapping(ids.s, ids.memory).unwrap();
+    brain.check_counts();
+    brain.stop();
+}
+
+//endregion
 
 #[test]
 fn a_bundle_the_engine_refuses_to_remove_refuses_the_deletion_and_changes_nothing() {

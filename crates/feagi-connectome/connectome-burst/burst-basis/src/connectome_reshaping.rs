@@ -119,6 +119,7 @@ create_step_and_result_enums! {
     VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
+    MemoryInputRemove: ConnectomeReshapeStepMemoryInputRemove<FIQ> => ConnectomeReshapeResultantMemoryInputRemove,
     ModulationReplace: ConnectomeReshapeStepModulationReplace<FIQ> => ConnectomeReshapeResultantModulationReplace,
     LeakRegulationSet: ConnectomeReshapeStepLeakRegulationSet<FIQ> => ConnectomeReshapeResultantLeakRegulationSet,
     CorticalAreaRemove: ConnectomeReshapeStepCorticalAreaRemove<FIQ> => ConnectomeReshapeResultantVisualizationMoved<FIQ>,
@@ -277,6 +278,20 @@ pub struct ConnectomeReshapeResultantMemoryReplayAdd;
 
 //endregion
 
+//region Remove Memory Input
+
+/// The neurons of `source_index` are no patterns of `memory_index` any more. What the memory area stored for a twin of this input goes, and
+/// the twin is an area like any other afterwards. The memories stay: the ones seen with this input match again once it is back
+pub struct ConnectomeReshapeStepMemoryInputRemove<FIQ: FeagiIndexQuantization> {
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub memory_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantMemoryInputRemove;
+
+//endregion
+
 //region Replace Modulators
 
 /// Replaces all modulators of the connectome, and who lists them. Everything is checked first, so an error means
@@ -394,6 +409,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     MemoryInputIsOwnSource(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The source is already an input of this memory area. Nothing was changed")]
     MemoryInputExists,
+    #[error("Cortical area {0} is not an input of the memory area, so it can't be removed from it. Nothing was changed")]
+    MemoryInputMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} is not a memory area, so it can't have a replay twin. Nothing was changed")]
     MemoryReplayAreaNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} is not an input of the memory area, so there is nothing to replay for it. Nothing was changed")]

@@ -6,6 +6,7 @@ mod common;
 
 use common::real_brain::{base_64, genome, RealBrain};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 /// The same numbers every run
 fn numbers(mut state: u64) -> impl FnMut(usize) -> usize {
@@ -120,6 +121,108 @@ fn a_refused_setting_changes_nothing_and_is_named() {
         assert_eq!(brain.edit(area, changes.clone()).unwrap_err(), wanted, "{changes}");
         assert_eq!((brain.area_properties(&id), brain.area_properties(&ordinary)), before, "{changes} changed something");
         assert!(brain.is_bursting() && !brain.is_paused(), "{changes} stopped the brain");
+    }
+    brain.stop();
+}
+
+/// The rule the Brain Visualizer sends for a connection to a memory area
+fn memory_rule() -> Value {
+    json!({
+        "morphology_id": "episodic_memory",
+        "morphology_scalar": [1, 1, 1],
+        "postSynapticCurrent_multiplier": 1.0,
+        "plasticity_flag": false,
+        "synaptic_delay_bursts": 1,
+    })
+}
+
+#[test]
+fn a_memory_input_is_added_and_removed_with_its_twin_while_the_brain_runs() {
+    let (genome, layout) = genome(4, 3, numbers(7));
+    let mut brain = RealBrain::start(genome);
+    let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    // Power feeds it, so it fires
+    let source = base_64(&layout.areas[0].0).as_str().to_string();
+    let (counts, pairs, areas) = (brain.engine_counts(), brain.mapping_pairs(), brain.region_areas(&layout.region));
+
+    let reply = brain.edit_mapping_properties(&source, &memory, json!([memory_rule()])).unwrap();
+    assert_eq!(reply["synapse_count"], 0);
+    let twin = brain.region_areas(&layout.region).into_iter().find(|id| !areas.contains(id)).expect("the source has no twin");
+    let source_info = brain.area_properties(&source);
+    let twin_info = brain.area_properties(&twin);
+    assert_eq!(twin_info["cortical_name"], format!("{}_twin", source_info["cortical_name"].as_str().unwrap().replace(' ', "_")));
+    assert_eq!(twin_info["cortical_dimensions"], source_info["cortical_dimensions"]);
+    let voxels = layout.areas[0].1.iter().product::<usize>();
+    assert_eq!(brain.engine_counts(), (counts.0 + voxels, counts.1));
+
+    // Programs see it as a mapping with that rule, and so the playback
+    for (from, to) in [(&source, &memory), (&memory, &twin)] {
+        assert!(brain.mapping_pairs().contains(&[from.clone(), to.clone()]));
+        let rules = brain.mapping_rules(from, to);
+        assert_eq!(rules.len(), 1);
+        assert_has(&rules[0], &memory_rule());
+    }
+    // What was read can be sent back, and makes no second twin
+    let read = json!(brain.mapping_rules(&source, &memory));
+    brain.edit_mapping_properties(&source, &memory, read).unwrap();
+    assert_eq!(brain.region_areas(&layout.region).len(), areas.len() + 1);
+
+    // The area holds memories soon. From then on the temporal depth stays, as they would no longer mean anything
+    let end = Instant::now() + Duration::from_secs(20);
+    let refused = loop {
+        let result = brain.edit(&memory, json!({"temporal_depth": 3}));
+        if let Err(error) = result {
+            break error;
+        }
+        brain.edit(&memory, json!({"temporal_depth": 1})).ok();
+        assert!(Instant::now() < end, "no memory was made");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(refused, "TemporalDepthForgetsMemories");
+    let before = brain.area_properties(&memory);
+    brain.edit(&memory, json!({"temporal_depth": 7, "neuron_init_lifespan": 33})).unwrap_err();
+    assert_eq!(brain.area_properties(&memory), before);
+    brain.edit(&memory, json!({"neuron_init_lifespan": 33})).unwrap();
+
+    // The twin can't go on its own, and the playback neither
+    assert!(brain.delete(&twin).is_err());
+    assert_eq!(brain.delete_mapping(&memory, &twin).unwrap_err(), "MappingConflict");
+
+    // An empty list of rules takes the input away, and the twin with it
+    brain.edit_mapping_properties(&source, &memory, json!([])).unwrap();
+    assert_eq!(brain.region_areas(&layout.region), areas);
+    assert_eq!((brain.engine_counts(), brain.mapping_pairs()), (counts, pairs));
+    brain.edit_mapping_properties(&source, &memory, json!([memory_rule()])).unwrap();
+    brain.delete_mapping(&source, &memory).unwrap();
+    assert_eq!(brain.region_areas(&layout.region), areas);
+    assert!(brain.is_bursting() && !brain.is_paused());
+    brain.stop();
+}
+
+#[test]
+fn a_memory_input_that_asks_for_more_is_refused_and_changes_nothing() {
+    let (genome, layout) = genome(4, 3, numbers(7));
+    let mut brain = RealBrain::start(genome);
+    let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let id = |number: usize| base_64(&layout.areas[number].0).as_str().to_string();
+    let changed = |changes: Value| {
+        let mut rule = memory_rule();
+        rule.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        json!([rule])
+    };
+    let before = (brain.region_areas(&layout.region), brain.engine_counts(), brain.mapping_pairs());
+    for (to, rules, wanted) in [
+        (memory.clone(), changed(json!({"postSynapticCurrent_multiplier": 2.0})), "MemoryInputTakesNoSettings"),
+        (memory.clone(), changed(json!({"synaptic_delay_bursts": 2})), "MemoryInputTakesNoSettings"),
+        (memory.clone(), changed(json!({"plasticity_flag": true})), "MemoryInputTakesNoSettings"),
+        (memory.clone(), json!([memory_rule(), memory_rule()]), "MemoryInputTakesNoSettings"),
+        (memory.clone(), changed(json!({"morphology_id": "All to All"})), "InvalidMapping"),
+        (id(3), json!([memory_rule()]), "InvalidMapping"),
+    ] {
+        let error = brain.edit_mapping_properties(&id(0), &to, rules.clone()).unwrap_err();
+        assert_eq!(error, wanted, "{rules}");
+        assert_eq!((brain.region_areas(&layout.region), brain.engine_counts(), brain.mapping_pairs()), before, "{rules} changed something");
+        assert!(brain.is_bursting() && !brain.is_paused(), "{rules} stopped the brain");
     }
     brain.stop();
 }

@@ -44,6 +44,8 @@ mod delayed_inputs_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_removal_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_input_removal_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
 mod firing_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_resize_tests;

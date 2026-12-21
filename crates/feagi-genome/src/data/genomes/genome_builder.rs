@@ -563,25 +563,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             return Err(GenomeBuilderError::MemoryInputDestinationNotMemory(memory));
         }
 
-        let (metadata, positioning, parent_region, neurogenesis, leak) = {
-            let source_area = &self.cortical_areas[&source];
-            let memory_area = &self.cortical_areas[&memory];
-            let width = match source_area.neurogenesis.get_layout_cortical_context::<FIQ>() {
-                CorticalLayoutContextEnum::Voxel(dimensions) => dimensions.as_slice()[0].quant_to_usize() as i64,
-                // An Interconnect area is never linear
-                CorticalLayoutContextEnum::Linear(_) => return Err(GenomeBuilderError::NewTwinSourceNotInterconnect(source)),
-            };
-            let [x, y, z] = source_area.positioning.position_3d.as_slice() else { unreachable!("a 3D position has 3 axes") };
-            let mut positioning = source_area.positioning;
-            positioning.position_3d = GenomeObjectCoordinate3D::new_from_array([x.saturating_add(width + (width + 3) / 4), *y, *z]);
-            let parent_region = if source_area.parent_region == *self.root_region.get_root_id() { memory_area.parent_region } else { source_area.parent_region };
-            let metadata = GenomeObjectMetadata::new(format!("{}_twin", source_area.metadata.name.replace(' ', "_")), String::new());
-            (metadata, positioning, parent_region, source_area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().into_storage_or_generator::<FIQ>(), source_area.leak)
-        };
-
-        self.add_cortical_area_with_neurogenesis_and_specific_id(metadata, positioning, parent_region, twin_id, neurogenesis)?;
+        // An Interconnect area is never linear
+        let twin = self.cortical_areas[&source]
+            .new_replay_twin(*self.root_region.get_root_id(), self.cortical_areas[&memory].parent_region)
+            .ok_or(GenomeBuilderError::NewTwinSourceNotInterconnect(source))?;
+        let neurogenesis = twin.neurogenesis.into_storage_or_generator::<FIQ>();
+        self.add_cortical_area_with_neurogenesis_and_specific_id(twin.metadata, twin.positioning, twin.parent_region, twin_id, neurogenesis)?;
         // Checked on the source, which has the same settings
-        self.cortical_areas.get_mut(&twin_id).ok_or(GenomeBuilderError::MissingCorticalID(twin_id))?.leak = leak;
+        self.cortical_areas.get_mut(&twin_id).ok_or(GenomeBuilderError::MissingCorticalID(twin_id))?.leak = twin.leak;
         if let Err(error) = self.add_memory_input(source, memory, Some(twin_id)) {
             self.cortical_areas.remove(&twin_id);
             return Err(error);

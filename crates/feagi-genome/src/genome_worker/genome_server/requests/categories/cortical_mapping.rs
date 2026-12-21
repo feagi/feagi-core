@@ -267,6 +267,7 @@ define_request_message_category! {
             error: {
                 CorticalAreaNotFound: "A cortical area does not exist",
                 InvalidMapping: "The mapping rules are invalid",
+                MemoryInputTakesNoSettings: "a connection that feeds a memory area is the one rule episodic_memory, with postSynapticCurrent_multiplier 1, synaptic_delay_bursts 1 and no learning or modulators",
                 MappingConflict: "The mapping conflicts with the current connectome",
                 UnsupportedSynapticDelay: "synaptic_delay_bursts must be from 1 to 255",
                 UnsupportedMorphologyScalar: "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet",

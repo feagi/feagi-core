@@ -49,6 +49,7 @@ mod units;
 
 pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
+pub(crate) use memory_edit::CreateMemoryInputError;
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
@@ -583,7 +584,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Adds a memory input to the connectome, then its twin if it has one, then the input to the genome,
-    /// listing the areas it joins as connected in their contexts. The areas must be in the genome
+    /// listing the areas it joins as connected in their contexts. The areas must be in the genome. If the connectome refuses the twin,
+    /// the input goes again
     ///
     /// This pauses the connectome, so call `resume_connectome` once done with all edits
     pub(crate) async fn insert_memory_input(
@@ -604,9 +606,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         if let Some(twin_index) = twin_index {
             let add = ConnectomeReshapeStepMemoryReplayAdd { source_index, memory_index, twin_index };
-            match self.request_edit(add.into()).await? {
-                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryReplayAdd(_)) => {}
-                _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            let refused = match self.request_edit(add.into()).await {
+                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryReplayAdd(_))) => None,
+                Ok(_) => Some(FeagiRequestResponseError::UnexpectedResponse.into()),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = refused {
+                // The input goes again, as nothing of the genome names it
+                if !self.is_engine_damaged && self.remove_memory_input_from_connectome(source_index, memory_index).await.is_err() {
+                    self.is_engine_damaged = true;
+                }
+                return Err(error);
             }
         }
 

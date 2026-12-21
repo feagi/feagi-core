@@ -17,6 +17,9 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::CorticalSubType;
+use super::memory_rule::{create_memory_input, memory_input_pairs, memory_input_rule, MEMORY_INPUT_RULE};
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
@@ -45,7 +48,9 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                 }
                 CorticalMappingRequests::ReadMappingList(_) => {
                     let mut mappings: Vec<[CorticalIdentifierBase64; 2]> = graph.get_mappings_voxel_to_voxel().keys()
-                        .map(|id| [id.source.to_base_64(), id.destination.to_base_64()])
+                        .map(|id| (id.source, id.destination))
+                        .chain(memory_input_pairs(graph))
+                        .map(|(source, destination)| [source.to_base_64(), destination.to_base_64()])
                         .collect();
                     mappings.sort_by(|a, b| a.each_ref().map(|id| id.as_str()).cmp(&b.each_ref().map(|id| id.as_str())));
 
@@ -112,10 +117,12 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
     use DeleteMappingFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
-    // The only conflict this call declares. A memory input, a connectome that refuses and one that is damaged all stop the deletion
+    // The only conflict this call declares. A learned mapping, a twin in use, a connectome that refuses and one that is damaged all stop the deletion
     graph.delete_mapping(source, destination).await.map_err(|error| match error {
         DeleteMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         DeleteMappingError::MemoryInputNotEditable { .. }
+        | DeleteMappingError::TwinUsedByAgent(_)
+        | DeleteMappingError::TwinRefusedRemoval(_)
         | DeleteMappingError::EngineRefusedRemoval { .. }
         | DeleteMappingError::EngineDamaged
         | DeleteMappingError::Connectome(_) => Error::MappingConflict,
@@ -137,10 +144,15 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
+    // A memory area takes no other rule here
+    if CSTProcessingMemory::owns_cortical_identifier(&destination) && request.mapping_string.iter().any(|rule| rule.morphology_id == MEMORY_INPUT_RULE) {
+        let applied = create_memory_input(graph, source, destination, &request.mapping_string).await?;
+        return Ok(edited_mapping(graph, request, source, destination, applied));
+    }
     let rules = request.mapping_string.iter().map(|rule| new_mapping_rule(graph, source, destination, rule)).collect::<Result<Vec<NewMappingRule>, Error>>()?;
     let applied = graph.replace_mapping(source, destination, &rules).await.map_err(|error| match error {
         ReplaceMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
-        // Memory inputs can't be edited yet, and the rest can't be made from the rules asked
+        // A connection that is no mapping, and the rest can't be made from the rules asked
         ReplaceMappingError::MemoryInputNotEditable { .. }
         | ReplaceMappingError::NotVoxelArea(_)
         | ReplaceMappingError::UnknownRule(_)
@@ -154,11 +166,23 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
             SMV2VPlasticPropertiesError::Rule(PlasticityRuleError::InvalidMaxWeight(_)) => Error::InvalidMaxWeight,
         },
         ReplaceMappingError::EngineRefusedRemoval { .. }
+        | ReplaceMappingError::TwinUsedByAgent(_)
+        | ReplaceMappingError::TwinRefusedRemoval(_)
         | ReplaceMappingError::EngineDamaged
         | ReplaceMappingError::AddRefused(_)
         | ReplaceMappingError::Connectome(_) => Error::MappingConflict,
     })?;
-    Ok(EditMappingPropertiesFeagiRequestMessageResponse {
+    Ok(edited_mapping(graph, request, source, destination, applied))
+}
+
+fn edited_mapping<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    request: &EditMappingPropertiesFeagiRequestMessage,
+    source: CorticalIdentifier,
+    destination: CorticalIdentifier,
+    applied: MappingApplied,
+) -> EditMappingPropertiesFeagiRequestMessageResponse {
+    EditMappingPropertiesFeagiRequestMessageResponse {
         message: format!(
             "Cortical mapping properties updated successfully from {} to {}",
             request.src_cortical_area.as_str(),
@@ -171,7 +195,7 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
         },
         src_region: None,
         dst_region: None,
-    })
+    }
 }
 
 /// The one place that decides whether a synaptic delay is accepted: from 1, the shortest, to the longest a `SynapticDelay` holds
@@ -368,11 +392,21 @@ fn mapping_rules<FIQ: FeagiIndexQuantization>(
     let Some(destination) = find_cortical_id(graph, destination) else {
         return Some(Vec::new());
     };
-    let Some((mapping, _)) = graph.get_mappings_voxel_to_voxel().get(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) else {
-        return Some(Vec::new());
-    };
+    rules_between(graph, source, destination)
+}
 
-    rules_of_mapping(graph, mapping)
+/// Every rule from one area to another, sorted by name: those of their mapping, or the one of a memory input or its playback. Empty if they are
+/// not connected, and None if a mapping entry uses a connectivity rule that does not exist
+pub(super) fn rules_between<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    source: CorticalIdentifier,
+    destination: CorticalIdentifier,
+) -> Option<Vec<MappingRule>> {
+    match graph.get_mappings_voxel_to_voxel().get(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) {
+        Some((mapping, _)) => rules_of_mapping(graph, mapping),
+        None if memory_input_pairs(graph).any(|pair| pair == (source, destination)) => Some(vec![memory_input_rule()]),
+        None => Some(Vec::new()),
+    }
 }
 
 /// Every rule of a mapping, sorted by name. None if a mapping entry uses a connectivity rule that
@@ -396,14 +430,9 @@ fn shortest_decimal(number: f32) -> f64 {
     number.to_string().parse().unwrap_or(f64::from(number))
 }
 
-/// A mapping entry as BV expects it. Scaling does not exist in this genome yet, so it is given as
-/// having no effect
-fn mapping_rule<FIQ: FeagiIndexQuantization>(
-    morphology_id: String,
-    synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
-    delay: SynapticDelay,
-) -> MappingRule {
-    let without_plasticity = |multiplier: f32| MappingRule {
+/// A rule that learns nothing
+pub(super) fn fixed_rule(morphology_id: String, multiplier: f32, delay: SynapticDelay) -> MappingRule {
+    MappingRule {
         morphology_id,
         morphology_scalar: [1, 1, 1],
         post_synaptic_current_multiplier: multiplier,
@@ -422,7 +451,17 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
         max_weight: None,
         plasticity_eta: None,
         one_sided_firing: None,
-    };
+    }
+}
+
+/// A mapping entry as BV expects it. Scaling does not exist in this genome yet, so it is given as
+/// having no effect
+fn mapping_rule<FIQ: FeagiIndexQuantization>(
+    morphology_id: String,
+    synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+    delay: SynapticDelay,
+) -> MappingRule {
+    let without_plasticity = |multiplier: f32| fixed_rule(morphology_id, multiplier, delay);
 
     match synaptogenesis {
         SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
