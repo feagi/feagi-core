@@ -7,16 +7,23 @@
 //! 1. `modulators-gate.json`: a gate whose driver follows its input
 //! 2. `modulators-gain-with-gate.json`: a gain and a gate, on mappings of the same circuit
 //! 3. `modulators-duration-5.json`: a gate whose driver fires for a duration of 5 bursts
+//! 4. `modulators-firing.json`: a threshold that follows the charge of its driver, and a chance to fire of 0
+//! 5. `modulators-leak.json`: both kinds of leak, on areas whose leak regulates itself
+//! 6. `modulators-reward.json`: rewards and a learning rate on a mapping that waits for reward, with its weights
+//!
+//! 4 to 6 have durations, pauses, and strengths that follow the charge of the driver
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepModulationReplace,
+    ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet,
+    ConnectomeReshapeStepModulationReplace,
     ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
@@ -50,6 +57,13 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_mul
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
 };
+use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
+};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
@@ -76,18 +90,93 @@ pub struct AreaSpec {
     pub threshold: f32,
     pub accumulate: bool,
     pub refractory: u16,
+    /// Fires in a row before it has to pause (0: no limit), and the bursts it pauses on top of its refractory period
+    #[serde(default)]
+    pub fire_limit: u32,
+    #[serde(default)]
+    pub snooze: u16,
+    /// What a fire passes on, before the strength of a mapping
+    #[serde(default = "one")]
+    pub output: f32,
+    #[serde(default)]
+    pub leak: f32,
+    #[serde(default)]
+    pub constant_leak: f32,
+    #[serde(default)]
+    pub homeostat: Option<HomeostatSpec>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+/// A leak that regulates itself
+#[derive(Clone, Serialize, Deserialize)]
+pub struct HomeostatSpec {
+    pub counter: bool,
+    pub current: bool,
+    pub per_neuron: bool,
+    pub unregulated: bool,
+    pub target_rate: f32,
+    pub tau: f32,
+    pub gain: f32,
+    pub min: f32,
+    pub max: f32,
+    pub every_n: u32,
+    pub arm_bursts: u32,
+    pub min_target: f32,
+    pub levels: u32,
+    pub timeout: u32,
+}
+
+impl HomeostatSpec {
+    fn settings(&self) -> LeakHomeostatSettings {
+        LeakHomeostatSettings {
+            rule: if self.counter { LeakRule::Counter } else { LeakRule::Proportional },
+            target: if self.current { LeakTarget::Current } else { LeakTarget::Coefficient },
+            set_point: if self.per_neuron { LeakSetPoint::PerNeuron } else { LeakSetPoint::Area },
+            silent_neurons: if self.unregulated { SilentNeurons::Unregulated } else { SilentNeurons::OneSided },
+            target_firing_per_burst: self.target_rate,
+            rate_ema_tau_bursts: self.tau,
+            gain: self.gain,
+            min: self.min,
+            max: self.max,
+            update_every_n_bursts: self.every_n,
+            arm_bursts: self.arm_bursts,
+            arm_tau_bursts: None,
+            min_target_firing_per_burst: self.min_target,
+            leak_levels: self.levels,
+            counter_timeout_bursts: self.timeout,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MappingSpec {
     pub source: usize,
     pub destination: usize,
+    /// For one that learns, the weight it starts with
     pub strength: f32,
+    /// It learns, and waits for reward
+    #[serde(default)]
+    pub learning: Option<LearningSpec>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LearningSpec {
+    pub window: u16,
+    pub constant: i64,
+    pub ltp_multiplier: i8,
+    pub ltd_multiplier: i8,
+    pub decay_bursts: u32,
+    pub learning_rate: f32,
+    pub max_weight: Option<f32>,
+    pub ignores_one_sided_firing: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ModulatorSpec {
-    /// "gate" or "gain"
+    /// See `kind_of`
     pub kind: String,
     pub magnitude_percent: f32,
     /// Duration and rest of the driver, or none
@@ -96,6 +185,28 @@ pub struct ModulatorSpec {
     pub driver_input_bursts: Vec<usize>,
     /// The mappings that list it
     pub mappings: Vec<usize>,
+    #[serde(default)]
+    pub areas: Vec<usize>,
+    /// The charge of its driver at which it has its full strength, if it follows that
+    #[serde(default)]
+    pub full_scale: Option<f32>,
+    /// The charge of each of the inputs. Without them it is a strong one
+    #[serde(default)]
+    pub driver_potentials: Vec<f32>,
+}
+
+fn kind_of(name: &str) -> ModulatorKind {
+    match name {
+        "gate" => ModulatorKind::Gate,
+        "gain" => ModulatorKind::TransmissionGain,
+        "threshold" => ModulatorKind::FiringThreshold,
+        "excitability" => ModulatorKind::FiringProbability,
+        "leak" => ModulatorKind::Leak,
+        "constant_leak" => ModulatorKind::ConstantLeak,
+        "reward" => ModulatorKind::Reward,
+        "learning_rate" => ModulatorKind::LearningRate,
+        _ => panic!("unknown kind {name}"),
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -117,6 +228,9 @@ pub struct Spec {
     pub modulators: Vec<ModulatorSpec>,
     pub inputs: Vec<InputSpec>,
     pub old_fires: Vec<Vec<(usize, usize)>>,
+    /// For a circuit whose mapping learns, instead of the fires: the bits of the weight and trace of every synapse, every 25 bursts
+    #[serde(default)]
+    pub old_weights: Vec<Vec<(u32, u32)>>,
 }
 
 /// Neurons are numbered area after area, then one per modulator driver. Gives where each area starts, and the total
@@ -173,24 +287,40 @@ impl New {
     }
 
     fn legacy(&mut self, neurons: usize, threshold: f32, accumulate: bool, refractory: f32, countdowns: Vec<f32>) -> Area {
+        let spec = AreaSpec {
+            neurons,
+            threshold,
+            accumulate,
+            refractory: 0,
+            fire_limit: 0,
+            snooze: 0,
+            output: 1.0,
+            leak: 0.0,
+            constant_leak: 0.0,
+            homeostat: None,
+        };
+        self.area(&spec, refractory, countdowns)
+    }
+
+    fn area(&mut self, spec: &AreaSpec, refractory: f32, countdowns: Vec<f32>) -> Area {
         let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
         let properties = NMFeagiLegacyDataCorticalProperties::<NMFeagiLegacyQuantStandard32Bit> {
             refractory_period: Period::new(refractory),
-            firing_threshold: CorticalAreaNeuronPotential::new(threshold),
-            leak_coefficient: zero,
+            firing_threshold: CorticalAreaNeuronPotential::new(spec.threshold),
+            leak_coefficient: CorticalAreaNeuronPotential::new(spec.leak),
             leak_variability: zero,
             postsynaptic_current: zero,
             postsynaptic_current_max: zero,
             degeneration: zero,
             firing_threshold_limit: zero,
             excitability: CorticalAreaNeuronPotential::QUANT_ONE,
-            consecutive_fire_count_max: 0,
-            snooze_period: Period::QUANT_ZERO,
-            is_accumulating_charge: accumulate,
+            consecutive_fire_count_max: spec.fire_limit,
+            snooze_period: Period::new(spec.snooze as f32),
+            is_accumulating_charge: spec.accumulate,
         };
         let storage = NeurogenesisByStorage::<Fiq, NMFeagiLegacyQuantStandard32Bit>::new(
-            layout(neurons),
-            universal(1.0),
+            layout(spec.neurons),
+            universal(spec.output),
             properties,
             Default::default(),
             NMFeagiLegacyDataCorticalVariance {
@@ -207,7 +337,7 @@ impl New {
         );
         self.add_area(
             NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))),
-            neurons,
+            spec.neurons,
         )
     }
 
@@ -229,10 +359,52 @@ impl New {
                 axon_bundle_variance: (),
             },
         );
+        self.map_data(source, destination, SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into())
+    }
+
+    fn map_learning(
+        &mut self,
+        source: Area,
+        destination: Area,
+        mapper: ConnectivityRuleMapperEnum<Fiq>,
+        start_weight: f32,
+        learning: &LearningSpec,
+    ) -> ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<Fiq> {
+        let properties = SMV2VPlasticDataAxonBundleProperties {
+            start_weight,
+            is_inhibitory: false,
+            mode: PlasticityMode::RewardGated,
+            rule: PlasticityRuleSettings {
+                window: PlasticityWindow::new(learning.window).unwrap(),
+                constant: learning.constant,
+                ltp_multiplier: learning.ltp_multiplier,
+                ltd_multiplier: learning.ltd_multiplier,
+                learning_rate: learning.learning_rate,
+                trace_decay_bursts: learning.decay_bursts,
+                max_weight: learning.max_weight,
+                one_sided_firing: if learning.ignores_one_sided_firing {
+                    OneSidedFiring::IsIgnored
+                } else {
+                    OneSidedFiring::Weakens
+                },
+                is_associative: false,
+            },
+        };
+        let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap();
+        let generator = VoxelToVoxelSynaptogenesisGenerator::<Fiq, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
+        self.map_data(source, destination, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into())
+    }
+
+    fn map_data(
+        &mut self,
+        source: Area,
+        destination: Area,
+        synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<Fiq>>,
+    ) -> ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<Fiq> {
         let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: source,
             destination_index: destination,
-            synaptogenesis: SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(),
+            synaptogenesis,
             delay: SynapticDelay::SHORTEST,
         };
         match self.edit(add.into()) {
@@ -242,8 +414,16 @@ impl New {
     }
 }
 
-/// Per burst, what fired, with the drivers after the circuit, and which modulators were in effect
-fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
+/// What came out of one burst
+struct Burst {
+    /// The drivers after the circuit
+    fired: Vec<bool>,
+    in_effect: Vec<bool>,
+    /// The bits of the weight and trace of every synapse that learns
+    weights: Vec<(u32, u32)>,
+}
+
+fn run_new(spec: &Spec) -> Vec<Burst> {
     let (transmitter, receiver): (_, AllocVisualizationReceiver<Fiq>) = FeagiChannelAllocBuilder::create_channels(2);
     let engine = block_on_thread(<Engine as BurstEngine<Fiq, Visualization>>::init_burst_engine(
         CPURayonBurstEngineInitParameters { run_seed: 1, ..Default::default() },
@@ -262,7 +442,7 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
     let circuit: Vec<Area> = spec
         .areas
         .iter()
-        .map(|a| new.legacy(a.neurons, a.threshold, a.accumulate, a.refractory as f32, vec![0.0; a.neurons]))
+        .map(|a| new.area(a, a.refractory as f32, vec![0.0; a.neurons]))
         .collect();
     let drivers: Vec<Area> = spec.modulators.iter().map(|_| new.legacy(1, 1.0, false, 0.0, vec![0.0])).collect();
     let bundles: Vec<_> = spec
@@ -273,7 +453,12 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
                 ConnectivityRuleMapperAllToAll::init_generator(layout(spec.areas[m.source].neurons), layout(spec.areas[m.destination].neurons), ())
                     .unwrap()
                     .into_enum();
-            new.map(circuit[m.source], circuit[m.destination], mapper, m.strength).mapping_axon_index
+            let (source, destination) = (circuit[m.source], circuit[m.destination]);
+            match &m.learning {
+                Some(learning) => new.map_learning(source, destination, mapper, m.strength, learning),
+                None => new.map(source, destination, mapper, m.strength),
+            }
+            .mapping_axon_index
         })
         .collect();
 
@@ -283,8 +468,9 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
         events.push((input.burst, input.area, input.neuron, input.potential));
     }
     for (index, modulator) in spec.modulators.iter().enumerate() {
-        for burst in &modulator.driver_input_bursts {
-            events.push((*burst, spec.areas.len() + index, 0, DRIVER_POTENTIAL));
+        for (input, burst) in modulator.driver_input_bursts.iter().enumerate() {
+            let potential = modulator.driver_potentials.get(input).copied().unwrap_or(DRIVER_POTENTIAL);
+            events.push((*burst, spec.areas.len() + index, 0, potential));
         }
     }
     if !events.is_empty() {
@@ -344,13 +530,10 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
         .enumerate()
         .map(|(index, m)| ModulatorPlacement {
             settings: ModulatorSettings::new(
-                if m.kind == "gate" {
-                    ModulatorKind::Gate
-                } else {
-                    ModulatorKind::TransmissionGain
-                },
+                kind_of(&m.kind),
                 m.magnitude_percent,
-                ModulatorStrength::Fixed,
+                m.full_scale
+                    .map_or(ModulatorStrength::Fixed, |full_scale| ModulatorStrength::Graded { full_scale }),
                 match m.timing {
                     // A driver with a duration rested for at least one burst
                     Some((duration_bursts, rest)) => ModulatorTiming {
@@ -375,10 +558,33 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
             mappings.push((*bundle, ModulatorListIndex::new(lists.len() as u16)));
         }
     }
+    let mut areas = Vec::new();
+    for (area, target) in circuit.iter().enumerate() {
+        let listed = spec.modulators.iter().enumerate().filter(|(_, m)| m.areas.contains(&area));
+        let listed: Vec<_> = listed.map(|(index, _)| ModulatorIndex::new(index as u16)).collect();
+        if !listed.is_empty() {
+            lists.push(listed);
+            areas.push((*target, ModulatorListIndex::new(lists.len() as u16)));
+        }
+        let (constant_leak, homeostat) = (spec.areas[area].constant_leak, spec.areas[area].homeostat.as_ref());
+        if constant_leak > 0.0 || homeostat.is_some() {
+            let settings = LeakRegulationSettings {
+                constant_leak,
+                homeostat: homeostat.map(HomeostatSpec::settings),
+            };
+            new.edit(
+                ConnectomeReshapeStepLeakRegulationSet {
+                    area: *target,
+                    settings: Some(settings),
+                }
+                .into(),
+            );
+        }
+    }
     let plan = ConnectomeReshapeStepModulationReplace {
         modulators: placements,
         lists,
-        areas: vec![],
+        areas,
         mappings,
         learned_mappings: vec![],
     };
@@ -401,7 +607,9 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
         }
         let (_, connectome) = new.engine.get_connectome_allocator_and_connectome_data();
         let in_effect = connectome.modulation.signals().iter().map(|signal| signal.signal != 0.0).collect();
-        out.push((row, in_effect));
+        let synapses = connectome.synapse_model_data.voxel_plastic_float_32.store().iter();
+        let weights = synapses.map(|synapse| (synapse.internal.weight.to_bits(), synapse.internal.trace.to_bits())).collect();
+        out.push(Burst { fired: row, in_effect, weights });
     }
     out
 }
@@ -422,18 +630,24 @@ fn flat(spec: &Spec, fires: &[(usize, usize)]) -> Vec<bool> {
     row
 }
 
-fn replay(file: &str) {
+fn load(file: &str) -> Spec {
     let path = format!("{}/tests/data/{file}", env!("CARGO_MANIFEST_DIR"));
-    let spec: Spec = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn replay(file: &str) {
+    let spec = load(file);
     let new = run_new(&spec);
     assert_eq!(new.len(), spec.old_fires.len());
     let mut fires = 0;
-    for (burst, ((fired, in_effect), old)) in new.iter().zip(&spec.old_fires).enumerate() {
+    for (burst, (Burst { fired, in_effect, .. }, old)) in new.iter().zip(&spec.old_fires).enumerate() {
         let old = flat(&spec, old);
         fires += old.iter().filter(|fired| **fired).count();
         let circuit = old.len() - spec.modulators.len();
         assert_eq!(fired[..circuit], old[..circuit], "{file}, burst {burst}: the circuit");
-        assert_eq!(in_effect, &old[circuit..], "{file}, burst {burst}: the modulators");
+        // A modulator with a magnitude of 0 never says anything
+        let says: Vec<bool> = spec.modulators.iter().zip(&old[circuit..]).map(|(m, fired)| *fired && m.magnitude_percent != 0.0).collect();
+        assert_eq!(in_effect, &says, "{file}, burst {burst}: the modulators");
         let stimulated: Vec<bool> = spec.modulators.iter().map(|m| m.driver_input_bursts.contains(&burst)).collect();
         assert_eq!(fired[circuit..], stimulated, "{file}, burst {burst}: the drivers");
     }
@@ -453,4 +667,28 @@ fn a_gain_with_a_gate_fires_as_the_old_engine_did() {
 #[test]
 fn a_driver_with_a_duration_of_5_fires_as_the_old_engine_did() {
     replay("modulators-duration-5.json");
+}
+
+#[test]
+fn a_threshold_and_a_chance_to_fire_act_as_in_the_old_engine() {
+    replay("modulators-firing.json");
+}
+
+#[test]
+fn both_leaks_act_as_in_the_old_engine() {
+    replay("modulators-leak.json");
+}
+
+/// Every weight and trace, to the last bit
+#[test]
+fn a_mapping_learns_from_rewards_as_in_the_old_engine() {
+    let spec = load("modulators-reward.json");
+    let new = run_new(&spec);
+    let every = spec.bursts / spec.old_weights.len();
+    let mut changes = 0;
+    for (number, old) in spec.old_weights.iter().enumerate() {
+        assert_eq!(&new[every * (number + 1) - 1].weights, old, "after burst {}", every * (number + 1) - 1);
+        changes += usize::from(number > 0 && old != &spec.old_weights[number - 1]);
+    }
+    assert!(changes > 3, "the recording learns something: {changes} changes");
 }

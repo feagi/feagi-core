@@ -402,6 +402,32 @@ fn memory_formations_multiply_and_freezes_add_up() {
     assert!(closed.formation().is_closed() && closed.is_frozen());
 }
 
+/// 1.5 * 2.0 = 3.0; added they would be 2.5
+#[test]
+fn two_of_every_other_kind_that_is_a_factor_multiply_too() {
+    let two = |kind: ModulatorKind| active(&[(kind, 50.0), (kind, 100.0)]);
+    let learning = on_one_list(&two(ModulatorKind::LearningRate), |levels, list| levels.mapping(list));
+    let leak = on_one_list(&two(ModulatorKind::Leak), |levels, list| levels.leak(list));
+    let constant_leak = on_one_list(&two(ModulatorKind::ConstantLeak), |levels, list| levels.leak(list));
+    let threshold = on_one_list(&two(ModulatorKind::FiringThreshold), |levels, list| levels.firing(list));
+    let chance = on_one_list(&two(ModulatorKind::FiringProbability), |levels, list| levels.firing(list));
+    assert_eq!(learning.learning_rate().factor(), 3.0);
+    assert_eq!((leak.modulate_leak(0.125), constant_leak.modulate_constant_leak(0.125)), (0.375, 0.375));
+    assert_eq!((threshold.threshold, chance.chance), (Some(3.0), Some(3.0)));
+}
+
+/// One of them in effect is enough, wherever it is on the list
+#[test]
+fn any_freeze_of_a_list_freezes() {
+    let signal = |signal: f32| ModulatorSignal {
+        kind: ModulatorKind::MemoryFreeze,
+        signal,
+    };
+    for signals in [[signal(1.0), signal(0.0)], [signal(0.0), signal(1.0)]] {
+        assert!(on_one_list(&signals, |levels, list| levels.memory(list)).is_frozen());
+    }
+}
+
 /// The order of a list decides the last digit of a product, so it must be kept
 #[test]
 fn a_list_is_read_in_its_order() {
