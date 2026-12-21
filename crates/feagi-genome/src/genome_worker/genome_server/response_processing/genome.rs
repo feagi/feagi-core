@@ -11,7 +11,10 @@ pub(crate) async fn genome_response(responder: &FeagiCategoryResponder<GenomeReq
         .try_process_next(async |request: GenomeRequests| match &request {
             GenomeRequests::Nothing => GenomeResponses::Nothing,
             GenomeRequests::ReadCorticalTemplate(_) => {
-                let templates = unit_codes::sensors().chain(unit_codes::motors()).map(|unit| (unit_codes::unit_key(unit).to_string(), template(unit))).collect();
+                let templates = unit_codes::sensors()
+                    .chain(unit_codes::motors())
+                    .map(|unit| (unit_codes::unit_key(unit).to_string(), template(unit)))
+                    .collect();
                 GenomeResponses::ReadCorticalTemplate(Ok(ReadCorticalTemplateFeagiRequestMessageResponse { templates }))
             }
             _ => GenomeRequestCategory::not_implemented_response(&request),

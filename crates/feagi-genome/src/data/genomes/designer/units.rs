@@ -41,7 +41,10 @@ pub(crate) enum CreateCorticalUnitError<FIQ: FeagiIndexQuantization> {
     #[error(transparent)]
     Create(#[from] CreateCorticalAreaError<FIQ>),
     #[error("Area {id} of the unit, which exists already, can't be resized: {error}")]
-    Resize { id: CorticalIdentifier, error: ResizeCorticalAreaError<FIQ> },
+    Resize {
+        id: CorticalIdentifier,
+        error: ResizeCorticalAreaError<FIQ>,
+    },
 }
 
 impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for CreateCorticalUnitError<FIQ> {
@@ -73,7 +76,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(GenomeConnectomeEditError::EngineDamaged.into());
         }
         let checked = request.check()?;
-        let NewUnitPlace { parent_region, anchor, position_2d } = place;
+        let NewUnitPlace {
+            parent_region,
+            anchor,
+            position_2d,
+        } = place;
         let allowed_regions = match checked.unit() {
             Unit::Sensor(_) => <CSTSensorUnitArea as CorticalSubType>::ALLOWED_REGIONS,
             Unit::Motor(_) => <CSTMotorUnitArea as CorticalSubType>::ALLOWED_REGIONS,
@@ -93,10 +100,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for new in checked.areas(0) {
             let unit_area = new.unit_area();
             let dimensions = new.size();
-            let found = self.cortical_areas.iter().find(|(_, (area, _))| area.unit_area.is_some_and(|other| other.occupies_same_place(&unit_area)));
+            let found = self
+                .cortical_areas
+                .iter()
+                .find(|(_, (area, _))| area.unit_area.is_some_and(|other| other.occupies_same_place(&unit_area)));
             if let Some((&id, _)) = found {
-                if self.check_resize(&id, dimensions, unit_area.channels(), None).map_err(|error| Error::Resize { id, error })? != ResizeNeeded::Nothing {
-                    to_resize.push(ToResize { id, dimensions, channels: unit_area.channels() });
+                if self
+                    .check_resize(&id, dimensions, unit_area.channels(), None)
+                    .map_err(|error| Error::Resize { id, error })?
+                    != ResizeNeeded::Nothing
+                {
+                    to_resize.push(ToResize {
+                        id,
+                        dimensions,
+                        channels: unit_area.channels(),
+                    });
                 }
                 continue;
             }
@@ -104,7 +122,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 return Err(Error::AreaTooLarge { area: unit_area.area() });
             }
             let spawning_request = new_area::spawning_request::<FIQ>(unit_area.role(), dimensions, new.firing_threshold());
-            let id = spawning_request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).map_err(CreateCorticalAreaError::from)?;
+            let id = spawning_request
+                .roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)
+                .map_err(CreateCorticalAreaError::from)?;
             if self.contains_cortical_area_id(&id) || new_areas.iter().any(|(other, _)| *other == id) {
                 return Err(CreateCorticalAreaError::CollidingCorticalID(id).into());
             }
@@ -112,16 +132,32 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let [dx, dy, dz] = new.position();
             let positioning = GenomeObjectPositioning {
                 position_2d,
-                position_3d: GenomeObjectCoordinate3D::new_from_array([x.saturating_add(i64::from(dx)), y.saturating_add(i64::from(dy)), z.saturating_add(i64::from(dz))]),
+                position_3d: GenomeObjectCoordinate3D::new_from_array([
+                    x.saturating_add(i64::from(dx)),
+                    y.saturating_add(i64::from(dy)),
+                    z.saturating_add(i64::from(dz)),
+                ]),
             };
             let name = name.map_or_else(|| new.name().to_string(), str::to_string);
             let metadata = GenomeObjectMetadata::new(name, String::new());
-            new_areas.push((id, CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), Some(unit_area), None)));
+            new_areas.push((
+                id,
+                CorticalAreaContainer::new(
+                    metadata,
+                    positioning,
+                    parent_region,
+                    spawning_request.export_internal_neurogenesis(),
+                    Some(unit_area),
+                    None,
+                ),
+            ));
         }
 
         let mut made = UnitAreasMade::default();
         for ToResize { id, dimensions, channels } in to_resize {
-            self.resize_cortical_area(&id, dimensions, channels, None).await.map_err(|error| Error::Resize { id, error })?;
+            self.resize_cortical_area(&id, dimensions, channels, None)
+                .await
+                .map_err(|error| Error::Resize { id, error })?;
             made.resized.push(id);
         }
         if new_areas.is_empty() {

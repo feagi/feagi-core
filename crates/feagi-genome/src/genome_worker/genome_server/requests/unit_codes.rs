@@ -85,7 +85,12 @@ pub fn motors() -> impl Iterator<Item = Unit> {
 pub const fn coding_number(coding: AreaCoding) -> u16 {
     match coding {
         AreaCoding::Boolean => 0,
-        AreaCoding::Percentage { values, signed, frames, placement } => {
+        AreaCoding::Percentage {
+            values,
+            signed,
+            frames,
+            placement,
+        } => {
             let first = if signed { SIGNED_PERCENTAGE } else { UNSIGNED_PERCENTAGE };
             let placement = match placement {
                 Placement::Linear => 0,
@@ -156,7 +161,9 @@ pub const fn signage_text(coding: AreaCoding) -> &'static str {
 pub const fn frames_of(coding: AreaCoding) -> Option<Frames> {
     match coding {
         AreaCoding::Boolean => None,
-        AreaCoding::Percentage { frames, .. } | AreaCoding::Picture { frames } | AreaCoding::Grid { frames } | AreaCoding::Pose { frames, .. } => Some(frames),
+        AreaCoding::Percentage { frames, .. } | AreaCoding::Picture { frames } | AreaCoding::Grid { frames } | AreaCoding::Pose { frames, .. } => {
+            Some(frames)
+        }
     }
 }
 
