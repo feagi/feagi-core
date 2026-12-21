@@ -176,7 +176,7 @@ pub enum AgentRegistrationReply {
 }
 
 /// `unit` is the place of the unit in the request
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum RegistrationRefusal {
     #[error("The brain supports version {supported} of the registration")]
     UnknownVersion { supported: u8 },
@@ -200,4 +200,7 @@ pub enum RegistrationRefusal {
     SizeDiffers { unit: u8, area: u8, asked: [u32; 3], found: [u32; 3] },
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
+    /// Only one agent at a time can give values to a sensor. Any number can read a motor
+    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\"", used_by.as_str())]
+    SensorInUse { unit: u8, area: u8, used_by: FeagiAgentIdentifier },
 }

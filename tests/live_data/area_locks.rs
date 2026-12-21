@@ -207,3 +207,112 @@ fn an_agent_too_many_locks_nothing() {
     worker.join().unwrap();
     brain.stop();
 }
+
+//region Two programs for one sensor
+
+fn sensor_in_use(unit: u8) -> RegistrationRefusal {
+    RegistrationRefusal::SensorInUse {
+        unit,
+        area: 0,
+        used_by: id("first"),
+    }
+}
+
+#[test]
+fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
+    let brain = Brain::start();
+    let (sensor, motor) = (brain.sensor(), brain.motor());
+    let mut first = new_agent(brain.zenoh, "first");
+    next_burst(&mut first);
+    let refused = |units: &[CorticalUnitSpawnRequest]| match connection(brain.zenoh, "second", units) {
+        Err(ConnectionError::Refused(refusal)) => refusal,
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("accepted"),
+    };
+    assert_eq!(refused(&[proximity()]), sensor_in_use(0));
+    // The motor alone would be fine, but nothing is registered by half
+    assert_eq!(refused(&[servo(), proximity()]), sensor_in_use(1));
+    assert_eq!(
+        sensor_in_use(1).to_string(),
+        "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\""
+    );
+
+    // A connection lost in between would show here
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(1) {
+        let event = first.next_event(LIMIT);
+        assert!(matches!(event, AgentEvent::Burst(_)), "{event:?}");
+    }
+    check_values(&mut first, &round_values(0));
+
+    // What was refused holds nothing
+    first.stop();
+    brain.assert_gets_free(&sensor);
+    brain.assert_gets_free(&motor);
+    brain.stop();
+}
+
+/// Waits until the agent is refused as the sensor is in use
+fn wait_until_refused(agent: &mut FeagiAgent) {
+    match agent.next_event(LIMIT) {
+        AgentEvent::NotConnected(ConnectionError::Refused(refusal)) => assert_eq!(refusal, sensor_in_use(0)),
+        other => panic!("{other:?} instead of the refusal"),
+    }
+}
+
+/// Without doing anything for it
+fn wait_until_connected(agent: &mut FeagiAgent) {
+    let start = Instant::now();
+    while !matches!(agent.next_event(LIMIT), AgentEvent::Connected) {
+        assert!(start.elapsed() < LIMIT, "still refused");
+    }
+    next_burst(agent);
+    check_values(agent, &round_values(0));
+}
+
+#[test]
+fn the_second_program_gets_the_sensor_once_the_first_stopped() {
+    let brain = Brain::start();
+    let mut first = new_agent(brain.zenoh, "first");
+    next_burst(&mut first);
+    let mut second = new_agent(brain.zenoh, "second");
+    wait_until_refused(&mut second);
+    first.stop();
+    wait_until_connected(&mut second);
+    second.stop();
+    brain.stop();
+}
+
+#[test]
+fn the_second_program_gets_the_sensor_once_the_link_of_the_first_broke() {
+    let brain = Brain::start();
+    let relay = Relay::start(brain.zenoh);
+    let mut first = new_agent(relay.address, "first");
+    next_burst(&mut first);
+    let mut second = new_agent(brain.zenoh, "second");
+    wait_until_refused(&mut second);
+    relay.cut();
+    wait_until_connected(&mut second);
+    first.stop();
+    second.stop();
+    brain.stop();
+}
+
+#[test]
+fn the_second_program_gets_the_sensor_once_the_first_was_replaced_without_it() {
+    let brain = Brain::start();
+    let mut first = new_agent(brain.zenoh, "first");
+    next_burst(&mut first);
+    let mut second = new_agent(brain.zenoh, "second");
+    wait_until_refused(&mut second);
+    let mut without_sensor = FeagiAgent::new(network(brain.zenoh), id("first"), &[servo()]).unwrap();
+    next_burst(&mut without_sensor);
+    wait_until_connected(&mut second);
+    next_burst(&mut without_sensor);
+    first.stop();
+    without_sensor.stop();
+    second.stop();
+    brain.stop();
+}
+
+//endregion

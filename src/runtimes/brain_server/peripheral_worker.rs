@@ -357,6 +357,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         request: AgentRegistrationRequest,
         found: Vec<FoundUnitArea<FIQ>>,
     ) -> Result<AcceptedRegistration, RegistrationRefusal> {
+        if let Some(refusal) = self.find_sensor_in_use(&request, &found) {
+            self.ended_sessions.push(session);
+            return Err(refusal);
+        }
         let areas = found
             .iter()
             .map(|area| RegisteredArea {
@@ -389,6 +393,23 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         }
         self.forget(&replaced);
         Ok(AcceptedRegistration { session, areas })
+    }
+
+    /// The first sensor that another agent gives values to. One this registration replaces is not another
+    fn find_sensor_in_use(&self, request: &AgentRegistrationRequest, found: &[FoundUnitArea<FIQ>]) -> Option<RegistrationRefusal> {
+        let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| *agent.id() != request.agent_id && agent.node_id() != request.agent_node_id;
+        found
+            .iter()
+            .filter(|area| matches!(area.unit_area.role(), UnitAreaRole::Sensor { .. }))
+            .find_map(|area| {
+                let uses_it = |agent: &&RegisteredAgent<AreaLink<FIQ>>| agent.areas().iter().any(|used| used.link.engine_index == area.engine_index);
+                let used_by = self.agents.agents().iter().filter(is_other).find(uses_it)?;
+                Some(RegistrationRefusal::SensorInUse {
+                    unit: area.unit,
+                    area: area.unit_area.area(),
+                    used_by: used_by.id().clone(),
+                })
+            })
     }
 
     //endregion
