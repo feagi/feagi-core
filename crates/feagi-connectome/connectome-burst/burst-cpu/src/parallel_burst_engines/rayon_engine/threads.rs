@@ -83,5 +83,8 @@ pub(super) fn automatic_threads(neurons_and_synapses: usize, cores: usize) -> us
 }
 
 fn new_pool(threads: usize) -> Result<ThreadPool, rayon::ThreadPoolBuildError> {
-    ThreadPoolBuilder::new().num_threads(threads).thread_name(|thread| format!("feagi-burst-{thread}")).build()
+    ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|thread| format!("feagi-burst-{thread}"))
+        .build()
 }

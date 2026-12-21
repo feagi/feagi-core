@@ -19,14 +19,21 @@ fn brain() -> (RealBrain, Layout) {
 /// The number of neurons and synapses that requests answer
 fn counts(brain: &mut RealBrain) -> (usize, usize) {
     let mut ask = |request| block_on_thread(brain.requesters.connectome.make_request(request)).unwrap();
-    let ConnectomeResponses::ReadStats(Ok(stats)) = ask(ConnectomeRequests::ReadStats(ReadConnectomeStats {})) else { panic!("no stats") };
-    let ConnectomeResponses::ReadSynapseCount(Ok(synapses)) = ask(ConnectomeRequests::ReadSynapseCount(ReadSynapseCountFeagiRequestMessage {})) else { panic!("no count") };
+    let ConnectomeResponses::ReadStats(Ok(stats)) = ask(ConnectomeRequests::ReadStats(ReadConnectomeStats {})) else {
+        panic!("no stats")
+    };
+    let ConnectomeResponses::ReadSynapseCount(Ok(synapses)) = ask(ConnectomeRequests::ReadSynapseCount(ReadSynapseCountFeagiRequestMessage {}))
+    else {
+        panic!("no count")
+    };
     (stats.neuron_count as usize, synapses.count as usize)
 }
 
 fn control(brain: &mut RealBrain, action: BurstEngineAction) {
     let request = BurstEngineRequests::CreateControl(CreateControlFeagiRequestMessage { action });
-    let BurstEngineResponses::CreateControl(Ok(_)) = block_on_thread(brain.requesters.burst_engine.make_request(request)).unwrap() else { panic!("not done") };
+    let BurstEngineResponses::CreateControl(Ok(_)) = block_on_thread(brain.requesters.burst_engine.make_request(request)).unwrap() else {
+        panic!("not done")
+    };
 }
 
 #[test]

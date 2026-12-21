@@ -296,17 +296,24 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
             if mapping.source == area {
                 let words = mapping.pieces.iter().map(|piece| piece.notes.long_term_source.len()).max().unwrap_or(0);
                 for word in 0..words {
-                    let noted = mapping.pieces.iter().fold(0u64, |noted, piece| noted | piece.notes.long_term_source.get(word).copied().unwrap_or(0));
+                    let noted = mapping
+                        .pieces
+                        .iter()
+                        .fold(0u64, |noted, piece| noted | piece.notes.long_term_source.get(word).copied().unwrap_or(0));
                     bits_of(noted).for_each(|bit| on_slot(word as u32 * 64 + bit));
                 }
             }
             if mapping.destination == area {
-                let words = mapping.pieces.iter().map(|piece| piece.notes.long_term_destination.len()).max().unwrap_or(0);
+                let words = mapping
+                    .pieces
+                    .iter()
+                    .map(|piece| piece.notes.long_term_destination.len())
+                    .max()
+                    .unwrap_or(0);
                 for word in 0..words {
-                    let noted = mapping
-                        .pieces
-                        .iter()
-                        .fold(0u64, |noted, piece| noted | piece.notes.long_term_destination.get(word).copied().unwrap_or(0));
+                    let noted = mapping.pieces.iter().fold(0u64, |noted, piece| {
+                        noted | piece.notes.long_term_destination.get(word).copied().unwrap_or(0)
+                    });
                     bits_of(noted).for_each(|bit| on_slot(word as u32 * 64 + bit));
                 }
             }
@@ -318,7 +325,12 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
     /// first, a word of 64 slots at a time
     pub(super) fn for_each_count(&self, area: Area<FIQ>, high_water: usize, everything: bool, mut on_count: impl FnMut(u32, u32)) {
         // Over the mappings directly: this runs in every burst for every memory area, and a list of them would be a heap allocation
-        let pieces = || self.mappings.iter().filter(|mapping| mapping.source == area).flat_map(|mapping| mapping.pieces.iter());
+        let pieces = || {
+            self.mappings
+                .iter()
+                .filter(|mapping| mapping.source == area)
+                .flat_map(|mapping| mapping.pieces.iter())
+        };
         let words = high_water.div_ceil(64);
         for word in 0..words {
             let noted = if everything {
@@ -497,16 +509,19 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         if !mappings.iter().any(|mapping| mapping.lacks_links) {
             return;
         }
-        mappings.par_iter_mut().filter(|mapping| mapping.lacks_links).for_each(|mapping| mapping.make_new_links());
+        mappings
+            .par_iter_mut()
+            .filter(|mapping| mapping.lacks_links)
+            .for_each(|mapping| mapping.make_new_links());
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
-    fn tables(
-        &self,
-        mapping: &RayonLearnedMapping<FIQ>,
-    ) -> Option<(&RayonTableCorticalElement<FIQ>, &RayonTableCorticalElement<FIQ>)> {
-        Some((self.table.cortical_lookups.get(mapping.source)?, self.table.cortical_lookups.get(mapping.destination)?))
+    fn tables(&self, mapping: &RayonLearnedMapping<FIQ>) -> Option<(&RayonTableCorticalElement<FIQ>, &RayonTableCorticalElement<FIQ>)> {
+        Some((
+            self.table.cortical_lookups.get(mapping.source)?,
+            self.table.cortical_lookups.get(mapping.destination)?,
+        ))
     }
 
     fn memory_neuron(&self, table: &RayonTableCorticalElement<FIQ>, slot: u32) -> &MemoryNeuron {
@@ -701,9 +716,23 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         // destination candidates. A memory destination needs them only for new links, and only if its recalled fires count
         let mut area_fired_in_window = false;
         if has_step && !destination_is_memory {
-            area_fired_in_window = self.window_words(destination_area, destination, destination_high, false, window, &mut candidates.destination_words);
+            area_fired_in_window = self.window_words(
+                destination_area,
+                destination,
+                destination_high,
+                false,
+                window,
+                &mut candidates.destination_words,
+            );
         } else if makes_links && destination_is_memory && destination_from_words {
-            self.window_words(destination_area, destination, destination_high, true, window, &mut candidates.destination_words);
+            self.window_words(
+                destination_area,
+                destination,
+                destination_high,
+                true,
+                window,
+                &mut candidates.destination_words,
+            );
         } else {
             candidates.destination_words.clear();
         }
@@ -745,7 +774,10 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             NM => self.run_pieces_into::<<NM as MembranePotentialQuantization>::MembranePotentialQuant>(mapping, source, destination, burst),
             _ => panic!("Unsupported QuantKind")
         );
-        mapping.lacks_links = mapping.pieces.iter().any(|piece| piece.scratch.missing.last().is_some_and(|missing| *missing > 0));
+        mapping.lacks_links = mapping
+            .pieces
+            .iter()
+            .any(|piece| piece.scratch.missing.last().is_some_and(|missing| *missing > 0));
     }
 
     fn run_pieces_into<DQ: RayonInputSlotQuant>(
@@ -784,7 +816,11 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         // neurons at the least, so it is never a large loop, and a full piece gets an item of its own
         let work = pieces.iter().map(|piece| piece.links_in_use as usize).sum::<usize>() + burst.destination_high + run.candidates.source.len();
         let per_item = pieces_per_item(work, pieces.len());
-        pieces.par_iter_mut().enumerate().with_min_len(per_item).for_each(|(index, piece)| run.step::<DQ>(index, piece));
+        pieces
+            .par_iter_mut()
+            .enumerate()
+            .with_min_len(per_item)
+            .for_each(|(index, piece)| run.step::<DQ>(index, piece));
     }
 }
 
@@ -831,7 +867,9 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
             // Written in every burst, also with 0: what a neuron got in the burst before must not stay
             self.map.for_each_own_block(index, burst.destination_high, |block| {
                 for neuron in block {
-                    reads.write_input::<DQ>(self.destination, self.place, neuron, |slot| *slot = CorticalAreaNeuronPotential::QUANT_ZERO);
+                    reads.write_input::<DQ>(self.destination, self.place, neuron, |slot| {
+                        *slot = CorticalAreaNeuronPotential::QUANT_ZERO
+                    });
                 }
             });
 
@@ -867,7 +905,11 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                             .expect("a memory area's slots are among the neurons of its model")
                     });
                     store.visit(slot32, |link| {
-                        debug_assert_eq!(self.map.piece_of(link.destination as usize), index, "a piece holds links to its own neurons only");
+                        debug_assert_eq!(
+                            self.map.piece_of(link.destination as usize),
+                            index,
+                            "a piece holds links to its own neurons only"
+                        );
                         // The destination memory is gone: freed before anything is sent to it
                         if burst.destination_is_memory {
                             let target = reads.memory_neuron(self.destination, link.destination);
@@ -936,9 +978,17 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
             self.map.for_each_own_block(index, burst.destination_high, |block| {
                 for neuron in block {
                     if bit_is_set(&self.candidates.destination_words, neuron) {
-                        let birth = if by_birth { reads.memory_neuron(self.destination, neuron as u32).birth_number() } else { 0 };
+                        let birth = if by_birth {
+                            reads.memory_neuron(self.destination, neuron as u32).birth_number()
+                        } else {
+                            0
+                        };
                         let key = if by_birth { birth } else { neuron as u32 };
-                        found.push(Candidate { key, slot: neuron as u32, birth });
+                        found.push(Candidate {
+                            key,
+                            slot: neuron as u32,
+                            birth,
+                        });
                     }
                 }
             });
@@ -946,7 +996,11 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                 sort_by_key(&mut piece.scratch.destination);
             }
         } else {
-            let own = self.candidates.destination_ring.iter().filter(|candidate| self.map.piece_of(candidate.slot as usize) == index);
+            let own = self
+                .candidates
+                .destination_ring
+                .iter()
+                .filter(|candidate| self.map.piece_of(candidate.slot as usize) == index);
             piece.scratch.destination.extend(own);
         }
         if piece.scratch.destination.is_empty() {
@@ -1022,7 +1076,11 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
 impl LearnedPiece {
     /// How many links phase 5d gave this piece. A piece without destination candidates has counted nothing and was given nothing
     fn granted(&self) -> u64 {
-        (if self.give_below == 0 { 0 } else { self.scratch.missing.get(self.give_below - 1).copied().unwrap_or(0) }) + self.give_at
+        (if self.give_below == 0 {
+            0
+        } else {
+            self.scratch.missing.get(self.give_below - 1).copied().unwrap_or(0)
+        }) + self.give_at
     }
 
     /// Makes the links phase 5d gave this piece: all those of the source candidates before `give_below`, and `give_at` of those of the one at

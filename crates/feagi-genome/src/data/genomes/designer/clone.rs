@@ -53,14 +53,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if !CSTProcessingInterconnect::owns_cortical_identifier(&source) {
             return Err(Error::NotCustomArea(source));
         }
-        if with_mappings && self.memory_inputs.iter().any(|(id, input)| id.source == source || input.twin == Some(source)) {
+        if with_mappings
+            && self
+                .memory_inputs
+                .iter()
+                .any(|(id, input)| id.source == source || input.twin == Some(source))
+        {
             return Err(Error::MemoryInputNotCloneable(source));
         }
         let copy_id = CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?;
         if self.contains_cortical_area_id(&copy_id) {
             return Err(Error::CollidingCorticalID(copy_id));
         }
-        let copy = CorticalAreaContainer::new(metadata, positioning, area.parent_region, area.neurogenesis.copy_neurogenesis_as_generator(), None, area.leak);
+        let copy = CorticalAreaContainer::new(
+            metadata,
+            positioning,
+            area.parent_region,
+            area.neurogenesis.copy_neurogenesis_as_generator(),
+            None,
+            area.leak,
+        );
         let mappings = match with_mappings {
             true => self.prepare_mappings_of_copy(source, copy_id).map_err(Error::MappingsRefused)?,
             false => Vec::new(),
@@ -74,7 +86,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 Ok(resumed) => resumed.map_err(Error::Connectome),
                 Err(error) => match self.is_engine_damaged {
                     true => Err(Error::EngineDamaged),
-                    false => self.delete_one_cortical_area(&copy_id).await.map_err(Error::Connectome).and(Err(Error::MappingsRefused(error))),
+                    false => self
+                        .delete_one_cortical_area(&copy_id)
+                        .await
+                        .map_err(Error::Connectome)
+                        .and(Err(Error::MappingsRefused(error))),
                 },
             },
         };

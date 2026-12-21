@@ -20,35 +20,63 @@ fn ask(brain: &mut RealBrain, request: MorphologyRequests) -> Value {
 }
 
 fn create(brain: &mut RealBrain, name: &str, vectors: Value) -> Value {
-    ask(brain, MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage {
-        morphology_name: name.to_string(),
-        morphology_type: "vectors".to_string(),
-        morphology_parameters: json!({"vectors": vectors}),
-    }))
+    ask(
+        brain,
+        MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage {
+            morphology_name: name.to_string(),
+            morphology_type: "vectors".to_string(),
+            morphology_parameters: json!({"vectors": vectors}),
+        }),
+    )
 }
 
 fn edit(brain: &mut RealBrain, name: &str, kind: &str, parameters: Value) -> Value {
-    ask(brain, MorphologyRequests::EditMorphology(EditMorphologyFeagiRequestMessage {
-        morphology_name: name.to_string(),
-        morphology_type: kind.to_string(),
-        morphology_parameters: parameters,
-    }))
+    ask(
+        brain,
+        MorphologyRequests::EditMorphology(EditMorphologyFeagiRequestMessage {
+            morphology_name: name.to_string(),
+            morphology_type: kind.to_string(),
+            morphology_parameters: parameters,
+        }),
+    )
 }
 
 fn rename(brain: &mut RealBrain, from: &str, to: &str) -> Value {
-    ask(brain, MorphologyRequests::EditRename(EditRenameFeagiRequestMessage { old_morphology_id: from.to_string(), new_morphology_id: to.to_string() }))
+    ask(
+        brain,
+        MorphologyRequests::EditRename(EditRenameFeagiRequestMessage {
+            old_morphology_id: from.to_string(),
+            new_morphology_id: to.to_string(),
+        }),
+    )
 }
 
 fn delete(brain: &mut RealBrain, name: &str) -> Value {
-    ask(brain, MorphologyRequests::DeleteMorphology(DeleteMorphologyFeagiRequestMessage { morphology_name: name.to_string() }))
+    ask(
+        brain,
+        MorphologyRequests::DeleteMorphology(DeleteMorphologyFeagiRequestMessage {
+            morphology_name: name.to_string(),
+        }),
+    )
 }
 
 fn usage(brain: &mut RealBrain, name: &str) -> Value {
-    ask(brain, MorphologyRequests::CreateMorphologyUsage(CreateMorphologyUsageFeagiRequestMessage { morphology_name: name.to_string() }))["usage"].clone()
+    ask(
+        brain,
+        MorphologyRequests::CreateMorphologyUsage(CreateMorphologyUsageFeagiRequestMessage {
+            morphology_name: name.to_string(),
+        }),
+    )["usage"]
+        .clone()
 }
 
 fn definition(brain: &mut RealBrain, name: &str) -> Value {
-    ask(brain, MorphologyRequests::CreateMorphologyProperties(CreateMorphologyPropertiesFeagiRequestMessage { morphology_name: name.to_string() }))
+    ask(
+        brain,
+        MorphologyRequests::CreateMorphologyProperties(CreateMorphologyPropertiesFeagiRequestMessage {
+            morphology_name: name.to_string(),
+        }),
+    )
 }
 
 /// The rules of a mapping, sorted, as they have no order of their own
@@ -60,7 +88,9 @@ fn rules_of(brain: &mut RealBrain, from: &str, to: &str) -> Vec<Value> {
 
 fn synapses(brain: &mut RealBrain) -> usize {
     let request = ConnectomeRequests::ReadSynapseCount(ReadSynapseCountFeagiRequestMessage {});
-    let ConnectomeResponses::ReadSynapseCount(Ok(count)) = block_on_thread(brain.requesters.connectome.make_request(request)).unwrap() else { panic!("no count") };
+    let ConnectomeResponses::ReadSynapseCount(Ok(count)) = block_on_thread(brain.requesters.connectome.make_request(request)).unwrap() else {
+        panic!("no count")
+    };
     let count = count.count as usize;
     assert_eq!(count, brain.engine_counts().1, "synapses of the genome and of the engine");
     count
@@ -69,7 +99,12 @@ fn synapses(brain: &mut RealBrain) -> usize {
 #[test]
 fn an_edited_morphology_connects_every_mapping_that_uses_it_anew() {
     let (mut brain, layout) = brain();
-    let area = |brain: &mut RealBrain| brain.create(&layout.region, [4, 1, 1], None).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let area = |brain: &mut RealBrain| {
+        brain.create(&layout.region, [4, 1, 1], None).unwrap()["cortical_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
     let [a, b, c] = [area(&mut brain), area(&mut brain), area(&mut brain)];
     let before = synapses(&mut brain);
 
@@ -90,14 +125,20 @@ fn an_edited_morphology_connects_every_mapping_that_uses_it_anew() {
     let rules = [rules_of(&mut brain, &a, &b), rules_of(&mut brain, &b, &c)];
 
     // One voxel further, which the last one has not: three synapses for each use
-    assert_eq!(edit(&mut brain, "step", "vectors", json!({"vectors": [[1, 0, 0]]})), json!({"status": "success"}));
+    assert_eq!(
+        edit(&mut brain, "step", "vectors", json!({"vectors": [[1, 0, 0]]})),
+        json!({"status": "success"})
+    );
     assert_eq!(definition(&mut brain, "step")["parameters"], json!({"vectors": [[1, 0, 0]]}));
     assert_eq!(synapses(&mut brain), before + 3 + 3 + 16 + 3);
     // Weights, delays and plasticity settings stay
     assert_eq!([rules_of(&mut brain, &a, &b), rules_of(&mut brain, &b, &c)], rules);
 
     // Of another type, with the same name
-    assert_eq!(edit(&mut brain, "step", "patterns", json!({"patterns": [[["*", "*", "*"], [0, 0, 0]]]})), json!({"status": "success"}));
+    assert_eq!(
+        edit(&mut brain, "step", "patterns", json!({"patterns": [[["*", "*", "*"], [0, 0, 0]]]})),
+        json!({"status": "success"})
+    );
     assert_eq!(definition(&mut brain, "step")["type"], "patterns");
     assert_eq!(synapses(&mut brain), before + 4 + 4 + 16 + 4);
     assert_eq!(usage(&mut brain, "step"), json!(pairs));
@@ -120,9 +161,17 @@ fn an_edited_morphology_connects_every_mapping_that_uses_it_anew() {
     assert_eq!(brain.steps_sent(), 0);
 
     // The mappings follow a new name
-    assert_eq!(rename(&mut brain, "step", " stride "), json!({"status": "success", "old_morphology_id": "step", "new_morphology_id": "stride"}));
+    assert_eq!(
+        rename(&mut brain, "step", " stride "),
+        json!({"status": "success", "old_morphology_id": "step", "new_morphology_id": "stride"})
+    );
     assert_eq!(brain.mapping_rules(&a, &b)[0]["morphology_id"], "stride");
-    for (from, to, wanted) in [("step", "x", "MorphologyNotFound"), ("All to All", "x", "MorphologyBuiltIn"), ("stride", " ", "BlankName"), ("stride", "All to All", "MorphologyIdTaken")] {
+    for (from, to, wanted) in [
+        ("step", "x", "MorphologyNotFound"),
+        ("All to All", "x", "MorphologyBuiltIn"),
+        ("stride", " ", "BlankName"),
+        ("stride", "All to All", "MorphologyIdTaken"),
+    ] {
         assert_eq!(rename(&mut brain, from, to), json!(wanted));
     }
 

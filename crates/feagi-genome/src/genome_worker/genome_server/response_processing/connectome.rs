@@ -20,11 +20,17 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
         .try_process_next(async |request: ConnectomeRequests| match &request {
             ConnectomeRequests::Nothing => ConnectomeResponses::Nothing,
             ConnectomeRequests::ReadCorticalAreasListDetailed(_) => {
-                let areas = graph.cortical_areas.keys().filter_map(|id| Some((id.to_base_64(), cortical_area_info(graph, id)?))).collect();
+                let areas = graph
+                    .cortical_areas
+                    .keys()
+                    .filter_map(|id| Some((id.to_base_64(), cortical_area_info(graph, id)?)))
+                    .collect();
                 ConnectomeResponses::ReadCorticalAreasListDetailed(Ok(ReadCorticalAreasListDetailedFeagiRequestMessageResponse { areas }))
             }
             ConnectomeRequests::ReadCorticalAreaListTypes(_) => {
-                ConnectomeResponses::ReadCorticalAreaListTypes(Ok(ReadCorticalAreaListTypesFeagiRequestMessageResponse { types: areas_by_unit(graph) }))
+                ConnectomeResponses::ReadCorticalAreaListTypes(Ok(ReadCorticalAreaListTypesFeagiRequestMessageResponse {
+                    types: areas_by_unit(graph),
+                }))
             }
             ConnectomeRequests::ReadPropertiesMappings(_) => {
                 let mappings = graph
@@ -59,11 +65,13 @@ fn areas_by_unit<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> Ha
     for (id, (area, _)) in &graph.cortical_areas {
         let Some(unit_area) = area.get_unit_area() else { continue };
         let unit = unit_area.unit();
-        let group = types.entry(unit_codes::unit_key(unit).get(1..).unwrap_or_default().to_string()).or_insert_with(|| ConnectomeCorticalTypeGroup {
-            title: unit.definition().name.to_string(),
-            cortical_ids: Vec::new(),
-            group_ids: Vec::new(),
-        });
+        let group = types
+            .entry(unit_codes::unit_key(unit).get(1..).unwrap_or_default().to_string())
+            .or_insert_with(|| ConnectomeCorticalTypeGroup {
+                title: unit.definition().name.to_string(),
+                cortical_ids: Vec::new(),
+                group_ids: Vec::new(),
+            });
         group.cortical_ids.push(id.to_base_64());
         group.group_ids.push(unit_area.group());
     }

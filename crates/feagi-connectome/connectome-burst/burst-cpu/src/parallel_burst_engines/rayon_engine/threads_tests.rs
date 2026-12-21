@@ -1,7 +1,7 @@
 //! That the bursts run on as many threads as asked for, and give the same on any number of them
 
-use super::plastic_synapses_tests::{add_area, add_plastic_mapping, fire, new_engine_with, run_burst, Engine};
 use super::plastic_synapses_tests::recorded;
+use super::plastic_synapses_tests::{add_area, add_plastic_mapping, fire, new_engine_with, run_burst, Engine};
 use super::threads::{automatic_threads, NEURONS_AND_SYNAPSES_FOR_TWO_THREADS};
 use super::{BurstThreads, CPURayonBurstEngineInitParameters};
 use std::num::NonZeroUsize;
@@ -69,13 +69,9 @@ fn what_a_burst_does_does_not_depend_on_the_threads() {
         let source = add_area(&mut engine, SOURCES, 1.0);
         let destination = add_area(&mut engine, DESTINATIONS, 1.0);
         let properties = recorded::PLAYS[0].properties();
-        let mapping = add_plastic_mapping(
-            &mut engine,
-            (source, SOURCES),
-            (destination, DESTINATIONS),
-            properties,
-            |place| 0.1 + place as f32 / 7.0,
-        );
+        let mapping = add_plastic_mapping(&mut engine, (source, SOURCES), (destination, DESTINATIONS), properties, |place| {
+            0.1 + place as f32 / 7.0
+        });
         let mut found = vec![];
         for burst in 0..12 {
             (0..SOURCES)
@@ -84,12 +80,20 @@ fn what_a_burst_does_does_not_depend_on_the_threads() {
             run_burst(&mut engine);
             let potentials = engine.rayon_data.neuron_potentials.feagi_legacy_32_bit.store().iter();
             let weights = mapping.synapses(&engine).into_iter().map(|synapse| synapse.weight.to_bits());
-            found.push(potentials.map(|potential| potential.deref().to_bits()).chain(weights).collect::<Vec<u32>>());
+            found.push(
+                potentials
+                    .map(|potential| potential.deref().to_bits())
+                    .chain(weights)
+                    .collect::<Vec<u32>>(),
+            );
         }
         found
     };
     let expected = run(exactly(1));
-    assert!(expected.iter().any(|burst| *burst != expected[0]), "nothing changes, so this shows nothing");
+    assert!(
+        expected.iter().any(|burst| *burst != expected[0]),
+        "nothing changes, so this shows nothing"
+    );
     for setting in [exactly(2), exactly(8), BurstThreads::Automatic] {
         assert!(run(setting) == expected, "{setting:?} gives something else than one thread");
     }

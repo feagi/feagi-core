@@ -89,7 +89,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                 plan.longest_delay,
                 old_ring,
             ))
-            .bytes(RayonLearnedMapping::<FIQ>::bytes_always(source_slots, destination_slots, destination_neurons, most_links));
+            .bytes(RayonLearnedMapping::<FIQ>::bytes_always(
+                source_slots,
+                destination_slots,
+                destination_neurons,
+                most_links,
+            ));
         needed = self.add_spike_train_bytes(needed, &[source_index, destination_index], usize::from(window.bursts()), data)?;
         needed.check::<FIQ>(self.most_bytes())?;
         //endregion

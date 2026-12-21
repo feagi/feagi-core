@@ -100,7 +100,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let mut above = *region;
             for _ in 0..self.total_brain_region_count() {
                 let moved_to = relocations.get(&RegionMember::Region(above)).and_then(|relocation| relocation.parent);
-                let Some(next) = moved_to.or_else(|| self.parent_of_region(&above)) else { break };
+                let Some(next) = moved_to.or_else(|| self.parent_of_region(&above)) else {
+                    break;
+                };
                 if next == *region {
                     return Err(Error::RegionInsideItself(*region));
                 }
@@ -132,8 +134,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.check_is_inner_region(id)?;
         let (region, context) = &self.inner_brain_regions[id];
         let parent = region.hierarchy.parent_region;
-        let members: Vec<RegionMember> =
-            context.contained_cortical_areas.iter().copied().map(RegionMember::Area).chain(context.contained_brain_regions.iter().copied().map(RegionMember::Region)).collect();
+        let members: Vec<RegionMember> = context
+            .contained_cortical_areas
+            .iter()
+            .copied()
+            .map(RegionMember::Area)
+            .chain(context.contained_brain_regions.iter().copied().map(RegionMember::Region))
+            .collect();
         let to_root = parent == *self.get_root_brain_region_id();
         for member in &members {
             if let RegionMember::Area(area) = member {
@@ -182,8 +189,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     fn check_area_allowed(&self, id: &CorticalIdentifier, in_root: bool) -> Result<(), EditBrainRegionError> {
         let (area, _) = self.cortical_areas.get(id).ok_or(EditBrainRegionError::CorticalAreaNotFound(*id))?;
         let allowed = area.neurogenesis.get_allowed_regions();
-        let is_allowed = if in_root { allowed.is_root_allowed() } else { allowed.is_inner_allowed() };
-        if is_allowed { Ok(()) } else { Err(EditBrainRegionError::AreaNotAllowed(*id, allowed)) }
+        let is_allowed = if in_root {
+            allowed.is_root_allowed()
+        } else {
+            allowed.is_inner_allowed()
+        };
+        if is_allowed {
+            Ok(())
+        } else {
+            Err(EditBrainRegionError::AreaNotAllowed(*id, allowed))
+        }
     }
 
     /// The region a region is in. None for the root
@@ -206,8 +221,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Moves something from the region it is in to another, both of which exist
     fn set_parent(&mut self, member: &RegionMember, to: BrainRegionID) {
         let from = match member {
-            RegionMember::Region(id) => self.inner_brain_regions.get_mut(id).map(|(region, _)| core::mem::replace(&mut region.hierarchy.parent_region, to)),
-            RegionMember::Area(id) => self.cortical_areas.get_mut(id).map(|(area, _)| core::mem::replace(&mut area.parent_region, to)),
+            RegionMember::Region(id) => self
+                .inner_brain_regions
+                .get_mut(id)
+                .map(|(region, _)| core::mem::replace(&mut region.hierarchy.parent_region, to)),
+            RegionMember::Area(id) => self
+                .cortical_areas
+                .get_mut(id)
+                .map(|(area, _)| core::mem::replace(&mut area.parent_region, to)),
         };
         let Some(from) = from else { return };
         if let Some(context) = self.region_context_mut(&from) {
@@ -233,7 +254,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Removes an empty region
     fn forget_brain_region(&mut self, id: &BrainRegionID) {
-        let Some((region, _)) = self.inner_brain_regions.remove(id) else { return };
+        let Some((region, _)) = self.inner_brain_regions.remove(id) else {
+            return;
+        };
         if let Some(context) = self.region_context_mut(&region.hierarchy.parent_region) {
             context.contained_brain_regions.remove(id);
         }

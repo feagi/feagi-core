@@ -361,7 +361,11 @@ fn two_rules_for_a_pair_make_one_mapping_if_their_settings_are_the_same_and_none
     let migrated = convert(ORDINARY, vec![refused(), learned(), learned()]);
     assert_eq!(
         reasons(&migrated),
-        [Some(SKIP_CONNECTION_LEARNED_NO_WINDOW), Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS), Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS)]
+        [
+            Some(SKIP_CONNECTION_LEARNED_NO_WINDOW),
+            Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS),
+            Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS)
+        ]
     );
     assert_eq!(migrated.report.counts.learned_mappings, 0);
     let migrated = convert(ORDINARY, vec![learned(), refused()]);

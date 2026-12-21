@@ -463,7 +463,11 @@ fn play(rig: &RigRecording, spoil: Spoil, pieces: Option<usize>) -> Played {
         build(rig, SynapticDelay::SHORTEST)
     };
     if let Some(pieces) = pieces {
-        let sizes: Vec<_> = brain.areas.iter().map(|placed| (placed.area, placed.neurons, placed.kind == Kind::Memory)).collect();
+        let sizes: Vec<_> = brain
+            .areas
+            .iter()
+            .map(|placed| (placed.area, placed.neurons, placed.kind == Kind::Memory))
+            .collect();
         for mapping in &mut brain.engine.rayon_data.learned_mappings.mappings {
             let (_, neurons, is_memory) = sizes.iter().find(|(area, _, _)| *area == mapping.destination).copied().unwrap();
             mapping.force_pieces(pieces, if is_memory { neurons } else { 0 }, neurons);
@@ -706,7 +710,9 @@ fn print_the_differences_of_every_rig() {
         .ok()
         .map(|path| serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap());
     let all = from_file.unwrap_or_else(recordings);
-    let pieces: Option<usize> = std::env::var("FEAGI_LINKS_PIECES").ok().map(|number| number.parse().expect("FEAGI_LINKS_PIECES is a number"));
+    let pieces: Option<usize> = std::env::var("FEAGI_LINKS_PIECES")
+        .ok()
+        .map(|number| number.parse().expect("FEAGI_LINKS_PIECES is a number"));
     for (number, rig) in all.rigs.iter().enumerate() {
         let played = play(rig, Spoil::Nothing, pieces);
         let named = played

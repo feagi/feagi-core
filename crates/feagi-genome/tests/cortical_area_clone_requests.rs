@@ -46,9 +46,19 @@ fn rules_of(brain: &mut RealBrain, from: &str, to: &str) -> Vec<Value> {
 #[test]
 fn a_clone_has_the_settings_and_the_mappings_of_its_source() {
     let (mut brain, layout) = brain();
-    let area = |brain: &mut RealBrain, size: [u32; 3]| brain.create(&layout.region, size, None).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let area = |brain: &mut RealBrain, size: [u32; 3]| {
+        brain.create(&layout.region, size, None).unwrap()["cortical_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
     let [source, before, after] = [area(&mut brain, [4, 2, 1]), area(&mut brain, [3, 1, 1]), area(&mut brain, [2, 1, 1])];
-    brain.edit(&source, json!({"neuron_fire_threshold": 4.0, "neuron_refractory_period": 3, "neuron_post_synaptic_potential": 2.0})).unwrap();
+    brain
+        .edit(
+            &source,
+            json!({"neuron_fire_threshold": 4.0, "neuron_refractory_period": 3, "neuron_post_synaptic_potential": 2.0}),
+        )
+        .unwrap();
     let rule = |multiplier: i32| json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": multiplier, "plasticity_flag": false, "synaptic_delay_bursts": 3});
     let learning = json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": true, "plasticity_constant": 5, "ltp_multiplier": 2, "ltd_multiplier": 1, "plasticity_window": 3});
     brain.edit_mapping_properties(&before, &source, json!([rule(-2)])).unwrap();
@@ -73,17 +83,30 @@ fn a_clone_has_the_settings_and_the_mappings_of_its_source() {
     assert!(!pairs.contains(&[source.clone(), clone_id.clone()]) && !pairs.contains(&[clone_id.clone(), source.clone()]));
 
     let (of_source, of_clone) = (brain.area_properties(&source), brain.area_properties(&clone_id));
-    for field in ["cortical_dimensions", "neuron_fire_threshold", "neuron_refractory_period", "neuron_post_synaptic_potential", "parent_region_id", "cortical_type"] {
+    for field in [
+        "cortical_dimensions",
+        "neuron_fire_threshold",
+        "neuron_refractory_period",
+        "neuron_post_synaptic_potential",
+        "parent_region_id",
+        "cortical_type",
+    ] {
         assert!(!of_source[field].is_null(), "{field}");
         assert_eq!(of_clone[field], of_source[field], "{field}");
     }
-    assert_eq!((&of_clone["cortical_name"], &of_clone["coordinates_3d"]), (&json!("Clone"), &json!(POSITION)));
+    assert_eq!(
+        (&of_clone["cortical_name"], &of_clone["coordinates_3d"]),
+        (&json!("Clone"), &json!(POSITION))
+    );
     let region_areas = brain.region_areas(&layout.region);
     assert!([&alone, &clone_id].into_iter().all(|id| region_areas.contains(id)));
 
     // The two are apart from then on
     brain.edit(&clone_id, json!({"neuron_fire_threshold": 9.0})).unwrap();
-    assert_eq!(brain.area_properties(&source)["neuron_fire_threshold"], of_source["neuron_fire_threshold"]);
+    assert_eq!(
+        brain.area_properties(&source)["neuron_fire_threshold"],
+        of_source["neuron_fire_threshold"]
+    );
     brain.delete(&source).unwrap();
     brain.check_counts();
     assert_eq!(rules_of(&mut brain, &clone_id, &clone_id).len(), 1);
@@ -93,8 +116,14 @@ fn a_clone_has_the_settings_and_the_mappings_of_its_source() {
 #[test]
 fn a_clone_that_cannot_be_made_changes_nothing() {
     let (mut brain, layout) = brain();
-    let source = brain.create(&layout.region, [2, 2, 1], None).unwrap()["cortical_id"].as_str().unwrap().to_string();
-    let gone = brain.create(&layout.region, [1, 1, 1], None).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let source = brain.create(&layout.region, [2, 2, 1], None).unwrap()["cortical_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let gone = brain.create(&layout.region, [1, 1, 1], None).unwrap()["cortical_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     brain.delete(&gone).unwrap();
     let power = layout.power.to_base_64().to_string();
     brain.check_counts();

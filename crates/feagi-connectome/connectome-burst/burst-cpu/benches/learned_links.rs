@@ -24,8 +24,7 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd,
-    ConnectomeReshapeStepResultantEnum,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -38,7 +37,8 @@ use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisSto
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::{
-    NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal,
+    NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance,
+    NMExclusivePowerDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
@@ -55,11 +55,13 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLegacy};
+use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use core::hint::black_box;
@@ -67,8 +69,6 @@ use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use std::time::Instant;
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<FIQ, ()>;
@@ -118,13 +118,55 @@ struct Spec {
 }
 
 const SPECS: [Spec; 7] = [
-    Spec { name: "no mapping", kind: BrainKind::Many, links: None, limit: None, base: 0 },
-    Spec { name: "no mapping again", kind: BrainKind::Many, links: None, limit: None, base: 0 },
-    Spec { name: "1,000 links (limit 1,000)", kind: BrainKind::Many, links: Some(1_000), limit: Some(1_000), base: 0 },
-    Spec { name: "100,000 links (limit 100,000)", kind: BrainKind::Many, links: Some(100_000), limit: Some(100_000), base: 0 },
-    Spec { name: "1,000,000 links (limit 1,000,000)", kind: BrainKind::Many, links: Some(1_000_000), limit: Some(1_000_000), base: 0 },
-    Spec { name: "no mapping, one memory", kind: BrainKind::One, links: None, limit: None, base: 5 },
-    Spec { name: "1,000 links, default limit", kind: BrainKind::One, links: Some(1_000), limit: None, base: 5 },
+    Spec {
+        name: "no mapping",
+        kind: BrainKind::Many,
+        links: None,
+        limit: None,
+        base: 0,
+    },
+    Spec {
+        name: "no mapping again",
+        kind: BrainKind::Many,
+        links: None,
+        limit: None,
+        base: 0,
+    },
+    Spec {
+        name: "1,000 links (limit 1,000)",
+        kind: BrainKind::Many,
+        links: Some(1_000),
+        limit: Some(1_000),
+        base: 0,
+    },
+    Spec {
+        name: "100,000 links (limit 100,000)",
+        kind: BrainKind::Many,
+        links: Some(100_000),
+        limit: Some(100_000),
+        base: 0,
+    },
+    Spec {
+        name: "1,000,000 links (limit 1,000,000)",
+        kind: BrainKind::Many,
+        links: Some(1_000_000),
+        limit: Some(1_000_000),
+        base: 0,
+    },
+    Spec {
+        name: "no mapping, one memory",
+        kind: BrainKind::One,
+        links: None,
+        limit: None,
+        base: 5,
+    },
+    Spec {
+        name: "1,000 links, default limit",
+        kind: BrainKind::One,
+        links: Some(1_000),
+        limit: None,
+        base: 5,
+    },
 ];
 
 fn layout(dimensions: [usize; 4]) -> NeuronLayoutVoxel<FIQ> {
@@ -132,7 +174,9 @@ fn layout(dimensions: [usize; 4]) -> NeuronLayoutVoxel<FIQ> {
 }
 
 fn add_area(engine: &mut Engine, neurogenesis: Neurogenesis) -> CorticalIndex {
-    let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis };
+    let add = ConnectomeReshapeStepCorticalAreaAdd {
+        cortical_area_neurogenesis: neurogenesis,
+    };
     match pollster::block_on(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => added.new_cortical_index,
         _ => panic!("wrong resultant"),
@@ -140,7 +184,9 @@ fn add_area(engine: &mut Engine, neurogenesis: Neurogenesis) -> CorticalIndex {
 }
 
 fn map_all_to_all(engine: &mut Engine, from: CorticalIndex, to: CorticalIndex, from_dimensions: [usize; 4], to_dimensions: [usize; 4]) {
-    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(from_dimensions), layout(to_dimensions), ()).unwrap().into_enum();
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(from_dimensions), layout(to_dimensions), ())
+        .unwrap()
+        .into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
     let add_mapping = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
         source_index: from,
@@ -171,7 +217,11 @@ fn legacy_properties(refractory_period: f32) -> NMFeagiLegacyDataCorticalPropert
 
 fn legacy_variance() -> NMFeagiLegacyDataCorticalVariance<NMFeagiLegacyQuantStandard32Bit> {
     let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
-    NMFeagiLegacyDataCorticalVariance { firing_threshold_increment_x: zero, firing_threshold_increment_y: zero, firing_threshold_increment_z: zero }
+    NMFeagiLegacyDataCorticalVariance {
+        firing_threshold_increment_x: zero,
+        firing_threshold_increment_y: zero,
+        firing_threshold_increment_z: zero,
+    }
 }
 
 /// The circuit of `power_to_feagi_legacy_1m`: the baseline
@@ -210,7 +260,11 @@ fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex,
     let mut sources = Vec::new();
     for (key, period) in periods.iter().enumerate() {
         // Neuron `n` fires in burst `n + 1` and then every `period` bursts, as its refractory period is `period - 1`. Power reaches it in burst 1
-        let countdowns = (0..*period).map(|neuron| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new((neuron + 1) as f32) }).collect();
+        let countdowns = (0..*period)
+            .map(|neuron| NMFeagiLegacyDataNeuronInternal {
+                refractory_countdown: Period::new((neuron + 1) as f32),
+            })
+            .collect();
         let storage = NeurogenesisByStorage::<FIQ, NMFeagiLegacyQuantStandard32Bit>::new(
             layout([*period, 1, 1, 1]),
             NeuronModelUniversalCorticalProperties {
@@ -223,48 +277,67 @@ fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex,
             legacy_variance(),
             countdowns,
         );
-        let source = add_area(engine, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))));
+        let source = add_area(
+            engine,
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))),
+        );
         map_all_to_all(engine, power, source, POWER_DIMENSIONS, [*period, 1, 1, 1]);
-        let add_input = ConnectomeReshapeStepMemoryInputAdd { source_index: source, memory_index: memory, source_key: key as u64 + 1 };
+        let add_input = ConnectomeReshapeStepMemoryInputAdd {
+            source_index: source,
+            memory_index: memory,
+            source_key: key as u64 + 1,
+        };
         assert!(pollster::block_on(engine.run_connectome_edit(add_input.into())).is_ok());
         sources.push((source, *period));
     }
     sources
 }
 
-
 /// Power, the destination area (fires in every burst) and a memory area of 50,000 slots with the 5 source areas as inputs. Returns the
 /// engine, the memory area and the destination
 fn brain(kind: BrainKind) -> (Engine, CorticalIndex, CorticalIndex) {
-    let mut engine = pollster::block_on(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), BurstEngineIndex(0), ())).unwrap();
-    let power = add_area(&mut engine, NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(
-        NeurogenesisStorageOrGenerator::Generator(NeurogenesisGeneratorUniformDefault {
-            universal_properties: NeuronModelUniversalCorticalProperties {
-                cortical_level_psp: CorticalAreaNeuronPotential::QUANT_ONE,
-                is_psp_uniform: true,
-                is_psp_using_neuron_potential: false,
+    let mut engine = pollster::block_on(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(
+        CPURayonBurstEngineInitParameters::default(),
+        BurstEngineIndex(0),
+        (),
+    ))
+    .unwrap();
+    let power = add_area(
+        &mut engine,
+        NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(NeurogenesisStorageOrGenerator::Generator(
+            NeurogenesisGeneratorUniformDefault {
+                universal_properties: NeuronModelUniversalCorticalProperties {
+                    cortical_level_psp: CorticalAreaNeuronPotential::QUANT_ONE,
+                    is_psp_uniform: true,
+                    is_psp_using_neuron_potential: false,
+                },
+                neuron_layout: layout(POWER_DIMENSIONS),
+                cortical_properties: NMExclusivePowerDataCorticalProperties::new(),
+                cortical_internal: NMExclusivePowerDataCorticalInternal::new(),
+                cortical_variance: NMExclusivePowerDataCorticalVariance::new(),
+                neuron_internal: NMExclusivePowerDataNeuronInternal::new(),
             },
-            neuron_layout: layout(POWER_DIMENSIONS),
-            cortical_properties: NMExclusivePowerDataCorticalProperties::new(),
-            cortical_internal: NMExclusivePowerDataCorticalInternal::new(),
-            cortical_variance: NMExclusivePowerDataCorticalVariance::new(),
-            neuron_internal: NMExclusivePowerDataNeuronInternal::new(),
-        }),
-    )));
-    let destination = add_area(&mut engine, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(
-        NeurogenesisStorageOrGenerator::Generator(NeurogenesisGeneratorUniformDefault {
-            universal_properties: NeuronModelUniversalCorticalProperties {
-                cortical_level_psp: CorticalAreaNeuronPotential::QUANT_ONE,
-                is_psp_uniform: false,
-                is_psp_using_neuron_potential: false,
+        ))),
+    );
+    let destination = add_area(
+        &mut engine,
+        NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+            NeurogenesisGeneratorUniformDefault {
+                universal_properties: NeuronModelUniversalCorticalProperties {
+                    cortical_level_psp: CorticalAreaNeuronPotential::QUANT_ONE,
+                    is_psp_uniform: false,
+                    is_psp_using_neuron_potential: false,
+                },
+                neuron_layout: layout(DESTINATION_DIMENSIONS),
+                cortical_properties: legacy_properties(1.0),
+                cortical_internal: Default::default(),
+                cortical_variance: legacy_variance(),
+                neuron_internal: NMFeagiLegacyDataNeuronInternal {
+                    refractory_countdown: Period::QUANT_ONE,
+                },
             },
-            neuron_layout: layout(DESTINATION_DIMENSIONS),
-            cortical_properties: legacy_properties(1.0),
-            cortical_internal: Default::default(),
-            cortical_variance: legacy_variance(),
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ONE },
-        }),
-    )));
+        ))),
+    );
     map_all_to_all(&mut engine, power, destination, POWER_DIMENSIONS, DESTINATION_DIMENSIONS);
     let memory = add_empty_memory_area(&mut engine);
     add_sources(&mut engine, power, memory, kind.periods());
@@ -281,9 +354,13 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
         cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
         neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
     };
-    add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))))
+    add_area(
+        engine,
+        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+            generator,
+        ))),
+    )
 }
-
 
 fn settings() -> SMV2VPlasticDataAxonBundleProperties {
     SMV2VPlasticDataAxonBundleProperties {
@@ -347,7 +424,11 @@ fn median(values: &mut [f64]) -> f64 {
 
 fn main() {
     // `cargo bench` also passes `--bench`, so the first argument that is a number is the number of rounds
-    let rounds = std::env::args().skip(1).find_map(|argument| argument.parse::<usize>().ok()).unwrap_or(DEFAULT_ROUNDS).max(1);
+    let rounds = std::env::args()
+        .skip(1)
+        .find_map(|argument| argument.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_ROUNDS)
+        .max(1);
     let mut engines: Vec<Engine> = Vec::new();
     for spec in SPECS.iter() {
         engines.push(match spec.links {
@@ -373,7 +454,10 @@ fn main() {
     }
 
     println!("{rounds} rounds of {BURSTS_PER_ROUND} bursts per engine, all engines in every round");
-    println!("{:<36} {:>14} {:>14} {:>18}", "engine", "ms per burst", "median ratio", "ns per link, burst");
+    println!(
+        "{:<36} {:>14} {:>14} {:>18}",
+        "engine", "ms per burst", "median ratio", "ns per link, burst"
+    );
     let mut medians = Vec::new();
     for (index, spec) in SPECS.iter().enumerate() {
         let name = spec.name;
@@ -385,7 +469,11 @@ fn main() {
         let links = spec.links.map_or(0.0, |links| links as f64);
         let per_link = if links > 0.0 {
             // The difference is worked out in every round, then the median is taken
-            let mut differences: Vec<f64> = times[index].iter().zip(&times[base]).map(|(time, base)| (time - base) / BURSTS_PER_ROUND as f64).collect();
+            let mut differences: Vec<f64> = times[index]
+                .iter()
+                .zip(&times[base])
+                .map(|(time, base)| (time - base) / BURSTS_PER_ROUND as f64)
+                .collect();
             format!("{:.2}", median(&mut differences) / links * 1e9)
         } else {
             "-".to_string()
