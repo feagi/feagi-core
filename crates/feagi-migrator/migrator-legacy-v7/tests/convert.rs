@@ -3,6 +3,9 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use feagi_connectome::connectome_basis::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use migrator_legacy_v7::constants::*;
@@ -662,11 +665,10 @@ fn a_function_defined_block_to_block_has_no_equal_when_the_file_is_complete() {
 //region Connections the new core would wire differently
 
 #[test]
-fn attractivity_delay_and_modulators_skip_the_connection() {
+fn attractivity_and_modulators_skip_the_connection() {
     let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
     for (key, value, reason) in [
         ("synapse_attractivity", json!(50), SKIP_CONNECTION_ATTRACTIVITY),
-        ("synaptic_delay_bursts", json!(3), SKIP_CONNECTION_DELAY),
         ("modulators", json!(["a"]), SKIP_CONNECTION_MODULATORS),
     ] {
         let (a, b) = (custom(1), custom(2));
@@ -677,7 +679,7 @@ fn attractivity_delay_and_modulators_skip_the_connection() {
         let migrated = run(&genome(vec![(a, first), (b, area("B", [2, 2, 2], 1))], json!({"m": all.clone()})));
         assert_eq!(skip_reason(&migrated), Some(reason), "{key}");
     }
-    // Full attractivity and no extra delay convert
+    // Full attractivity converts
     let (a, b) = (custom(1), custom(2));
     let mut first = area("A", [2, 2, 2], 1);
     let mut connection = rule("m");
@@ -733,8 +735,8 @@ fn delay_follows_how_the_old_core_reads_it() {
     for (value, expected) in [
         (json!(0), Some(SKIP_CONNECTION_DELAY_ZERO)),
         (json!(1), None),
-        (json!(2), Some(SKIP_CONNECTION_DELAY)),
-        (json!(255), Some(SKIP_CONNECTION_DELAY)),
+        (json!(2), None),
+        (json!(255), None),
         (json!(256), None),
         (json!(100000), None),
         (json!(0.0), None),
@@ -745,6 +747,34 @@ fn delay_follows_how_the_old_core_reads_it() {
     ] {
         assert_eq!(skip_reason_with("synaptic_delay_bursts", value.clone()).as_deref(), expected, "{value}");
     }
+}
+
+/// The delay the built genome holds for the only connection
+fn delay_with(value: Option<Value>) -> u8 {
+    let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
+    let (a, b) = (custom(1), custom(2));
+    let mut first = area("A", [2, 2, 2], 1);
+    let mut connection = rule("m");
+    match value {
+        Some(value) => connection["synaptic_delay_bursts"] = value,
+        None => {
+            connection.as_object_mut().unwrap().remove("synaptic_delay_bursts");
+        }
+    }
+    connect(&mut first, &b, connection);
+    let migrated = run(&genome(vec![(a, first), (b, area("B", [2, 2, 2], 1))], json!({"m": all})));
+    migrated.dump().unwrap().connections[0].delay
+}
+
+#[test]
+fn a_delay_of_2_to_255_bursts_is_carried_and_any_other_value_is_1() {
+    for (value, expected) in [(json!(1), 1), (json!(2), 2), (json!(12), 12), (json!(255), 255)] {
+        assert_eq!(delay_with(Some(value.clone())), expected, "{value}");
+    }
+    for value in [json!(256), json!(100000), json!(3.0), json!(2.5), json!(-1)] {
+        assert_eq!(delay_with(Some(value.clone())), 1, "{value}");
+    }
+    assert_eq!(delay_with(None), 1);
 }
 
 #[test]
@@ -1476,6 +1506,266 @@ fn memory_areas_inputs_and_twins_give_the_same_report_digest_and_file_twice() {
     without["cortical_mapping_dst"] = json!({});
     let alone = run(&genome(vec![(source_id.clone(), without), (memory.clone(), memory_area("M"))], json!({})));
     assert_ne!(alone.report.digest, first.report.digest);
+}
+
+//endregion
+
+//region Leak
+
+/// The one area of a genome with these settings added: what the built genome holds, and the report's notes
+fn leak_of(settings: &[(&str, Value)]) -> (Option<LeakRegulationSettings>, Vec<String>) {
+    let mut one = area("A", [1, 1, 1], 1);
+    for (key, value) in settings {
+        one[*key] = value.clone();
+    }
+    let migrated = run(&genome(vec![(custom(1), one)], json!({})));
+    let GenomeStorageLiteOrFull::Lite(built) = &migrated.genome else { panic!("lite") };
+    let leak = built.get_cortical_areas().values().next().expect("the area converts").get_leak();
+    assert_eq!(migrated.areas[0].settings.leak, leak);
+    (leak, migrated.report.areas[0].notes.iter().filter(|note| note.contains("leak")).cloned().collect())
+}
+
+fn homeostat_of(block: Value) -> (Option<LeakHomeostatSettings>, Vec<String>) {
+    let (leak, notes) = leak_of(&[("rate_modulated_leak", block)]);
+    (leak.and_then(|leak| leak.homeostat), notes)
+}
+
+/// A block on a leak current, with every setting given and different from its default
+fn current_block() -> Value {
+    json!({
+        "enabled": true,
+        "update_rule": "counter",
+        "leak_target": "current",
+        "target_mode": "per_neuron",
+        "silent_neurons": "unregulated",
+        "target_firing_per_burst": 0.25,
+        "rate_ema_tau_bursts": 40.0,
+        "gain": 0.5,
+        "leak_current_min": 1.5,
+        "leak_current_max": 2.5,
+        "update_every_n_bursts": 3,
+        "arm_bursts": 70,
+        "arm_tau_bursts": 9.0,
+        "min_target_firing_per_burst": 0.125,
+        "leak_levels": 4,
+        "counter_timeout_bursts": 6
+    })
+}
+
+#[test]
+fn a_constant_leak_is_carried_and_one_of_0_or_none_is_nothing() {
+    assert_eq!(leak_of(&[]), (None, Vec::new()));
+    assert_eq!(leak_of(&[("neuron_constant_leak", json!(0.0))]), (None, Vec::new()));
+    let (leak, notes) = leak_of(&[("neuron_constant_leak", json!(0.5))]);
+    assert_eq!(leak, Some(LeakRegulationSettings { constant_leak: 0.5, homeostat: None }));
+    assert!(notes.is_empty());
+}
+
+#[test]
+fn a_negative_or_too_large_constant_leak_skips_the_area() {
+    for value in [json!(-0.5), json!(1e39)] {
+        let mut one = area("A", [1, 1, 1], 1);
+        one["neuron_constant_leak"] = value.clone();
+        let migrated = run(&genome(vec![(custom(1), one)], json!({})));
+        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(SKIP_AREA_SETTING), "{value}");
+    }
+}
+
+#[test]
+fn a_block_that_is_switched_off_is_noted_and_not_carried() {
+    for block in [json!({}), json!({"enabled": false, "gain": 0.5}), json!({"gain": "much"})] {
+        assert_eq!(homeostat_of(block.clone()), (None, vec![NOTE_LEAK_SWITCHED_OFF.to_string()]), "{block}");
+    }
+}
+
+#[test]
+fn every_setting_of_a_block_that_is_on_is_carried() {
+    let (homeostat, notes) = homeostat_of(current_block());
+    assert_eq!(
+        homeostat,
+        Some(LeakHomeostatSettings {
+            rule: LeakRule::Counter,
+            target: LeakTarget::Current,
+            set_point: LeakSetPoint::PerNeuron,
+            silent_neurons: SilentNeurons::Unregulated,
+            target_firing_per_burst: 0.25,
+            rate_ema_tau_bursts: 40.0,
+            gain: 0.5,
+            min: 1.5,
+            max: 2.5,
+            update_every_n_bursts: 3,
+            arm_bursts: 70,
+            arm_tau_bursts: Some(9.0),
+            min_target_firing_per_burst: 0.125,
+            leak_levels: 4,
+            counter_timeout_bursts: 6,
+        })
+    );
+    assert!(notes.is_empty());
+}
+
+#[test]
+fn a_block_that_only_switches_on_has_the_defaults_of_the_old_core() {
+    let (homeostat, notes) = homeostat_of(json!({"enabled": true}));
+    assert_eq!(
+        homeostat,
+        Some(LeakHomeostatSettings {
+            rule: LeakRule::Proportional,
+            target: LeakTarget::Coefficient,
+            set_point: LeakSetPoint::Area,
+            silent_neurons: SilentNeurons::OneSided,
+            target_firing_per_burst: 0.1,
+            rate_ema_tau_bursts: 50.0,
+            gain: 0.2,
+            min: 0.02,
+            max: 0.5,
+            update_every_n_bursts: 1,
+            arm_bursts: 500,
+            arm_tau_bursts: None,
+            min_target_firing_per_burst: 0.001,
+            leak_levels: 2,
+            counter_timeout_bursts: 1,
+        })
+    );
+    assert_eq!(notes, vec![NOTE_LEAK_BETWEEN_INPUTS.to_string()]);
+}
+
+#[test]
+fn the_note_on_fires_between_inputs_is_for_the_proportional_rule_on_the_share_with_one_rate_only() {
+    for (key, value) in [("update_rule", "counter"), ("leak_target", "current"), ("target_mode", "per_neuron")] {
+        let mut block = json!({"enabled": true, "leak_levels": 3, "counter_timeout_bursts": 2, "leak_current_min": 0.0, "leak_current_max": 1.0});
+        block[key] = json!(value);
+        // The pair of the target that is not used is given too, which has its own note
+        let (homeostat, notes) = homeostat_of(block);
+        assert!(homeostat.is_some(), "{key}");
+        assert!(!notes.iter().any(|note| note == NOTE_LEAK_BETWEEN_INPUTS), "{key}");
+    }
+}
+
+#[test]
+fn settings_without_effect_are_noted_as_not_carried() {
+    for (key, value) in [("arm_epoch", json!(0)), ("leak_min", json!(0.02)), ("leak_max", json!(0.5))] {
+        let mut block = current_block();
+        block[key] = value;
+        let (homeostat, notes) = homeostat_of(block);
+        assert_eq!(homeostat.map(|homeostat| (homeostat.min, homeostat.max)), Some((1.5, 2.5)), "{key}");
+        assert_eq!(notes, vec![NOTE_LEAK_NOT_CARRIED.to_string()], "{key}");
+    }
+    for key in ["leak_current_min", "leak_current_max"] {
+        let mut block = json!({"enabled": true, "target_mode": "per_neuron", "leak_min": 0.25, "leak_max": 0.75});
+        block[key] = json!(1.0);
+        let (homeostat, notes) = homeostat_of(block);
+        assert_eq!(homeostat.map(|homeostat| (homeostat.min, homeostat.max)), Some((0.25, 0.75)), "{key}");
+        assert_eq!(notes, vec![NOTE_LEAK_NOT_CARRIED.to_string()], "{key}");
+    }
+}
+
+#[test]
+fn every_block_the_old_core_refuses_leaks_without_it() {
+    // Each is `current_block` or the block that only switches on, with one thing wrong
+    let on = json!({"enabled": true});
+    let counter = json!({"enabled": true, "update_rule": "counter", "leak_levels": 3, "counter_timeout_bursts": 2});
+    let current = current_block();
+    let mut refused = vec![json!("on"), json!([true]), json!({"enabled": 1}), json!({"enabled": null})];
+    let mut with = |base: &Value, key: &str, value: Value| {
+        let mut block = base.clone();
+        block[key] = value;
+        refused.push(block);
+    };
+    for key in ["silent_neurons", "target_mode", "update_rule", "leak_target"] {
+        with(&on, key, json!("other"));
+        with(&on, key, json!(null));
+    }
+    with(&on, "gain", json!("much"));
+    with(&on, "arm_epoch", json!(-1));
+    with(&on, "arm_bursts", json!(2.5));
+    with(&on, "leak_levels", json!(1));
+    with(&on, "counter_timeout_bursts", json!(0));
+    with(&on, "rate_ema_tau_bursts", json!(0.0));
+    with(&on, "rate_ema_tau_bursts", json!(1e39));
+    with(&on, "gain", json!(-0.1));
+    with(&on, "gain", json!(1e39));
+    with(&on, "target_firing_per_burst", json!(1.5));
+    with(&on, "leak_min", json!(-0.1));
+    with(&on, "leak_max", json!(1.5));
+    with(&on, "leak_min", json!(0.75));
+    with(&on, "arm_bursts", json!(0));
+    with(&on, "arm_tau_bursts", json!(0.0));
+    with(&on, "min_target_firing_per_burst", json!(2.0));
+    with(&counter, "leak_levels", json!(null));
+    with(&counter, "counter_timeout_bursts", json!(null));
+    with(&current, "leak_current_min", json!(null));
+    with(&current, "leak_current_max", json!(null));
+    with(&current, "leak_current_min", json!(-1.0));
+    with(&current, "leak_current_max", json!(1e39));
+    with(&current, "leak_current_min", json!(3.0));
+    // The blocks they are made from are taken
+    for block in [on, counter, current] {
+        assert!(homeostat_of(block.clone()).0.is_some(), "{block}");
+    }
+    for block in refused {
+        let (leak, notes) = leak_of(&[("rate_modulated_leak", block.clone()), ("neuron_constant_leak", json!(0.5))]);
+        assert_eq!(leak, Some(LeakRegulationSettings { constant_leak: 0.5, homeostat: None }), "{block}");
+        assert_eq!(notes, vec![NOTE_LEAK_REFUSED.to_string()], "{block}");
+    }
+}
+
+#[test]
+fn the_leak_of_power_and_of_a_memory_area_is_noted_and_not_carried() {
+    let mut power = area("Power", [1, 1, 1], 1);
+    power["neuron_constant_leak"] = json!(0.5);
+    let mut memory = memory_area("M");
+    memory["rate_modulated_leak"] = json!({"enabled": true});
+    let migrated = run(&genome(vec![(power_id(), power), (memory_id(9), memory)], json!({})));
+    let GenomeStorageLiteOrFull::Lite(built) = &migrated.genome else { panic!("lite") };
+    assert!(built.get_cortical_areas().values().all(|area| area.get_leak().is_none()));
+    assert_eq!(migrated.report.areas.len(), 2);
+    for entry in &migrated.report.areas {
+        assert!(entry.converted && entry.notes.iter().any(|note| note == NOTE_LEAK_NOT_OF_THIS_KIND), "{}", entry.name);
+    }
+}
+
+#[test]
+fn a_twin_the_converter_makes_has_the_leak_of_its_source() {
+    let (source_id, memory) = (custom(1), memory_id(9));
+    let mut source = area("S", [2, 1, 1], 1);
+    source["neuron_constant_leak"] = json!(0.5);
+    feed(&mut source, &memory, "episodic_memory");
+    let migrated = run(&genome(vec![(source_id, source), (memory, memory_area("M"))], json!({})));
+    assert!(migrated.memory_inputs[0].twin_made);
+    let GenomeStorageLiteOrFull::Lite(built) = &migrated.genome else { panic!("lite") };
+    let leaks: Vec<_> = built.get_cortical_areas().values().filter_map(|area| area.get_leak()).collect();
+    let expected = LeakRegulationSettings { constant_leak: 0.5, homeostat: None };
+    assert_eq!(leaks, [expected, expected]);
+}
+
+#[test]
+fn an_area_that_lists_modulators_says_they_are_not_carried() {
+    for (value, noted) in [(json!(["a"]), true), (json!([]), false)] {
+        let mut one = area("A", [1, 1, 1], 1);
+        one["modulators"] = value.clone();
+        let migrated = run(&genome(vec![(custom(1), one)], json!({})));
+        assert!(migrated.report.areas[0].converted);
+        assert_eq!(migrated.report.areas[0].notes.iter().any(|note| note == NOTE_AREA_MODULATORS), noted, "{value}");
+        assert!(migrated.report.ignored_keys.iter().any(|key| key.key == "modulators"));
+    }
+}
+
+#[test]
+fn the_digest_tells_leaks_and_delays_apart() {
+    let digest = |leak: f64, delay: u64| {
+        let (a, b) = (custom(1), custom(2));
+        let mut first = area("A", [1, 1, 1], 1);
+        first["neuron_constant_leak"] = json!(leak);
+        let mut connection = rule("m");
+        connection["synaptic_delay_bursts"] = json!(delay);
+        connect(&mut first, &b, connection);
+        let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
+        run(&genome(vec![(a, first), (b, area("B", [1, 1, 1], 1))], json!({"m": all}))).report.digest
+    };
+    assert_eq!(digest(0.5, 2), digest(0.5, 2));
+    assert_ne!(digest(0.5, 2), digest(0.25, 2));
+    assert_ne!(digest(0.5, 2), digest(0.5, 3));
 }
 
 //endregion

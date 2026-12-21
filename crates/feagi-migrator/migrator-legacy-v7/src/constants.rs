@@ -104,8 +104,26 @@ pub const DEFAULT_SIMULATION_TIMESTEP: f64 = 0.025;
 
 /// Attractivity at which the old core always creates the synapse
 pub const FULL_ATTRACTIVITY: u8 = 100;
-/// Delay at which a synapse has no extra wait
-pub const NO_EXTRA_DELAY: u64 = 1;
+// The self regulating leak of an old area: the words the old core takes, and what it uses for a
+// setting that is not given
+pub const OLD_LEAK_ONE_SIDED: &str = "one_sided";
+pub const OLD_LEAK_UNREGULATED: &str = "unregulated";
+pub const OLD_LEAK_AREA: &str = "area";
+pub const OLD_LEAK_PER_NEURON: &str = "per_neuron";
+pub const OLD_LEAK_PROPORTIONAL: &str = "proportional";
+pub const OLD_LEAK_COUNTER: &str = "counter";
+pub const OLD_LEAK_COEFFICIENT: &str = "coefficient";
+pub const OLD_LEAK_CURRENT: &str = "current";
+pub const OLD_LEAK_TARGET_RATE: f32 = 0.1;
+pub const OLD_LEAK_RATE_TAU: f32 = 50.0;
+pub const OLD_LEAK_GAIN: f32 = 0.2;
+pub const OLD_LEAK_MIN: f32 = 0.02;
+pub const OLD_LEAK_MAX: f32 = 0.5;
+pub const OLD_LEAK_UPDATE_EVERY: u32 = 1;
+pub const OLD_LEAK_ARM_BURSTS: u32 = 500;
+pub const OLD_LEAK_MIN_TARGET_RATE: f32 = 0.001;
+pub const OLD_LEAK_LEVELS: u32 = 2;
+pub const OLD_LEAK_COUNTER_TIMEOUT: u32 = 1;
 
 //endregion
 
@@ -282,8 +300,6 @@ pub const SKIP_AREA_NO_SIZE: &str = "block_boundaries is missing or not 3 positi
 pub const SKIP_AREA_TOO_BIG: &str = "the size does not fit the index size of the new core";
 pub const SKIP_AREA_DENSITY: &str = "per_voxel_neuron_cnt is not a positive whole number";
 pub const SKIP_AREA_SETTING: &str = "a setting is not a finite number in range";
-pub const SKIP_AREA_CONSTANT_LEAK: &str = "constant leak is not in the new neuron model yet";
-pub const SKIP_AREA_RATE_LEAK: &str = "rate modulated leak is not in the new neuron model yet";
 pub const SKIP_POWER_SIZE: &str = "Power is not 1x1x1 with one neuron";
 
 //endregion
@@ -361,7 +377,6 @@ pub const NOTE_TWIN_OLD_ID: &str = "the old id of a twin made here is made up: <
 pub const SKIP_CONNECTION_SOURCE: &str = "the source area is not converted";
 pub const SKIP_CONNECTION_DESTINATION: &str = "the destination area is not converted";
 pub const SKIP_CONNECTION_DENSITY: &str = "the destination has several neurons per voxel, which the new core wires differently";
-pub const SKIP_CONNECTION_DELAY: &str = "delay above 1 burst is not in the new core yet";
 pub const SKIP_CONNECTION_DELAY_ZERO: &str = "a delay of 0 bursts is refused by the old core, so it wires no synapse";
 pub const SKIP_CONNECTION_MODULATORS: &str = "modulators on a connection are not in the new core yet";
 pub const SKIP_CONNECTION_ATTRACTIVITY: &str = "attractivity below 100 wires a random part, which the new core does not do";
@@ -392,6 +407,13 @@ pub const SKIP_CONNECTION_TOO_MANY_SYNAPSES: &str = "the connection has more syn
 /// Goes in the digest in place of a connection the built genome does not hold
 pub const DIGEST_NOT_BUILT: &str = "not in the built genome";
 pub const NOTE_PLASTIC: &str = "built at its starting strength; the new core does not learn yet";
+pub const NOTE_LEAK_SWITCHED_OFF: &str = "its self-regulating leak was switched off, so its settings are not carried";
+pub const NOTE_LEAK_REFUSED: &str = "the old core refuses the settings of its self-regulating leak, so it leaks without it, as there";
+pub const NOTE_LEAK_NOT_CARRIED: &str = "arm_epoch and the smallest and largest leak of the other target are not carried, as they have no effect";
+pub const NOTE_LEAK_BETWEEN_INPUTS: &str =
+    "between inputs it leaks burst by burst; the old core used its newest leak for the whole pause, so fires can differ";
+pub const NOTE_LEAK_NOT_OF_THIS_KIND: &str = "its leak settings are not carried, as this kind of area has none here";
+pub const NOTE_AREA_MODULATORS: &str = "its modulators are not carried";
 pub const NOTE_POSITIONS: &str = "positions are copied unchanged: the new type says relative to the parent region, the old one absolute";
 pub const NOTE_POWER_MOVED: &str = "Power moved into the root region, the only place it may be";
 pub const NOTE_POWER_PSP: &str = "Power keeps the post synaptic current of the file in cortical_level_psp";

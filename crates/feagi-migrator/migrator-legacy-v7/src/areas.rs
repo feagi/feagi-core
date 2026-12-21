@@ -5,6 +5,8 @@
 
 use crate::constants::*;
 use crate::input::{AreaV7, Lenient, read, read_text};
+use crate::leak::{ConvertedLeak, convert_leak};
+use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use core::num::{NonZeroU16, NonZeroU32};
 use feagi_basis::neurons::CorticalAreaNeuronCount;
 use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
@@ -124,6 +126,9 @@ pub struct AreaSettings {
     pub cortical_level_psp: f32,
     pub is_psp_uniform: bool,
     pub is_psp_using_neuron_potential: bool,
+    /// The leak besides the leak share of the model
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leak: Option<LeakRegulationSettings>,
     /// The rest is the legacy neuron model, which Power does not have
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelSettings>,
@@ -195,14 +200,13 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
     if kind == AreaKind::Memory {
         return build_memory_area(old_id, raw);
     }
-    if kind == AreaKind::Custom {
-        if raw.neuron_constant_leak.is_some_and(|leak| leak != 0.0) {
-            return Err(SKIP_AREA_CONSTANT_LEAK);
-        }
-        if raw.rate_modulated_leak.is_some() {
-            return Err(SKIP_AREA_RATE_LEAK);
-        }
-    }
+    let leak = match kind {
+        AreaKind::Custom => convert_leak(raw.neuron_constant_leak, raw.rate_modulated_leak.as_ref())?,
+        _ => ConvertedLeak {
+            settings: None,
+            notes: note_of_leak_left_out(raw).into_iter().collect(),
+        },
+    };
 
     let [x, y, z] = size_of(raw)?;
     let density = whole_number(raw.per_voxel_neuron_cnt.unwrap_or(DEFAULT_NEURONS_PER_VOXEL), 1.0).ok_or(SKIP_AREA_DENSITY)?;
@@ -223,7 +227,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
     );
     let positioning = positioning_of(raw);
 
-    let mut notes = Vec::new();
+    let mut notes = leak.notes;
     let psp = setting(raw.postsynaptic_current, DEFAULT_POSTSYNAPTIC_CURRENT)?;
     let is_psp_uniform = raw.psp_uniform_distribution.unwrap_or(DEFAULT_PSP_UNIFORM);
     let is_psp_using_neuron_potential = raw.mp_driven_psp.unwrap_or(DEFAULT_PSP_FROM_POTENTIAL);
@@ -244,6 +248,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
             cortical_level_psp: psp,
             is_psp_uniform,
             is_psp_using_neuron_potential,
+            leak: None,
             model: None,
             memory: None,
         };
@@ -315,6 +320,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
             cortical_level_psp: psp,
             is_psp_uniform,
             is_psp_using_neuron_potential,
+            leak: leak.settings,
             model: Some(model),
             memory: None,
         };
@@ -406,7 +412,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
     let consecutive_fire_limit = u16::try_from(whole_number(raw.consecutive_fire_cnt_max.unwrap_or(DEFAULT_CONSECUTIVE_FIRE_MAX), 0.0).ok_or(SKIP_AREA_SETTING)?)
         .unwrap_or(u16::MAX);
 
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = note_of_leak_left_out(raw).into_iter().collect();
     if raw.capture_max_bursts.is_some() {
         notes.push(NOTE_MEMORY_CAPTURE.to_string());
     }
@@ -451,6 +457,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         cortical_level_psp: psp,
         is_psp_uniform,
         is_psp_using_neuron_potential: false,
+        leak: None,
         model: None,
         memory: Some(MemoryAreaSettings {
             temporal_depth: temporal_depth.get(),
@@ -480,6 +487,12 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         notes,
         is_memory: true,
     })
+}
+
+/// For an area of a neuron model that has no leak here
+fn note_of_leak_left_out(raw: &AreaV7) -> Option<String> {
+    let has_leak = raw.neuron_constant_leak.is_some_and(|leak| leak != 0.0) || raw.rate_modulated_leak.is_some();
+    has_leak.then(|| NOTE_LEAK_NOT_OF_THIS_KIND.to_string())
 }
 
 /// The 3 sizes of `block_boundaries`

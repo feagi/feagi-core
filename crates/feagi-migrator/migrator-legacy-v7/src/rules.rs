@@ -46,6 +46,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     ConnectivityRuleIdentifier, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingInnateAllToAll,
     ConnectivityRuleMappingInnateProjector, ConnectivityRuleMappingInnateTransposeXY, ConnectivityRuleMappingInnateTransposeYZ, ConnectivityRuleMappingInnateTransposeXZ, ConnectivityRuleMappingInnateLastToFirst, ConnectivityRuleMappingInnateFirstToLast, ConnectivityRuleMappingInnateSweeper, ConnectivityRuleMappingInnateTile, ConnectivityRuleMappingInnateRotatorZ, UserDefinedConnectivityRuleID,
@@ -63,6 +64,7 @@ pub struct ConnectionSettings {
     /// Signed: the sign is kept, a negative one is inhibitory
     pub multiplier: f32,
     pub is_plastic: bool,
+    pub delay: SynapticDelay,
 }
 
 /// The checks that do not depend on the morphology: a connection that the new core would wire
@@ -70,17 +72,12 @@ pub struct ConnectionSettings {
 pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static str> {
     // The old core reads both values as unsigned whole numbers, and anything else, or a missing
     // value, as the default. A delay above 255 does not fit its byte and is read as 1 as well
-    match rule.synaptic_delay_bursts.and_then(OldCoreNumber::whole) {
+    let delay = match rule.synaptic_delay_bursts.and_then(OldCoreNumber::whole) {
         Some(0) => return Err(SKIP_CONNECTION_DELAY_ZERO),
-        Some(delay) if delay > NO_EXTRA_DELAY && delay <= u64::from(u8::MAX) => return Err(SKIP_CONNECTION_DELAY),
-        _ => {}
-    }
-    let has_modulators = match &rule.modulators {
-        None => false,
-        Some(ModulatorsV7::List(list)) => !list.is_empty(),
-        Some(ModulatorsV7::Other(_)) => true,
+        Some(delay) => u8::try_from(delay).ok().and_then(|delay| SynapticDelay::new(delay).ok()).unwrap_or_default(),
+        None => SynapticDelay::SHORTEST,
     };
-    if has_modulators {
+    if ModulatorsV7::lists_any(rule.modulators.as_ref()) {
         return Err(SKIP_CONNECTION_MODULATORS);
     }
     // The old core keeps the whole number in one byte, cutting off the rest, and a synapse is wired
@@ -95,6 +92,7 @@ pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static st
     Ok(ConnectionSettings {
         multiplier,
         is_plastic: rule.plasticity_flag == Some(true),
+        delay,
     })
 }
 

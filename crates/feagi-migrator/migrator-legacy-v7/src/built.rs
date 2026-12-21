@@ -5,6 +5,7 @@
 use crate::constants::Fiq;
 use crate::error::MigrateError;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
@@ -23,6 +24,7 @@ pub struct BuiltConnection<'a> {
     /// The absolute value of the multiplier
     pub strength: f32,
     pub inhibitory: bool,
+    pub delay: SynapticDelay,
     pub mapper: &'a ConnectivityRuleMapperEnum<Fiq>,
 }
 
@@ -51,6 +53,7 @@ pub fn built_connections(genome: &GenomeStorageLite<Fiq>) -> Result<BTreeMap<Str
                     rule: entry.connectivity_rule_id().to_string(),
                     strength: multiplier.abs(),
                     inhibitory: multiplier < 0.0,
+                    delay: entry.delay(),
                     mapper: generator.connectivity_rule(),
                 },
             );

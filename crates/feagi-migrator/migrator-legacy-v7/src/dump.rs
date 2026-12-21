@@ -49,6 +49,8 @@ pub struct ConnectionDump<'a> {
     /// The absolute value of the multiplier
     pub strength: f32,
     pub inhibitory: bool,
+    /// Bursts until the output of a synapse arrives
+    pub delay: u8,
     pub pair_count: usize,
     /// Each pair as source x, y, z and rank, then destination x, y, z and rank
     pub pairs: PairsDump<'a>,
@@ -101,6 +103,7 @@ impl Migrated {
                     rule: entry.rule.clone(),
                     strength: entry.strength,
                     inhibitory: entry.inhibitory,
+                    delay: entry.delay.bursts(),
                     pair_count: connection_pairs(entry.mapper),
                     pairs: PairsDump(entry.mapper),
                 });

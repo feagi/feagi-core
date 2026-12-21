@@ -3,6 +3,7 @@
 //! counted and named in the report, never read.
 
 use crate::constants::OLD_MAX_SEED;
+use crate::leak::RateLeakBlock;
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::PatternTextElement;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -118,7 +119,8 @@ pub struct AreaV7 {
     pub leak_coefficient: Option<f64>,
     pub leak_variability: Option<f64>,
     pub neuron_constant_leak: Option<f64>,
-    pub rate_modulated_leak: Option<IgnoredAny>,
+    pub rate_modulated_leak: Option<RateLeakBlock>,
+    pub modulators: Option<ModulatorsV7>,
     pub neuron_excitability: Option<f64>,
     pub postsynaptic_current: Option<f64>,
     pub postsynaptic_current_max: Option<f64>,
@@ -245,6 +247,17 @@ impl SeedV7 {
 pub enum ModulatorsV7 {
     List(Vec<IgnoredAny>),
     Other(IgnoredAny),
+}
+
+impl ModulatorsV7 {
+    /// Whether any modulator is named. Something else than a list counts as one
+    pub fn lists_any(modulators: Option<&ModulatorsV7>) -> bool {
+        match modulators {
+            None => false,
+            Some(ModulatorsV7::List(list)) => !list.is_empty(),
+            Some(ModulatorsV7::Other(_)) => true,
+        }
+    }
 }
 
 /// One brain region

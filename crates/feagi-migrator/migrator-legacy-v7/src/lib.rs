@@ -20,6 +20,7 @@ pub mod dump;
 pub mod error;
 pub mod ids;
 pub mod input;
+pub mod leak;
 mod keys;
 pub mod memory;
 mod old_projector;
@@ -40,7 +41,7 @@ use crate::built::built_connections;
 use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
@@ -222,6 +223,9 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     entry_notes.push(NOTE_AREA_IN_ROOT.to_string());
                 }
                 entry_notes.extend(area.notes.iter().cloned());
+                if ModulatorsV7::lists_any(row.raw.modulators.as_ref()) {
+                    entry_notes.push(NOTE_AREA_MODULATORS.to_string());
+                }
                 let Some(cortical_id) = row.new_id else {
                     return Err(MigrateError::NewCore(format!("no id for area {}", row.old_id)));
                 };
@@ -237,6 +241,12 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                         what: "a cortical area",
                         source,
                     })?;
+                if let Some(leak) = area.settings.leak {
+                    builder.set_area_leak(cortical_id, leak).map_err(|source| MigrateError::Builder {
+                        what: "the leak of a cortical area",
+                        source,
+                    })?;
+                }
                 converted_areas.push(ConvertedArea {
                     old_id: row.old_id.to_string(),
                     name: area.metadata.name.clone(),
@@ -581,7 +591,7 @@ fn convert_connection(
             rule_id,
             synaptogenesis_of(mapper.clone(), settings.multiplier),
             Some(entry_id),
-            SynapticDelay::SHORTEST,
+            settings.delay,
         )
         .map_err(|error| MigrateError::Builder {
             what: "a mapping entry",
@@ -756,6 +766,9 @@ fn note_unread_keys(genome: &GenomeV7, header: &OriginalHeader, ledger: &mut Key
     }
     for area in genome.blueprint.values() {
         ledger.note_all(SCOPE_AREA, &area.other);
+        if area.modulators.is_some() {
+            ledger.note(SCOPE_AREA, "modulators");
+        }
     }
     for region in genome.brain_regions.values() {
         ledger.note_all(SCOPE_REGION, &region.other);
@@ -775,6 +788,30 @@ fn bytes_text(bytes: &[u8; 6]) -> String {
 
 fn rule_book_len(book: &RuleBook) -> usize {
     book.len()
+}
+
+fn digest_leak(digest: &mut ResultDigest, leak: &LeakRegulationSettings) {
+    digest.float(leak.constant_leak);
+    digest.flag(leak.homeostat.is_some());
+    let Some(homeostat) = &leak.homeostat else {
+        return;
+    };
+    digest.number(homeostat.rule as u64);
+    digest.number(homeostat.target as u64);
+    digest.number(homeostat.set_point as u64);
+    digest.number(homeostat.silent_neurons as u64);
+    digest.float(homeostat.target_firing_per_burst);
+    digest.float(homeostat.rate_ema_tau_bursts);
+    digest.float(homeostat.gain);
+    digest.float(homeostat.min);
+    digest.float(homeostat.max);
+    digest.number(u64::from(homeostat.update_every_n_bursts));
+    digest.number(u64::from(homeostat.arm_bursts));
+    digest.flag(homeostat.arm_tau_bursts.is_some());
+    digest.float(homeostat.arm_tau_bursts.unwrap_or_default());
+    digest.float(homeostat.min_target_firing_per_burst);
+    digest.number(u64::from(homeostat.leak_levels));
+    digest.number(u64::from(homeostat.counter_timeout_bursts));
 }
 
 /// SHA-256 of ids, settings and connected pairs, in the order of the old ids. The connections are
@@ -806,6 +843,10 @@ fn digest_of(
         digest.float(area.settings.cortical_level_psp);
         digest.flag(area.settings.is_psp_uniform);
         digest.flag(area.settings.is_psp_using_neuron_potential);
+        digest.flag(area.settings.leak.is_some());
+        if let Some(leak) = &area.settings.leak {
+            digest_leak(&mut digest, leak);
+        }
         if let Some(model) = &area.settings.model {
             digest.float(model.refractory_period);
             digest.float(model.firing_threshold);
@@ -860,6 +901,7 @@ fn digest_of(
         digest.text(&entry.rule);
         digest.float(entry.strength);
         digest.flag(entry.inhibitory);
+        digest.number(u64::from(entry.delay.bursts()));
         visit_pairs(entry.mapper, |from, to| {
             digest.number(from as u64);
             digest.number(to as u64);
