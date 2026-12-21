@@ -1,15 +1,15 @@
 //! Stopping and starting what learns while the brain runs, and giving learned weights back their start
 
 use super::*;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
+use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditLearningSwitch, ConnectomeEditResetWeights, ConnectomeEditResultantResetWeights, LearningTarget, WeightsTarget,
 };
@@ -79,7 +79,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Stops or starts the learning of every rule of a mapping that learns, and notes it in the genome. A learned mapping is only switched in
     /// the connectome, as the genome has no place for it
-    pub(crate) async fn set_mapping_frozen(&mut self, source: CorticalIdentifier, destination: CorticalIdentifier, is_frozen: bool) -> Result<(), LearningEditError<FIQ>> {
+    pub(crate) async fn set_mapping_frozen(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+        is_frozen: bool,
+    ) -> Result<(), LearningEditError<FIQ>> {
         use LearningEditError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);
@@ -87,7 +92,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.check_mapping_exists(source, destination)?;
         let targets = self.weights_of_mapping(source, destination);
         if targets.is_empty() {
-            return Err(Error::MappingDoesNotLearn { from: source, to: destination });
+            return Err(Error::MappingDoesNotLearn {
+                from: source,
+                to: destination,
+            });
         }
         let edit_paused = self.edit_will_pause();
         let mut switched = Ok(());
@@ -112,22 +120,37 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// If the learning of a mapping is stopped, which is when that of every rule of it that learns is. None if there is no mapping. The switch
     /// of a memory area at an end of it is not looked at
-    pub(crate) async fn is_mapping_frozen(&mut self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Result<Option<bool>, GenomeConnectomeEditError<FIQ>> {
+    pub(crate) async fn is_mapping_frozen(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    ) -> Result<Option<bool>, GenomeConnectomeEditError<FIQ>> {
         if !self.is_connected(&source, &destination) {
             return Ok(None);
         }
         let of_bundles = self.are_bundles_frozen(&CorticalMappingVoxelToVoxelIdentifier { source, destination });
-        if !self.learned_mappings.contains_key(&CorticalMappingLearnedMappingIdentifier { source, destination }) {
+        if !self
+            .learned_mappings
+            .contains_key(&CorticalMappingLearnedMappingIdentifier { source, destination })
+        {
             return Ok(Some(of_bundles == Some(true)));
         }
-        let of_links = self.query_learned_mapping(source, destination).await?.is_some_and(|report| report.is_learning_frozen);
+        let of_links = self
+            .query_learned_mapping(source, destination)
+            .await?
+            .is_some_and(|report| report.is_learning_frozen);
         Ok(Some(of_links && of_bundles != Some(false)))
     }
 
     /// Every memory area and mapping whose learning is stopped
     pub(crate) async fn frozen_learning(&mut self) -> Result<FrozenLearning, GenomeConnectomeEditError<FIQ>> {
         let mut frozen = FrozenLearning::default();
-        let mut areas: Vec<CorticalIdentifier> = self.cortical_areas.keys().filter(|id| CSTProcessingMemory::owns_cortical_identifier(id)).copied().collect();
+        let mut areas: Vec<CorticalIdentifier> = self
+            .cortical_areas
+            .keys()
+            .filter(|id| CSTProcessingMemory::owns_cortical_identifier(id))
+            .copied()
+            .collect();
         areas.sort_by_key(|id| id.to_string());
         for area in areas {
             if self.query_memory_area(&area).await?.is_some_and(|report| report.is_learning_frozen) {
@@ -166,14 +189,32 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
         is_frozen: bool,
     ) {
-        let Some((mapping, context)) = self.mappings_voxel_to_voxel.get_mut(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) else { return };
-        let Some(id) = context.axon_bundle_indexes.iter().find(|(_, of_entry)| **of_entry == bundle).map(|(id, _)| *id) else { return };
+        let Some((mapping, context)) = self
+            .mappings_voxel_to_voxel
+            .get_mut(&CorticalMappingVoxelToVoxelIdentifier { source, destination })
+        else {
+            return;
+        };
+        let Some(id) = context
+            .axon_bundle_indexes
+            .iter()
+            .find(|(_, of_entry)| **of_entry == bundle)
+            .map(|(id, _)| *id)
+        else {
+            return;
+        };
         let Some(entry) = mapping.get_mappings_mut().get_mut(&id) else { return };
-        let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else { return };
+        let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else {
+            return;
+        };
         let mut parameters = generator.copy_parameters();
         parameters.axon_bundle_internal.is_frozen = is_frozen;
         let generator = VoxelToVoxelSynaptogenesisGenerator::new(generator.connectivity_rule().clone(), parameters);
-        *entry = CorticalMappingEntryContainer::new(entry.connectivity_rule_id(), SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)), entry.delay());
+        *entry = CorticalMappingEntryContainer::new(
+            entry.connectivity_rule_id(),
+            SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)),
+            entry.delay(),
+        );
     }
 
     //endregion
@@ -182,7 +223,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Gives every synapse of a mapping that learned the weight it was made with, and every link that of a new one. A mapping whose weights
     /// never change has nothing to reset, and is answered with its weight
-    pub(crate) async fn reset_mapping_weights(&mut self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Result<WeightsReset, LearningEditError<FIQ>> {
+    pub(crate) async fn reset_mapping_weights(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    ) -> Result<WeightsReset, LearningEditError<FIQ>> {
         use LearningEditError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);
@@ -190,7 +235,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.check_mapping_exists(source, destination)?;
         let targets = self.weights_of_mapping(source, destination);
         if targets.is_empty() {
-            let weight = self.fixed_weight(source, destination).ok_or(Error::MappingDoesNotLearn { from: source, to: destination })?;
+            let weight = self.fixed_weight(source, destination).ok_or(Error::MappingDoesNotLearn {
+                from: source,
+                to: destination,
+            })?;
             return Ok(WeightsReset { synapses: 0, weight });
         }
         let edit_paused = self.edit_will_pause();
@@ -210,7 +258,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let mut targets_of_areas = Vec::with_capacity(areas.len());
         for area in areas {
             let (_, context) = self.cortical_areas.get(area).ok_or(Error::CorticalAreaNotFound(*area))?;
-            let of_mappings: Vec<_> = context.incoming_mappings.iter().map(|source| self.weights_of_mapping(*source, *area)).filter(|targets| !targets.is_empty()).collect();
+            let of_mappings: Vec<_> = context
+                .incoming_mappings
+                .iter()
+                .map(|source| self.weights_of_mapping(*source, *area))
+                .filter(|targets| !targets.is_empty())
+                .collect();
             targets_of_areas.push(of_mappings);
         }
         let mut resets = vec![IncomingWeightsReset::default(); areas.len()];
@@ -257,15 +310,27 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// What has weights that can change in a mapping: its axon bundles that learn, in the order they were added, then its learned links
     fn weights_of_mapping(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Vec<WeightsTarget<FIQ>> {
         let mut bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> = Vec::new();
-        if let Some((mapping, context)) = self.mappings_voxel_to_voxel.get(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) {
-            let learns = mapping.get_mappings().iter().filter(|(_, entry)| matches!(entry.synapse_model_parameters(), SMV2VData::Plastic(_)));
+        if let Some((mapping, context)) = self
+            .mappings_voxel_to_voxel
+            .get(&CorticalMappingVoxelToVoxelIdentifier { source, destination })
+        {
+            let learns = mapping
+                .get_mappings()
+                .iter()
+                .filter(|(_, entry)| matches!(entry.synapse_model_parameters(), SMV2VData::Plastic(_)));
             bundles.extend(learns.filter_map(|(id, _)| context.axon_bundle_indexes.get(id)));
         }
         bundles.sort_by_key(|bundle| bundle.quant_to_usize());
         let mut targets: Vec<WeightsTarget<FIQ>> = bundles.into_iter().map(WeightsTarget::AxonBundle).collect();
-        if self.learned_mappings.contains_key(&CorticalMappingLearnedMappingIdentifier { source, destination }) {
+        if self
+            .learned_mappings
+            .contains_key(&CorticalMappingLearnedMappingIdentifier { source, destination })
+        {
             if let (Some((_, from)), Some((_, to))) = (self.cortical_areas.get(&source), self.cortical_areas.get(&destination)) {
-                targets.push(WeightsTarget::LearnedMapping { source: from.cortical_area_index, destination: to.cortical_area_index });
+                targets.push(WeightsTarget::LearnedMapping {
+                    source: from.cortical_area_index,
+                    destination: to.cortical_area_index,
+                });
             }
         }
         targets
@@ -273,14 +338,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// The weight of the synapses of a mapping that does not learn, by its first rule. None if it has no synapses, as a memory input
     fn fixed_weight(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<f32> {
-        let (mapping, context) = self.mappings_voxel_to_voxel.get(&CorticalMappingVoxelToVoxelIdentifier { source, destination })?;
+        let (mapping, context) = self
+            .mappings_voxel_to_voxel
+            .get(&CorticalMappingVoxelToVoxelIdentifier { source, destination })?;
         mapping
             .get_mappings()
             .iter()
             .filter_map(|(id, entry)| match entry.synapse_model_parameters() {
-                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
-                    Some((context.axon_bundle_indexes.get(id)?.quant_to_usize(), generator.axon_bundle_properties().multiplier.quant_to_f32()))
-                }
+                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => Some((
+                    context.axon_bundle_indexes.get(id)?.quant_to_usize(),
+                    generator.axon_bundle_properties().multiplier.quant_to_f32(),
+                )),
                 SMV2VData::Plastic(_) => None,
             })
             .min_by_key(|(bundle, _)| *bundle)
@@ -297,7 +365,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         match self.is_connected(&source, &destination) {
             true => Ok(()),
-            false => Err(LearningEditError::MappingNotFound { from: source, to: destination }),
+            false => Err(LearningEditError::MappingNotFound {
+                from: source,
+                to: destination,
+            }),
         }
     }
 }

@@ -1,10 +1,10 @@
 //! Editing memory areas while the brain runs
 
-use super::*;
 use super::mapping_edit::DeleteMappingError;
+use super::*;
+use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditCheckRemovals, ConnectomeEditQueryMemoryArea, CorticalAreaRemovalRefusal, MemoryAreaReport,
@@ -43,8 +43,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let Some((_, context)) = self.cortical_areas.get(area) else {
             return Ok(None);
         };
-        let ConnectomeEditResultantEnum::QueryMemoryArea(answer) =
-            self.request_edit(ConnectomeEditQueryMemoryArea { area: context.cortical_area_index }.into()).await?
+        let ConnectomeEditResultantEnum::QueryMemoryArea(answer) = self
+            .request_edit(
+                ConnectomeEditQueryMemoryArea {
+                    area: context.cortical_area_index,
+                }
+                .into(),
+            )
+            .await?
         else {
             return Err(FeagiRequestResponseError::UnexpectedResponse.into());
         };
@@ -79,7 +85,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let twin = match CSTProcessingInterconnect::owns_cortical_identifier(&source) {
             false => None,
             true => {
-                if self.memory_inputs.iter().filter(|(id, input)| id.memory == memory && input.twin.is_some()).count() >= MOST_REPLAY_TWINS {
+                if self
+                    .memory_inputs
+                    .iter()
+                    .filter(|(id, input)| id.memory == memory && input.twin.is_some())
+                    .count()
+                    >= MOST_REPLAY_TWINS
+                {
                     return Err(Error::TooManyTwins(memory));
                 }
                 let area = source_area
@@ -175,7 +187,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         memory_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        match self.request_edit(ConnectomeReshapeStepMemoryInputRemove { source_index, memory_index }.into()).await? {
+        match self
+            .request_edit(ConnectomeReshapeStepMemoryInputRemove { source_index, memory_index }.into())
+            .await?
+        {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryInputRemove(_)) => Ok(()),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }

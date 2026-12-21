@@ -2,9 +2,9 @@
 
 use super::cortical_area::cortical_area_info;
 use super::cortical_mapping::find_cortical_id;
+use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
 use crate::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LearningEditError};
 use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaResetWeightsItem, MemoryCorticalAreaParameters};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
@@ -18,10 +18,17 @@ const LARGEST_PAGE_SIZE: u32 = 500;
 pub(super) async fn learning_frozen<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
 ) -> Result<ReadLearningFrozenFeagiRequestMessageResponse, ReadLearningFrozenFeagiRequestMessageError> {
-    let frozen = graph.frozen_learning().await.map_err(|_| ReadLearningFrozenFeagiRequestMessageError::IntrospectionUnavailable)?;
+    let frozen = graph
+        .frozen_learning()
+        .await
+        .map_err(|_| ReadLearningFrozenFeagiRequestMessageError::IntrospectionUnavailable)?;
     Ok(ReadLearningFrozenFeagiRequestMessageResponse {
         memory_areas: frozen.memory_areas.iter().map(|id| id.to_base_64()).collect(),
-        mappings: frozen.mappings.iter().map(|(source, destination)| [source.to_base_64(), destination.to_base_64()]).collect(),
+        mappings: frozen
+            .mappings
+            .iter()
+            .map(|(source, destination)| [source.to_base_64(), destination.to_base_64()])
+            .collect(),
     })
 }
 
@@ -35,9 +42,14 @@ pub(super) async fn set_area_frozen<FIQ: FeagiIndexQuantization>(
         LearningEditError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         LearningEditError::NotMemoryArea(_) => Error::NotAMemoryArea,
         LearningEditError::EngineDamaged => Error::EngineDamaged,
-        LearningEditError::MappingNotFound { .. } | LearningEditError::MappingDoesNotLearn { .. } | LearningEditError::Connectome(_) => Error::ConnectomeEditFailed,
+        LearningEditError::MappingNotFound { .. } | LearningEditError::MappingDoesNotLearn { .. } | LearningEditError::Connectome(_) => {
+            Error::ConnectomeEditFailed
+        }
     })?;
-    Ok(EditLearningFrozenFeagiRequestMessageResponse { cortical_area: request.cortical_area, frozen: request.frozen })
+    Ok(EditLearningFrozenFeagiRequestMessageResponse {
+        cortical_area: request.cortical_area,
+        frozen: request.frozen,
+    })
 }
 
 /// Only an unknown source is an error, as in the old core. An unknown destination has no mapping from it
@@ -48,7 +60,10 @@ pub(super) async fn mapping_frozen<FIQ: FeagiIndexQuantization>(
     use ReadPlasticityFrozenFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     let frozen = match find_cortical_id(graph, &request.dst_cortical_area) {
-        Some(destination) => graph.is_mapping_frozen(source, destination).await.map_err(|_| Error::IntrospectionUnavailable)?,
+        Some(destination) => graph
+            .is_mapping_frozen(source, destination)
+            .await
+            .map_err(|_| Error::IntrospectionUnavailable)?,
         None => None,
     };
     Ok(ReadPlasticityFrozenFeagiRequestMessageResponse {
@@ -65,13 +80,16 @@ pub(super) async fn set_mapping_frozen<FIQ: FeagiIndexQuantization>(
     use EditPlasticityFrozenFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
-    graph.set_mapping_frozen(source, destination, request.frozen).await.map_err(|error| match error {
-        LearningEditError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
-        LearningEditError::MappingNotFound { .. } => Error::MappingNotFound,
-        LearningEditError::MappingDoesNotLearn { .. } => Error::MappingDoesNotLearn,
-        LearningEditError::EngineDamaged => Error::EngineDamaged,
-        LearningEditError::NotMemoryArea(_) | LearningEditError::Connectome(_) => Error::ConnectomeEditFailed,
-    })?;
+    graph
+        .set_mapping_frozen(source, destination, request.frozen)
+        .await
+        .map_err(|error| match error {
+            LearningEditError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+            LearningEditError::MappingNotFound { .. } => Error::MappingNotFound,
+            LearningEditError::MappingDoesNotLearn { .. } => Error::MappingDoesNotLearn,
+            LearningEditError::EngineDamaged => Error::EngineDamaged,
+            LearningEditError::NotMemoryArea(_) | LearningEditError::Connectome(_) => Error::ConnectomeEditFailed,
+        })?;
     Ok(EditPlasticityFrozenFeagiRequestMessageResponse {
         src_cortical_area: request.src_cortical_area,
         dst_cortical_area: request.dst_cortical_area,
@@ -110,8 +128,12 @@ pub(super) async fn reset_incoming_weights<FIQ: FeagiIndexQuantization>(
     if request.area_list.is_empty() {
         return Err(Error::EmptyAreaList);
     }
-    let areas: Vec<CorticalIdentifier> =
-        request.area_list.iter().map(|id| find_cortical_id(graph, id)).collect::<Option<_>>().ok_or(Error::CorticalAreaNotFound)?;
+    let areas: Vec<CorticalIdentifier> = request
+        .area_list
+        .iter()
+        .map(|id| find_cortical_id(graph, id))
+        .collect::<Option<_>>()
+        .ok_or(Error::CorticalAreaNotFound)?;
     let resets = graph.reset_incoming_weights(&areas).await.map_err(|error| match error {
         LearningEditError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         LearningEditError::EngineDamaged => Error::EngineDamaged,
@@ -125,7 +147,11 @@ pub(super) async fn reset_incoming_weights<FIQ: FeagiIndexQuantization>(
             .area_list
             .iter()
             .zip(resets)
-            .map(|(id, reset)| CorticalAreaResetWeightsItem { cortical_id: *id, mappings_reset: reset.mappings, synapses_reset: reset.synapses })
+            .map(|(id, reset)| CorticalAreaResetWeightsItem {
+                cortical_id: *id,
+                mappings_reset: reset.mappings,
+                synapses_reset: reset.synapses,
+            })
             .collect(),
     })
 }
@@ -178,12 +204,22 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
 }
 
 /// Learned links into and out of an area
-async fn links_of<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, id: CorticalIdentifier) -> Result<(u64, u64), GenomeConnectomeEditError<FIQ>> {
-    let pairs: Vec<(CorticalIdentifier, CorticalIdentifier)> =
-        graph.get_learned_mappings().keys().filter(|pair| pair.source == id || pair.destination == id).map(|pair| (pair.source, pair.destination)).collect();
+async fn links_of<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    id: CorticalIdentifier,
+) -> Result<(u64, u64), GenomeConnectomeEditError<FIQ>> {
+    let pairs: Vec<(CorticalIdentifier, CorticalIdentifier)> = graph
+        .get_learned_mappings()
+        .keys()
+        .filter(|pair| pair.source == id || pair.destination == id)
+        .map(|pair| (pair.source, pair.destination))
+        .collect();
     let (mut links_in, mut links_out) = (0, 0);
     for (source, destination) in pairs {
-        let links = graph.query_learned_mapping(source, destination).await?.map_or(0, |report| u64::from(report.links));
+        let links = graph
+            .query_learned_mapping(source, destination)
+            .await?
+            .map_or(0, |report| u64::from(report.links));
         if destination == id {
             links_in += links;
         }

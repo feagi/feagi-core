@@ -32,8 +32,13 @@ pub(super) fn memory_input_morphology() -> MorphologyDefinition {
 }
 
 /// Every pair of areas the rule connects: each source with its memory area, and each memory area with the twins that play it back
-pub(super) fn memory_input_pairs<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> impl Iterator<Item = (CorticalIdentifier, CorticalIdentifier)> + '_ {
-    graph.memory_inputs.iter().flat_map(|(id, input)| core::iter::once((id.source, id.memory)).chain(input.twin.map(|twin| (id.memory, twin))))
+pub(super) fn memory_input_pairs<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+) -> impl Iterator<Item = (CorticalIdentifier, CorticalIdentifier)> + '_ {
+    graph
+        .memory_inputs
+        .iter()
+        .flat_map(|(id, input)| core::iter::once((id.source, id.memory)).chain(input.twin.map(|twin| (id.memory, twin))))
 }
 
 /// Makes the memory input the rules ask for. The rule must be the only one, and can't ask for anything else
@@ -50,7 +55,9 @@ pub(super) async fn create_memory_input<FIQ: FeagiIndexQuantization>(
     }
     let made = graph.create_memory_input(source, memory).await.map_err(|error| match error {
         CreateMemoryInputError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
-        CreateMemoryInputError::DestinationNotMemory(_) | CreateMemoryInputError::OwnSource(_) | CreateMemoryInputError::NoTwinPossible(_) => Error::InvalidMapping,
+        CreateMemoryInputError::DestinationNotMemory(_) | CreateMemoryInputError::OwnSource(_) | CreateMemoryInputError::NoTwinPossible(_) => {
+            Error::InvalidMapping
+        }
         CreateMemoryInputError::TooManyTwins(_)
         | CreateMemoryInputError::InvalidCorticalID(_)
         | CreateMemoryInputError::CollidingCorticalID(_)

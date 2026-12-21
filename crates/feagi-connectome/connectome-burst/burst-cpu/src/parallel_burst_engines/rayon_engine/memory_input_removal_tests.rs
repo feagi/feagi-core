@@ -1,7 +1,7 @@
 //! Taking an input from a memory area while its source stays. The check that matters most is the one of `area_removal_tests`: the brain
 //! goes on as one that never had the input
 
-use super::area_removal_tests::{empty_windows, id, memory_case, Brain, Kind};
+use super::area_removal_tests::{Brain, Kind, empty_windows, id, memory_case};
 use super::combined_tests::edit;
 use super::plastic_synapses_tests::Area;
 use burst_basis::burst_engine::BurstEngine;
@@ -11,7 +11,9 @@ use burst_basis::connectome_editing::{
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
 };
-use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming, NeuronModulationIndex, Subscription};
+use connectome_basis::modulation::{
+    ModulatorIndex, ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming, NeuronModulationIndex, Subscription,
+};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
 use feagi_basis::parallelism::block_on_thread;
@@ -21,7 +23,11 @@ const SOURCE: usize = 70;
 const OTHER: usize = 71;
 
 fn remove_step(source: Area, memory: Area) -> ConnectomeEditEnum<super::plastic_synapses_tests::Fiq> {
-    ConnectomeReshapeStepMemoryInputRemove { source_index: source, memory_index: memory }.into()
+    ConnectomeReshapeStepMemoryInputRemove {
+        source_index: source,
+        memory_index: memory,
+    }
+    .into()
 }
 
 fn remove_input(brain: &mut Brain, memory: usize, source: usize) {
@@ -128,8 +134,15 @@ fn every_refusal_changes_nothing() {
     let missing = EngineCorticalIndex::quant_from_usize_unchecked(999);
     let (input, source, memory) = (brain.area(id::INPUT), brain.area(SOURCE), brain.area(id::MEMORY));
     // No input of it, the other way round, no memory area, and areas that don't exist
-    for (from, to, is_missing_area) in [(input, memory, false), (memory, source, false), (input, source, false), (missing, memory, true), (source, missing, true)] {
-        let Err(ConnectomeEditError::ConnectomeReshapingError(error)) = block_on_thread(brain.engine.run_connectome_edit(remove_step(from, to))) else {
+    for (from, to, is_missing_area) in [
+        (input, memory, false),
+        (memory, source, false),
+        (input, source, false),
+        (missing, memory, true),
+        (source, missing, true),
+    ] {
+        let Err(ConnectomeEditError::ConnectomeReshapingError(error)) = block_on_thread(brain.engine.run_connectome_edit(remove_step(from, to)))
+        else {
             panic!("the engine takes it");
         };
         match is_missing_area {
@@ -153,7 +166,10 @@ fn a_twin_with_a_list_of_modulators_is_refused_for_the_list() {
             driver: brain.area(id::INPUT),
             previous: None,
         }],
-        subscriptions: vec![Subscription { list: 1, modulator: ModulatorIndex::new(0) }],
+        subscriptions: vec![Subscription {
+            list: 1,
+            modulator: ModulatorIndex::new(0),
+        }],
         neuron_areas: vec![(brain.area(id::TWIN_S), NeuronModulationIndex::new(1))],
         memory_areas: vec![],
         mappings: vec![],

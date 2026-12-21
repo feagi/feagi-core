@@ -9,8 +9,8 @@ use burst_basis::connectome_editing::{
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::plasticity::SynapseLearning;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
 use core::ops::Range;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -49,7 +49,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditLearningSwitch<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditLearningSwitch<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
     async fn handle_edit(
         &mut self,
         edit: ConnectomeEditLearningSwitch<FIQ>,
@@ -81,7 +83,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditLearn
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditResetWeights<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditResetWeights<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
     async fn handle_edit(
         &mut self,
         edit: ConnectomeEditResetWeights<FIQ>,
