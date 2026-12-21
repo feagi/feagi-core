@@ -163,7 +163,7 @@ fn a_twin_with_a_list_of_modulators_is_refused_for_the_list() {
     let plan = ConnectomeReshapeStepModulationReplace {
         modulators: vec![ModulatorPlacement {
             settings: ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap(),
-            driver: brain.area(id::INPUT),
+            driver: Some(brain.area(id::INPUT)),
             previous: None,
         }],
         lists: vec![vec![ModulatorIndex::new(0)]],

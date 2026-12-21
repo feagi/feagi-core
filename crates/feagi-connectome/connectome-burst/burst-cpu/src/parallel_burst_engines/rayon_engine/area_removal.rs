@@ -52,8 +52,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let Some(details) = self.cortical_areas.get(index.quant_to_usize()).and_then(Option::as_ref) else {
             return Some(CorticalAreaRemovalRefusal::AreaMissing);
         };
-        let (start, end) = details.occupied_phase_2_engine_neuron_slots;
-        if data.modulation.drives(start.quant_to_usize(), end.quant_to_usize() - start.quant_to_usize()) {
+        if data.modulation.drives(*index) {
             return Some(CorticalAreaRemovalRefusal::AreaDrivesModulator);
         }
         let Some(table) = data.table_cortical.cortical_lookups.get(*index) else {
@@ -306,7 +305,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         //region Everything else that keeps a place of the neurons
         let model_range = matches!(kind, NMKind::MemoryFireHashing(_)).then_some(model_start..model_end);
         data.memory_areas.move_places(engine_start..engine_end, model_range);
-        data.modulation.after_area_removed(engine_start, model_start, kind, number_neurons);
         let first_group = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?.first_group;
         let number_groups = number_neurons.div_ceil(NEURONS_PER_GROUP);
         data.firing.remove_area(area, first_group, number_groups, engine_end, number_neurons);

@@ -6,56 +6,48 @@
 
 #[cfg(feature = "allow-reshape-edits")]
 use super::connectome::RayonConnectome;
-use super::connectome::{with_neuron_model, RayonNeuronModel};
+use super::connectome::{with_neuron_model, RayonDataNeuronMembranePotentialsCollection, RayonNeuronModel, RayonTableCorticalCollection};
+use super::firing::RayonFiring;
 use crate::modulator_dynamics::{step_modulator, ModulationLevels, ModulatorSignal};
-use crate::shared_structs::PerNeuronUbiquitousFlags;
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace,
+    ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
 };
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
 use connectome_basis::modulation::{ModulatedStrength, ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelNeuronQuantIndex;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 
-/// An area that is the driver of at least one modulator. Each such area is looked at once per burst
-///
-/// It keeps positions of neurons (`engine_start`, `model_start`). Any step that moves, resizes or removes an area must
-/// rebuild this table, or refuse while the area is a driver. Removing an area lowers the places of those behind it
-struct DriverArea {
-    /// Of its first neuron, among all neurons of the engine
-    engine_start: usize,
-    number_neurons: usize,
-    kind: NMKind,
-    /// Of its first neuron, among the neurons of its neuron model
-    model_start: usize,
-    /// Where its charges start in `charges`, if a graded modulator has it as a driver
+/// One modulator: what it is, what it watches, and where it is in its effect
+#[derive(Debug)]
+struct Modulator {
+    settings: ModulatorSettings,
+    state: ModulatorState,
+    /// By its engine index, as areas never move there. None: nothing starts it, and it stays silent
+    ///
+    /// An area that is removed leaves its index to the next new one, so it can't be while a modulator watches it
+    driver: Option<EngineCorticalIndex<u32>>,
+    /// Where the charges of its driver start in `charges`, if it is graded
     charges_start: Option<usize>,
-    /// The lowest neuron that fired in this burst, set by the phase
-    first_fired: Option<usize>,
 }
 
 /// The modulators of a connectome with their signals, and who is on which list. Everything else reads it through `levels`
 pub struct RayonModulation {
-    modulators: Vec<ModulatorSettings>,
-    states: Vec<ModulatorState>,
-    /// Per modulator, the index in `driver_areas` of its driver
-    drivers: Vec<usize>,
-    driver_areas: Vec<DriverArea>,
-    /// The charge, as it enters the neuron step, of every neuron of the driver areas of graded modulators
-    charges: Vec<f32>,
+    /// The loop of the phase
+    modulators: Vec<Modulator>,
     /// What the phase writes and targets read, one per modulator
     signals: Vec<ModulatorSignal>,
     /// List `i` is `entries[list_starts[i]..list_starts[i + 1]]`. List 0 is empty and stands for no modulators
     list_starts: Vec<u32>,
     entries: Vec<ModulatorIndex<u32>>,
+    /// The charge, as it enters the neuron step, of every neuron of the drivers of graded modulators
+    charges: Vec<f32>,
 }
 
 /// The table of lists while there are none, apart from list 0
@@ -65,42 +57,20 @@ impl Default for RayonModulation {
     fn default() -> Self {
         Self {
             modulators: Vec::new(),
-            states: Vec::new(),
-            drivers: Vec::new(),
-            driver_areas: Vec::new(),
-            charges: Vec::new(),
             signals: Vec::new(),
             list_starts: NO_LISTS.to_vec(),
             entries: Vec::new(),
+            charges: Vec::new(),
         }
     }
 }
 
 impl RayonModulation {
-    /// Where each driver area starts, and how many neurons it has
-    #[cfg(test)]
-    pub(super) fn driver_places(&self) -> Vec<(usize, usize)> {
-        self.driver_areas.iter().map(|area| (area.engine_start, area.number_neurons)).collect()
-    }
-
-    /// If an area is the driver of a modulator, by where its neurons are
+    /// If a modulator watches this area
     #[cfg(feature = "allow-reshape-edits")]
-    pub(super) fn drives(&self, engine_start: usize, number_neurons: usize) -> bool {
-        self.driver_areas.iter().any(|area| area.engine_start == engine_start && area.number_neurons == number_neurons)
-    }
-
-    /// After an area of `kind` with `number_neurons` neurons was removed from `engine_start` on, and from `model_start` among the neurons of
-    /// its model: the places of the areas behind it go down. The removed area was no driver, so the tables stay
-    #[cfg(feature = "allow-reshape-edits")]
-    pub(super) fn after_area_removed(&mut self, engine_start: usize, model_start: usize, kind: NMKind, number_neurons: usize) {
-        for area in &mut self.driver_areas {
-            if area.engine_start >= engine_start + number_neurons {
-                area.engine_start -= number_neurons;
-            }
-            if area.kind == kind && area.model_start >= model_start + number_neurons {
-                area.model_start -= number_neurons;
-            }
-        }
+    pub(super) fn drives<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, area: EngineCorticalIndex<Q>) -> bool {
+        let drivers = self.modulators.iter().filter_map(|modulator| modulator.driver);
+        drivers.into_iter().any(|driver| driver.quant_to_usize() == area.quant_to_usize())
     }
 
     /// What every target gets from its list
@@ -128,22 +98,25 @@ impl RayonModulation {
 
     /// Phase 1, for graded modulators only: keeps the charge their driver neurons enter the neuron step with, as
     /// a neuron fires with that. After the neuron step it holds its outgoing potential instead
-    pub fn copy_graded_charges<FIQ: FeagiIndexQuantization>(
+    pub(super) fn copy_graded_charges<FIQ: FeagiIndexQuantization>(
         &mut self,
-        potentials: &super::connectome::RayonDataNeuronMembranePotentialsCollection<FIQ>,
+        table_cortical: &RayonTableCorticalCollection<FIQ>,
+        potentials: &RayonDataNeuronMembranePotentialsCollection<FIQ>,
     ) {
         if self.charges.is_empty() {
             return;
         }
-        for area in &self.driver_areas {
-            let Some(start) = area.charges_start else { continue };
-            let charges = &mut self.charges[start..start + area.number_neurons];
+        for modulator in &self.modulators {
+            let (Some(driver), Some(start)) = (modulator.driver, modulator.charges_start) else { continue };
+            let area = table_cortical.area(driver);
+            let model_start = area.model_neuron_quant_start.quant_to_usize();
+            let charges = &mut self.charges[start..start + area.number_neurons()];
             with_neuron_model!(
-                area.kind,
+                area.neuron_model_quant_identifier,
                 NM => {
                     let potentials = NM::potentials(potentials);
                     for (local, charge) in charges.iter_mut().enumerate() {
-                        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(area.model_start + local);
+                        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(model_start + local);
                         *charge = potentials.get(index).unwrap().quant_to_f32();
                     }
                 },
@@ -152,22 +125,16 @@ impl RayonModulation {
         }
     }
 
-    /// The phase: what the driver of each modulator did in this burst becomes its signal. `flags` are those of all neurons of the engine
-    pub(super) fn step(&mut self, flags: &[PerNeuronUbiquitousFlags]) {
-        // Each driver area is looked at once, however many modulators it drives
-        for area in &mut self.driver_areas {
-            area.first_fired = flags[area.engine_start..area.engine_start + area.number_neurons]
-                .iter()
-                .position(PerNeuronUbiquitousFlags::scratch_is_firing);
-        }
-        for (((settings, state), &driver), signal) in self.modulators.iter().zip(&mut self.states).zip(&self.drivers).zip(&mut self.signals) {
-            let area = &self.driver_areas[driver];
-            let fired = area.first_fired.map(|local| match (settings.strength(), area.charges_start) {
-                (ModulatorStrength::Graded { .. }, Some(start)) => self.charges[start + local],
-                _ => 0.0,
-            });
-            let is_in_effect = step_modulator(state, settings.timing(), fired);
-            signal.signal = settings.signal(is_in_effect, state.held_potential);
+    /// The phase: what the driver of each modulator did in this burst becomes its signal. One without a driver stays silent
+    pub(super) fn step<FIQ: FeagiIndexQuantization>(&mut self, table_cortical: &RayonTableCorticalCollection<FIQ>, firing: &RayonFiring<FIQ>) {
+        for (modulator, signal) in self.modulators.iter_mut().zip(&mut self.signals) {
+            let Some(driver) = modulator.driver else { continue };
+            let area = table_cortical.area(driver);
+            let fired = firing.first_fired(area.first_group, area.number_neurons());
+            // The charge only matters if it is graded
+            let fired_with = fired.map(|neuron| modulator.charges_start.map_or(0.0, |start| self.charges[start + neuron]));
+            let is_in_effect = step_modulator(&mut modulator.state, modulator.settings.timing(), fired_with);
+            signal.signal = modulator.settings.signal(is_in_effect, modulator.state.held_potential);
         }
     }
 }
@@ -197,7 +164,9 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     // Where each modulator was must exist, and must not be claimed twice
     let mut claimed = vec![false; old.modulators.len()];
     for placement in &step.modulators {
-        area_of(&placement.driver)?;
+        if let Some(driver) = &placement.driver {
+            area_of(driver)?;
+        }
         if let Some(previous) = placement.previous {
             match claimed.get_mut(previous.quant_to_usize()) {
                 None => return Err(ConnectomeReshapeError::ModulationUnknownPrevious(previous)),
@@ -251,52 +220,23 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     //endregion
 
     //region Changes. Nothing below can fail
-    let mut driver_areas: Vec<DriverArea> = Vec::new();
-    let mut area_positions: Vec<(usize, usize)> = Vec::new(); // (engine area index, position in driver_areas)
-    let mut drivers = Vec::with_capacity(step.modulators.len());
-    let mut charges = 0;
-    for placement in &step.modulators {
-        let index = placement.driver.quant_to_usize();
-        let position = match area_positions.iter().find(|(area, _)| *area == index) {
-            Some((_, position)) => *position,
-            None => {
-                let details = areas[index].as_ref().unwrap();
-                let (start, end) = details.occupied_phase_2_engine_neuron_slots;
-                driver_areas.push(DriverArea {
-                    engine_start: start.quant_to_usize(),
-                    number_neurons: end.quant_to_usize() - start.quant_to_usize(),
-                    kind: details.neuron_model,
-                    model_start: details.occupied_model_neuron_slots.0.quant_to_usize(),
-                    charges_start: None,
-                    first_fired: None,
-                });
-                area_positions.push((index, driver_areas.len() - 1));
-                driver_areas.len() - 1
-            }
-        };
-        if matches!(placement.settings.strength(), ModulatorStrength::Graded { .. }) {
-            let area = &mut driver_areas[position];
-            if area.charges_start.is_none() {
-                area.charges_start = Some(charges);
-                charges += area.number_neurons;
-            }
-        }
-        drivers.push(position);
+    let mut modulators = Vec::with_capacity(step.modulators.len());
+    let mut signals = Vec::with_capacity(step.modulators.len());
+    let mut number_charges = 0;
+    for ModulatorPlacement { settings, driver, previous } in &step.modulators {
+        let driver = driver.map(|driver| EngineCorticalIndex::quant_from_usize_unchecked(driver.quant_to_usize()));
+        // What was running goes on, with the signal it had, as phases 1, 4 and 5 of the next burst still read that one. A new one is silent,
+        // so a new gate is closed from the start. One that watches something else now, or nothing any more, starts over
+        let running = previous
+            .map(|previous| (&old.modulators[previous.quant_to_usize()], old.signals[previous.quant_to_usize()].signal))
+            .filter(|(old, _)| old.driver.is_some() && old.driver == driver);
+        let (state, signal) = running.map_or((ModulatorState::IDLE, 0.0), |(old, signal)| (old.state, signal));
+        let number_neurons = driver.map_or(0, |driver| data.table_cortical.area(driver).number_neurons());
+        let charges_start = matches!(settings.strength(), ModulatorStrength::Graded { .. }).then_some(number_charges);
+        number_charges += charges_start.map_or(0, |_| number_neurons);
+        modulators.push(Modulator { settings: *settings, state, driver, charges_start });
+        signals.push(ModulatorSignal { kind: settings.kind(), signal });
     }
-
-    // What was running goes on, with the signal it had, as phases 1, 4 and 5 of the next burst still read that one. A new one is silent,
-    // so a new gate is closed from the start
-    let (states, signals) = step
-        .modulators
-        .iter()
-        .map(|placement| {
-            let kind = placement.settings.kind();
-            match placement.previous.map(|previous| previous.quant_to_usize()) {
-                Some(previous) => (old.states[previous], ModulatorSignal { kind, signal: old.signals[previous].signal }),
-                None => (ModulatorState::IDLE, ModulatorSignal { kind, signal: 0.0 }),
-            }
-        })
-        .unzip();
     // An area whose list holds a modulator of its leak leaks like one with leak settings
     let changes_leak = |list: usize| {
         step.lists[list - 1]
@@ -312,14 +252,11 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         .collect();
 
     data.modulation = RayonModulation {
-        modulators: step.modulators.iter().map(|placement| placement.settings).collect(),
-        states,
-        drivers,
-        driver_areas,
-        charges: vec![0.0; charges],
+        modulators,
         signals,
         list_starts,
         entries,
+        charges: vec![0.0; number_charges],
     };
     // Every target goes back to no list, then gets the one named
     for area in data.table_cortical.cortical_lookups.iter_mut() {

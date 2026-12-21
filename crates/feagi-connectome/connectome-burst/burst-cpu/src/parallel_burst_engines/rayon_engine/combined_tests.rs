@@ -148,7 +148,7 @@ pub(super) fn add_twin(engine: &mut Engine, source: (Area, usize), memory: Area)
 pub(super) fn modulator(driver: Area, kind: ModulatorKind, magnitude: f32, strength: ModulatorStrength, timing: ModulatorTiming) -> ModulatorPlacement<Fiq> {
     ModulatorPlacement {
         settings: ModulatorSettings::new(kind, magnitude, strength, timing).unwrap(),
-        driver,
+        driver: Some(driver),
         previous: None,
     }
 }

@@ -10,7 +10,6 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use crate::modulator_dynamics::MappingModulation;
 use connectome_basis::modulation::{ModulatorKind, ModulatorTiming};
@@ -148,8 +147,11 @@ impl Rig {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => added.new_cortical_index,
             _ => panic!("wrong resultant"),
         };
-        assert_eq!(area.quant_to_usize(), self.neurons.len());
-        self.neurons.push(neurons);
+        // It may take the slot of an area that is gone
+        if area.quant_to_usize() == self.neurons.len() {
+            self.neurons.push(0);
+        }
+        self.neurons[area.quant_to_usize()] = neurons;
         area
     }
 
@@ -340,6 +342,19 @@ impl Rig {
         self.engine.rayon_data.neuron_potentials.feagi_legacy_32_bit.get(index).unwrap().deref()
     }
 
+    /// The signal of the modulator at a position
+    fn signal(&self, modulator: usize) -> f32 {
+        self.engine.rayon_data.modulation.signals()[modulator].signal
+    }
+
+    /// Makes one neuron of an area fire in the next burst
+    fn make_fire(&mut self, area: Area, neuron: usize) {
+        let data = &mut self.engine.rayon_data;
+        let start = data.table_cortical.cortical_lookups.get(area).unwrap().engine_neuron_start.quant_to_usize();
+        let index = EngineNeuronIndex::quant_from_usize_unchecked(start + neuron);
+        data.phase_2_neuron_dynamics.neuron_flags.get_mut(index).unwrap().set_scratch_is_forced_to_fire(true);
+    }
+
     fn mapping_level(&self, list: u16) -> MappingModulation {
         self.engine
             .rayon_data
@@ -352,8 +367,8 @@ impl Rig {
     fn fingerprint(&self) -> String {
         let data = &self.engine.rayon_data;
         let mut text = format!(
-            "{:?} {:?} {:?} {:?} {:?}",
-            data.modulation.modulators, data.modulation.signals, data.modulation.list_starts, data.modulation.entries, data.modulation.drivers
+            "{:?} {:?} {:?} {:?}",
+            data.modulation.modulators, data.modulation.signals, data.modulation.list_starts, data.modulation.entries
         );
         for area in data.table_cortical.cortical_lookups.iter() {
             text += &format!(" {:?}", area.modulation);
@@ -372,7 +387,7 @@ fn settings(kind: ModulatorKind, magnitude: f32, strength: ModulatorStrength, ti
 fn placement(settings: ModulatorSettings, driver: Area, previous: Option<u16>) -> Placement {
     ModulatorPlacement {
         settings,
-        driver,
+        driver: Some(driver),
         previous: previous.map(ModulatorIndex::new),
     }
 }
@@ -927,8 +942,7 @@ fn a_driver_of_several_neurons_that_is_made_to_fire_in_the_pause_starts_nothing(
             _ => None,
         };
         if let Some(neuron) = neuron {
-            let neuron = NeuronSignal { neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron), potential: 1.0 };
-            rig.engine.force_neurons_to_fire(driver, &[neuron]).unwrap();
+            rig.make_fire(driver, neuron);
         }
         rig.run_burst();
         assert_eq!(rig.fires(driver).contains(&true), neuron.is_some(), "burst {burst}");
@@ -1060,4 +1074,5 @@ fn threads_do_not_change_fires_or_levels() {
 #[allow(dead_code)]
 fn _unused(_: CorticalAreaNeuronLocalIndex<u32>) {}
 
+mod drivers;
 mod leak;

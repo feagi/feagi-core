@@ -361,7 +361,7 @@ fn run_new(spec: &Spec) -> Vec<(Vec<bool>, Vec<bool>)> {
                 },
             )
             .unwrap(),
-            driver: drivers[index],
+            driver: Some(drivers[index]),
             previous: None,
         })
         .collect();

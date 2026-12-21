@@ -718,17 +718,6 @@ impl Brain {
         }
         //endregion
 
-        // Each driver of a modulator is an area where it is
-        for (start, count) in data.modulation.driver_places() {
-            assert!(
-                live.iter().any(|(_, details)| {
-                    let (first, end) = details.occupied_phase_2_engine_neuron_slots;
-                    (first.quant_to_usize(), end.quant_to_usize() - first.quant_to_usize()) == (start, count)
-                }),
-                "a driver of a modulator is an area"
-            );
-        }
-
         //region Input slots: each synapse has one of its own, within those of the neuron it ends at
         let mut used = std::collections::BTreeSet::new();
         for (_, details) in &live {
@@ -1254,7 +1243,7 @@ pub(super) fn refusals() -> Refusals {
 
     let placement = |driver: usize, kind: ModulatorKind| ModulatorPlacement::<Fiq> {
         settings: ModulatorSettings::new(kind, 50.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap(),
-        driver: brain.area(driver),
+        driver: Some(brain.area(driver)),
         previous: None,
     };
     let plan = ConnectomeReshapeStepModulationReplace {

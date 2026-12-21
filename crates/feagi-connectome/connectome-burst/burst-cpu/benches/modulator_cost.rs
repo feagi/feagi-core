@@ -165,7 +165,7 @@ fn circuit(modulators: usize, driver_neurons: usize) -> Engine {
         let driver = add_legacy(&mut engine, driver_neurons, 1.0e9);
         placements.push(ModulatorPlacement {
             settings: gate,
-            driver,
+            driver: Some(driver),
             previous: None,
         });
     }

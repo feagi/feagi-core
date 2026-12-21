@@ -19,12 +19,16 @@ use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
+use rayon::slice::ParallelSlice;
 
 /// The neurons of a group. Their bits make one 32-bit word
 pub const NEURONS_PER_GROUP: usize = u32::BITS as usize;
 
 /// Below this, splitting up the groups takes longer than what is done for each
 const MIN_GROUPS_PER_TASK: usize = 128;
+
+/// So many words of who fired are looked through at once, for 131,072 neurons. That takes about a microsecond, less than handing out tasks
+const FIRED_WORDS_PER_TASK: usize = 4096;
 
 create_wrapped_quantized_unsigned_integer!(
     /// Index of a group of neurons, over all areas
@@ -205,6 +209,21 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         }
         self.train_places = places;
         self.train_words = QuantIndexedVector::from_vec(words);
+    }
+
+    /// The first neuron of an area that fired in the burst that ran last, by its index in the area. None if none did. Stops at the first,
+    /// so an area that stays silent takes longest
+    pub(super) fn first_fired(&self, first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>, number_neurons: usize) -> Option<usize> {
+        let first_group = first_group.quant_to_usize();
+        let words = &self.fired.store()[first_group..first_group + number_neurons.div_ceil(NEURONS_PER_GROUP)];
+        let first_in = |words: &[u32]| words.iter().position(|word| *word != 0);
+        let group = if words.len() <= FIRED_WORDS_PER_TASK {
+            first_in(words)
+        } else {
+            let tasks = words.par_chunks(FIRED_WORDS_PER_TASK).enumerate();
+            tasks.find_map_first(|(task, words)| first_in(words).map(|word| task * FIRED_WORDS_PER_TASK + word))
+        }?;
+        Some(group * NEURONS_PER_GROUP + words[group].trailing_zeros() as usize)
     }
 
     /// What the phase holds, in bytes: groups, who fired in each, and the words of the spike trains

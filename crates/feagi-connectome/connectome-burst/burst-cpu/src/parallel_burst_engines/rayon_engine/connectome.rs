@@ -10,7 +10,7 @@ use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::{ModulatedStrength, ModulatorListIndex};
-use connectome_basis::neuron_layout::NeuronLayoutEnum;
+use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
@@ -175,7 +175,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// modulators keep the charge their drivers really enter the neuron step with
     pub(super) fn burst_phase_1_cortical_dynamics(&mut self) {
         self.run_memory_areas();
-        self.modulation.copy_graded_charges(&self.neuron_potentials);
+        self.modulation.copy_graded_charges(&self.table_cortical, &self.neuron_potentials);
     }
 
     /// Keeps the charge the neurons of the areas chosen from outside fire with. Must run after the memory areas, which can still change it, and
@@ -513,7 +513,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         if self.modulation.is_empty() {
             return;
         }
-        self.modulation.step(self.phase_2_neuron_dynamics.neuron_flags.store().as_slice());
+        self.modulation.step(&self.table_cortical, &self.firing);
     }
 
     /// Axon bundles with data of their own prepare this burst for their synapses, such as how those learn.
@@ -988,6 +988,13 @@ pub struct RayonTableCorticalCollection<FIQ: FeagiIndexQuantization> {
     pub cortical_lookups: QuantIndexedVector<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, RayonTableCorticalElement<FIQ>>
 }
 
+impl<FIQ: FeagiIndexQuantization> RayonTableCorticalCollection<FIQ> {
+    /// An area by an index that is kept in 32 bits, whatever the quantization of the connectome is. The area must exist
+    pub(super) fn area(&self, index: EngineCorticalIndex<u32>) -> &RayonTableCorticalElement<FIQ> {
+        &self.cortical_lookups[EngineCorticalIndex::quant_from_usize_unchecked(index.quant_to_usize())]
+    }
+}
+
 /// Universal cortical properties, looked up by engine cortical index
 pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub neuron_layout_enum: NeuronLayoutEnum<FIQ>,
@@ -1012,6 +1019,14 @@ pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonTableCorticalElement<FIQ> {
+    pub(super) fn number_neurons(&self) -> usize {
+        let number = match &self.neuron_layout_enum {
+            NeuronLayoutEnum::Linear(layout) => layout.get_number_neurons_to_allocate_for(),
+            NeuronLayoutEnum::Voxel(layout) => layout.get_number_neurons_to_allocate_for(),
+        };
+        number.quant_to_usize()
+    }
+
     fn engine_neuron_index_to_model_quant_index(&self, engine_index: &EngineNeuronIndex<FIQ::NeuronIndexCountQuant>) -> NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant> {
         let a = engine_index.deref() - self.engine_neuron_start.deref() + self.model_neuron_quant_start.deref();
         NeuronModelNeuronQuantIndex::new(a)

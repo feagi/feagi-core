@@ -389,7 +389,7 @@ impl Brain {
     fn close_formation(&mut self, memory: &Memory, driver: &Area) {
         let settings = ModulatorSettings::new(ModulatorKind::MemoryFormation, -100.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap();
         let replace = ConnectomeReshapeStepModulationReplace {
-            modulators: vec![ModulatorPlacement { settings, driver: driver.index, previous: None }],
+            modulators: vec![ModulatorPlacement { settings, driver: Some(driver.index), previous: None }],
             lists: vec![vec![ModulatorIndex::new(0)]],
             areas: vec![(memory.area.index, ModulatorListIndex::new(1))],
             mappings: vec![],

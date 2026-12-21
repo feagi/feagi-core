@@ -359,9 +359,9 @@ pub struct ConnectomeReshapeStepModulationReplace<FIQ: FeagiIndexQuantization> {
 /// One modulator of a plan
 pub struct ModulatorPlacement<FIQ: FeagiIndexQuantization> {
     pub settings: ModulatorSettings,
-    /// The area it watches. It has fired if any of its neurons did
-    pub driver: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    /// Its position before this edit, so that a running effect continues. None: it is new
+    /// The area it watches, of any size. It has fired if any of its neurons did. None: nothing starts the modulator
+    pub driver: Option<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    /// Its position before this edit, so that a running effect continues, unless the driver is another one now. None: it is new
     pub previous: Option<ModulatorIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
