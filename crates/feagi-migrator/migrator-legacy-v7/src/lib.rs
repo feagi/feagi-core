@@ -31,11 +31,13 @@ pub mod regions;
 pub mod report;
 pub mod rules;
 
-use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify, is_unflagged_memory_id};
+use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify, is_unflagged_memory_id, old_id_bytes};
+use crate::io_layout::{FoundLayout, find_layout};
 use crate::memory::{AreaFacts, MemoryPlan, PlannedTwin, is_rule_of, plan_memory};
 use crate::constants::*;
 use crate::digest::ResultDigest;
 use crate::core_rules::effective_morphologies;
+use crate::io_ids::IdLayout;
 use crate::input::{AreaV7, ConnectionV7, GenomeV7, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7};
 use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
@@ -49,6 +51,9 @@ use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use feagi_io_units::UnitAreaRole;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
@@ -126,17 +131,34 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     let plan = plan_regions(genome, header);
     notes.extend(plan.notes.iter().cloned());
 
+    // The layout of the sensor and motor ids, from all of them together
+    let io_ids: Vec<[u8; 8]> = genome
+        .blueprint
+        .iter()
+        .filter(|(old_id, raw)| matches!(classify(old_id, raw), AreaKind::Sensor | AreaKind::Motor))
+        .filter_map(|(old_id, _)| old_id_bytes(old_id))
+        .collect();
+    let found = find_layout(&io_ids).map_err(|error| MigrateError::NewCore(error.to_string()))?;
+    let io_layout: IdLayout = found.layout();
+    if !io_ids.is_empty() {
+        notes.push(note_of_layout(found).to_string());
+    }
+
     // Rows for every old area, in the order of the old ids
     let old_ids: Vec<&str> = genome.blueprint.keys().map(String::as_str).collect();
     let new_bytes = ids::assign_area_ids(&old_ids, ID_LABEL_AREA, &[NEW_POWER_ID_BYTES]);
     let mut rows: Vec<AreaRow<'_>> = Vec::new();
     for (old_id, raw) in &genome.blueprint {
         let kind = classify(old_id, raw);
-        let built = build_area(old_id, raw, kind);
+        let built = build_area(old_id, raw, kind, io_layout);
         let new_id = match (&built, new_bytes.get(old_id.as_str())) {
             (Ok(area), Some(_)) if area.is_power => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTFoundationPower>(NEW_POWER_ID_BYTES)?),
             (Ok(area), Some(bytes)) if area.is_memory => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingMemory>(*bytes)?),
-            (Ok(_), Some(bytes)) => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingInterconnect>(*bytes)?),
+            (Ok(area), Some(bytes)) => Some(match area.settings.unit_area.map(|unit_area| unit_area.role()) {
+                None => CorticalIdentifier::try_new_id_from_bytes::<CSTProcessingInterconnect>(*bytes)?,
+                Some(UnitAreaRole::Sensor { .. }) => CorticalIdentifier::try_new_id_from_bytes::<CSTSensorUnitArea>(*bytes)?,
+                Some(UnitAreaRole::Motor { .. }) => CorticalIdentifier::try_new_id_from_bytes::<CSTMotorUnitArea>(*bytes)?,
+            }),
             _ => None,
         };
         rows.push(AreaRow {
@@ -199,7 +221,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     }
     let needs_added_region = rows
         .iter()
-        .any(|row| row.built.as_ref().is_ok_and(|area| !area.is_power) && plan.place_of_area.get(row.old_id) == Some(&Place::RootOrNone));
+        .any(|row| row.built.as_ref().is_ok_and(|area| !may_sit_in_root(area)) && plan.place_of_area.get(row.old_id) == Some(&Place::RootOrNone));
     if needs_added_region {
         add_region(&mut builder, &plan.added)?;
     }
@@ -219,11 +241,11 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         let name = row.raw.cortical_name.clone().unwrap_or_else(|| row.old_id.to_string());
         match &row.built {
             Ok(area) => {
-                let parent = parent_region(&plan, area.is_power, place);
+                let parent = parent_region(&plan, area, place);
                 if area.is_power && place != Place::RootOrNone {
                     entry_notes.push(NOTE_POWER_MOVED.to_string());
                 }
-                if !area.is_power && place == Place::RootOrNone {
+                if !may_sit_in_root(area) && place == Place::RootOrNone {
                     entry_notes.push(NOTE_AREA_IN_ROOT.to_string());
                 }
                 entry_notes.extend(area.notes.iter().cloned());
@@ -233,18 +255,35 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                 let Some(cortical_id) = row.new_id else {
                     return Err(MigrateError::NewCore(format!("no id for area {}", row.old_id)));
                 };
-                builder
-                    .add_cortical_area_with_neurogenesis_and_specific_id(
-                        area.metadata.clone(),
-                        area.positioning,
-                        parent,
-                        cortical_id,
-                        area.neurogenesis.clone(),
-                    )
-                    .map_err(|source| MigrateError::Builder {
-                        what: "a cortical area",
-                        source,
-                    })?;
+                let added = match area.settings.unit_area {
+                    None => builder
+                        .add_cortical_area_with_neurogenesis_and_specific_id(
+                            area.metadata.clone(),
+                            area.positioning,
+                            parent,
+                            cortical_id,
+                            area.neurogenesis.clone(),
+                        )
+                        .map_err(|source| MigrateError::Builder {
+                            what: "a cortical area",
+                            source,
+                        }),
+                    // Two areas with the same unit, area, group and coding are refused here
+                    Some(unit_area) => builder
+                        .add_unit_area_with_neurogenesis_and_specific_id(
+                            area.metadata.clone(),
+                            area.positioning,
+                            parent,
+                            cortical_id,
+                            area.neurogenesis.clone(),
+                            unit_area,
+                        )
+                        .map_err(|source| MigrateError::Builder {
+                            what: "a sensor or motor area",
+                            source,
+                        }),
+                };
+                added?;
                 if let Some(leak) = area.settings.leak {
                     builder.set_area_leak(cortical_id, leak).map_err(|source| MigrateError::Builder {
                         what: "the leak of a cortical area",
@@ -768,12 +807,30 @@ fn add_region(builder: &mut GenomeBuilder<Fiq>, region: &InnerRegion) -> Result<
     Ok(())
 }
 
-/// Power sits in the root region, every other area in an inner one
-fn parent_region(plan: &RegionsPlan, is_power: bool, place: Place) -> BrainRegionID {
-    match (is_power, place) {
-        (true, _) => plan.root_id,
-        (false, Place::Inner(id)) => id,
-        (false, Place::RootOrNone) => plan.added.id,
+/// Power, sensor and motor areas may sit in the root region
+fn may_sit_in_root(area: &BuiltArea) -> bool {
+    area.is_power || area.settings.unit_area.is_some()
+}
+
+/// Power goes to the root region. A sensor or motor area keeps its region, the root included.
+/// Every other area sits in an inner region
+fn parent_region(plan: &RegionsPlan, area: &BuiltArea, place: Place) -> BrainRegionID {
+    match place {
+        _ if area.is_power => plan.root_id,
+        Place::Inner(id) => id,
+        Place::RootOrNone if may_sit_in_root(area) => plan.root_id,
+        Place::RootOrNone => plan.added.id,
+    }
+}
+
+fn note_of_layout(found: FoundLayout) -> &'static str {
+    match found {
+        FoundLayout::NothingToDecide => NOTE_IO_LAYOUT_SAME,
+        FoundLayout::Undecided(_) => NOTE_IO_LAYOUT_UNDECIDED,
+        FoundLayout::HighGroup | FoundLayout::OtherLayoutRuledOut(_) | FoundLayout::FewerAreasMissing { .. } => match found.layout() {
+            IdLayout::Today => NOTE_IO_LAYOUT_TODAY,
+            IdLayout::Earlier => NOTE_IO_LAYOUT_EARLIER,
+        },
     }
 }
 
@@ -786,8 +843,16 @@ fn note_unread_keys(genome: &GenomeV7, header: &OriginalHeader, ledger: &mut Key
     if let Some(physiology) = &genome.physiology {
         ledger.note_all(SCOPE_PHYSIOLOGY, &physiology.other);
     }
-    for area in genome.blueprint.values() {
+    for (old_id, area) in &genome.blueprint {
         ledger.note_all(SCOPE_AREA, &area.other);
+        if !matches!(classify(old_id, area), AreaKind::Sensor | AreaKind::Motor) {
+            if area.dev_count.is_some() {
+                ledger.note(SCOPE_AREA, "dev_count");
+            }
+            if area.sensory_hold_last_frame.is_some() {
+                ledger.note(SCOPE_AREA, "sensory_hold_last_frame");
+            }
+        }
         if area.modulators.is_some() {
             ledger.note(SCOPE_AREA, "modulators");
         }
@@ -868,6 +933,9 @@ fn digest_of(
         digest.flag(area.settings.leak.is_some());
         if let Some(leak) = &area.settings.leak {
             digest_leak(&mut digest, leak);
+        }
+        if let Some(unit_area) = &area.settings.unit_area {
+            digest.text(&format!("{unit_area:?}"));
         }
         if let Some(model) = &area.settings.model {
             digest.float(model.refractory_period);

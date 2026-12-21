@@ -1,10 +1,10 @@
 //! Brain regions: the new region tree, and the region each area goes into.
 //!
 //! The new genome has one root. Its name and description are the genome's title and description.
-//! Areas the old file put in the root region, or in no region, go into one added region, because
-//! only Power may sit in the root.
+//! Power, sensor and motor areas that the old file put in the root region, or in no region, go
+//! into the root. Other areas of the root or of no region go into one added region.
 
-use crate::areas::{pair_or_zero, triple_or_zero};
+use crate::areas::{AreaKind, classify, pair_or_zero, triple_or_zero};
 use crate::constants::*;
 use crate::ids::{added_region_id, region_id, root_region_id};
 use crate::input::{GenomeV7, OriginalHeader};
@@ -35,7 +35,8 @@ pub struct RegionsPlan {
     pub root_metadata: GenomeObjectMetadata,
     /// Parents before their children
     pub inner: Vec<InnerRegion>,
-    /// The region for the areas of the root or of no region, made only if one needs it
+    /// The region for the areas of the root or of no region that may not sit in the root, made
+    /// only if one needs it
     pub added: InnerRegion,
     pub place_of_area: BTreeMap<String, Place>,
     pub area_notes: BTreeMap<String, Vec<String>>,
@@ -195,8 +196,14 @@ pub fn plan_regions(genome: &GenomeV7, header: &OriginalHeader) -> RegionsPlan {
             place_of_area.insert(area.clone(), place);
         }
     }
-    for area in genome.blueprint.keys() {
-        place_of_area.entry(area.clone()).or_insert(Place::RootOrNone);
+    for (old_id, raw) in &genome.blueprint {
+        place_of_area.entry(old_id.clone()).or_insert_with(|| {
+            // The old core leaves such an area in no region, which the new core does not have
+            if matches!(classify(old_id, raw), AreaKind::Sensor | AreaKind::Motor) {
+                area_notes.entry(old_id.clone()).or_default().push(NOTE_IO_IN_NO_REGION.to_string());
+            }
+            Place::RootOrNone
+        });
     }
 
     RegionsPlan {

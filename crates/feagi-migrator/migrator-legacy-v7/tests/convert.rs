@@ -886,7 +886,7 @@ fn power_that_is_not_one_neuron_is_skipped() {
 }
 
 #[test]
-fn sensor_motor_and_other_core_areas_are_skipped_with_a_reason_and_a_memory_id_without_its_switch_is_ordinary() {
+fn unknown_units_and_other_core_areas_are_skipped_and_a_memory_id_without_its_switch_is_ordinary() {
     let areas = vec![
         // The id says memory, the area is not switched on as memory: the old core runs it as an ordinary area
         (old_id(b'm', 1), area("not memory", [1, 1, 1], 1)),

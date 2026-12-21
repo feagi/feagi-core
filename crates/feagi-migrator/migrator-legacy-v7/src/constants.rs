@@ -290,8 +290,9 @@ pub const OLD_MAX_SEED: u64 = (1 << 53) - 1;
 
 //region Skip reasons (areas)
 
-pub const SKIP_AREA_SENSOR: &str = "sensor areas are not in the new core yet";
-pub const SKIP_AREA_MOTOR: &str = "motor areas are not in the new core yet";
+pub const SKIP_AREA_IO_UNIT: &str = "the id names no sensor or motor unit of the new core";
+pub const SKIP_AREA_IO_CODING: &str = "the id has a coding the new core does not know";
+pub const SKIP_AREA_IO_AREA_NUMBER: &str = "the id names an area that its unit does not have";
 pub const SKIP_AREA_MODULATOR: &str = "modulator areas are not in the new core yet";
 pub const SKIP_AREA_CORE: &str = "core areas other than Power are not in the new core yet";
 pub const SKIP_AREA_UNKNOWN_KIND: &str = "the id does not start with a known area kind";
@@ -434,6 +435,12 @@ pub const NOTE_POWER_MOVED: &str = "Power moved into the root region, the only p
 pub const NOTE_POWER_PSP: &str = "Power keeps the post synaptic current of the file in cortical_level_psp";
 pub const NOTE_PERCENT_EXCITABILITY: &str = "excitability was a percent and is now a fraction";
 pub const NOTE_AREA_IN_ROOT: &str = "the area was in the root region or in no region and is in the added region";
+pub const NOTE_IO_IN_NO_REGION: &str = "the area was in no region. A sensor or motor area goes into the root region, where the old core allows it";
+pub const NOTE_IO_NO_CHANNELS: &str = "dev_count is not a whole number from 1 to 65535, so the number of channels is not known";
+pub const NOTE_IO_LAYOUT_SAME: &str = "the sensor and motor ids read the same in both old id layouts";
+pub const NOTE_IO_LAYOUT_TODAY: &str = "the sensor and motor ids were read in the old core's last id layout";
+pub const NOTE_IO_LAYOUT_EARLIER: &str = "the sensor and motor ids are in the earlier id layout, which the old core misread; they are repaired";
+pub const NOTE_IO_LAYOUT_UNDECIDED: &str = "the id layout of the sensor and motor ids could not be decided; they were read in the old core's last layout";
 pub const NOTE_AREA_SEVERAL_REGIONS: &str = "the area is listed by several regions; the first by id keeps it";
 pub const NOTE_REGION_NO_PARENT: &str = "the region has no known parent and is under the root";
 pub const NOTE_SEVERAL_ROOTS: &str = "several regions have no parent; the first by id is the root";
@@ -471,7 +478,9 @@ const WHY_MEMORY_SCAN: &str = "a speed setting of the old pattern scan, the new 
 const WHY_NOT_IN_MODEL: &str = "not in the new neuron model yet";
 const WHY_OLD_PLACEMENT: &str = "placement of the old core, not needed";
 const WHY_SAME_AS: &str = "says the same as a key that is read";
-const WHY_IO: &str = "belongs to sensors and motors, which are not in the new core yet";
+const WHY_IO: &str = "only read for sensor and motor areas";
+const WHY_IN_ID: &str = "the area number is read from the cortical id";
+const WHY_SPIKE_TRAIN: &str = "the genome of the new core has no switch for keeping spike trains";
 const WHY_FROZEN_RULE: &str = "the old core ignores it in a rule, as the freeze belongs to a running brain";
 const WHY_OLD_IGNORES: &str = "the old core does not use it for the forms that are converted";
 const WHY_PORTS: &str = "ports are not in the new core yet";
@@ -502,13 +511,13 @@ pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
     (SCOPE_PHYSIOLOGY, "sleep", WHY_RUN_SETTING),
     (SCOPE_AREA, "cortical_group", WHY_SAME_AS),
     (SCOPE_AREA, "group_id", WHY_SAME_AS),
-    (SCOPE_AREA, "sub_group_id", WHY_IO),
+    (SCOPE_AREA, "sub_group_id", WHY_IN_ID),
     (SCOPE_AREA, "coordinates_3d", WHY_SAME_AS),
     (SCOPE_AREA, "cortical_dimensions", WHY_SAME_AS),
     (SCOPE_AREA, "location_generation_type", WHY_OLD_PLACEMENT),
     (SCOPE_AREA, "visualization", WHY_OLD_PLACEMENT),
     (SCOPE_AREA, "burst_engine_active", WHY_NOT_IN_MODEL),
-    (SCOPE_AREA, "spike_train", WHY_IO),
+    (SCOPE_AREA, "spike_train", WHY_SPIKE_TRAIN),
     (SCOPE_AREA, "dev_count", WHY_IO),
     (SCOPE_AREA, "sensory_hold_last_frame", WHY_IO),
     (SCOPE_AREA, "io_plate_id", WHY_PLATES),

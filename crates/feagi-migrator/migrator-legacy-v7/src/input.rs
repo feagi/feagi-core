@@ -145,6 +145,10 @@ pub struct AreaV7 {
     pub replay_trigger: Option<Lenient<String>>,
     pub min_window_activity: Option<Lenient<u64>>,
     pub capture_max_bursts: Option<Lenient<u64>>,
+    // Sensor and motor settings that the cortical id does not hold
+    /// The number of channels
+    pub dev_count: Option<Lenient<u64>>,
+    pub sensory_hold_last_frame: Option<Lenient<bool>>,
     /// Destination id to the connections to it, in order
     pub cortical_mapping_dst: Option<BTreeMap<String, Vec<ConnectionV7>>>,
     #[serde(flatten)]

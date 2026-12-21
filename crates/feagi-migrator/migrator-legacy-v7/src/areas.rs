@@ -1,10 +1,16 @@
 //! Cortical areas: which kind an old id says, and the new area built from the old settings.
 //! Custom areas become `CSTProcessingInterconnect` areas of the legacy neuron model, with every
 //! setting written out, because the defaults of the two cores differ (refractory 0 against 1,
-//! charge accumulation off against on). Power becomes a `CSTFoundationPower` area.
+//! charge accumulation off against on). Sensor and motor areas are built the same way, as
+//! `CSTSensorUnitArea` and `CSTMotorUnitArea`, and keep what their old id says about them
+//! (`UnitArea`). Power becomes a `CSTFoundationPower` area.
 
 use crate::constants::*;
 use crate::input::{AreaV7, Lenient, read, read_text};
+use crate::io_ids::{IdLayout, LegacyIdError, unit_area_from_id};
+use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use feagi_io_units::{UnitArea, UnitAreaRole};
 use crate::leak::{ConvertedLeak, convert_leak};
 use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use core::num::{NonZeroU16, NonZeroU32};
@@ -74,10 +80,8 @@ impl AreaKind {
     /// Why this kind is not converted, if it is not
     pub fn skip_reason(self) -> Option<&'static str> {
         match self {
-            AreaKind::Custom | AreaKind::Power | AreaKind::Memory => None,
+            AreaKind::Custom | AreaKind::Power | AreaKind::Memory | AreaKind::Sensor | AreaKind::Motor => None,
             AreaKind::OtherCore => Some(SKIP_AREA_CORE),
-            AreaKind::Sensor => Some(SKIP_AREA_SENSOR),
-            AreaKind::Motor => Some(SKIP_AREA_MOTOR),
             AreaKind::Modulator => Some(SKIP_AREA_MODULATOR),
             AreaKind::Unknown => Some(SKIP_AREA_UNKNOWN_KIND),
             AreaKind::BadId => Some(SKIP_AREA_BAD_ID),
@@ -85,21 +89,24 @@ impl AreaKind {
     }
 }
 
+/// The 8 bytes of an old id, if it is 8 bytes of standard base64
+pub fn old_id_bytes(old_id: &str) -> Option<[u8; OLD_ID_BYTES]> {
+    let mut bytes = [0u8; OLD_ID_BYTES];
+    matches!(BASE64_STANDARD.decode_slice(old_id.as_bytes(), &mut bytes), Ok(OLD_ID_BYTES)).then_some(bytes)
+}
+
 /// An area whose id says memory (`m`), but whose `is_mem_type` is off
 pub fn is_unflagged_memory_id(old_id: &str, raw: &AreaV7) -> bool {
-    let mut bytes = [0u8; OLD_ID_BYTES];
-    raw.is_mem_type != Some(true) && matches!(BASE64_STANDARD.decode_slice(old_id.as_bytes(), &mut bytes), Ok(OLD_ID_BYTES)) && bytes[0] == OLD_KIND_MEMORY
+    raw.is_mem_type != Some(true) && old_id_bytes(old_id).is_some_and(|bytes| bytes[0] == OLD_KIND_MEMORY)
 }
 
 /// The kind an old id says, from its 8 bytes of standard base64, and the area's own switch: only an
 /// area with `is_mem_type` on, whose id starts with `m` or `c`, works as memory in the old core
 /// (`plasticity_detector.rs:375`). With the switch off, an `m` area runs as an ordinary one
 pub fn classify(old_id: &str, raw: &AreaV7) -> AreaKind {
-    let mut bytes = [0u8; OLD_ID_BYTES];
-    match BASE64_STANDARD.decode_slice(old_id.as_bytes(), &mut bytes) {
-        Ok(OLD_ID_BYTES) => {}
-        _ => return AreaKind::BadId,
-    }
+    let Some(bytes) = old_id_bytes(old_id) else {
+        return AreaKind::BadId;
+    };
     if bytes == OLD_POWER_ID {
         return AreaKind::Power;
     }
@@ -126,6 +133,9 @@ pub struct AreaSettings {
     pub cortical_level_psp: f32,
     pub is_psp_uniform: bool,
     pub is_psp_using_neuron_potential: bool,
+    /// What a sensor or motor area is for
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_area: Option<UnitArea>,
     /// The leak besides the leak share of the model
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leak: Option<LeakRegulationSettings>,
@@ -192,16 +202,24 @@ pub struct BuiltArea {
     pub is_memory: bool,
 }
 
-/// An old area as the new one, or the reason it is skipped
-pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltArea, &'static str> {
+/// An old area as the new one, or the reason it is skipped. `io_layout` is the layout of the
+/// genome's sensor and motor ids (`io_layout::find_layout`)
+pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayout) -> Result<BuiltArea, &'static str> {
     if let Some(reason) = kind.skip_reason() {
         return Err(reason);
     }
     if kind == AreaKind::Memory {
         return build_memory_area(old_id, raw);
     }
+    let (unit_area, unit_note) = match kind {
+        AreaKind::Sensor | AreaKind::Motor => {
+            let (unit_area, note) = read_unit_area(old_id, raw, io_layout)?;
+            (Some(unit_area), note)
+        }
+        _ => (None, None),
+    };
     let leak = match kind {
-        AreaKind::Custom => convert_leak(raw.neuron_constant_leak, raw.rate_modulated_leak.as_ref())?,
+        AreaKind::Custom | AreaKind::Sensor | AreaKind::Motor => convert_leak(raw.neuron_constant_leak, raw.rate_modulated_leak.as_ref())?,
         _ => ConvertedLeak {
             settings: None,
             notes: note_of_leak_left_out(raw).into_iter().collect(),
@@ -228,6 +246,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
     let positioning = positioning_of(raw);
 
     let mut notes = leak.notes;
+    notes.extend(unit_note);
     let psp = setting(raw.postsynaptic_current, DEFAULT_POSTSYNAPTIC_CURRENT)?;
     let is_psp_uniform = raw.psp_uniform_distribution.unwrap_or(DEFAULT_PSP_UNIFORM);
     let is_psp_using_neuron_potential = raw.mp_driven_psp.unwrap_or(DEFAULT_PSP_FROM_POTENTIAL);
@@ -248,6 +267,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
             cortical_level_psp: psp,
             is_psp_uniform,
             is_psp_using_neuron_potential,
+            unit_area: None,
             leak: None,
             model: None,
             memory: None,
@@ -320,12 +340,22 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind) -> Result<BuiltAre
             cortical_level_psp: psp,
             is_psp_uniform,
             is_psp_using_neuron_potential,
+            unit_area,
             leak: leak.settings,
             model: Some(model),
             memory: None,
         };
-        let wrapped = <ProcessingNeuronModel as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_generator::<Fiq>(generator);
-        (wrapped.into_storage_or_generator::<Fiq>(), settings)
+        let neurogenesis = match unit_area.map(|unit_area| unit_area.role()) {
+            None => <ProcessingNeuronModel as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_generator::<Fiq>(generator)
+                .into_storage_or_generator::<Fiq>(),
+            Some(UnitAreaRole::Sensor { .. }) => {
+                <ProcessingNeuronModel as CorticalSubTypeNM<CSTSensorUnitArea>>::wrap_generator::<Fiq>(generator).into_storage_or_generator::<Fiq>()
+            }
+            Some(UnitAreaRole::Motor { .. }) => {
+                <ProcessingNeuronModel as CorticalSubTypeNM<CSTMotorUnitArea>>::wrap_generator::<Fiq>(generator).into_storage_or_generator::<Fiq>()
+            }
+        };
+        (neurogenesis, settings)
     };
 
     Ok(BuiltArea {
@@ -457,6 +487,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         cortical_level_psp: psp,
         is_psp_uniform,
         is_psp_using_neuron_potential: false,
+        unit_area: None,
         leak: None,
         model: None,
         memory: Some(MemoryAreaSettings {
@@ -487,6 +518,23 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         notes,
         is_memory: true,
     })
+}
+
+/// What a sensor or motor area is for, from its old id and the two keys that go with it. The
+/// second value is a note for the report
+fn read_unit_area(old_id: &str, raw: &AreaV7, io_layout: IdLayout) -> Result<(UnitArea, Option<String>), &'static str> {
+    let bytes = old_id_bytes(old_id).ok_or(SKIP_AREA_BAD_ID)?;
+    let channels = read(&raw.dev_count)
+        .and_then(|count| u16::try_from(count).ok())
+        .and_then(NonZeroU16::new);
+    let note = (raw.dev_count.is_some() && channels.is_none()).then(|| NOTE_IO_NO_CHANNELS.to_string());
+    let unit_area = unit_area_from_id(bytes, io_layout, channels, read(&raw.sensory_hold_last_frame)).map_err(|error| match error {
+        LegacyIdError::WrongDirection(_) => SKIP_AREA_BAD_ID,
+        LegacyIdError::UnknownUnit(_) => SKIP_AREA_IO_UNIT,
+        LegacyIdError::UnknownCoding(_) => SKIP_AREA_IO_CODING,
+        LegacyIdError::NoSuchArea(_) => SKIP_AREA_IO_AREA_NUMBER,
+    })?;
+    Ok((unit_area, note))
 }
 
 /// For an area of a neuron model that has no leak here
