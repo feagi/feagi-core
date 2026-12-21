@@ -359,6 +359,14 @@ impl RealBrain {
         serde_json::to_value(&reply).unwrap()
     }
 
+    /// What an edit of the area accepts, or of any area if none is given, as the read call gives it
+    pub fn parameter_schema(&mut self, id: Option<&str>) -> Result<serde_json::Value, serde_json::Value> {
+        let cortical_id = id.map(|id| id.parse::<CorticalIdentifierBase64>().unwrap());
+        let request = CorticalAreaRequests::ReadParameterSchema(ReadParameterSchemaFeagiRequestMessage { cortical_id });
+        let CorticalAreaResponses::ReadParameterSchema(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
+        as_json(result)
+    }
+
     /// The fields of a connection rule, by name, as the read call gives them
     pub fn rule_schema(&mut self) -> serde_json::Value {
         let request = CorticalMappingRequests::ReadRuleSchema(ReadRuleSchemaFeagiRequestMessage {});

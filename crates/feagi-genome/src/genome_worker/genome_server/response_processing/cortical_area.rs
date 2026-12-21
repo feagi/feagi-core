@@ -36,6 +36,7 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag:
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use super::area_parameters::{area_parameters, values_out_of_range, AREA_PARAMETER_CATEGORIES};
 use super::cortical_mapping::{find_cortical_id, rules_of_mapping};
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
@@ -214,6 +215,9 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                         change_counter: graph.get_visualization_change_counter().0,
                         read_start_byte_indexes,
                     }))
+                }
+                CorticalAreaRequests::ReadParameterSchema(m) => {
+                    CorticalAreaResponses::ReadParameterSchema(parameter_schema(graph, m))
                 }
                 CorticalAreaRequests::ReadVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
@@ -609,6 +613,7 @@ fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
     changes: &CorticalAreaChanges,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     edited_neural_properties(graph, cortical_id, changes)?;
+    refuse_out_of_range(graph, cortical_id, changes)?;
     let (area, _) = graph.get_cortical_area(cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
     if changes.neurons_per_voxel.is_some_and(|density| density != dimensions_and_density(area).1) {
         return Err(EditCorticalAreaFeagiRequestMessageError::DensityNotSupported);
@@ -617,6 +622,56 @@ fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
         graph.check_resize(cortical_id, dimensions, channels, changes.neurons_per_voxel).map_err(resize_error)?;
     }
     Ok(())
+}
+
+/// Refuses values outside their limits, naming them. One the area has already is let through, as an older genome can hold such a value and
+/// programs send back what they read
+fn refuse_out_of_range<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    let outside = values_out_of_range(changes);
+    if outside.is_empty() {
+        return Ok(());
+    }
+    let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
+    // Compared as the 32 bits that are held
+    let is_kept = |name: &str, value: f64| area[name].as_f64().is_some_and(|now| now as f32 == value as f32);
+    let names: Vec<&str> = outside.into_iter().filter(|(name, value)| !is_kept(name, *value)).map(|(name, _)| name).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    Err(Error::OutOfRange(field_names(&names)))
+}
+
+/// What an edit accepts. For one area only what it has, with the values as reading the area gives them
+fn parameter_schema<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    request: &ReadParameterSchemaFeagiRequestMessage,
+) -> Result<ReadParameterSchemaFeagiRequestMessageResponse, ReadParameterSchemaFeagiRequestMessageError> {
+    use ReadParameterSchemaFeagiRequestMessageError as Error;
+    let categories = AREA_PARAMETER_CATEGORIES.to_vec();
+    let mut parameters = area_parameters();
+    let Some(id) = &request.cortical_id else {
+        return Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: None, area_group: None, categories, parameters });
+    };
+    let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
+    let area = cortical_area_info(graph, &cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    let area_group = area.cortical_group.clone();
+    // Not every core area has neurons of the kind these are for
+    let has_neural = legacy_properties(graph, &cortical_id).is_some();
+    let area = serde_json::to_value(&area).unwrap_or_default();
+    parameters.retain(|parameter| {
+        let is_neural = matches!(parameter.category, AreaParameterCategory::NeuronFiring | AreaParameterCategory::PostSynapticPotential);
+        parameter.applies_to.contains(&area_group) && (has_neural || !is_neural)
+    });
+    for parameter in &mut parameters {
+        parameter.current_value = Some(area.get(&parameter.key).cloned().unwrap_or_default());
+    }
+    Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: Some(id.clone()), area_group: Some(area_group), categories, parameters })
 }
 
 /// Refuses keys that can't be changed, naming them. Programs send some along that ask for nothing: those that are null, and those that

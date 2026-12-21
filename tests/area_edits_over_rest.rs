@@ -726,6 +726,19 @@ fn the_brain_is_listed_counted_and_held_over_http() {
     let types = connectome("cortical_area/list/types");
     assert_eq!(types, json!({"mot": {"title": types["mot"]["title"], "cortical_ids": [motor], "group_ids": [0]}}));
 
+    // The list the Trainer draws its settings from, for every area and for one
+    let schema = |query: &str| call(address, "GET", &format!("/v1/cortical_area/parameter_schema{query}"), None);
+    let (status, every_area) = schema("");
+    assert_eq!(status, 200, "{every_area}");
+    let escaped = motor.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+    let (status, of_motor) = schema(&format!("?cortical_id={escaped}"));
+    assert_eq!(status, 200, "{of_motor}");
+    assert_eq!(of_motor["parameters"].as_array().unwrap().len(), every_area["parameters"].as_array().unwrap().len());
+    let channels = of_motor["parameters"].as_array().unwrap().iter().find(|parameter| parameter["key"] == "dev_count").unwrap();
+    assert_eq!(channels["current_value"], 2);
+    println!("parameter_schema has {} bytes", every_area.to_string().len());
+    assert_eq!(schema("?cortical_id=Y19fX19fX18%3D").0, 400);
+
     let voxels: u64 = areas.as_object().unwrap().values().map(|area| area["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap()).product::<u64>()).sum();
     let stats = connectome("stats");
     assert_eq!(stats, json!({"neuron_count": voxels, "cortical_area_count": areas.as_object().unwrap().len()}));

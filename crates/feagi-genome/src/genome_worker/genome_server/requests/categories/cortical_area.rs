@@ -3,7 +3,7 @@
 //!
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
-use super::cortical_mapping::MappingRule;
+use super::cortical_mapping::{MappingRule, MappingRuleFieldType};
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -279,7 +279,80 @@ impl CorticalDimensions {
     }
 }
 
-/// What to change of a cortical area. Only what is given changes
+/// The part of an editor a parameter of a cortical area belongs to
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AreaParameterCategory {
+    Summary,
+    #[serde(rename = "Neural Coding")]
+    NeuralCoding,
+    #[serde(rename = "Neuron Firing Parameters")]
+    NeuronFiring,
+    #[serde(rename = "Post Synaptic Potential Parameters")]
+    PostSynapticPotential,
+}
+
+/// What changing a parameter of a cortical area does
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AreaParameterUpdateClass {
+    /// Sets how its neurons behave, from the next burst on
+    Parameter,
+    /// Doesn't change the neurons
+    Metadata,
+    /// Makes the neurons and synapses of the area anew
+    Structural,
+}
+
+/// The items of a parameter that is a list
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AreaParameterItem {
+    pub key: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub item_type: MappingRuleFieldType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+}
+
+/// One key of [`CorticalAreaChanges`], with the values `PUT cortical_area` accepts
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AreaParameter {
+    pub key: String,
+    /// Other names an edit takes for the key
+    pub aliases: Vec<String>,
+    pub label: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub parameter_type: MappingRuleFieldType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// The lowest value. Only given if there is a limit
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    /// The highest value. Only given if there is a limit
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// Where a slider would start. Lower values are accepted too
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_min: Option<f64>,
+    /// Where a slider would end. Higher values are accepted too
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_max: Option<f64>,
+    /// For a list, the one kind of item it has
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<AreaParameterItem>>,
+    pub category: AreaParameterCategory,
+    /// The groups of areas that have it, as the property `cortical_group`
+    pub applies_to: Vec<String>,
+    /// Whether a change keeps the neurons, their synapses and what those learned
+    pub live_updatable: bool,
+    pub update_class: AreaParameterUpdateClass,
+    /// What the area asked for has now. Only given if one was asked for, and null if that is not known
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_value: Option<serde_json::Value>,
+}
+
+/// What to change of a cortical area. Only what is given changes. `area_parameters` describes every key
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaChanges {
     pub cortical_name: Option<String>,
@@ -494,6 +567,8 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
+    #[error("Outside the limits that parameter_schema gives: {0}")]
+    OutOfRange(FieldNames),
 }
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
@@ -651,6 +726,23 @@ define_request_message_category! {
             response: {
                 change_counter: u16, "Change counter of the visualization this is for",
                 read_start_byte_indexes: HashMap<CorticalIdentifierBase64, u64>, "Cortical area ID to the index of the byte its neurons start at",
+            },
+        },
+        "ParameterSchema": {
+            path: "parameter_schema",
+            description: "Get the parameters an edit of a cortical area accepts, and the values of each",
+            alloc_only: true,
+            payload: {
+                cortical_id: Option<CorticalIdentifierBase64>, "Only the parameters this area has, with their current values. Those of every area if not given",
+            },
+            response: {
+                cortical_id: Option<CorticalIdentifierBase64>, "The area asked for, if any",
+                area_group: Option<String>, "Its group: IPU, OPU, CORE, CUSTOM or MEMORY",
+                categories: Vec<AreaParameterCategory>, "The parts of an editor, in order",
+                parameters: Vec<AreaParameter>,
+            },
+            error: {
+                CorticalAreaNotFound: "The cortical area does not exist",
             },
         },
         "VoxelNeurons": { // cannot be implemented, skip
@@ -984,6 +1076,7 @@ define_request_message_category! {
 // - multi/cortical_area_properties also accepted a bare ID array; only the {cortical_id_list} form is kept.
 // - CorticalAreaInfo mirrors feagi-services' serialized CorticalAreaInfo; usize fields mapped to u32/u64.
 // - cortical_map_detailed values and voxel neuron snapshots stay serde_json::Value (shape not fixed in old code).
+// - GET parameter_schema: as the old reply, with the limits of this core. What an edit refuses is left out, and so are the short names it doesn't take.
 // - geometry coordinates_2d came from free-form properties (default [0, 0]); typed as [i32; 2] by guess.
 // - PUT cortical_area took a flat body of arbitrary property keys; now a flat body of the supported keys. Any other is refused by name, unless it is null or repeats what reading the area gives, as when the Brain Visualizer undoes a deletion.
 // - PUT multi/cortical_area mixes shared keys and per-ID objects in one flat body, see MultiCorticalAreaEdit.

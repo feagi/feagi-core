@@ -1,3 +1,4 @@
+mod area_parameters;
 pub mod burst_engine;
 pub mod connectome;
 pub mod cortical_area;

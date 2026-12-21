@@ -1,0 +1,202 @@
+//! What an edit of a cortical area accepts: the list programs draw their settings from, and the limits the edit checks. Both come from here,
+//! so that a program that follows the list is never refused for a value
+
+use crate::genome_worker::genome_server::requests::categories::prelude::*;
+use core::ops::RangeInclusive;
+
+/// The limits of a part of a whole. Not a percentage
+const FRACTION: RangeInclusive<f64> = 0.0..=1.0;
+/// The most bursts a period can have, as it is held in 32 bits as a decimal, which has every whole number up to here
+const MOST_PERIOD_BURSTS: u32 = 1 << f32::MANTISSA_DIGITS;
+
+/// The highest consecutive fire limit, as in the old core. The burst engine keeps a bit per neuron for each burst of such a run
+const MOST_CONSECUTIVE_FIRES: u32 = u16::MAX as u32;
+
+const EVERY_GROUP: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM", "MEMORY"];
+/// Those with neurons of the Feagi Legacy model. Of the core areas not all have them
+const NEURAL_GROUPS: &[&str] = &["IPU", "OPU", "CORE", "CUSTOM"];
+const RESIZABLE_GROUPS: &[&str] = &["IPU", "OPU", "CUSTOM"];
+const UNIT_GROUPS: &[&str] = &["IPU", "OPU"];
+
+/// The parts of an editor, in order
+pub(super) const AREA_PARAMETER_CATEGORIES: &[AreaParameterCategory] = &[
+    AreaParameterCategory::Summary,
+    AreaParameterCategory::NeuralCoding,
+    AreaParameterCategory::NeuronFiring,
+    AreaParameterCategory::PostSynapticPotential,
+];
+
+/// The names and values given that are outside the limits of [`area_parameters`]. Dimensions, the number of channels and the neurons per
+/// voxel have errors of their own, so they are not checked here
+pub(super) fn values_out_of_range(changes: &CorticalAreaChanges) -> Vec<(&'static str, f64)> {
+    let most_bursts = f64::from(MOST_PERIOD_BURSTS);
+    let most_fires = f64::from(MOST_CONSECUTIVE_FIRES);
+    [
+        ("neuron_leak_coefficient", changes.neuron_leak_coefficient, FRACTION),
+        ("neuron_leak_variability", changes.neuron_leak_variability, FRACTION),
+        ("neuron_excitability", changes.neuron_excitability, FRACTION),
+        (
+            "neuron_refractory_period",
+            changes.neuron_refractory_period.map(f64::from),
+            0.0..=most_bursts,
+        ),
+        (
+            "neuron_consecutive_fire_count",
+            changes.neuron_consecutive_fire_count.map(f64::from),
+            0.0..=most_fires,
+        ),
+        ("neuron_snooze_period", changes.neuron_snooze_period.map(f64::from), 0.0..=most_bursts),
+    ]
+    .into_iter()
+    .filter_map(|(name, value, limits)| value.filter(|value| !limits.contains(value)).map(|value| (name, value)))
+    .collect()
+}
+
+/// A parameter of [`CorticalAreaChanges`] without limits, for every area
+fn parameter(key: &str, label: &str, parameter_type: MappingRuleFieldType, category: AreaParameterCategory, description: &str) -> AreaParameter {
+    AreaParameter {
+        key: key.to_string(),
+        aliases: Vec::new(),
+        label: label.to_string(),
+        description: description.to_string(),
+        parameter_type,
+        unit: None,
+        min: None,
+        max: None,
+        suggested_min: None,
+        suggested_max: None,
+        fields: None,
+        category,
+        applies_to: texts(EVERY_GROUP),
+        live_updatable: true,
+        update_class: AreaParameterUpdateClass::Parameter,
+        current_value: None,
+    }
+}
+
+fn texts(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|text| text.to_string()).collect()
+}
+
+/// Every parameter an edit accepts. Decimals have to fit 32 bits too, which is not given as a limit
+pub(super) fn area_parameters() -> Vec<AreaParameter> {
+    use AreaParameterCategory::{NeuralCoding, NeuronFiring, PostSynapticPotential, Summary};
+    use AreaParameterUpdateClass::{Metadata, Structural};
+    use MappingRuleFieldType::{Array, Boolean, Integer, Number, String};
+
+    let neural = |key, label, parameter_type, category, description| AreaParameter {
+        applies_to: texts(NEURAL_GROUPS),
+        ..parameter(key, label, parameter_type, category, description)
+    };
+    let fraction = |key, label, description| AreaParameter {
+        unit: Some("fraction".to_string()),
+        min: Some(*FRACTION.start()),
+        max: Some(*FRACTION.end()),
+        ..neural(key, label, Number, NeuronFiring, description)
+    };
+    let bursts = |key, label, most: u32, description| AreaParameter {
+        unit: Some("bursts".to_string()),
+        min: Some(0.0),
+        max: Some(f64::from(most)),
+        suggested_min: Some(0.0),
+        suggested_max: Some(64.0),
+        ..neural(key, label, Integer, NeuronFiring, description)
+    };
+    let potential = |key, label, category, suggested: [f64; 2], description| AreaParameter {
+        unit: Some("membrane potential".to_string()),
+        suggested_min: Some(suggested[0]),
+        suggested_max: Some(suggested[1]),
+        ..neural(key, label, Number, category, description)
+    };
+    let metadata = |key, label, parameter_type, description| AreaParameter {
+        update_class: Metadata,
+        ..parameter(key, label, parameter_type, Summary, description)
+    };
+    // Makes the neurons and synapses of the area afresh
+    let structural = |key, label, parameter_type, category, groups, description| AreaParameter {
+        applies_to: texts(groups),
+        live_updatable: false,
+        update_class: Structural,
+        ..parameter(key, label, parameter_type, category, description)
+    };
+    // The one kind of item of a list
+    let items = |label: &str, item_type, min| {
+        Some(vec![AreaParameterItem {
+            key: "item".to_string(),
+            label: label.to_string(),
+            item_type,
+            min,
+        }])
+    };
+
+    vec![
+        metadata("cortical_name", "Name", String, "Display name of the area."),
+        AreaParameter { fields: items("Position", Integer, None), ..metadata("coordinates_3d", "3D position", Array, "Position in 3D, [x, y, z].") },
+        AreaParameter {
+            aliases: texts(&["coordinate_2d"]),
+            fields: items("Position", Integer, None),
+            ..metadata("coordinates_2d", "2D position", Array, "Position in the circuit builder, [x, y].")
+        },
+        AreaParameter {
+            aliases: texts(&["dimensions"]),
+            fields: items("Voxels", Integer, Some(1.0)),
+            ..structural("cortical_dimensions", "Dimensions", Array, Summary, RESIZABLE_GROUPS, "Size of the area, [x, y, z]. The width of a sensor or motor area is shared evenly by its channels. Not for areas that feed a memory area. What the synapses learned is lost.")
+        },
+        AreaParameter {
+            fields: items("Voxels", Integer, Some(1.0)),
+            ..structural("cortical_dimensions_per_device", "Dimensions per channel", Array, Summary, UNIT_GROUPS, "Size of one channel, [x, y, z]. What the synapses learned is lost.")
+        },
+        AreaParameter {
+            min: Some(1.0),
+            max: Some(f64::from(u16::MAX)),
+            ..structural("dev_count", "Channels", Integer, NeuralCoding, UNIT_GROUPS, "Number of channels. Each keeps its size if no other is given. What the synapses learned is lost.")
+        },
+        AreaParameter {
+            aliases: texts(&["cortical_neuron_per_vox_count"]),
+            min: Some(1.0),
+            max: Some(1.0),
+            ..structural("neurons_per_voxel", "Neurons per voxel", Integer, Summary, EVERY_GROUP, "Only 1 is supported.")
+        },
+        potential("neuron_fire_threshold", "Fire threshold", NeuronFiring, [0.0, 20.0], "Membrane potential a neuron must reach to fire."),
+        AreaParameter {
+            unit: Some("membrane potential per voxel".to_string()),
+            fields: items("Increment", Number, None),
+            ..neural("neuron_fire_threshold_increment", "Threshold increment", Array, NeuronFiring, "Added to the fire threshold per voxel along [x, y, z].")
+        },
+        potential("neuron_firing_threshold_limit", "Threshold limit", NeuronFiring, [0.0, 100.0], "Highest membrane potential a neuron still fires at. 0 for no limit."),
+        bursts("neuron_refractory_period", "Refractory period", MOST_PERIOD_BURSTS, "Bursts a neuron stays silent after it fires."),
+        fraction("neuron_leak_coefficient", "Leak", "Part of the membrane potential lost each burst. Not a percentage."),
+        fraction("neuron_leak_variability", "Leak variability", "Spread of the leak across neurons. Kept with the area, but the burst engine doesn't use it."),
+        bursts("neuron_consecutive_fire_count", "Consecutive fire limit", MOST_CONSECUTIVE_FIRES, "How many times in a row a neuron may fire before it snoozes. 0 for no limit. A high limit with a long refractory period is refused if it needs too much memory."),
+        bursts("neuron_snooze_period", "Snooze period", MOST_PERIOD_BURSTS, "Bursts a neuron waits after the consecutive fire limit, on top of the refractory period."),
+        neural("neuron_mp_charge_accumulation", "Charge accumulation", Boolean, NeuronFiring, "Whether a neuron that didn't fire keeps its charge for the next burst."),
+        fraction("neuron_excitability", "Excitability", "Chance that a neuron able to fire does. Not a percentage."),
+        potential("neuron_post_synaptic_potential", "Postsynaptic potential", PostSynapticPotential, [-5.0, 5.0], "Membrane potential a firing neuron gives to its targets."),
+        potential(
+            "neuron_post_synaptic_potential_max",
+            "Postsynaptic potential limit",
+            PostSynapticPotential,
+            [0.0, 10000.0],
+            "Highest postsynaptic potential. Kept with the area, but the burst engine doesn't use it.",
+        ),
+        AreaParameter {
+            suggested_min: Some(0.0),
+            suggested_max: Some(1.0),
+            ..neural("neuron_degeneracy_coefficient", "Degeneracy", Number, PostSynapticPotential, "Degeneracy of the area. Kept with the area, but the burst engine doesn't use it.")
+        },
+        neural(
+            "neuron_psp_uniform_distribution",
+            "Uniform postsynaptic potential",
+            Boolean,
+            PostSynapticPotential,
+            "Whether every target gets the whole postsynaptic potential. Otherwise they share it.",
+        ),
+        neural(
+            "neuron_mp_driven_psp",
+            "Potential driven postsynaptic potential",
+            Boolean,
+            PostSynapticPotential,
+            "Whether a firing neuron gives its own membrane potential in place of the postsynaptic potential of the area.",
+        ),
+    ]
+}
