@@ -500,7 +500,6 @@ const WHY_NOT_IN_MODEL: &str = "not in the new neuron model yet";
 const WHY_OLD_PLACEMENT: &str = "placement of the old core, not needed";
 const WHY_SAME_AS: &str = "says the same as a key that is read";
 const WHY_IO: &str = "only read for sensor and motor areas";
-const WHY_IN_ID: &str = "the area number is read from the cortical id";
 const WHY_FROZEN_RULE: &str = "the old core ignores it in a rule, as the freeze belongs to a running brain";
 const WHY_OLD_IGNORES: &str = "the old core does not use it for the forms that are converted";
 const WHY_PORTS_DERIVED: &str = "derived from the mappings";
@@ -530,11 +529,9 @@ pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
     (SCOPE_PHYSIOLOGY, "sleep", WHY_RUN_SETTING),
     (SCOPE_AREA, "cortical_group", WHY_SAME_AS),
     (SCOPE_AREA, "group_id", WHY_SAME_AS),
-    (SCOPE_AREA, "sub_group_id", WHY_IN_ID),
     (SCOPE_AREA, "coordinates_3d", WHY_SAME_AS),
     (SCOPE_AREA, "cortical_dimensions", WHY_SAME_AS),
     (SCOPE_AREA, "location_generation_type", WHY_OLD_PLACEMENT),
-    (SCOPE_AREA, "visualization", WHY_OLD_PLACEMENT),
     (SCOPE_AREA, "burst_engine_active", WHY_NOT_IN_MODEL),
     (SCOPE_AREA, "dev_count", WHY_IO),
     (SCOPE_AREA, "sensory_hold_last_frame", WHY_IO),

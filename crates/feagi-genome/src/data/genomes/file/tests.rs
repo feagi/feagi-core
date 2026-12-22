@@ -450,6 +450,7 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
     for (area, leak) in made_up_leaks() {
         builder.set_area_leak(area, leak).unwrap();
     }
+    builder.set_area_display(area_id::<CSTProcessingInterconnect>(4), false, Some("Made up group".to_string())).unwrap();
     // Areas of units, one of each kind of coding, and a motor with channels
     add_unit_area!(
         builder,
@@ -1528,7 +1529,7 @@ fn clone_region(region: &SavedInnerRegion) -> SavedInnerRegion {
 }
 
 fn clone_area(area: &SavedArea<Fiq>) -> SavedArea<Fiq> {
-    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area, leak: area.leak, modulators: area.modulators.clone() }
+    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area, leak: area.leak, modulators: area.modulators.clone(), visible: area.visible, sub_group: area.sub_group.clone() }
 }
 
 fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {

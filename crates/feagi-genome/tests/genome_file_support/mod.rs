@@ -95,6 +95,8 @@ pub fn assert_same_lite<FIQ: FeagiIndexQuantization>(original: &GenomeStorageLit
         assert_eq!(format!("{area:?}"), format!("{:?}", loaded.get_cortical_areas()[id]), "area {id}");
         // By name, as the debug text is written by hand and could leave a field out
         assert_eq!(area.get_leak(), loaded.get_cortical_areas()[id].get_leak(), "leak of area {id}");
+        assert_eq!(area.is_visible(), loaded.get_cortical_areas()[id].is_visible(), "visibility of area {id}");
+        assert_eq!(area.get_sub_group(), loaded.get_cortical_areas()[id].get_sub_group(), "sub group of area {id}");
         assert_eq!(
             area.get_modulators(),
             loaded.get_cortical_areas()[id].get_modulators(),

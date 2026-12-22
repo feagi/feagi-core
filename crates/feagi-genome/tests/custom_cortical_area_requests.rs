@@ -89,6 +89,33 @@ fn custom_area_is_created_in_the_genome_and_the_connectome() {
 }
 
 #[test]
+fn custom_area_keeps_the_sub_group_it_was_created_with() {
+    asked_by(|requesters, _, inner| {
+        let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage {
+            cortical_name: "Custom".to_string(),
+            cortical_dimensions: [1, 1, 1],
+            coordinates_3d: [4, -5, 6],
+            coordinates_2d: None,
+            brain_region_id: inner,
+            cortical_sub_group: Some("eyes".to_string()),
+            sub_group_id: None,
+            cortical_group: None,
+            neuron_psp_uniform_distribution: None,
+            psp_uniform_distribution: None,
+        });
+        let CorticalAreaResponses::CreateCustomCorticalArea(Ok(created)) = block_on_thread(requesters.cortical_area.make_request(request)).unwrap() else {
+            panic!("not created")
+        };
+        let request = CorticalAreaRequests::ReadCorticalAreaGeometry(ReadCorticalAreaGeometryFeagiRequestMessage {});
+        let CorticalAreaResponses::ReadCorticalAreaGeometry(Ok(geometry)) = block_on_thread(requesters.cortical_area.make_request(request)).unwrap() else {
+            panic!("geometry could not be read")
+        };
+        let area = serde_json::to_value(&geometry).unwrap()[created.cortical_id.as_str()].clone();
+        assert_eq!((&area["cortical_sub_group"], &area["visible"]), (&serde_json::json!("eyes"), &serde_json::json!(true)));
+    });
+}
+
+#[test]
 fn invalid_custom_areas_change_nothing() {
     let asked = asked_by(|requesters, root, inner| {
         type Error = CreateCustomCorticalAreaFeagiRequestMessageError;

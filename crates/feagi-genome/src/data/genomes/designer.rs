@@ -484,7 +484,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
         self.cortical_areas.insert(
             this_id.clone(),
-            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.leak, new_area.modulators), context),
+            {
+                let mut area = CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.leak, new_area.modulators);
+                area.visible = new_area.visible;
+                area.sub_group = new_area.sub_group;
+                (area, context)
+            },
         );
 
         if &parent_region_id == &self.root_brain_region.0.hierarchy.root_id {

@@ -210,6 +210,8 @@ struct SavedArea<FIQ: FeagiIndexQuantization> {
     unit_area: Option<UnitArea>,
     leak: Option<LeakRegulationSettings>,
     modulators: Vec<ModulatorID>,
+    visible: bool,
+    sub_group: Option<String>,
 }
 
 impl<FIQ: FeagiIndexQuantization> SavedArea<FIQ> {
@@ -223,6 +225,8 @@ impl<FIQ: FeagiIndexQuantization> SavedArea<FIQ> {
             unit_area: area.unit_area,
             leak: area.leak,
             modulators: area.modulators.clone(),
+            visible: area.visible,
+            sub_group: area.sub_group.clone(),
         }
     }
 }
@@ -628,6 +632,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             if let Some(leak) = area.leak {
                 builder.set_area_leak(area.id, leak).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
             }
+            builder.set_area_display(area.id, area.visible, area.sub_group).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
             area_contexts.insert(area.id, context);
             area_lists.push((area.id, area.modulators));
         }
@@ -649,6 +654,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                     if let Some(leak) = area.leak {
                         builder.set_area_leak(area.id, leak).map_err(refused)?;
                     }
+                    builder.set_area_display(area.id, area.visible, area.sub_group).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
                     id
                 }
             };

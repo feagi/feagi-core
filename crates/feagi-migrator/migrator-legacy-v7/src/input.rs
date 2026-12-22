@@ -155,6 +155,10 @@ pub struct AreaV7 {
     /// Whether a neuron, once it fired, fires on up to its limit. Only drivers of modulators have it
     pub spike_train: Option<Lenient<bool>>,
     pub is_mem_type: Option<bool>,
+    /// Whether visualizers draw the area
+    pub visualization: Option<Lenient<bool>>,
+    /// Free text of whoever made the area. A number here is the place in a unit, which the cortical id holds
+    pub sub_group_id: Option<Lenient<String>>,
     // Memory settings. Each is read the way the old core reads it (`extract_memory_properties`)
     pub temporal_depth: Option<Lenient<u64>>,
     pub init_lifespan: Option<Lenient<u64>>,

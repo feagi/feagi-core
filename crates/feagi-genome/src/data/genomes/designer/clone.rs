@@ -87,7 +87,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if self.contains_cortical_area_id(&copy_id) {
             return Err(Error::CollidingCorticalID(copy_id));
         }
-        let copy = CorticalAreaContainer::new(
+        let mut copy = CorticalAreaContainer::new(
             metadata,
             positioning,
             area.parent_region,
@@ -96,6 +96,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             area.leak,
             area.modulators.clone(),
         );
+        copy.visible = area.visible;
+        copy.sub_group = area.sub_group.clone();
         let has_modulators = !copy.modulators.is_empty();
         let (inputs, learned) = match with_mappings {
             true => (

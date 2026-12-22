@@ -115,6 +115,8 @@ pub(crate) struct CorticalAreaInfo {
     pub incoming_synapse_count: u64,
     pub outgoing_synapse_count: u64,
     pub visible: bool,
+    /// Left out if the area has none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cortical_sub_group: Option<String>,
     pub neurons_per_voxel: u32,
     pub neuron_post_synaptic_potential: f64,
@@ -636,6 +638,10 @@ pub struct CorticalAreaChanges {
     pub group_id: Option<WrittenNumber>,
     /// Names of the modulators that act on the area, in the order their effects are combined. Empty for none
     pub modulators: Option<Vec<String>>,
+    /// Whether visualizers draw the area
+    pub visible: Option<bool>,
+    /// Free text kept with the area. Empty for none
+    pub cortical_sub_group: Option<String>,
 }
 
 /// An edit of a cortical area, as the flat body the Brain Visualizer sends

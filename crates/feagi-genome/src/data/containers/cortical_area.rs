@@ -28,6 +28,10 @@ where
     pub(crate) leak: Option<LeakRegulationSettings>,
     /// The modulators that act on it, in the order their effects are combined
     pub(crate) modulators: Vec<ModulatorID>,
+    /// Whether visualizers draw it
+    pub(crate) visible: bool,
+    /// Free text of whoever made it, kept and given back. None for none
+    pub(crate) sub_group: Option<String>,
     _p: core::marker::PhantomData<FIQ>,
 }
 
@@ -53,6 +57,8 @@ where
             unit_area,
             leak,
             modulators,
+            visible: true,
+            sub_group: None,
             _p: Default::default()
         }
     }
@@ -91,6 +97,16 @@ where
         ))
     }
 
+    /// Whether visualizers draw it
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Its sub group, if it has one
+    pub fn get_sub_group(&self) -> Option<&str> {
+        self.sub_group.as_deref()
+    }
+
     /// The modulators that act on it, in the order their effects are combined
     pub fn get_modulators(&self) -> &[ModulatorID] {
         &self.modulators
@@ -112,6 +128,8 @@ where
             .field("unit_area", &self.unit_area)
             .field("leak", &self.leak)
             .field("modulators", &self.modulators)
+            .field("visible", &self.visible)
+            .field("sub_group", &self.sub_group)
             .finish()
     }
 }

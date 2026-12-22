@@ -413,6 +413,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(cortical_id)
     }
 
+    /// Sets whether visualizers draw an area that was added, and its sub group. An empty sub group is none
+    pub fn set_area_display(&mut self, id: CorticalIdentifier, visible: bool, sub_group: Option<String>) -> Result<(), GenomeBuilderError> {
+        let area = self.cortical_areas.get_mut(&id).ok_or(GenomeBuilderError::MissingCorticalID(id))?;
+        area.visible = visible;
+        area.sub_group = sub_group.filter(|sub_group| !sub_group.is_empty());
+        Ok(())
+    }
+
     /// Gives an area that was added a leak besides the leak share of its neuron model. Refused
     /// for whatever the engine would refuse, so a genome that passes can be loaded. Settings with
     /// no constant leak and no homeostat are held as none, as the engine would leak such an area
@@ -945,7 +953,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
     fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
         let mut cortical_areas = HashMap::new();
         for (cortical_id, area) in self.cortical_areas {
-            let container = CorticalAreaContainer::new(
+            let mut container = CorticalAreaContainer::new(
                 area.metadata,
                 area.positioning,
                 area.parent_region,
@@ -954,6 +962,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 area.leak,
                 area.modulators,
             );
+            container.visible = area.visible;
+            container.sub_group = area.sub_group;
 
             cortical_areas.insert(cortical_id, container);
         }

@@ -174,6 +174,8 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
 
     vec![
         metadata("cortical_name", "Name", String, "Display name of the area."),
+        metadata("visible", "Visible", Boolean, "Whether the area is drawn in visualizers."),
+        metadata("cortical_sub_group", "Sub group", String, "Free text kept with the area. Empty for none."),
         AreaParameter { fields: items("Position", Integer, None), ..metadata("coordinates_3d", "3D position", Array, "Position in 3D, [x, y, z].") },
         AreaParameter {
             aliases: texts(&["coordinate_2d"]),

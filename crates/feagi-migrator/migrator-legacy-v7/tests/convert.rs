@@ -1808,3 +1808,17 @@ fn the_digest_tells_leaks_and_delays_apart() {
 }
 
 //endregion
+
+#[test]
+fn the_visibility_and_sub_group_of_an_area_are_carried() {
+    let mut hidden = area("Hidden", [1, 1, 1], 1);
+    hidden["visualization"] = json!(false);
+    hidden["sub_group_id"] = json!("eyes");
+    let mut plain = area("Plain", [1, 1, 1], 1);
+    plain["sub_group_id"] = json!("");
+    let migrated = run(&genome(vec![(custom(1), hidden), (custom(2), plain)], json!({})));
+    let GenomeStorageLiteOrFull::Lite(built) = &migrated.genome else { panic!("a lite genome") };
+    let mut read: Vec<(bool, Option<&str>)> = built.get_cortical_areas().values().map(|area| (area.is_visible(), area.get_sub_group())).collect();
+    read.sort_unstable();
+    assert_eq!(read, [(false, Some("eyes")), (true, None)]);
+}

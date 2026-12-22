@@ -231,13 +231,13 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                             cortical_name: area.0.metadata.name.clone(),
                             cortical_group: cortical_group.to_string(),
                             cortical_type: cortical_type.to_string(),
-                            cortical_sub_group: String::new(),
+                            cortical_sub_group: area.0.sub_group.clone().unwrap_or_default(),
                             coordinates_3d: [x, y, z],
                             coordinates_2d: [x_2d, y_2d],
                             cortical_dimensions: dimensions_arr,
                             cortical_neuron_per_vox_count: density,
-                            visualization: true,
-                            visible: true,
+                            visualization: area.0.visible,
+                            visible: area.0.visible,
                             dimensions,
                             position: CorticalXyzI32 { x, y, z },
                             neuron_post_synaptic_potential: info.neuron_post_synaptic_potential,
@@ -259,11 +259,9 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 }
                 CorticalAreaRequests::ReadCorticalVisibility(m) => {
 
-                    // Visibility isn't stored yet, every area is visible (matching what
-                    // ReadCorticalAreaGeometry reports). TODO read the real flag once it exists
                     let mut visibility: HashMap<CorticalIdentifierBase64, bool> = HashMap::with_capacity(graph.cortical_areas.len());
-                    for id in graph.cortical_areas.keys() {
-                        visibility.insert(id.to_base_64(), true);
+                    for (id, (area, _)) in graph.cortical_areas.iter() {
+                        visibility.insert(id.to_base_64(), area.visible);
                     }
 
                     CorticalAreaResponses::ReadCorticalVisibility(Ok(ReadCorticalVisibilityFeagiRequestMessageResponse {
@@ -421,6 +419,9 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
             },
             CreateCorticalAreaError::InvalidCorticalID(_) | CreateCorticalAreaError::CollidingCorticalID(_) | CreateCorticalAreaError::DriverWithoutModulator(_) => Error::CreationFailed,
         })?;
+    if let Some((area, _)) = graph.cortical_areas.get_mut(&cortical_id) {
+        area.sub_group = request.cortical_sub_group.clone().filter(|sub_group| !sub_group.is_empty());
+    }
     set_psp_of_new_area(graph, &cortical_id, request.psp_uniform_distribution.or(request.neuron_psp_uniform_distribution))
         .await
         .map_err(|error| match error {
@@ -910,6 +911,8 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
         // Reading an area gives its modulators among the properties, and only if it has some
         parameter.current_value = Some(match parameter.key.as_str() {
             "modulators" => modulators.clone().into(),
+            // Properties leave it out while there is none
+            "cortical_sub_group" => area.get("cortical_sub_group").cloned().unwrap_or_else(|| "".into()),
             key => area.get(key).cloned().unwrap_or_default(),
         });
     }
@@ -1272,6 +1275,12 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     }
     if let Some(position) = position_2d_if_defined(changes.coordinates_2d) {
         area.positioning.position_2d = position;
+    }
+    if let Some(visible) = changes.visible {
+        area.visible = visible;
+    }
+    if let Some(sub_group) = &changes.cortical_sub_group {
+        area.sub_group = Some(sub_group.clone()).filter(|sub_group| !sub_group.is_empty());
     }
     Ok(resized)
 }
@@ -1672,8 +1681,8 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         synapse_count: outgoing_synapse_count,
         incoming_synapse_count: context.incoming_mappings.iter().map(|source| graph.mapping_synapse_count(*source, *cortical_id)).sum(),
         outgoing_synapse_count,
-        visible: true, // TODO visibility isn't stored yet
-        cortical_sub_group: None,
+        visible: area.visible,
+        cortical_sub_group: area.sub_group.clone(),
         neurons_per_voxel,
         neuron_post_synaptic_potential: potential(psp.map(|p| p.0)),
         neuron_post_synaptic_potential_max: potential(model.map(|p| p.postsynaptic_current_max)),

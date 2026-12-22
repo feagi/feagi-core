@@ -41,7 +41,7 @@ use crate::constants::*;
 use crate::digest::ResultDigest;
 use crate::core_rules::effective_morphologies;
 use crate::io_ids::IdLayout;
-use crate::input::{AreaV7, ConnectionV7, GenomeV7, Lenient, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7, read_text};
+use crate::input::{AreaV7, ConnectionV7, GenomeV7, Lenient, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7, read, read_text};
 use crate::modulators::{DriverArea, ModulatorPlan, PlannedDriver, PlannedModulator, plan_modulators};
 use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
@@ -342,6 +342,10 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                         }),
                 };
                 added?;
+                let visible = read(&row.raw.visualization).unwrap_or(true);
+                builder
+                    .set_area_display(cortical_id, visible, read_text(&row.raw.sub_group_id).map(str::to_string))
+                    .map_err(|source| MigrateError::Builder { what: "the display settings of an area", source })?;
                 if let Some(leak) = area.settings.leak {
                     builder.set_area_leak(cortical_id, leak).map_err(|source| MigrateError::Builder {
                         what: "the leak of a cortical area",

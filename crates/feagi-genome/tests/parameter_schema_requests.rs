@@ -100,7 +100,7 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
     let (mut brain, area, power, memory) = brain_with_memory_area();
     let motor = motor(&mut brain);
     let everywhere = parameters(&mut brain, None);
-    let place = ["cortical_name", "coordinates_3d", "coordinates_2d"];
+    let place = ["cortical_name", "visible", "cortical_sub_group", "coordinates_3d", "coordinates_2d"];
     let of_units = ["cortical_dimensions_per_device", "dev_count"];
 
     let of_motor = parameters(&mut brain, Some(&motor));
@@ -122,7 +122,11 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
         for parameter in &parameters {
             let key = parameter["key"].as_str().unwrap();
             // Reading an area gives those in another place, and only if it has some
-            let held = if key == "modulators" { &json!([]) } else { &before[key] };
+            let held = match key {
+                "modulators" => &json!([]),
+                "cortical_sub_group" => &json!(""),
+                _ => &before[key],
+            };
             assert_eq!(&parameter["current_value"], held, "{key}");
             assert!(!parameter["current_value"].is_null(), "{key} is not known");
             for name in parameter["aliases"]
@@ -272,5 +276,25 @@ fn an_unknown_area_is_refused() {
     let (mut brain, area, _) = brain();
     brain.delete(&area).unwrap();
     assert_eq!(brain.parameter_schema(Some(&area)).unwrap_err(), json!("CorticalAreaNotFound"));
+    brain.stop();
+}
+
+/// As the old core: every area is drawn and has no sub group until told otherwise, and the sub group is left out of its properties while empty
+#[test]
+fn the_visibility_and_sub_group_of_an_area_are_stored_and_read_back() {
+    let (mut brain, area, power) = brain();
+    let before = brain.area_properties(&area);
+    assert_eq!((&before["visible"], before.get("cortical_sub_group")), (&json!(true), None));
+    assert_eq!(brain.geometry()[area.as_str()]["cortical_sub_group"], "");
+
+    brain.edit(&area, json!({"visible": false, "cortical_sub_group": "eyes"})).unwrap();
+    let properties = brain.area_properties(&area);
+    assert_eq!((&properties["visible"], &properties["cortical_sub_group"]), (&json!(false), &json!("eyes")));
+    let geometry = brain.geometry()[area.as_str()].clone();
+    assert_eq!((&geometry["visible"], &geometry["visualization"], &geometry["cortical_sub_group"]), (&json!(false), &json!(false), &json!("eyes")));
+
+    brain.edit_multi(json!({"cortical_id_list": [area, power], "visible": true, "cortical_sub_group": ""})).unwrap();
+    let properties = brain.area_properties(&area);
+    assert_eq!((&properties["visible"], properties.get("cortical_sub_group")), (&json!(true), None));
     brain.stop();
 }
