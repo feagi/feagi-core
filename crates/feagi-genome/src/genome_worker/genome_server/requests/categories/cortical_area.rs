@@ -630,6 +630,10 @@ pub struct CorticalAreaChanges {
     /// Sensor areas only: whether the last frame stays while no new one arrives
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensory_hold_last_frame: Option<bool>,
+    /// Sensor and motor areas only: the group of the unit, also written as a whole float or as text. The ID of the area stays. Areas of
+    /// one call move at once, so two can swap
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<WrittenNumber>,
     /// Names of the modulators that act on the area, in the order their effects are combined. Empty for none
     pub modulators: Option<Vec<String>>,
 }
@@ -667,6 +671,12 @@ pub struct CorticalAreaEdited {
     /// The memory areas that forgot their memories for the new size or temporal depth. Left out if none did
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten_memories: Vec<ForgottenMemories>,
+    /// The old interface's count of those memories, as text. Left out if none were forgotten
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_neurons_removed: Option<String>,
+    /// Why, for the old interface. Left out with the count
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_neurons_removed_reason: Option<String>,
     /// The twins that got the new size of their source. Left out if none did
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resized_twins: Vec<CorticalIdentifierBase64>,
@@ -894,6 +904,12 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     UnknownModulator,
     #[error("A modulator is named twice, or does not act on this kind of area")]
     InvalidModulators,
+    #[error("Only areas of sensor and motor units have a group")]
+    NotOfAUnit,
+    #[error("An area is listed more than once")]
+    ListedTwice,
+    #[error("Another area of the same kind has one of the groups")]
+    GroupTaken,
 }
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
@@ -902,7 +918,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
     fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
         use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
         match self {
-            Self::AreaUsedByAgent => Kind::Conflict,
+            Self::AreaUsedByAgent | Self::GroupTaken | Self::NotOfAUnit | Self::ListedTwice => Kind::Conflict,
             Self::ConnectomeEditFailed => Kind::Internal,
             Self::EngineDamaged => Kind::Internal,
             _ => Kind::Invalid,
@@ -1089,7 +1105,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
     fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
         use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
         match self {
-            Self::GroupTaken => Kind::Conflict,
+            Self::GroupTaken | Self::NotOfAUnit | Self::ListedTwice => Kind::Conflict,
             Self::AreaUsedByAgent => Kind::Conflict,
             _ => Kind::Invalid,
         }

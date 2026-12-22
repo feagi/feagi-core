@@ -210,7 +210,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": motor})));
     assert_eq!(properties["group_id"], json!(7), "{properties}");
     let (status, refused) = call(address, "POST", "/v1/cortical_area/move_groups", Some(&json!({"moves": [{"cortical_id": id, "group_id": 7}]})));
-    assert_eq!((status, refused), (400, refusal(400, "One of the areas is not of a sensor or motor unit")));
+    assert_eq!((status, refused), (409, refusal(409, "One of the areas is not of a sensor or motor unit")));
 
     // Settings that only memory areas have, and a name that could be edited
     let memory = json!({"cortical_id": motor, "cortical_name": "Renamed", "neuron_init_lifespan": 9, "temporal_depth": 3});

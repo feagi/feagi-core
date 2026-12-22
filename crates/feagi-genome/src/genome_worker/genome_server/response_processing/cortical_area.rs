@@ -777,6 +777,25 @@ fn move_groups<FIQ: FeagiIndexQuantization>(
     })
 }
 
+/// Moves the areas an edit gives another group, all or none
+fn move_edited_groups<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    moves: &[(CorticalIdentifier, u16)],
+) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    graph.move_unit_areas_to_groups(moves).map(drop).map_err(|error| match error {
+        MoveGroupsError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        MoveGroupsError::NotOfAUnit(_) => Error::NotOfAUnit,
+        MoveGroupsError::ListedTwice(_) => Error::ListedTwice,
+        MoveGroupsError::GroupTaken(_) => Error::GroupTaken,
+        MoveGroupsError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+    })
+}
+
+fn group_number(group: WrittenNumber) -> Result<u16, EditCorticalAreaFeagiRequestMessageError> {
+    u16::try_from(group.0).map_err(|_| EditCorticalAreaFeagiRequestMessageError::InvalidInput)
+}
+
 /// The 2D position, if both axes were given
 fn position_2d_if_defined(coordinates: Option<[Option<i32>; 2]>) -> Option<GenomeObjectCoordinate2D> {
     let [Some(x), Some(y)] = coordinates? else { return None };
@@ -1280,7 +1299,13 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
 ) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
     refuse_other_fields(graph, &cortical_id, &edit.changes, edit.others.iter())?;
+    if let Some(group) = edit.changes.group_id {
+        // All else is checked first, so that a refusal leaves the area where it is
+        check_cortical_area_changes(graph, &cortical_id, &edit.changes).await?;
+        move_edited_groups(graph, &[(cortical_id, group_number(group)?)])?;
+    }
     let (forgotten_memories, resized_twins) = forgotten_and_twins(&change_cortical_area(graph, &cortical_id, &edit.changes).await?);
+    let removed: u64 = forgotten_memories.iter().map(|memory| u64::from(memory.memories)).sum();
     Ok(CorticalAreaEdited {
         // The old core's text, which programs may compare against
         message: "Cortical area updated".to_string(),
@@ -1288,6 +1313,8 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
         previous_cortical_id: edit.cortical_id.to_string(),
         forgotten_memories,
         resized_twins,
+        memory_neurons_removed: (removed > 0).then(|| removed.to_string()),
+        memory_neurons_removed_reason: (removed > 0).then(|| "pattern shape changed (temporal depth, upstream set or MP encoding); neurons that no longer fit were removed".to_string()),
     })
 }
 
@@ -1298,22 +1325,34 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
 ) -> Result<MultiCorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
 
+    if edit.cortical_id_list.is_empty() {
+        return Err(Error::InvalidInput);
+    }
     let mut edits: Vec<(CorticalIdentifier, CorticalAreaChanges)> = Vec::with_capacity(edit.cortical_id_list.len());
+    let mut moves: Vec<(CorticalIdentifier, u16)> = Vec::new();
     for id in &edit.cortical_id_list {
         let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
         let shared_others = edit.per_area_changes.iter().filter(|(key, _)| !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()));
         refuse_other_fields(graph, &cortical_id, &edit.shared_changes, shared_others)?;
+        let mut group = edit.shared_changes.group_id;
         edits.push((cortical_id, edit.shared_changes.clone()));
         // After the shared changes, so that these override them
         if let Some(changes) = edit.per_area_changes.get(id.as_str()) {
             let own: OwnCorticalAreaChanges = serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?;
             refuse_other_fields(graph, &cortical_id, &own.changes, own.others.iter())?;
+            group = own.changes.group_id.or(group);
             edits.push((cortical_id, own.changes));
+        }
+        if let Some(group) = group {
+            moves.push((cortical_id, group_number(group)?));
         }
     }
     for (cortical_id, changes) in &edits {
         check_cortical_area_changes(graph, cortical_id, changes).await?;
     }
+
+    // All at once, so that two areas can swap
+    move_edited_groups(graph, &moves)?;
 
     // TODO send these to the connectome together. Currently each waits for its own reply, and resumes
     //  the connectome after
