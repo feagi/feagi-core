@@ -96,7 +96,7 @@ impl<State, PathParameters> picoserve::routing::RequestHandlerService<State, Pat
 ///
 /// A message is matched by its path and its REST method together, so messages of different
 /// methods may share a path. Read messages take their payload from the URL query, all others
-/// from a json body, or from both. Responses are json: the response payload on success, or the message's error
+/// from a json body, or from both. Responses are json: the response payload on success, or the old interface's error body
 pub mod routing {
     use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
     use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory, FeagiRequestPayloadDecoder};
@@ -108,6 +108,7 @@ pub mod routing {
     use picoserve::response::{IntoResponse, Json, ResponseWriter, StatusCode};
     use picoserve::routing::PathRouterService;
     use picoserve::ResponseSent;
+    use super::super::legacy_errors::{LegacyErrorBody, StatusOfError};
 
     /// Most segments a request path may have. Longer paths are answered with 404
     pub const MAX_PATH_SEGMENTS: usize = 16;
@@ -333,15 +334,16 @@ pub mod routing {
 
         let connection = request.body_connection.finalize().await?;
         match response {
-            // TODO per error status codes
-            Ok(response) if Category::response_is_error(&response) => {
-                Json(response)
-                    .into_response()
-                    .with_status_code(StatusCode::BAD_REQUEST)
-                    .write_to(connection, response_writer)
-                    .await
-            }
-            Ok(response) => Json(response).write_to(connection, response_writer).await,
+            Ok(response) => match Category::visit_response_error(&response, StatusOfError) {
+                Some(status) => {
+                    Json(LegacyErrorBody::<Category>::new(status, &response))
+                        .into_response()
+                        .with_status_code(status)
+                        .write_to(connection, response_writer)
+                        .await
+                }
+                None => Json(response).write_to(connection, response_writer).await,
+            },
             Err(channel_error) => {
                 (StatusCode::SERVICE_UNAVAILABLE, format_args!("{channel_error}\r\n"))
                     .write_to(connection, response_writer)

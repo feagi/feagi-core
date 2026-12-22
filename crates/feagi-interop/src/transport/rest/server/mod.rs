@@ -4,6 +4,7 @@
 //! in the actual routing generation
 
 pub mod error;
+mod legacy_errors;
 pub mod server_basis;
 pub mod web_page_access;
 

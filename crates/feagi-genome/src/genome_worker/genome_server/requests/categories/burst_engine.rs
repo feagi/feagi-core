@@ -19,6 +19,79 @@ pub enum BurstEngineAction {
     Resume,
 }
 
+/// The kinds of the old interface's start, stop and the like. Named here as generated errors would be
+pub type CreateControlFeagiRequestMessageError = BurstNotRespondingError;
+pub type CreateStartFeagiRequestMessageError = BurstNotRespondingError;
+pub type CreateStopFeagiRequestMessageError = BurstNotRespondingError;
+pub type CreateHoldFeagiRequestMessageError = BurstNotRespondingError;
+pub type CreateResumeFeagiRequestMessageError = BurstNotRespondingError;
+/// Errors of letting the bursts run or stand still. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum BurstNotRespondingError {
+    #[error("The connectome did not confirm the change")]
+    ConnectomeNotResponding,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for BurstNotRespondingError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::ConnectomeNotResponding => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of setting the simulation timestep. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum CreateSimulationTimestepFeagiRequestMessageError {
+    #[error("The timestep must be greater than zero and at most 24 hours")]
+    InvalidTimestep,
+    #[error("The connectome did not confirm the change, so nothing was changed")]
+    ConnectomeNotResponding,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateSimulationTimestepFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::ConnectomeNotResponding => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of changing the burst engine configuration. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditConfigFeagiRequestMessageError {
+    #[error("The frequency must be greater than zero, with at most 24 hours between bursts")]
+    InvalidFrequency,
+    #[error("The connectome did not confirm the change, so nothing was changed")]
+    ConnectomeNotResponding,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditConfigFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::ConnectomeNotResponding => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
 define_request_message_category! {
     category_name: "BurstEngine",
     base_path: "v1/burst_engine",
@@ -97,10 +170,7 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
-            error: {
-                InvalidTimestep: "The timestep must be greater than zero and at most 24 hours",
-                ConnectomeNotResponding: "The connectome did not confirm the change, so nothing was changed",
-            },
+            error: CreateSimulationTimestepFeagiRequestMessageError,
         },
         "Control": {
             path: "control",
@@ -112,9 +182,7 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
-            error: {
-                ConnectomeNotResponding: "The connectome did not confirm the change",
-            },
+            error: BurstNotRespondingError,
         },
         "Start": {
             path: "start",
@@ -123,9 +191,7 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
-            error: {
-                ConnectomeNotResponding: "The connectome did not confirm the change",
-            },
+            error: BurstNotRespondingError,
         },
         "Stop": {
             path: "stop",
@@ -134,9 +200,7 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
-            error: {
-                ConnectomeNotResponding: "The connectome did not confirm the change",
-            },
+            error: BurstNotRespondingError,
         },
         "Hold": {
             path: "hold",
@@ -145,9 +209,7 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
-            error: {
-                ConnectomeNotResponding: "The connectome did not confirm the change",
-            },
+            error: BurstNotRespondingError,
         },
         "Resume": {
             path: "resume",
@@ -156,9 +218,7 @@ define_request_message_category! {
             response: {
                 message: String, "Confirmation message",
             },
-            error: {
-                ConnectomeNotResponding: "The connectome did not confirm the change",
-            },
+            error: BurstNotRespondingError,
         },
     },
     edit: {
@@ -175,10 +235,7 @@ define_request_message_category! {
                 is_running: bool, "Whether the engine is running",
                 is_paused: bool, "Whether the engine is paused",
             },
-            error: {
-                InvalidFrequency: "The frequency must be greater than zero, with at most 24 hours between bursts",
-                ConnectomeNotResponding: "The connectome did not confirm the change, so nothing was changed",
-            },
+            error: EditConfigFeagiRequestMessageError,
         },
     },
 }

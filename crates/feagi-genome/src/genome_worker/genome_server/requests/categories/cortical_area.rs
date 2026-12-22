@@ -608,6 +608,17 @@ pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCustomCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::RegionNotFound => Kind::Internal,
+            Self::RegionNotAllowed => Kind::Internal,
+            Self::EngineDamaged => Kind::Internal,
+            Self::CreationFailed => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 /// Why a cortical area could not be cloned. Written by hand, as it holds numbers the generated ones can't
@@ -635,6 +646,16 @@ pub enum CreateCloneFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCloneFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MappingsRefused => Kind::Internal,
+            Self::EngineDamaged => Kind::Internal,
+            Self::CreationFailed => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 /// The names of keys of a request. A fixed size, so that the error holding it has one
@@ -730,6 +751,16 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::AreaUsedByAgent => Kind::Conflict,
+            Self::ConnectomeEditFailed => Kind::Internal,
+            Self::EngineDamaged => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 /// Why the areas of a unit could not be created. Written by hand, as it holds what the generated ones can't
@@ -769,6 +800,16 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::EngineDamaged => Kind::Internal,
+            Self::CreationFailed => Kind::Internal,
+            Self::ResizeRefused { reason, .. } => feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError::kind(reason),
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 /// Something that lists a modulator. Exactly one of the two forms
@@ -789,6 +830,150 @@ pub struct ModulatorsWithoutDriver {
     /// The areas and connections that list any of them
     pub users: u32,
     pub first_user: Option<ModulatorUserInfo>,
+}
+
+/// Errors of deleting a cortical area. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum DeleteCorticalAreaFeagiRequestMessageError {
+    #[error("No cortical area has that ID")]
+    CorticalAreaNotFound,
+    #[error("Core areas can't be deleted")]
+    CoreAreaNotDeletable,
+    #[error("The area plays back a memory area, and goes with it")]
+    TwinBelongsToMemory,
+    #[error("The area was made by a modulator to start it, and goes with that")]
+    AreaBelongsToModulator,
+    #[error("Something connected to the brain uses the area")]
+    AreaUsedByAgent,
+    #[error("The connectome refuses to remove the area")]
+    EngineRefusedRemoval,
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("The connectome could not remove the area")]
+    ConnectomeEditFailed,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteCorticalAreaFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::AreaUsedByAgent => Kind::Conflict,
+            Self::CoreAreaNotDeletable => Kind::Internal,
+            Self::TwinBelongsToMemory => Kind::Internal,
+            Self::AreaBelongsToModulator => Kind::Internal,
+            Self::EngineRefusedRemoval => Kind::Internal,
+            Self::EngineDamaged => Kind::Internal,
+            Self::ConnectomeEditFailed => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of deleting cortical areas. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
+    #[error("The list is empty")]
+    InvalidInput,
+    #[error("No cortical area has one of the IDs")]
+    CorticalAreaNotFound,
+    #[error("Core areas can't be deleted")]
+    CoreAreaNotDeletable,
+    #[error("An area plays back a memory area that is not in the list, and goes with it")]
+    TwinBelongsToMemory,
+    #[error("One of the areas was made by a modulator to start it, and goes with that")]
+    AreaBelongsToModulator,
+    #[error("Something connected to the brain uses one of the areas")]
+    AreaUsedByAgent,
+    #[error("The connectome refuses to remove one of the areas")]
+    EngineRefusedRemoval,
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("The connectome could not remove an area")]
+    ConnectomeEditFailed,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMultiCorticalAreaFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::AreaUsedByAgent => Kind::Conflict,
+            Self::CoreAreaNotDeletable => Kind::Internal,
+            Self::TwinBelongsToMemory => Kind::Internal,
+            Self::AreaBelongsToModulator => Kind::Internal,
+            Self::EngineRefusedRemoval => Kind::Internal,
+            Self::EngineDamaged => Kind::Internal,
+            Self::ConnectomeEditFailed => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of moving areas to other groups. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum CreateMoveGroupsFeagiRequestMessageError {
+    #[error("The list is empty")]
+    InvalidInput,
+    #[error("No cortical area has one of the IDs")]
+    CorticalAreaNotFound,
+    #[error("One of the areas is not of a sensor or motor unit")]
+    NotOfAUnit,
+    #[error("One of the areas is listed more than once")]
+    ListedTwice,
+    #[error("Another area of the same kind has one of the groups")]
+    GroupTaken,
+    #[error("Something connected to the brain uses one of the areas")]
+    AreaUsedByAgent,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMoveGroupsFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::GroupTaken => Kind::Conflict,
+            Self::AreaUsedByAgent => Kind::Conflict,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of resetting the weights of areas. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditResetWeightsFeagiRequestMessageError {
+    #[error("No cortical area has one of the IDs. Nothing was reset")]
+    CorticalAreaNotFound,
+    #[error("area_list is empty")]
+    EmptyAreaList,
+    #[error("The connectome did not take the change")]
+    ConnectomeEditFailed,
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetWeightsFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::ConnectomeEditFailed => Kind::Internal,
+            Self::EngineDamaged => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 define_request_message_category! {
@@ -1102,14 +1287,7 @@ define_request_message_category! {
             response: {
                 moved: Vec<MovedGroupArea>, "The areas whose group changed, in the order asked for",
             },
-            error: {
-                InvalidInput: "The list is empty",
-                CorticalAreaNotFound: "No cortical area has one of the IDs",
-                NotOfAUnit: "One of the areas is not of a sensor or motor unit",
-                ListedTwice: "One of the areas is listed more than once",
-                GroupTaken: "Another area of the same kind has one of the groups",
-                AreaUsedByAgent: "Something connected to the brain uses one of the areas",
-            },
+            error: CreateMoveGroupsFeagiRequestMessageError,
         },
         "VoxelNeurons": { // cannot be implemented as is
             path: "voxel_neurons",
@@ -1201,12 +1379,7 @@ define_request_message_category! {
             response: {
                 results: Vec<CorticalAreaResetWeightsItem>, "What was reset per area, in the order of the request",
             },
-            error: {
-                CorticalAreaNotFound: "No cortical area has one of the IDs. Nothing was reset",
-                EmptyAreaList: "area_list is empty",
-                ConnectomeEditFailed: "The connectome did not take the change",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
-            },
+            error: EditResetWeightsFeagiRequestMessageError,
         },
         "LearningFrozen": {
             path: "learning_frozen",
@@ -1270,16 +1443,7 @@ define_request_message_category! {
                 message: String,
                 modulators_without_driver: Option<ModulatorsWithoutDriver>, "The modulators that watched the area, if any",
             },
-            error: {
-                CorticalAreaNotFound: "No cortical area has that ID",
-                CoreAreaNotDeletable: "Core areas can't be deleted",
-                TwinBelongsToMemory: "The area plays back a memory area, and goes with it",
-                AreaBelongsToModulator: "The area was made by a modulator to start it, and goes with that",
-                AreaUsedByAgent: "Something connected to the brain uses the area",
-                EngineRefusedRemoval: "The connectome refuses to remove the area",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
-                ConnectomeEditFailed: "The connectome could not remove the area",
-            },
+            error: DeleteCorticalAreaFeagiRequestMessageError,
         },
         "MultiCorticalArea": {
             path: "multi/cortical_area",
@@ -1293,17 +1457,7 @@ define_request_message_category! {
                 cortical_ids: String, "IDs of the deleted areas, as asked for, separated by a comma and a space",
                 modulators_without_driver: Option<ModulatorsWithoutDriver>, "The modulators that watched one of the areas, if any",
             },
-            error: {
-                InvalidInput: "The list is empty",
-                CorticalAreaNotFound: "No cortical area has one of the IDs",
-                CoreAreaNotDeletable: "Core areas can't be deleted",
-                TwinBelongsToMemory: "An area plays back a memory area that is not in the list, and goes with it",
-                AreaBelongsToModulator: "One of the areas was made by a modulator to start it, and goes with that",
-                AreaUsedByAgent: "Something connected to the brain uses one of the areas",
-                EngineRefusedRemoval: "The connectome refuses to remove one of the areas",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
-                ConnectomeEditFailed: "The connectome could not remove an area",
-            },
+            error: DeleteMultiCorticalAreaFeagiRequestMessageError,
         },
     },
 }

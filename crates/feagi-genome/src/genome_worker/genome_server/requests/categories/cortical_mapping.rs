@@ -145,6 +145,37 @@ pub enum MappingApplyMode {
     Rebuilt,
 }
 
+/// Errors of resetting the weights of a connection. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditResetMappingWeightsFeagiRequestMessageError {
+    #[error("A cortical area does not exist")]
+    CorticalAreaNotFound,
+    #[error("There is no connection between the areas")]
+    MappingNotFound,
+    #[error("A connection that feeds a memory area, or plays it back, has no weights")]
+    MemoryInputHasNoWeights,
+    #[error("The connectome did not take the change")]
+    ConnectomeEditFailed,
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetMappingWeightsFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MappingNotFound => Kind::NotFound,
+            Self::ConnectomeEditFailed => Kind::Internal,
+            Self::EngineDamaged => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
 define_request_message_category! {
     category_name: "CorticalMapping",
     base_path: "v1/cortical_mapping",
@@ -357,13 +388,7 @@ define_request_message_category! {
                 synapses_reset: u64, "0 for a connection that does not learn",
                 weight: f32, "The weight they have now",
             },
-            error: {
-                CorticalAreaNotFound: "A cortical area does not exist",
-                MappingNotFound: "There is no connection between the areas",
-                MemoryInputHasNoWeights: "A connection that feeds a memory area, or plays it back, has no weights",
-                ConnectomeEditFailed: "The connectome did not take the change",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
-            },
+            error: EditResetMappingWeightsFeagiRequestMessageError,
         },
     },
     delete: {

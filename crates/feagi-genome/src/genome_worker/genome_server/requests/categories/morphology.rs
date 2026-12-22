@@ -53,6 +53,14 @@ pub enum CreateMorphologyFeagiRequestMessageError {
 
 impl FeagiMessageError for CreateMorphologyFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = CreateMorphologyFeagiRequestMessageError::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MorphologyNameTaken => Kind::Conflict,
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 /// Errors that changing a morphology can respond with. Written by hand, as the generated errors cannot say where exactly something was wrong
@@ -80,6 +88,109 @@ pub enum EditMorphologyFeagiRequestMessageError {
 
 impl FeagiMessageError for EditMorphologyFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = EditMorphologyFeagiRequestMessageError::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MorphologyNotFound => Kind::NotFound,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of reading a morphology by path. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum ReadInfoFeagiRequestMessageError {
+    #[error("No morphology has that name")]
+    MorphologyNotFound,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadInfoFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MorphologyNotFound => Kind::NotFound,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of reading a morphology. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum CreateMorphologyPropertiesFeagiRequestMessageError {
+    #[error("No morphology has that name")]
+    MorphologyNotFound,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMorphologyPropertiesFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MorphologyNotFound => Kind::NotFound,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of renaming a morphology. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditRenameFeagiRequestMessageError {
+    #[error("No morphology has the old name")]
+    MorphologyNotFound,
+    #[error("The morphology is built in and can't be renamed")]
+    MorphologyBuiltIn,
+    #[error("A morphology with the new name already exists")]
+    MorphologyIdTaken,
+    #[error("The new name is blank")]
+    BlankName,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRenameFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MorphologyNotFound => Kind::NotFound,
+            Self::MorphologyIdTaken => Kind::Conflict,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of deleting a morphology. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum DeleteMorphologyFeagiRequestMessageError {
+    #[error("No morphology has that name")]
+    MorphologyNotFound,
+    #[error("The morphology is built in and can't be deleted")]
+    MorphologyBuiltIn,
+    #[error("A mapping uses the morphology")]
+    MorphologyInUse,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMorphologyFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::MorphologyNotFound => Kind::NotFound,
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 define_request_message_category! {
@@ -134,9 +245,7 @@ define_request_message_category! {
                 parameters: serde_json::Value, "Type specific parameters",
                 source: String, "Always genome",
             },
-            error: {
-                MorphologyNotFound: "No morphology has that name",
-            },
+            error: ReadInfoFeagiRequestMessageError,
         },
     },
     create: {
@@ -168,9 +277,7 @@ define_request_message_category! {
                 parameters: serde_json::Value, "Type specific parameters",
                 source: String, "Always genome",
             },
-            error: {
-                MorphologyNotFound: "No morphology has that name",
-            },
+            error: CreateMorphologyPropertiesFeagiRequestMessageError,
         },
         "MorphologyUsage": {
             path: "morphology_usage",
@@ -212,12 +319,7 @@ define_request_message_category! {
                 old_morphology_id: String,
                 new_morphology_id: String,
             },
-            error: {
-                MorphologyNotFound: "No morphology has the old name",
-                MorphologyBuiltIn: "The morphology is built in and can't be renamed",
-                MorphologyIdTaken: "A morphology with the new name already exists",
-                BlankName: "The new name is blank",
-            },
+            error: EditRenameFeagiRequestMessageError,
         },
     },
     delete: {
@@ -231,11 +333,7 @@ define_request_message_category! {
             response: {
                 status: String,
             },
-            error: {
-                MorphologyNotFound: "No morphology has that name",
-                MorphologyBuiltIn: "The morphology is built in and can't be deleted",
-                MorphologyInUse: "A mapping uses the morphology",
-            },
+            error: DeleteMorphologyFeagiRequestMessageError,
         },
         "Delete": {
             path: "delete/:morphology_id<String>",

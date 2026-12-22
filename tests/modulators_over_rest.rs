@@ -56,10 +56,14 @@ impl Brain {
         reply
     }
 
-    fn refused(&self, method: &str, path: &str, body: Option<Value>) -> Value {
+    fn refused(&self, method: &str, path: &str, body: Option<Value>) -> (u16, String) {
         let (status, reply) = self.call(method, path, body);
-        assert_eq!(status, 400, "{method} {path}: {reply}");
-        reply
+        // A request that could not be read is answered with text, a refusal with the old interface's body
+        if let Some(text) = reply.as_str() {
+            return (status, text.to_string());
+        }
+        assert!(status >= 400 && reply["code"] == json!(status), "{method} {path}: {status} {reply}");
+        (status, reply["message"].as_str().expect("a message").to_string())
     }
 
     fn modulators(&self) -> Value {
@@ -150,20 +154,20 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
     let before = (brain.modulators(), brain.areas());
     let post = "/v1/modulator/modulator?modulator_id=New";
     let cases = [
-        ("/v1/modulator/modulator?modulator_id=Treat", json!({}), "ModulatorNameTaken"),
-        ("/v1/modulator/modulator?modulator_id=%20", json!({}), "BlankName"),
-        (post, json!({"type": "synaptic.gates"}), "UnknownModulatorType"),
-        (post, json!({"type": "memory.forget"}), "UnsupportedModulatorType"),
-        (post, json!({"recency_window_bursts": 5}), "UnsupportedRecencyWindow"),
-        (post, json!({"magnitude_percent": -100.5}), "InvalidMagnitude"),
-        (post, json!({"type": "memory.freeze", "magnitude_percent": 0}), "InvalidMagnitude"),
-        (post, json!({"effect_duration_bursts": 0}), "InvalidEffectDuration"),
-        (post, json!({"graded": true}), "InvalidFullScale"),
-        (post, json!({"driver_cortical_id": marco}), "DriverTaken"),
-        (post, json!({"driver_cortical_id": driver}), "DriverTaken"),
+        ("/v1/modulator/modulator?modulator_id=Treat", json!({}), (409, "Another modulator has that name")),
+        ("/v1/modulator/modulator?modulator_id=%20", json!({}), (400, "The name is blank")),
+        (post, json!({"type": "synaptic.gates"}), (400, "type is none of the known ones")),
+        (post, json!({"type": "memory.forget"}), (400, "memory.capture and memory.forget don't exist in this core yet")),
+        (post, json!({"recency_window_bursts": 5}), (400, "recency_window_bursts is for memory.forget only, which doesn't exist in this core yet")),
+        (post, json!({"magnitude_percent": -100.5}), (400, "magnitude_percent must be a number of at least -100, and above 0 for memory.freeze")),
+        (post, json!({"type": "memory.freeze", "magnitude_percent": 0}), (400, "magnitude_percent must be a number of at least -100, and above 0 for memory.freeze")),
+        (post, json!({"effect_duration_bursts": 0}), (400, "effect_duration_bursts must be at least 1")),
+        (post, json!({"graded": true}), (400, "A graded modulator needs a full_scale_potential above 0")),
+        (post, json!({"driver_cortical_id": marco}), (409, "The area of driver_cortical_id starts another modulator")),
+        (post, json!({"driver_cortical_id": driver}), (409, "The area of driver_cortical_id starts another modulator")),
     ];
     for (path, changes, error) in cases {
-        assert_eq!(brain.refused("POST", path, Some(settings(changes.clone()))), error, "{changes}");
+        assert_eq!(brain.refused("POST", path, Some(settings(changes.clone()))), (error.0, error.1.to_string()), "{changes}");
     }
     // The name twice, and none
     brain.refused("POST", post, Some(settings(json!({"modulator_id": "Other"}))));
@@ -198,9 +202,9 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
     // Changed as Brain Visualizer does it, without the driver, and with what was read. What uses it goes on using it under the new name
     let rename = json!({"old_modulator_id": "My gate/1", "new_modulator_id": " Door "});
     assert_eq!(brain.ok("PUT", "/v1/modulator/rename", Some(rename.clone()))["new_modulator_id"], "Door");
-    assert_eq!(brain.refused("PUT", "/v1/modulator/rename", Some(rename)), "ModulatorNotFound");
+    assert_eq!(brain.refused("PUT", "/v1/modulator/rename", Some(rename)), (404, "No modulator has the old name".to_string()));
     let taken = json!({"old_modulator_id": "Alert", "new_modulator_id": "Door"});
-    assert_eq!(brain.refused("PUT", "/v1/modulator/rename", Some(taken)), "ModulatorNameTaken");
+    assert_eq!(brain.refused("PUT", "/v1/modulator/rename", Some(taken)), (409, "A modulator has the new name already".to_string()));
     let read = brain.ok("POST", "/v1/cortical_mapping/mapping_properties", Some(connection.clone()));
     assert_eq!(read["rules"][0]["modulators"], json!(["Door"]));
     let door = "/v1/modulator/modulator?modulator_id=Door";
@@ -210,21 +214,21 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
     let in_use = json!({"users": 1, "first_user": connection});
     assert_eq!(
         brain.refused("PUT", door, Some(settings(json!({"type": "synaptic.reward"})))),
-        json!({"TypeInUse": in_use})
+        (409, "The type can't change while 1 areas or connections use the modulator".to_string())
     );
     assert_eq!(
         brain.refused("PUT", door, Some(settings(json!({"driver_cortical_id": polo})))),
-        "DriverCannotChange"
+        (400, "The modulator has a driver, which can't be another one. Make a new modulator".to_string())
     );
     assert_eq!(
         brain.refused("PUT", "/v1/modulator/modulator?modulator_id=Nobody", Some(settings(json!({})))),
-        "ModulatorNotFound"
+        (404, "No modulator has that name".to_string())
     );
 
     // In use it can't be deleted, whatever feagi-mcp sends along
     for force in ["false", "true"] {
         let reply = brain.refused("DELETE", &format!("{door}&force={force}"), None);
-        assert_eq!(reply, json!({"ModulatorInUse": in_use}));
+        assert_eq!(reply, (409, "1 areas or connections use the modulator. Take it off them first".to_string()));
     }
 
     // Its area can go at any time. Then the modulator has none, until it gets another one
@@ -245,19 +249,19 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
     let both = json!({"cortical_id": polo, "cortical_name": "Polo 3"});
     brain.refused("PUT", &format!("{edit}{}", polo.replace('+', "%2B")), Some(both.clone()));
     let unknown = brain.refused("PUT", "/v1/cortical_area/cortical_area?nonsense=1", Some(both));
-    assert!(unknown.to_string().contains("nonsense"), "{unknown}");
+    assert!(unknown.1.contains("nonsense"), "{unknown:?}");
     assert_eq!(brain.areas()[&polo]["cortical_name"], "Polo 2");
 
     // Marco took its connection along, so nothing uses the gate any more. Its own area goes with it, and Polo stays
     for path in [format!("{door}&force=false"), treat.to_string()] {
         brain.ok("DELETE", &path, None);
-        assert_eq!(brain.refused("DELETE", &path, None), "ModulatorNotFound");
+        assert_eq!(brain.refused("DELETE", &path, None), (404, "No modulator has that name".to_string()));
     }
     assert_eq!(brain.modulators().as_object().unwrap().keys().collect::<Vec<_>>(), ["Alert"]);
     let areas = brain.areas();
     assert!(areas.get(&driver).is_none() && areas.get(&polo).is_some());
-    assert_eq!(brain.refused("GET", "/v1/modulator/usage/Door", None), "ModulatorNotFound");
-    assert_eq!(brain.refused("GET", "/v1/modulator/modulator/Door", None), "ModulatorNotFound");
+    assert_eq!(brain.refused("GET", "/v1/modulator/usage/Door", None), (404, "No modulator has that name".to_string()));
+    assert_eq!(brain.refused("GET", "/v1/modulator/modulator/Door", None), (404, "No modulator has that name".to_string()));
     brain.wait_for_bursts();
 
     block_on_thread(server.stop()).expect("the server stops");

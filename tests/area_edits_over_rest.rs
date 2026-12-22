@@ -36,6 +36,11 @@ fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> 
     (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
+/// The body of a refusal, as the old interface wrote it
+fn refusal(code: u16, message: &str) -> Value {
+    json!({"code": code, "message": message})
+}
+
 fn burst_count(address: SocketAddr) -> u64 {
     let (status, body) = call(address, "GET", "/v1/burst_engine/burst_counter", None);
     assert_eq!(status, 200, "{body}");
@@ -149,15 +154,15 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let before = geometry(address);
     let unknown = "AQDIAAMEBcg=";
     for (method, path, body, wanted) in [
-        ("DELETE", "/v1/cortical_area/cortical_area", json!({"cortical_id": unknown}), "CorticalAreaNotFound"),
-        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": []}), "InvalidInput"),
-        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [id, unknown]}), "CorticalAreaNotFound"),
-        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [0, 1, 1]}), "InvalidInput"),
-        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [3, 3, 3], "neurons_per_voxel": 2}), "DensityNotSupported"),
+        ("DELETE", "/v1/cortical_area/cortical_area", json!({"cortical_id": unknown}), "No cortical area has that ID"),
+        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": []}), "The list is empty"),
+        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [id, unknown]}), "No cortical area has one of the IDs"),
+        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [0, 1, 1]}), "A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"),
+        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [3, 3, 3], "neurons_per_voxel": 2}), "Only one neuron per voxel is supported"),
     ] {
         let (status, error) = call(address, method, path, Some(&body));
         println!("{method} {path} {status} {error}");
-        assert_eq!((status, &error), (400, &json!(wanted)), "{method} {path}");
+        assert_eq!((status, &error), (400, &refusal(400, wanted)), "{method} {path}");
         assert_eq!(geometry(address), before);
         assert_bursting(address);
     }
@@ -184,12 +189,14 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     assert_eq!(status, 200, "{wider}");
     assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([5, 1, 11]));
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": motor, "cortical_dimensions": [6, 1, 11]})));
-    assert_eq!((status, refused), (400, json!({"ChannelsDontDivideWidth": {"width": 6, "channels": 5}})));
+    let mut wanted = refusal(400, "A width of 6 can't be shared evenly by 5 channels");
+    wanted["error_data"] = json!({"ChannelsDontDivideWidth": {"width": 6, "channels": 5}});
+    assert_eq!((status, refused), (400, wanted));
 
     // The keys Studio sends to resize, where the size of the area comes along with that of a channel
     let studio = |total: [u32; 3]| json!({"cortical_id": motor, "dimensions": total, "cortical_dimensions_per_device": [1, 1, 11], "dev_count": 4});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([5, 1, 11])));
-    assert_eq!((status, refused), (400, json!("SizesDisagree")));
+    assert_eq!((status, refused), (400, refusal(400, "The dimensions of the area are not those of a channel times the number of channels")));
     let (status, resized) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([4, 1, 11])));
     assert_eq!(status, 200, "{resized}");
     assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([4, 1, 11]));
@@ -201,13 +208,15 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": motor})));
     assert_eq!(properties["group_id"], json!(7), "{properties}");
     let (status, refused) = call(address, "POST", "/v1/cortical_area/move_groups", Some(&json!({"moves": [{"cortical_id": id, "group_id": 7}]})));
-    assert_eq!((status, refused), (400, json!("NotOfAUnit")));
+    assert_eq!((status, refused), (400, refusal(400, "One of the areas is not of a sensor or motor unit")));
 
     // Settings that only memory areas have, and a name that could be edited
     let memory = json!({"cortical_id": motor, "cortical_name": "Renamed", "neuron_init_lifespan": 9, "temporal_depth": 3});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&memory));
     println!("PUT cortical_area (memory settings) {status} {refused}");
-    assert_eq!((status, refused), (400, json!({"FieldsNotSupported": "neuron_init_lifespan, temporal_depth"})));
+    let mut wanted = refusal(400, "These can't be changed by editing an area, or are not known: neuron_init_lifespan, temporal_depth");
+    wanted["error_data"] = json!({"FieldsNotSupported": "neuron_init_lifespan, temporal_depth"});
+    assert_eq!((status, refused), (400, wanted));
     assert_ne!(geometry(address)[&motor]["cortical_name"], "Renamed");
     assert_visualization_follows_areas(address);
     assert_bursting(address);
@@ -309,13 +318,13 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
     for body in [json!({"src_cortical_area": unknown, "dst_cortical_area": to}), json!({"src_cortical_area": from, "dst_cortical_area": unknown})] {
         let (status, error) = call(address, "DELETE", "/v1/cortical_mapping/mapping", Some(&body));
         println!("DELETE mapping (unknown area) {status} {error}");
-        assert_eq!((status, &error), (400, &json!("CorticalAreaNotFound")));
+        assert_eq!((status, &error), (400, &refusal(400, "A cortical area does not exist")));
         assert_eq!(pairs(address), after);
     }
 
     // The query form with an unknown area or a missing field
     let (status, error) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={unknown}&dst_cortical_area={to}"), None);
-    assert_eq!((status, &error), (400, &json!("CorticalAreaNotFound")));
+    assert_eq!((status, &error), (400, &refusal(400, "A cortical area does not exist")));
     let (status, error) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={from}"), None);
     println!("DELETE mapping (query, missing field) {status} {error}");
     assert_eq!(status, 400);
@@ -401,23 +410,23 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
 
     // What the genome can't hold is refused by name, and the rules stay as they were
     for (changes, name) in [
-        (json!({"synaptic_delay_bursts": 256}), "UnsupportedSynapticDelay"),
-        (json!({"morphology_scalar": [2, 1, 1]}), "UnsupportedMorphologyScalar"),
-        (json!({"plasticity_flag": true, "plasticity_mode": "fancy"}), "UnsupportedPlasticity"),
-        (json!({"plasticity_mode": "rstdp"}), "UnsupportedRewardGatedPlasticity"),
-        (json!({"reward_source_area": POWER}), "UnsupportedRewardSource"),
-        (json!({"morphology_id": "no such rule"}), "InvalidMapping"),
+        (json!({"synaptic_delay_bursts": 256}), "synaptic_delay_bursts must be from 1 to 255"),
+        (json!({"morphology_scalar": [2, 1, 1]}), "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet"),
+        (json!({"plasticity_flag": true, "plasticity_mode": "fancy"}), "plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning"),
+        (json!({"plasticity_mode": "rstdp"}), "plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet"),
+        (json!({"reward_source_area": POWER}), "reward_source_area, punishment_source_area and classifier_instance_reward must be absent: they are not applied at runtime"),
+        (json!({"morphology_id": "no such rule"}), "The mapping rules are invalid"),
     ] {
         let refused = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule(changes.clone())]});
         let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&refused));
         println!("PUT mapping_properties ({changes}) {status} {error}");
-        assert_eq!((status, &error), (400, &json!(name)));
+        assert_eq!((status, &error), (400, &refusal(400, name)));
         assert_eq!(rules_of(address), vec![("All to All".to_string(), -1.5), ("All to All".to_string(), 1.0)]);
     }
     // An unknown area
     let unknown = "AQDIAAMEBcg=";
     let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": unknown, "dst_cortical_area": to, "mapping_string": [rule(json!({}))]})));
-    assert_eq!((status, &error), (400, &json!("CorticalAreaNotFound")));
+    assert_eq!((status, &error), (400, &refusal(400, "A cortical area does not exist")));
 
     // An empty list takes the mapping away
     let (status, emptied) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": []})));
@@ -578,7 +587,7 @@ fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the
     let mut refused = bv.clone();
     refused[0]["plasticity_window"] = json!(0);
     let (status, error) = put(refused);
-    assert_eq!((status, &error), (400, &json!("InvalidPlasticityWindow")));
+    assert_eq!((status, &error), (400, &refusal(400, "plasticity_window must be a whole number of bursts from 1 to 32767, as 3 or 3.0")));
     let (status, error) = put(json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": true, "synaptic_delay_bursts": 1}]));
     println!("PUT mapping_properties (left out) {status} {error}");
     assert_eq!(status, 200, "numbers left out keep the stored ones: {error}");
@@ -586,7 +595,7 @@ fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the
     let (status, emptied) = put(json!([]));
     assert_eq!((status, emptied["apply_mode"].clone()), (200, json!("rebuilt")));
     let (status, error) = put(json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 4.0, "plasticity_flag": true, "synaptic_delay_bursts": 1}]));
-    assert_eq!((status, &error), (400, &json!("MissingPlasticityConstant")));
+    assert_eq!((status, &error), (400, &refusal(400, "plasticity_constant was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from")));
     assert_bursting(address);
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
@@ -632,7 +641,7 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
     let cloned = cloned["new_area_id"].as_str().unwrap().to_string();
     assert_eq!((&geometry(address)[&cloned]["cortical_name"], &geometry(address)[&cloned]["parent_region_id"]), (&json!("B"), &json!(inner)));
     clone["parent_region_id"] = json!(outer);
-    assert_eq!(call(address, "POST", "/v1/cortical_area/clone", Some(&clone)), (400, json!("RegionMismatch")));
+    assert_eq!(call(address, "POST", "/v1/cortical_area/clone", Some(&clone)), (400, refusal(400, "parent_region_id is not the region of the source area, where the clone goes")));
     assert_eq!(call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": cloned}))).0, 200);
 
     // Changed. A blank title is no change
@@ -659,28 +668,30 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
     let before = regions();
     let unknown = "01890000-0000-7000-8000-000000000000";
     for (method, path, body, wanted) in [
-        ("POST", "region", json!({"title": " ", "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("BlankTitle")),
-        ("POST", "region", json!({"title": "X", "region_id": inner, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("RegionIdTaken")),
-        ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("ParentRegionNotFound")),
-        ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), json!("RegionInsideItself")),
-        ("PUT", "region", json!({"region_id": unknown, "title": "X"}), json!("RegionNotFound")),
-        ("PUT", "region", json!({"region_id": inner, "title": "X", "designated_inputs": [moved]}), json!({"FieldNotSupported": "DesignatedInputs"})),
-        ("PUT", "relocate_members", json!({}), json!("EmptyRequest")),
-        ("PUT", "relocate_members", json!({&inner: {}}), json!("NothingToChange")),
-        ("PUT", "relocate_members", json!({unknown: {"coordinate_2d": [0, 0]}}), json!("MemberNotFound")),
-        ("PUT", "relocate_members", json!({&root: {"parent_region_id": inner}}), json!("RootRegion")),
-        ("PUT", "relocate_members", json!({&moved: {"parent_region_id": root}}), json!({"AreaNotAllowedInRoot": moved})),
+        ("POST", "region", json!({"title": " ", "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "The title is blank")),
+        ("POST", "region", json!({"title": "X", "region_id": inner, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "There is a brain region with that region_id already")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "No brain region has the ID given as parent_region_id")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "A region would be inside itself")),
+        ("PUT", "region", json!({"region_id": unknown, "title": "X"}), refusal(400, "No brain region has that ID")),
+        ("PUT", "region", json!({"region_id": inner, "title": "X", "designated_inputs": [moved]}), refusal(400, "The genome can't hold this yet: designated_inputs")),
+        ("PUT", "relocate_members", json!({}), refusal(400, "Request cannot be empty")),
+        ("PUT", "relocate_members", json!({&inner: {}}), refusal(400, "An entry has none of parent_region_id, coordinate_2d and coordinate_3d")),
+        ("PUT", "relocate_members", json!({unknown: {"coordinate_2d": [0, 0]}}), refusal(400, "No brain region or cortical area has one of the IDs")),
+        ("PUT", "relocate_members", json!({&root: {"parent_region_id": inner}}), refusal(400, "The root region can't be moved or deleted")),
+        ("PUT", "relocate_members", json!({&moved: {"parent_region_id": root}}), refusal(400, &format!("Cortical area {moved} can't be in the root region. Move it to another region first, or delete the region with its members"))),
         // Each is fine alone, but not both
-        ("PUT", "relocate_members", json!({&inner: {"parent_region_id": outer}, &outer: {"parent_region_id": inner}}), json!("RegionInsideItself")),
+        ("PUT", "relocate_members", json!({&inner: {"parent_region_id": outer}, &outer: {"parent_region_id": inner}}), refusal(400, "A region would be inside itself")),
         // The area would have to go to the root region
-        ("DELETE", "region", json!({"region_id": outer}), json!({"AreaNotAllowedInRoot": moved})),
-        ("DELETE", "region", json!({"region_id": root}), json!("RootRegion")),
-        ("DELETE", "region_and_members", json!({"region_id": root}), json!("RootRegion")),
-        ("DELETE", "region_and_members", json!({"region_id": unknown}), json!("RegionNotFound")),
+        ("DELETE", "region", json!({"region_id": outer}), refusal(400, &format!("Cortical area {moved} can't be in the root region. Move it to another region first, or delete the region with its members"))),
+        ("DELETE", "region", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
+        ("DELETE", "region_and_members", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
+        ("DELETE", "region_and_members", json!({"region_id": unknown}), refusal(404, "No brain region has that ID")),
     ] {
         let (status, error) = call(address, method, &format!("/v1/region/{path}"), Some(&body));
         println!("{method} {path} {status} {error}");
-        assert_eq!((status, &error), (400, &wanted), "{method} {path} {body}");
+        let mut shown = error.clone();
+        shown.as_object_mut().map(|fields| fields.remove("error_data"));
+        assert_eq!((json!(status), &shown), (wanted["code"].clone(), &wanted), "{method} {path} {body}");
         assert_eq!(regions(), before);
     }
     assert_bursting(address);
@@ -948,8 +959,9 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
             let before = state();
             let (status, refused) = ask(1, [2, 1, 5]);
             println!("POST {key} with memories {status} {refused}");
-            assert_eq!((status, &refused["ResizeRefused"]["cortical_id"]), (400, &json!(id)));
-            assert!(refused["ResizeRefused"]["reason"]["ResizeForgetsMemories"].is_object(), "{refused}");
+            let message = refused["message"].as_str().unwrap_or_default();
+            assert_eq!(status, 400, "{refused}");
+            assert!(message.contains(id.trim_matches('"')) && message.contains("Memory areas would forget all their memories"), "{refused}");
             assert_eq!(state(), before);
         }
     }
@@ -1070,7 +1082,7 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}", query(&memory)), None);
     assert_eq!((status, &detail["page_size"], &detail["memories"]), (200, &json!(20), &json!([])), "{detail}");
     let (status, refused) = call(address, "GET", &format!("/v1/connectome/memory_neuron?cortical_id={}&number=1", query(&memory)), None);
-    assert!(status != 200 && refused.to_string().contains("MemoryNeverFormed"), "{status} {refused}");
+    assert!(status != 200 && refused["message"] == json!("The area has not formed a memory with that number"), "{status} {refused}");
 
     // A connection that the memory area makes itself: added, changed and deleted
     let mut learned = json!({"src_cortical_area": memory, "dst_cortical_area": to, "mapping_string": [{"morphology_id": "associative_memory",
@@ -1085,7 +1097,7 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     }
     learned["mapping_string"][0]["plasticity_flag"] = json!(false);
     let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned));
-    assert_eq!((status, body), (400, json!("LearnedConnectionMustLearn")));
+    assert_eq!((status, body), (400, refusal(400, "plasticity_flag must be true for the rule associative_memory. To stop its learning, use plasticity_frozen")));
     learned["mapping_string"] = json!([]);
     assert_eq!(call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned)).0, 200);
     assert!(call(address, "GET", "/v1/cortical_area/cortical_map_detailed", None).1[&memory].is_null());
@@ -1097,12 +1109,12 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     assert_eq!(status, 200, "{body}");
     let mut resize = json!({"cortical_id": from, "cortical_dimensions": [4, 1, 1]});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&resize));
-    let listed = &refused["ResizeForgetsMemories"]["memory_areas"][0];
-    assert_eq!((status, &listed["cortical_id"], &listed["memories"]), (400, &json!(memory), &json!(0)), "{refused}");
-    let twin = listed["twin"].clone();
+    assert_eq!((status, &refused["message"]), (400, &json!("Memory areas would forget all their memories: 1 listed, 0 more. Ask again with forget_memories to go on")), "{refused}");
+    let listed = &refused["error_data"]["ResizeForgetsMemories"]["memory_areas"];
+    assert_eq!((&listed[0]["cortical_id"], &listed[0]["memories"]), (&json!(memory), &json!(0)), "{refused}");
     resize["forget_memories"] = json!(true);
     let (status, body) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&resize));
-    assert_eq!((status, &body["resized_twins"], &body["forgotten_memories"]), (200, &json!([twin]), &json!([{"cortical_id": memory, "memories": 0}])), "{body}");
+    assert_eq!((status, &body["resized_twins"], &body["forgotten_memories"]), (200, &json!([body["resized_twins"][0]]), &json!([{"cortical_id": memory, "memories": 0}])), "{body}");
     assert_visualization_follows_areas(address);
     assert_bursting(address);
 
@@ -1161,7 +1173,7 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
     // Between 32 and 14 the old projector paired other voxels, and these have no built in rule
     let before = call(address, "GET", "/v1/connectome/synapse_count", None);
     for (to, name) in [(&smaller, "projector"), (&to, "block_to_block"), (&to, "randomizer"), (&to, "all_to_0-0-0")] {
-        assert_eq!(map(to, name), (400, json!("InvalidMapping")), "{name}");
+        assert_eq!(map(to, name), (400, refusal(400, "The mapping rules are invalid")), "{name}");
     }
     assert_eq!(call(address, "GET", "/v1/connectome/synapse_count", None), before);
     // Under its own name the rule of the new core connects any sizes

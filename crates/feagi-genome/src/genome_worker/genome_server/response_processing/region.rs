@@ -112,7 +112,8 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                     let result = match find_region(&m.region.region_id) {
                         Err(error) => Err(error),
                         Ok(id) => graph.delete_brain_region(&id).map_err(region_error),
-                    };
+                    }
+                    .map_err(of_delete);
                     RegionResponses::DeleteRegion(result.map(|()| DeleteRegionFeagiRequestMessageResponse {
                         deleted: RegionChanged { message: "Brain region deleted".to_string(), region_id: m.region.region_id.clone() },
                     }))
@@ -121,7 +122,8 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                     let result = match find_region(&m.region.region_id) {
                         Err(error) => Err(error),
                         Ok(id) => graph.delete_brain_region_and_members(&id).await.map_err(region_and_members_error),
-                    };
+                    }
+                    .map_err(of_delete);
                     RegionResponses::DeleteRegionAndMembers(result.map(|without_driver| DeleteRegionAndMembersFeagiRequestMessageResponse {
                         deleted: RegionAndMembersDeleted {
                             message: "Brain region and its members deleted".to_string(),
@@ -133,6 +135,14 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
+}
+
+/// A region that a call deletes and isn't there is its own error, as the old core answered it otherwise
+fn of_delete(error: EditRegionError) -> EditRegionError {
+    match error {
+        EditRegionError::RegionNotFound => EditRegionError::NoRegionToDelete,
+        other => other,
+    }
 }
 
 /// Every brain region by its ID, with what it holds

@@ -4,6 +4,31 @@
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
+/// Errors of stimulating by hand. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum CreateManualStimulationFeagiRequestMessageError {
+    #[error("mode must be force_fire or candidate, or left out for force_fire")]
+    InvalidMode,
+    #[error("potential must be a number above 0, or left out for 100")]
+    InvalidPotential,
+    #[error("The burst engine is too busy to take the stimulation, so nothing was stimulated. Try again")]
+    NotHandedOver,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateManualStimulationFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::NotHandedOver => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
 define_request_message_category! {
     category_name: "Agent",
     base_path: "v1/agent",
@@ -31,11 +56,7 @@ define_request_message_category! {
                 failed_areas: Vec<String>, "IDs of areas that don't exist or can't be stimulated. error says why",
                 error: Option<String>, "What was not stimulated, and why",
             },
-            error: {
-                InvalidMode: "mode must be force_fire or candidate, or left out for force_fire",
-                InvalidPotential: "potential must be a number above 0, or left out for 100",
-                NotHandedOver: "The burst engine is too busy to take the stimulation, so nothing was stimulated. Try again",
-            },
+            error: CreateManualStimulationFeagiRequestMessageError,
         },
     },
 }

@@ -69,7 +69,7 @@ impl Brain {
     /// If it was free. Any other refusal than that an agent uses it is an error
     fn try_delete(&self, area: &str) -> bool {
         let (status, body) = self.call("DELETE", "/v1/cortical_area/cortical_area", &json!({ "cortical_id": area }).to_string());
-        assert!(status == 200 || body.contains("AreaUsedByAgent"), "{status} {body}");
+        assert!(status == 200 || status == 409, "{status} {body}");
         status == 200
     }
 

@@ -17,6 +17,27 @@ impl FeagiResponsePayload for () {}
 pub trait FeagiMessageError: Sized + core::error::Error + serde::Serialize + serde::de::DeserializeOwned {
     /// Error to return if not implemented
     const NOT_IMPLEMENTED: Self;
+
+    /// What kind of refusal this is, for transports that tell them apart
+    fn kind(&self) -> FeagiMessageErrorKind {
+        FeagiMessageErrorKind::Invalid
+    }
+}
+
+/// The kind of a message error, such as an HTTP status stands for
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FeagiMessageErrorKind {
+    /// The request can't be done as it is
+    #[default]
+    Invalid,
+    /// What the request is about does not exist
+    NotFound,
+    /// Something else is in the way
+    Conflict,
+    /// The brain failed to do it
+    Internal,
+    /// The request is not implemented
+    NotImplemented,
 }
 
 /// Error of messages that define no error of their own, as they are unlikely to ever fail
@@ -30,6 +51,13 @@ pub enum FeagiUnexpectedError {
 
 impl FeagiMessageError for FeagiUnexpectedError {
     const NOT_IMPLEMENTED: Self = FeagiUnexpectedError::NotImplemented;
+
+    fn kind(&self) -> FeagiMessageErrorKind {
+        match self {
+            FeagiUnexpectedError::UnexpectedError => FeagiMessageErrorKind::Internal,
+            FeagiUnexpectedError::NotImplemented => FeagiMessageErrorKind::NotImplemented,
+        }
+    }
 }
 
 //endregion

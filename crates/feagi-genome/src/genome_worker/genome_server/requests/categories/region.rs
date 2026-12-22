@@ -189,6 +189,9 @@ pub enum EditRegionError {
     RegionIdTaken,
     #[error("No brain region has that ID")]
     RegionNotFound,
+    /// As `RegionNotFound`, of a call that deletes, which the old core answered otherwise
+    #[error("No brain region has that ID")]
+    NoRegionToDelete,
     #[error("No brain region has the ID given as parent_region_id")]
     ParentRegionNotFound,
     #[error("The root region can't be moved or deleted")]
@@ -225,6 +228,38 @@ pub enum EditRegionError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRegionError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::NoRegionToDelete => Kind::NotFound,
+            Self::AreaUsedByAgent => Kind::Conflict,
+            Self::EngineDamaged => Kind::Internal,
+            Self::ConnectomeEditFailed => Kind::Internal,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
+/// Errors of reading one region. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum ReadRegionFeagiRequestMessageError {
+    #[error("No brain region has that ID")]
+    RegionNotFound,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadRegionFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::RegionNotFound => Kind::NotFound,
+            _ => Kind::Invalid,
+        }
+    }
 }
 
 define_request_message_category! {
@@ -276,9 +311,7 @@ define_request_message_category! {
                 regions: Vec<String>, "IDs of child regions",
                 parent_region_id: Option<String>, "ID of the parent region, None for the root region",
             },
-            error: {
-                RegionNotFound: "No brain region has that ID",
-            },
+            error: ReadRegionFeagiRequestMessageError,
         },
     },
     create: {
