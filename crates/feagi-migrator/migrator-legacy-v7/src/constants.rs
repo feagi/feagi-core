@@ -114,7 +114,16 @@ pub use feagi_genome::basis::old_leak::{OLD_LEAK_ONE_SIDED, OLD_LEAK_UNREGULATED
 pub const START_REFRACTORY_COUNTDOWN: f32 = 0.0;
 
 /// Name of the region the areas in the root region or in no region are put into
-pub const ADDED_REGION_NAME: &str = "Migrated areas";
+pub const ADDED_REGION_NAME: &str = "Recovered Areas";
+/// Why a port of the old genome is not in the new one
+pub const DROP_PORT_NOT_CONVERTED: &str = "the area is not in the converted genome";
+pub const DROP_PORT_NOT_A_PORT: &str = "not a port: the area is neither a member of the region nor a port of a child region on that side";
+pub const DROP_PORT_REMOVED_BY_CHAIN: &str = "the area is not in the genome: the old migration chain took the entry out";
+pub const DROP_PORT_EXPORTED: &str = "the area is a port of a child region, which holds its signal type";
+/// The lists of a region the old genome keeps ports in
+pub const KEY_DESIGNATED_INPUTS: &str = "designated_inputs";
+pub const KEY_DESIGNATED_OUTPUTS: &str = "designated_outputs";
+pub const KEY_PORT_ENCODING: &str = "port_encoding";
 /// Description of that region
 pub const ADDED_REGION_DESCRIPTION: &str = "Areas that were in the root region or in no region";
 /// Name of the root region when the genome has no title (the old files say "Untitled" or none)
@@ -494,7 +503,7 @@ const WHY_IO: &str = "only read for sensor and motor areas";
 const WHY_IN_ID: &str = "the area number is read from the cortical id";
 const WHY_FROZEN_RULE: &str = "the old core ignores it in a rule, as the freeze belongs to a running brain";
 const WHY_OLD_IGNORES: &str = "the old core does not use it for the forms that are converted";
-const WHY_PORTS: &str = "ports are not in the new core yet";
+const WHY_PORTS_DERIVED: &str = "derived from the mappings";
 const WHY_RUN_SETTING: &str = "a setting of the old runtime, not in the new core yet";
 const WHY_MORPHOLOGY_UNUSED: &str = "only read for the forms that are converted";
 const WHY_DESCRIPTION_ORIGINAL: &str = "read from the original file";
@@ -539,11 +548,10 @@ pub const IGNORED_KEYS: &[(&str, &str, &str)] = &[
     (SCOPE_REGION, "region_type", WHY_LABEL),
     (SCOPE_REGION, "regions", WHY_SAME_AS),
     (SCOPE_REGION, "signature", WHY_DERIVED),
-    (SCOPE_REGION_PROPERTIES, "inputs", WHY_PORTS),
-    (SCOPE_REGION_PROPERTIES, "outputs", WHY_PORTS),
-    (SCOPE_REGION_PROPERTIES, "designated_inputs", WHY_PORTS),
-    (SCOPE_REGION_PROPERTIES, "designated_outputs", WHY_PORTS),
-    (SCOPE_REGION_PROPERTIES, "port_encoding", WHY_PORTS),
+    (SCOPE_REGION, "inputs", WHY_PORTS_DERIVED),
+    (SCOPE_REGION, "outputs", WHY_PORTS_DERIVED),
+    (SCOPE_REGION_PROPERTIES, "inputs", WHY_PORTS_DERIVED),
+    (SCOPE_REGION_PROPERTIES, "outputs", WHY_PORTS_DERIVED),
     (SCOPE_REGION_PROPERTIES, "classifier_circuit", WHY_CLASSIFIERS),
     (SCOPE_MORPHOLOGY, "class", WHY_LABEL),
     (SCOPE_MORPHOLOGY, "morphology_name", WHY_LABEL),

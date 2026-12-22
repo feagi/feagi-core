@@ -48,6 +48,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
+        properties: SMV2VPlasticDataAxonBundleProperties,
+        delay: SynapticDelay,
+        modulators: Vec<ModulatorID>,
+    ) -> Result<MappingApplied, SetLearnedMappingError<FIQ>> {
+        let result = self.set_learned_mapping_edit(source, destination, properties, delay, modulators).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn set_learned_mapping_edit(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
         mut properties: SMV2VPlasticDataAxonBundleProperties,
         delay: SynapticDelay,
         modulators: Vec<ModulatorID>,
@@ -133,6 +146,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Removes a learned mapping with every link it made. A pair without one is left as it is. The connectome is paused for the edit, and
     /// resumed at the end
     pub(crate) async fn remove_learned_mapping(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let result = self.remove_learned_mapping_edit(source, destination).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn remove_learned_mapping_edit(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,

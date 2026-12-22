@@ -84,6 +84,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         name: Option<&str>,
         memories: ResizeMemories,
     ) -> Result<UnitAreasMade, CreateCorticalUnitError<FIQ>> {
+        let result = self.create_cortical_unit_edit(request, place, name, memories).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn create_cortical_unit_edit(
+        &mut self,
+        request: CorticalUnitSpawnRequest,
+        place: NewUnitPlace,
+        name: Option<&str>,
+        memories: ResizeMemories,
+    ) -> Result<UnitAreasMade, CreateCorticalUnitError<FIQ>> {
         use CreateCorticalUnitError as Error;
         if self.is_engine_damaged {
             return Err(GenomeConnectomeEditError::EngineDamaged.into());

@@ -53,6 +53,7 @@ mod modulators;
 mod memory_inspection;
 mod move_groups;
 mod placement;
+mod ports;
 mod regions;
 mod resize;
 #[cfg(all(test, feature = "std"))]
@@ -223,6 +224,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             designer.resume_connectome().await.map_err(LoadGenomeError::Resume)?;
         }
 
+        designer.refresh_ports();
+
         Ok(designer)
     }
 
@@ -389,6 +392,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Creates a new cortical area in the genome and the connectome, then resumes the connectome.
     /// Everything is checked first, so an invalid area changes nothing
     pub(crate) async fn create_cortical_area(
+        &mut self,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        parent_region: BrainRegionID,
+        spawning_request: CorticalTypedSpawningRequest<FIQ>,
+    ) -> Result<CorticalIdentifier, CreateCorticalAreaError<FIQ>> {
+        let result = self
+            .create_cortical_area_edit(metadata, positioning, parent_region, spawning_request)
+            .await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn create_cortical_area_edit(
         &mut self,
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,

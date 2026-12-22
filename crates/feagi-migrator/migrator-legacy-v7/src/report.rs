@@ -99,6 +99,18 @@ pub struct RegionEntry {
     pub notes: Vec<String>,
 }
 
+/// A port entry of the old genome that the new one does not have
+#[derive(Debug, Clone, Serialize)]
+pub struct DroppedPort {
+    /// The old id of the region
+    pub region: String,
+    /// The key the entry was in
+    pub list: String,
+    /// The old id of the area
+    pub area: String,
+    pub reason: String,
+}
+
 /// One rule made in the new genome
 #[derive(Debug, Clone, Serialize)]
 pub struct RuleEntry {
@@ -148,6 +160,7 @@ pub struct MigrationReport {
     pub connections: Vec<ConnectionEntry>,
     pub modulators: Vec<ModulatorEntry>,
     pub regions: Vec<RegionEntry>,
+    pub dropped_ports: Vec<DroppedPort>,
     pub rules: Vec<RuleEntry>,
     /// The old core's replacement of its core rule definitions, and what it changed for this genome
     pub core_rules: CoreRulesReport,

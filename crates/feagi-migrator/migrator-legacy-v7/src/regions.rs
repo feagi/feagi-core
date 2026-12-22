@@ -33,6 +33,8 @@ pub enum Place {
 pub struct RegionsPlan {
     pub root_id: BrainRegionID,
     pub root_metadata: GenomeObjectMetadata,
+    /// The new id of every old region, by its old id
+    pub ids: BTreeMap<String, BrainRegionID>,
     /// Parents before their children
     pub inner: Vec<InnerRegion>,
     /// The region for the areas of the root or of no region that may not sit in the root, made
@@ -208,6 +210,7 @@ pub fn plan_regions(genome: &GenomeV7, header: &OriginalHeader) -> RegionsPlan {
 
     RegionsPlan {
         root_id,
+        ids: ids.iter().map(|(key, (id, _))| (key.to_string(), *id)).collect(),
         root_metadata: GenomeObjectMetadata::new(
             root_name,
             header.genome_description.clone().unwrap_or_else(|| EMPTY_DESCRIPTION.to_string()),

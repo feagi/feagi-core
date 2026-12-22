@@ -80,6 +80,8 @@ enum Fate {
     RefusePlasticityAfter(u8),
     /// Refuses the step that adds the playback of a memory input as if the memory limit was reached
     RefuseReplayAdd,
+    /// Says it is corrupted at a step that removes an area, once this many removals have gone through
+    CorruptRemovalAfter(u8),
 }
 
 struct CountingEngineParameters {
@@ -169,6 +171,13 @@ impl BurstEngine<F, ()> for CountingEngine {
             (Some(Fate::RefuseReplayAdd), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryReplayAdd(_))) => {
                 self.pending_fate = None;
                 return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+            }
+            (Some(Fate::CorruptRemovalAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaRemove(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
+                }
+                self.pending_fate = Some(Fate::CorruptRemovalAfter(left - 1));
             }
             _ => {}
         }
@@ -2523,3 +2532,4 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
 }
 
 mod modulators;
+mod ports;

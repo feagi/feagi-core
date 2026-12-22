@@ -67,6 +67,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         source: CorticalIdentifier,
         memory: CorticalIdentifier,
     ) -> Result<bool, CreateMemoryInputError<FIQ>> {
+        let result = self.create_memory_input_edit(source, memory).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn create_memory_input_edit(
+        &mut self,
+        source: CorticalIdentifier,
+        memory: CorticalIdentifier,
+    ) -> Result<bool, CreateMemoryInputError<FIQ>> {
         use CreateMemoryInputError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);

@@ -3,6 +3,7 @@
 
 use super::{DeleteCorticalAreasError, GenomeDesigner};
 use crate::basis::brain_region::BrainRegionID;
+use crate::basis::brain_region_ports::{PortSignalSource, RegionPorts};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::CorticalAllowedRegions;
 use crate::basis::modulator::ModulatorID;
@@ -53,6 +54,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         parent: BrainRegionID,
         members: &[RegionMember],
     ) -> Result<(), EditBrainRegionError> {
+        let result = self.create_brain_region_edit(id, metadata, positioning, parent, members);
+        self.refresh_ports();
+        result
+    }
+
+    fn create_brain_region_edit(
+        &mut self,
+        id: BrainRegionID,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        parent: BrainRegionID,
+        members: &[RegionMember],
+    ) -> Result<(), EditBrainRegionError> {
         use EditBrainRegionError as Error;
         if self.contains_brain_region_id(&id) {
             return Err(Error::RegionIdTaken(id));
@@ -81,6 +95,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Moves regions and cortical areas to other regions, to other positions, or both. All are checked first, as they are once all moved
     pub(crate) fn relocate_members(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<(), EditBrainRegionError> {
+        let result = self.relocate_members_edit(relocations);
+        self.refresh_ports();
+        result
+    }
+
+    fn relocate_members_edit(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<(), EditBrainRegionError> {
         use EditBrainRegionError as Error;
         for (member, relocation) in relocations {
             let to_root = match relocation.parent {
@@ -132,6 +152,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Deletes a brain region. What was in it goes to the region it was in
     pub(crate) fn delete_brain_region(&mut self, id: &BrainRegionID) -> Result<(), EditBrainRegionError> {
+        let result = self.delete_brain_region_edit(id);
+        self.refresh_ports();
+        result
+    }
+
+    fn delete_brain_region_edit(&mut self, id: &BrainRegionID) -> Result<(), EditBrainRegionError> {
         self.check_is_inner_region(id)?;
         let (region, context) = &self.inner_brain_regions[id];
         let parent = region.hierarchy.parent_region;
@@ -159,6 +185,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// modulator goes with the area in it that it made to be its driver. The result names those that watched another area in it, as
     /// `delete_cortical_areas` does
     pub(crate) async fn delete_brain_region_and_members(
+        &mut self,
+        id: &BrainRegionID,
+    ) -> Result<Vec<ModulatorID>, DeleteBrainRegionAndMembersError<FIQ>> {
+        let result = self.delete_brain_region_and_members_edit(id).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn delete_brain_region_and_members_edit(
         &mut self,
         id: &BrainRegionID,
     ) -> Result<Vec<ModulatorID>, DeleteBrainRegionAndMembersError<FIQ>> {
@@ -238,6 +273,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 .map(|(area, _)| core::mem::replace(&mut area.parent_region, to)),
         };
         let Some(from) = from else { return };
+        // A signal type a person stated moves with its area. The next refresh drops the rest of what the old region said
+        if let RegionMember::Area(id) = member {
+            if from != to {
+                let stated = self
+                    .region_ports_mut(&from)
+                    .filter(|ports| ports.signal(id).is_some_and(|signal| signal.source == PortSignalSource::Author))
+                    .and_then(|ports| ports.take_signal(id));
+                if let (Some(signal), Some(ports)) = (stated, self.region_ports_mut(&to)) {
+                    ports.set_signal(*id, signal);
+                }
+            }
+        }
         if let Some(context) = self.region_context_mut(&from) {
             match member {
                 RegionMember::Region(id) => context.contained_brain_regions.remove(id),
@@ -257,6 +304,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Some(&mut self.root_brain_region.1);
         }
         self.inner_brain_regions.get_mut(id).map(|(_, context)| context)
+    }
+
+    fn region_ports_mut(&mut self, id: &BrainRegionID) -> Option<&mut RegionPorts> {
+        if self.get_root_brain_region_id() == id {
+            return Some(&mut self.root_brain_region.0.ports);
+        }
+        self.inner_brain_regions.get_mut(id).map(|(region, _)| &mut region.ports)
     }
 
     /// Removes an empty region

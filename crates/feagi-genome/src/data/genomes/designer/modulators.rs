@@ -297,6 +297,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         settings: ModulatorSettings,
         driver: Option<CorticalIdentifier>,
     ) -> Result<ModulatorID, EditModulatorError<FIQ>> {
+        let result = self.create_modulator_edit(name, settings, driver).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn create_modulator_edit(
+        &mut self,
+        name: String,
+        settings: ModulatorSettings,
+        driver: Option<CorticalIdentifier>,
+    ) -> Result<ModulatorID, EditModulatorError<FIQ>> {
         use EditModulatorError as Error;
         self.check_name(&name)?;
         if self.is_engine_damaged {
@@ -443,6 +454,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Deletes a modulator that nothing lists, and with it the area it made to be its driver, then resumes the connectome. An area that was
     /// there before stays. There is no way to delete one that is in use. Everything is checked first, so a refusal changes nothing
     pub(crate) async fn delete_modulator(&mut self, id: &ModulatorID) -> Result<(), EditModulatorError<FIQ>> {
+        let result = self.delete_modulator_edit(id).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn delete_modulator_edit(&mut self, id: &ModulatorID) -> Result<(), EditModulatorError<FIQ>> {
         use EditModulatorError as Error;
         let modulator = self.modulators.get(id).ok_or(Error::ModulatorNotFound(*id))?.clone();
         let users = self.users_of_modulator(id);

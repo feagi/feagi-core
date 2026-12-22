@@ -21,6 +21,8 @@ pub enum MigrateError {
         #[source]
         source: GenomeBuilderError,
     },
+    #[error("the port_encoding of region {region} names {key}, which is not a cortical id")]
+    PortEncodingKey { region: String, key: String },
     #[error("a cortical id was refused: {0}")]
     CorticalId(#[from] CorticalIdentifierParseError),
     #[error("the burst rate is not usable: {0}")]

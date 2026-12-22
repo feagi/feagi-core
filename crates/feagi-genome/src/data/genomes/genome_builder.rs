@@ -1,4 +1,5 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::brain_region_ports::RegionPorts;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
@@ -32,6 +33,7 @@ use crate::data::containers::brain_region::{
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
+use crate::data::genomes::port_refresh::{self, AreaToRefresh, RegionToRefresh};
 use crate::data::genomes::storage::GenomeStorage;
 use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -869,6 +871,75 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         self.root_region.get_ancestor_id()
     }
 
+    //region Ports
+
+    /// Gives a region its ports, in place of those it had. Every area they name must be in the genome already. Whether a
+    /// listed area is a port of the region is not checked here: [`Self::refresh_ports`] drops the others
+    pub fn set_region_ports(&mut self, region: BrainRegionID, ports: RegionPorts) -> Result<(), GenomeBuilderError> {
+        if let Some(area) = ports.named_areas().find(|area| !self.cortical_areas.contains_key(*area)) {
+            return Err(GenomeBuilderError::PortOfUnknownArea(*area));
+        }
+        let ports = RegionPorts::new(ports.inputs().to_vec(), ports.outputs().to_vec(), ports.signals().to_vec());
+        if self.root_region.get_root_id() == &region {
+            self.root_region.ports = ports;
+        } else {
+            self.inner_regions
+                .get_mut(&region)
+                .ok_or(GenomeBuilderError::NonexistentBrainRegionID(region))?
+                .ports = ports;
+        }
+        Ok(())
+    }
+
+    /// None if there is no such region
+    pub fn get_region_ports(&self, region: &BrainRegionID) -> Option<&RegionPorts> {
+        if self.root_region.get_root_id() == region {
+            return Some(self.root_region.get_ports());
+        }
+        self.inner_regions.get(region).map(|region| region.get_ports())
+    }
+
+    /// Drops the listed areas that are no ports of their region, and works out the signal types of the others from the
+    /// wiring, as the running brain does after every edit. For converters, once everything is added
+    pub fn refresh_ports(&mut self) {
+        let areas = self
+            .cortical_areas
+            .iter()
+            .map(|(id, area)| {
+                (
+                    *id,
+                    AreaToRefresh {
+                        region: area.parent_region,
+                        coding: area.unit_area.map(|unit_area| unit_area.coding()),
+                    },
+                )
+            })
+            .collect();
+        let wires: Vec<(CorticalIdentifier, CorticalIdentifier)> = self
+            .mappings_voxel_to_voxel
+            .iter()
+            .filter(|(_, mapping)| !mapping.get_mappings().is_empty())
+            .map(|(id, _)| (id.source, id.destination))
+            .chain(self.memory_inputs.keys().map(|id| (id.source, id.memory)))
+            .chain(self.learned_mappings.keys().map(|id| (id.source, id.destination)))
+            .collect();
+        let root_id = *self.root_region.get_root_id();
+        let regions = core::iter::once(RegionToRefresh {
+            id: root_id,
+            parent: None,
+            ports: &mut self.root_region.ports,
+        })
+        .chain(self.inner_regions.iter_mut().map(|(id, region)| RegionToRefresh {
+            id: *id,
+            parent: Some(region.hierarchy.parent_region),
+            ports: &mut region.ports,
+        }))
+        .collect();
+        port_refresh::refresh_ports(regions, &areas, &wires);
+    }
+
+    //endregion
+
     //region Internal
     
     fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
@@ -997,6 +1068,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
 #[derive(Debug, thiserror::Error)] // TODO add clone, serde, hash, partial eq support
 pub enum GenomeBuilderError {
+    #[error("Brain Region ID {0} is not in this genome!")]
+    NonexistentBrainRegionID(BrainRegionID),
+    #[error("A port names cortical area {0}, which is not in this genome!")]
+    PortOfUnknownArea(CorticalIdentifier),
     #[error("Parent Brain Region ID {0} is not valid as it is not in this genome!")]
     NonexistentParentBrainRegionID(BrainRegionID),
     #[error("Cannot add brain region with ID {0} as a region with this ID already exists!")]

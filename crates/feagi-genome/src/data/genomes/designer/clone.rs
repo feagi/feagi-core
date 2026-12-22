@@ -56,6 +56,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         positioning: GenomeObjectPositioning,
         with_mappings: bool,
     ) -> Result<CorticalIdentifier, CloneCorticalAreaError<FIQ>> {
+        let result = self.clone_cortical_area_edit(source, metadata, positioning, with_mappings).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn clone_cortical_area_edit(
+        &mut self,
+        source: CorticalIdentifier,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        with_mappings: bool,
+    ) -> Result<CorticalIdentifier, CloneCorticalAreaError<FIQ>> {
         use CloneCorticalAreaError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);

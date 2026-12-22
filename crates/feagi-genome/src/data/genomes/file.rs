@@ -10,6 +10,7 @@
 //! of what follows, then the saved form in `postcard`. See [`GenomeStorageLiteOrFull::to_file_bytes`].
 
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::brain_region_ports::RegionPorts;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalSubType, CorticalTypedEnum};
@@ -19,7 +20,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
 use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 pub use crate::basis::cortical_mapping::MappingEnd;
-use crate::data::containers::brain_region::BrainRegionContainerUniversal;
+use crate::data::containers::brain_region::BrainRegionContainer;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
@@ -55,7 +56,7 @@ pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
 
 /// The schema number of the layout of the saved form. Files are made again from their originals
 /// when it changes, until the first launch
-pub const GENOME_FILE_SCHEMA: u16 = 8;
+pub const GENOME_FILE_SCHEMA: u16 = 9;
 
 /// The kind byte of a genome that holds generators only
 const GENOME_FILE_KIND_LITE: u8 = 0;
@@ -183,6 +184,7 @@ struct SavedRootRegion {
     id: BrainRegionID,
     ancestor: BrainRegionAncestryID,
     metadata: GenomeObjectMetadata,
+    ports: RegionPorts,
 }
 
 /// An inner region as saved
@@ -193,6 +195,7 @@ struct SavedInnerRegion {
     metadata: GenomeObjectMetadata,
     positioning: GenomeObjectPositioning,
     parent: BrainRegionID,
+    ports: RegionPorts,
 }
 
 /// A cortical area as saved
@@ -406,11 +409,18 @@ fn voxel_dimensions<FIQ: FeagiIndexQuantization>(
 impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
     /// Makes the saved form of a genome, checking that every mapping entry can be rebuilt from it
     fn from_lite(genome: &GenomeStorageLite<FIQ>) -> Result<Self, GenomeFileSaveError> {
-        let root = &genome.root_brain_region;
+        // Taken apart, so that a new part of a region doesn't compile until it is saved or left out here
+        let BrainRegionContainer {
+            ancestor_id,
+            metadata,
+            hierarchy,
+            ports,
+        } = &genome.root_brain_region;
         let root_region = SavedRootRegion {
-            id: *root.get_root_id(),
-            ancestor: *root.get_ancestor_id(),
-            metadata: root.get_metadata().clone(),
+            id: hierarchy.root_id,
+            ancestor: *ancestor_id,
+            metadata: metadata.clone(),
+            ports: ports.clone(),
         };
 
         let inner_regions = Self::ordered_inner_regions(genome)?;
@@ -487,12 +497,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         let ordered = GenomeStorageLite::<FIQ>::inner_regions_parents_first(genome.get_root_brain_region_id(), by_key).map_err(GenomeFileSaveError::UnreachableBrainRegion)?;
         Ok(ordered
             .into_iter()
-            .map(|(_, id, region)| SavedInnerRegion {
-                id: *id,
-                ancestor: *region.get_ancestor_id(),
-                metadata: region.get_metadata().clone(),
-                positioning: region.hierarchy.positioning,
-                parent: region.hierarchy.parent_region,
+            .map(|(_, id, region)| {
+                let BrainRegionContainer {
+                    ancestor_id,
+                    metadata,
+                    hierarchy,
+                    ports,
+                } = region;
+                SavedInnerRegion {
+                    id: *id,
+                    ancestor: *ancestor_id,
+                    metadata: metadata.clone(),
+                    positioning: hierarchy.positioning,
+                    parent: hierarchy.parent_region,
+                    ports: ports.clone(),
+                }
             })
             .collect())
     }
@@ -570,6 +589,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
     /// the file: the mappers are made again from the rules and the layouts
     fn into_lite(self) -> Result<GenomeStorageLite<FIQ>, GenomeFileLoadError> {
         let root_id = self.root_region.id;
+        // Given to the regions once the areas they name are there
+        let mut region_ports = vec![(root_id, self.root_region.ports)];
         let mut builder = GenomeBuilder::<FIQ>::init_void(
             self.root_region.metadata,
             self.target_frequency,
@@ -579,6 +600,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         // Parents come first in the file, so a parent that is missing or comes later is an error,
         // and so is a loop
         for region in self.inner_regions {
+            region_ports.push((region.id, region.ports));
             builder
                 .add_brain_region(
                     region.metadata,
@@ -633,6 +655,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         }
         for (area, modulators) in area_lists {
             builder.set_area_modulators(area, modulators).map_err(|error| GenomeFileLoadError::CorticalArea { area, error })?;
+        }
+
+        for (region, ports) in region_ports {
+            builder
+                .set_region_ports(region, ports)
+                .map_err(|error| GenomeFileLoadError::BrainRegion { region, error })?;
         }
 
         // The rules the entries are spawned from, which the builder does not give back

@@ -4,7 +4,8 @@
 //!
 //! The migrator has a table of the same letters and numbers for reading old IDs. A test of the migrator compares the two
 
-use crate::basis::cortical_unit::{choices_that_fit, AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, ValueCount};
+use crate::basis::brain_region_ports::PortKind;
+use crate::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, choices_that_fit};
 use feagi_io_units::PoseSchema;
 
 /// The number of a coding has the frames in this bit, set if incremental
@@ -125,24 +126,7 @@ const fn frames_bit(frames: Frames) -> u16 {
 
 /// What the old core called the kind of a coding
 pub const fn variant_text(coding: AreaCoding) -> &'static str {
-    match coding {
-        AreaCoding::Boolean => "Boolean",
-        AreaCoding::Percentage { values, signed: false, .. } => match values {
-            ValueCount::One => "Percentage",
-            ValueCount::Two => "Percentage2D",
-            ValueCount::Three => "Percentage3D",
-            ValueCount::Four => "Percentage4D",
-        },
-        AreaCoding::Percentage { values, signed: true, .. } => match values {
-            ValueCount::One => "SignedPercentage",
-            ValueCount::Two => "SignedPercentage2D",
-            ValueCount::Three => "SignedPercentage3D",
-            ValueCount::Four => "SignedPercentage4D",
-        },
-        AreaCoding::Picture { .. } => "CartesianPlane",
-        AreaCoding::Grid { .. } => "Misc",
-        AreaCoding::Pose { .. } => "PoseEstimation",
-    }
+    PortKind::of(coding).word()
 }
 
 /// The kind of a coding with its sign, as in the properties of an area

@@ -29,6 +29,7 @@ pub mod memory;
 pub mod modulators;
 mod old_projector;
 pub mod plastic;
+mod ports;
 pub mod regions;
 pub mod report;
 pub mod rules;
@@ -47,6 +48,7 @@ use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
 use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport, ModulatorEntry};
 use crate::built::built_connections;
 use crate::learned::{LearnedSettings, LearnedVerdict, judge_learned_pair};
+use crate::ports::convert_ports;
 use crate::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, properties_of};
 use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -410,6 +412,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
 
     // The memory inputs, with their twins, after every area
     let mut inputs: BTreeMap<(String, String), InputOutcome> = BTreeMap::new();
+    let mut made_twins: Vec<(String, CorticalIdentifier)> = Vec::new();
     let mut memory_inputs = Vec::new();
     for ((source_old, memory_old), planned) in &memory_plan.inputs {
         let ids_of = |old: &str| by_old_id.get(old).and_then(|row| row.new_id);
@@ -458,6 +461,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                             notes: vec![NOTE_TWIN_MADE.to_string()],
                         });
                         extra_ids.insert(twin.clone(), twin_id.to_string());
+                        made_twins.push((twin.clone(), twin_id));
                         converted_areas.push(copy);
                         counts.twins_made += 1;
                     }
@@ -594,6 +598,14 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     ids.areas.extend(extra_ids);
     ids.modulators = modulator_plan.carried().map(|(name, modulator)| (name.clone(), modulator.id.to_string())).collect();
 
+    let area_ids: BTreeMap<&str, CorticalIdentifier> = rows
+        .iter()
+        .filter(|row| row.built.is_ok())
+        .filter_map(|row| Some((row.old_id, row.new_id?)))
+        .chain(made_twins.iter().map(|(old_id, id)| (old_id.as_str(), *id)))
+        .collect();
+    let dropped_ports = convert_ports(&mut builder, genome, header, &plan.ids, &area_ids)?;
+
     let built_genome = builder.export_as_storage_genome_lite();
     counts.plastic_connections = built_connections(&built_genome)?.values().filter(|built| built.learning.is_some()).count();
     counts.learned_mappings = built_genome.get_learned_mappings().len();
@@ -617,6 +629,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         connections: connection_entries,
         modulators: modulator_entries,
         regions: region_entries,
+        dropped_ports,
         rules,
         core_rules: effective.report,
         skipped_by_reason,

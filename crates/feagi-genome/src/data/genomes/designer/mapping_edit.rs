@@ -77,6 +77,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
     ) -> Result<(), DeleteMappingError<FIQ>> {
+        let result = self.delete_mapping_edit(source, destination).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn delete_mapping_edit(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    ) -> Result<(), DeleteMappingError<FIQ>> {
         if self.is_engine_damaged {
             return Err(DeleteMappingError::EngineDamaged);
         }
@@ -559,6 +569,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         destination: CorticalIdentifier,
         rules: &[NewMappingRule],
     ) -> Result<MappingApplied, ReplaceMappingError<FIQ>> {
+        let result = self.replace_mapping_edit(source, destination, rules).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn replace_mapping_edit(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+        rules: &[NewMappingRule],
+    ) -> Result<MappingApplied, ReplaceMappingError<FIQ>> {
         use ReplaceMappingError as Error;
         let pair = CorticalMappingVoxelToVoxelIdentifier { source, destination };
         if rules.is_empty() {
@@ -633,6 +654,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// those mappings is lost. The kind of rule may change, and its identifier with it. The mappings are checked against the new definition
     /// first, and if the connectome refuses, the old definition and all mappings are as they were
     pub(crate) async fn redefine_connectivity_rule(
+        &mut self,
+        old_id: ConnectivityRuleIdentifier,
+        new_id: ConnectivityRuleIdentifier,
+        definition: ConnectivityRuleMappingContainerEnum<FIQ>,
+    ) -> Result<(), ReplaceMappingError<FIQ>> {
+        let result = self.redefine_connectivity_rule_edit(old_id, new_id, definition).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn redefine_connectivity_rule_edit(
         &mut self,
         old_id: ConnectivityRuleIdentifier,
         new_id: ConnectivityRuleIdentifier,

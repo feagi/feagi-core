@@ -4,7 +4,9 @@
 
 use crate::constants::OLD_MAX_SEED;
 use crate::leak::RateLeakBlock;
+use feagi_genome::basis::brain_region_ports::PortKind;
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::PatternTextElement;
+use feagi_io_units::{Frames, Placement};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
@@ -83,11 +85,27 @@ pub struct ClassBindingV7 {
     pub class_output_area_id: Option<Lenient<String>>,
 }
 
-/// The two keys the chain drops from flat files, read from the original document
+/// What the chain drops, read from the original document
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct OriginalHeader {
     pub genome_description: Option<String>,
     pub visualization_voxel_granularity_overrides: Option<IgnoredAny>,
+    pub brain_regions: Option<Lenient<BTreeMap<String, Lenient<OriginalRegion>>>>,
+}
+
+/// The ports of a region of the original document. The chain takes entries that name no area out of them
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OriginalRegion {
+    #[serde(flatten)]
+    pub ports: OriginalPorts,
+    pub properties: Option<Lenient<OriginalPorts>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OriginalPorts {
+    pub designated_inputs: Option<Lenient<Vec<String>>>,
+    pub designated_outputs: Option<Lenient<Vec<String>>>,
+    pub port_encoding: Option<Lenient<BTreeMap<String, IgnoredAny>>>,
 }
 
 /// Run settings of the genome
@@ -305,6 +323,9 @@ pub struct RegionV7 {
     pub cortical_areas: Vec<String>,
     #[serde(default)]
     pub properties: RegionPropertiesV7,
+    pub designated_inputs: Option<Vec<String>>,
+    pub designated_outputs: Option<Vec<String>>,
+    pub port_encoding: Option<BTreeMap<String, PortEncodingV7>>,
     #[serde(flatten)]
     pub other: CatchAll,
 }
@@ -316,8 +337,29 @@ pub struct RegionPropertiesV7 {
     pub coordinate_2d: Option<Vec<i64>>,
     pub coordinate_3d: Option<Vec<i64>>,
     pub description: Option<String>,
+    pub designated_inputs: Option<Vec<String>>,
+    pub designated_outputs: Option<Vec<String>>,
+    pub port_encoding: Option<BTreeMap<String, PortEncodingV7>>,
     #[serde(flatten)]
     pub other: CatchAll,
+}
+
+/// The signal type of one port. Anything else than this shape refuses the file, as the old core does
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortEncodingV7 {
+    pub kind: Option<PortKind>,
+    pub signed: Option<bool>,
+    pub frame: Option<Frames>,
+    pub positioning: Option<Placement>,
+    pub source: PortSourceV7,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PortSourceV7 {
+    Wiring,
+    Author,
 }
 
 //endregion

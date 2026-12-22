@@ -62,6 +62,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// A modulator that watched one of them stays, but nothing starts it any more until it gets another area to watch, so a gate of it stays
     /// closed. The result names these modulators
     pub(crate) async fn delete_cortical_areas(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
+        let result = self.delete_cortical_areas_edit(requested).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn delete_cortical_areas_edit(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
         let own_drivers = requested.iter().filter(|id| CSTProcessingModulatorDriver::owns_cortical_identifier(id));
         for area in own_drivers {
             if let Some(modulator) = self.modulators_watching(&[*area]).first() {
@@ -226,6 +232,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.learned_mappings.retain(|learned_id, _| learned_id.source != *id && learned_id.destination != *id);
         for modulator in self.modulators_watching(&[*id]) {
             self.set_driver(&modulator, None);
+        }
+        self.root_brain_region.0.ports.forget_area(id);
+        for (region, _) in self.inner_brain_regions.values_mut() {
+            region.ports.forget_area(id);
         }
 
         let Some((area, context)) = self.cortical_areas.remove(id) else { return };

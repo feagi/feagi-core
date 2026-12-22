@@ -3,6 +3,8 @@
 
 #[cfg(feature = "std")]
 pub mod brain_region;
+#[cfg(feature = "std")]
+pub mod brain_region_ports;
 
 pub mod cortical_mapping;
 pub mod cortical_area;

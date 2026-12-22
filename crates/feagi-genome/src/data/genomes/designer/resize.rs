@@ -338,6 +338,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         properties: Option<NMEnum<NMCorticalPropertiesTag>>,
         memories: ResizeMemories,
     ) -> Result<ResizedForMemories, ResizeCorticalAreaError<FIQ>> {
+        let result = self
+            .resize_cortical_area_edit(id, dimensions, channels, neurons_per_voxel, properties, memories)
+            .await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn resize_cortical_area_edit(
+        &mut self,
+        id: &CorticalIdentifier,
+        dimensions: [u32; 3],
+        channels: Option<NonZeroU16>,
+        neurons_per_voxel: Option<u32>,
+        properties: Option<NMEnum<NMCorticalPropertiesTag>>,
+        memories: ResizeMemories,
+    ) -> Result<ResizedForMemories, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
         let new_unit_area = match self.check_resize(id, dimensions, channels, neurons_per_voxel, memories)? {
             ResizeNeeded::Nothing => return Ok(ResizedForMemories::default()),

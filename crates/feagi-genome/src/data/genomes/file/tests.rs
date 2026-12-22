@@ -60,6 +60,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 };
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use crate::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
 
 #[path = "../../../../tests/genome_file_support/mod.rs"]
 mod support;
@@ -587,6 +588,31 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
 
     modulators::add_made_up_modulators(&mut builder);
 
+    // Ports with every field of a signal type, and both sources
+    let stated = PortSignal {
+        kind: Some(PortKind::SignedPercentage3D),
+        signed: Some(true),
+        frame: Some(Frames::Incremental),
+        positioning: Some(Placement::Fractional),
+        source: PortSignalSource::Author,
+    };
+    let unknown = PortSignal {
+        kind: None,
+        signed: None,
+        frame: None,
+        positioning: None,
+        source: PortSignalSource::Wiring,
+    };
+    builder
+        .set_region_ports(
+            inner,
+            RegionPorts::new(vec![big, big_twin], vec![big], vec![(big, stated), (big_twin, unknown)]),
+        )
+        .unwrap();
+    builder
+        .set_region_ports(root, RegionPorts::new(vec![], vec![power_id()], vec![]))
+        .unwrap();
+
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
@@ -680,21 +706,33 @@ fn the_stored_file_still_loads_with_the_same_values() {
     assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
 }
 
+/// A file of an older layout is refused for its schema number, and also when its number says it is of this one
+fn assert_refused_as_older(stored: &[u8]) {
+    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(stored)
+        .err()
+        .expect("an older file loaded");
+    assert!(matches!(error, GenomeFileLoadError::UnsupportedSchema { found: 8, .. }), "{error}");
+    let mut renumbered = stored.to_vec();
+    renumbered[MARKER_LENGTH..MARKER_LENGTH + SCHEMA_LENGTH].copy_from_slice(&GENOME_FILE_SCHEMA.to_le_bytes());
+    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(&renumbered)
+        .err()
+        .expect("an older file loaded");
+    assert!(matches!(error, GenomeFileLoadError::Decode(_)), "{error}");
+}
+
 /// This one is never made again. It is the stored file from before mappings could learn, and it holds multiplier entries only. After it was
 /// made, the file got its list of learned mappings at the end. So it can't be read any more: it is refused with an error, and never loads with
 /// other values
 #[test]
 fn the_stored_file_from_before_plasticity_is_refused_since_the_file_got_its_list_of_learned_mappings() {
-    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_PLASTICITY).err().expect("an older file loaded");
-    assert!(matches!(error, GenomeFileLoadError::Decode(_)), "{error}");
+    assert_refused_as_older(STORED_FILE_BEFORE_PLASTICITY);
 }
 
 /// This one is never made again. After it was made, the area record got its last field and the file its list of memory inputs. So it
 /// can't be read any more: it is refused with an error, and never loads with other values
 #[test]
 fn a_stored_file_from_before_the_area_record_got_its_last_field_is_refused() {
-    let error = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE_BEFORE_UNIT_AREA).err().expect("an older file loaded");
-    assert!(matches!(error, GenomeFileLoadError::Decode(_)), "{error}");
+    assert_refused_as_older(STORED_FILE_BEFORE_UNIT_AREA);
 }
 
 #[test]
@@ -741,7 +779,10 @@ fn damaged_headers_are_errors() {
     assert!(matches!(load(b"{\"blueprint\": {}, \"padding\": \"............\"}"), Err(GenomeFileLoadError::WrongMarker)));
     let mut changed = file.clone();
     changed[MARKER_LENGTH] += 1;
-    assert!(matches!(load(&changed), Err(GenomeFileLoadError::UnsupportedSchema { found: 9, expected: 8 })));
+    assert!(matches!(
+        load(&changed),
+        Err(GenomeFileLoadError::UnsupportedSchema { found: 10, expected: 9 })
+    ));
     let mut changed = file.clone();
     changed[INDEX_SIZE_OFFSET] = FeagiIndexQuantizationStandard::LEVEL as u8;
     assert!(matches!(load(&changed), Err(GenomeFileLoadError::IndexSizeLevelMismatch { .. })));
@@ -1476,7 +1517,14 @@ fn any_single_changed_byte_of_a_file_with_memory_inputs_is_never_a_panic() {
 //region Copies For The Damage Tests
 
 fn clone_region(region: &SavedInnerRegion) -> SavedInnerRegion {
-    SavedInnerRegion { id: region.id, ancestor: region.ancestor, metadata: region.metadata.clone(), positioning: region.positioning, parent: region.parent }
+    SavedInnerRegion {
+        id: region.id,
+        ancestor: region.ancestor,
+        metadata: region.metadata.clone(),
+        positioning: region.positioning,
+        parent: region.parent,
+        ports: region.ports.clone(),
+    }
 }
 
 fn clone_area(area: &SavedArea<Fiq>) -> SavedArea<Fiq> {
@@ -1595,3 +1643,45 @@ fn a_leak_on_a_power_area_in_a_file_is_an_error() {
 //endregion
 
 mod modulators;
+
+#[test]
+fn a_port_that_names_no_area_is_an_error() {
+    let stranger = area_id::<CSTProcessingInterconnect>(200);
+    let mut builder = GenomeBuilder::<Fiq>::init_void(
+        metadata("Root"),
+        TargetFrequency::new_from_frequency(10.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let signal = PortSignal {
+        kind: None,
+        signed: None,
+        frame: None,
+        positioning: None,
+        source: PortSignalSource::Author,
+    };
+    for ports in [
+        RegionPorts::new(vec![stranger], vec![], vec![]),
+        RegionPorts::new(vec![], vec![stranger], vec![]),
+        RegionPorts::new(vec![], vec![], vec![(stranger, signal)]),
+    ] {
+        let error = builder.set_region_ports(root, ports.clone()).unwrap_err();
+        assert!(
+            matches!(error, GenomeBuilderError::PortOfUnknownArea(area) if area == stranger),
+            "{error}"
+        );
+        // And in a file, where the region is named
+        let result = damaged_by(|saved| saved.root_region.ports = ports);
+        assert!(
+            matches!(
+                result,
+                Err(GenomeFileLoadError::BrainRegion {
+                    error: GenomeBuilderError::PortOfUnknownArea(_),
+                    ..
+                })
+            ),
+            "{:?}",
+            result.err()
+        );
+    }
+}
