@@ -44,7 +44,7 @@ fn refusal(code: u16, message: &str) -> Value {
 fn burst_count(address: SocketAddr) -> u64 {
     let (status, body) = call(address, "GET", "/v1/burst_engine/burst_counter", None);
     assert_eq!(status, 200, "{body}");
-    body["burst_count"].as_u64().unwrap()
+    body.as_u64().unwrap()
 }
 
 /// That bursts are run, shortly after the call
@@ -183,7 +183,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     println!("POST cortical_area {status} {made}");
     assert_eq!((status, &made["message"], &made["unit_count"]), (200, &json!("Created 1 cortical areas"), &json!(1)));
     let motor = made["cortical_id"].as_str().unwrap().to_string();
-    assert_eq!(call(address, "GET", "/v1/cortical_area/opu", None), (200, json!({"cortical_ids": [motor]})));
+    assert_eq!(call(address, "GET", "/v1/cortical_area/opu", None), (200, json!([motor])));
     assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([3, 1, 11]));
     let (status, wider) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": motor, "dev_count": 5})));
     assert_eq!(status, 200, "{wider}");
@@ -275,7 +275,7 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
     let pairs = |address| -> Vec<(String, String)> {
         let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
         assert_eq!(status, 200, "{list}");
-        list["mappings"].as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect()
+        list.as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect()
     };
     let before = pairs(address);
     println!("mappings: {before:?}");
@@ -286,7 +286,7 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
     let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": POWER, "dst_cortical_area": from_power})));
     println!("POST mapping_properties (power) {status} {rules}");
     assert_eq!(status, 200, "{rules}");
-    assert_eq!(rules["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(rules.as_array().unwrap().len(), 1);
     let (status, afferents) = call(address, "POST", "/v1/cortical_mapping/efferents", Some(&json!({"cortical_area": POWER})));
     assert_eq!(status, 200, "{afferents}");
     assert_eq!(afferents["cortical_areas"], json!([from_power]));
@@ -303,7 +303,7 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
     assert_eq!(after.len() + 1, before.len());
     assert!(!after.contains(&(from.clone(), to.clone())) && after.contains(&(POWER.to_string(), from_power.clone())));
     let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
-    assert_eq!((status, &rules), (200, &json!({"rules": []})));
+    assert_eq!((status, &rules), (200, &json!([])));
     assert_visualization_follows_areas(address);
     assert_bursting(address);
 
@@ -370,7 +370,7 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
     const POWER: &str = "X19fcG93ZXI=";
     let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
     assert_eq!(status, 200, "{list}");
-    let pairs: Vec<(String, String)> = list["mappings"].as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
+    let pairs: Vec<(String, String)> = list.as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
     let (from, to) = pairs.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
     let rule = |changes: Value| {
         let mut rule = json!({
@@ -386,7 +386,7 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
         let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
         assert_eq!(status, 200, "{rules}");
         let mut rules: Vec<(String, f64)> =
-            rules["rules"].as_array().unwrap().iter().map(|rule| (rule["morphology_id"].as_str().unwrap().to_string(), rule["postSynapticCurrent_multiplier"].as_f64().unwrap())).collect();
+            rules.as_array().unwrap().iter().map(|rule| (rule["morphology_id"].as_str().unwrap().to_string(), rule["postSynapticCurrent_multiplier"].as_f64().unwrap())).collect();
         rules.sort_by(|a, b| a.partial_cmp(b).unwrap());
         rules
     };
@@ -469,7 +469,7 @@ fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
     let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
     assert_eq!(status, 200, "{list}");
     let (from, to) = {
-        let pair = &list["mappings"].as_array().unwrap()[0];
+        let pair = &list.as_array().unwrap()[0];
         (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())
     };
     let rule = json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 2.5, "plasticity_flag": false, "synaptic_delay_bursts": 1});
@@ -479,7 +479,7 @@ fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
     assert_eq!(status, 200, "{updated}");
     let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
     assert_eq!(status, 200, "{rules}");
-    let rules = rules["rules"].as_array().unwrap();
+    let rules = rules.as_array().unwrap();
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert_eq!(rules[0]["morphology_id"], "All to All");
     assert_eq!(rules[0]["postSynapticCurrent_multiplier"], 2.5);
@@ -522,7 +522,7 @@ fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the
     const POWER: &str = "X19fcG93ZXI=";
     let (mut brain, address) = start_server();
     let (_, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
-    let pairs: Vec<(String, String)> = list["mappings"].as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
+    let pairs: Vec<(String, String)> = list.as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
     let (from, to) = pairs.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
     let put = |rules: Value| call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rules})));
     // The text of the body, as Brain Visualizer writes it: decimals for the whole numbers
@@ -766,15 +766,15 @@ fn the_brain_is_listed_counted_and_held_over_http() {
     let voxels: u64 = areas.as_object().unwrap().values().map(|area| area["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap()).product::<u64>()).sum();
     let stats = connectome("stats");
     assert_eq!(stats, json!({"neuron_count": voxels, "cortical_area_count": areas.as_object().unwrap().len()}));
-    assert!(connectome("synapse_count")["count"].as_i64().unwrap() > 0);
+    assert!(connectome("synapse_count").as_i64().unwrap() > 0);
     let (_, pairs) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
-    let mapped: usize = connectome("properties/mappings")["mappings"].as_object().unwrap().values().map(|to| to.as_array().unwrap().len()).sum();
-    assert_eq!(mapped, pairs["mappings"].as_array().unwrap().len());
+    let mapped: usize = connectome("properties/mappings").as_object().unwrap().values().map(|to| to.as_array().unwrap().len()).sum();
+    assert_eq!(mapped, pairs.as_array().unwrap().len());
 
     // Studio takes any answer to this one as a sign that FEAGI is alive
     let version = json!(env!("CARGO_PKG_VERSION"));
-    assert_eq!(call(address, "GET", "/v1/system/version", None), (200, json!({"version": version})));
-    assert_eq!(call(address, "GET", "/v1/system/versions", None), (200, json!({"versions": {"feagi": version}})));
+    assert_eq!(call(address, "GET", "/v1/system/version", None), (200, json!(version)));
+    assert_eq!(call(address, "GET", "/v1/system/versions", None), (200, json!({"feagi": version})));
 
     for (hold, held, resume, resumed) in [
         ("hold", None, "resume", None),
@@ -850,7 +850,7 @@ fn the_health_check_gives_the_real_numbers_and_follows_edits() {
         let (_, stats) = call(address, "GET", "/v1/connectome/stats", None);
         let (_, synapses) = call(address, "GET", "/v1/connectome/synapse_count", None);
         assert_eq!((&body["neuron_count"], &body["cortical_area_count"]), (&stats["neuron_count"], &stats["cortical_area_count"]));
-        assert_eq!(body["synapse_count"], synapses["count"]);
+        assert_eq!(body["synapse_count"], synapses);
     };
     assert_agrees_with_lists(&first);
     assert!(first["synapse_count"].as_i64().unwrap() > 0);
@@ -921,7 +921,7 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
             (synapses, areas)
         };
         // The connection is 4 synapses for each neuron of the unit area
-        let synapses = || state().0["count"].as_u64().unwrap();
+        let synapses = || state().0.as_u64().unwrap();
         let unit_area = || {
             let areas = state().1;
             areas[id].clone()
@@ -1162,13 +1162,13 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
     assert_eq!(map(&to, "projector").1["synapse_count"], json!(64));
     let pair = json!({"src_cortical_area": from, "dst_cortical_area": to});
     let (_, read) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&pair));
-    assert_eq!(read["rules"][0]["morphology_id"], json!("Projector"), "{read}");
+    assert_eq!(read[0]["morphology_id"], json!("Projector"), "{read}");
 
     let named = json!({"morphology_name": "projector"});
     let (status, properties) = call(address, "POST", "/v1/morphology/morphology_properties", Some(&named));
     assert_eq!((status, &properties["morphology_name"]), (200, &json!("projector")), "{properties}");
     let (status, usage) = call(address, "POST", "/v1/morphology/morphology_usage", Some(&named));
-    assert_eq!((status, usage), (200, json!({"usage": [[from, to]]})));
+    assert_eq!((status, usage), (200, json!([[from, to]])));
 
     // Between 32 and 14 the old projector paired other voxels, and these have no built in rule
     let before = call(address, "GET", "/v1/connectome/synapse_count", None);

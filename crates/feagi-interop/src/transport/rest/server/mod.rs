@@ -5,6 +5,8 @@
 
 pub mod error;
 mod legacy_errors;
+#[cfg(feature = "alloc")]
+mod legacy_replies;
 pub mod server_basis;
 pub mod web_page_access;
 

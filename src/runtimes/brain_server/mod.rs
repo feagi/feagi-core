@@ -3,6 +3,8 @@ pub mod designer_brain_server;
 #[cfg(feature = "std")]
 mod health;
 #[cfg(feature = "std")]
+mod legacy_replies;
+#[cfg(feature = "std")]
 pub mod peripheral_worker;
 pub mod request_agents;
 pub mod request_system;

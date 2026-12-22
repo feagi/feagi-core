@@ -1,3 +1,4 @@
+use crate::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
 /// The struct that gets sent as the main request payload
 pub trait FeagiRequestPayload: serde::Serialize + serde::de::DeserializeOwned {}
 
@@ -61,3 +62,24 @@ impl FeagiMessageError for FeagiUnexpectedError {
 }
 
 //endregion
+
+/// How the old interface wrote the reply of a call that succeeded
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeagiLegacyReplyShape {
+    /// As the message writes it
+    AsIs,
+    /// Only the value of the one field of the reply: a bare list, number, string or map
+    SoleField,
+    /// No body
+    Empty,
+}
+
+/// A call whose reply the old interface shaped differently. Each crate that declares routes keeps a
+/// table of these for the REST server
+#[derive(Clone, Copy, Debug)]
+pub struct FeagiLegacyReply {
+    pub method: FeagiMessageEnum,
+    /// Without a leading slash. A segment that starts with `:` stands for any segment
+    pub path: &'static str,
+    pub shape: FeagiLegacyReplyShape,
+}

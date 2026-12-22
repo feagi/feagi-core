@@ -33,13 +33,13 @@ fn stats(name: &str, frames: u64) -> Value {
 #[test]
 fn programs_see_which_agents_are_there_and_what_they_sent() {
     let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
-    assert_eq!(ask(&brain, LIST), json!({ "agent_ids": [] }));
+    assert_eq!(ask(&brain, LIST), json!([]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
     let listens = connection(brain.zenoh, "listens", &[servo()]).unwrap();
     // There as soon as they are registered, but only what sends is a source of input
-    assert_eq!(ask(&brain, LIST), json!({ "agent_ids": ["sends", "listens"] }));
+    assert_eq!(ask(&brain, LIST), json!(["sends", "listens"]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     for sequence in 1..=3 {
@@ -53,15 +53,15 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     wait_for(&brain, INPUT, json!({ "frame_stats": [stats("sends", 4)] }));
 
     listens.close();
-    wait_for(&brain, LIST, json!({ "agent_ids": ["sends"] }));
+    wait_for(&brain, LIST, json!(["sends"]));
 
     // Under the same name again, it takes the place of the first and starts from 0
     let again = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
-    assert_eq!(ask(&brain, LIST), json!({ "agent_ids": ["sends"] }));
+    assert_eq!(ask(&brain, LIST), json!(["sends"]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     sends.close();
     again.close();
-    wait_for(&brain, LIST, json!({ "agent_ids": [] }));
+    wait_for(&brain, LIST, json!([]));
     brain.stop();
 }

@@ -9,6 +9,7 @@ use crate::transport::rest::server::web_page_access::{WebPageAccess, WebPageAcce
 use core::future::Future;
 use core::marker::PhantomData;
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiLegacyReply;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
@@ -55,6 +56,9 @@ pub struct StdRestServerBuilder<Group> {
     /// The longest request body taken, in bytes. A longer one is answered with 413. With none, a
     /// body has to fit the request buffer (`HTTP_BUFFER_LEN`) beside the request line and headers
     pub max_body_len: Option<usize>,
+    /// Tables of the calls whose successful reply is written as the old interface wrote it, one from
+    /// each crate that declares routes. Empty by default
+    pub legacy_replies: &'static [&'static [FeagiLegacyReply]],
     /// The OpenAPI document served at `OPEN_API_JSON_PATH`, built at compile time with
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
@@ -69,6 +73,7 @@ impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> fo
             accept_poll_interval: DEFAULT_ACCEPT_POLL_INTERVAL,
             web_page_access: WebPageAccess::default(),
             max_body_len: None,
+            legacy_replies: &[],
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
             _group: PhantomData,
@@ -106,12 +111,14 @@ where
         let accept_poll_interval = self.accept_poll_interval;
         let web_page_access = self.web_page_access;
         let max_body_len = self.max_body_len;
+        let legacy_replies = self.legacy_replies;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
             let router = build_router_with_routes(
                 routes,
                 max_body_len,
+                legacy_replies,
                 #[cfg(feature = "open_api_endpoint")]
                 open_api_json,
             );

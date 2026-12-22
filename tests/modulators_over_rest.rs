@@ -76,7 +76,7 @@ impl Brain {
 
     fn bursts(&self) -> u64 {
         let (_, body) = self.call("GET", "/v1/burst_engine/burst_counter", None);
-        body["burst_count"].as_u64().unwrap_or(0)
+        body.as_u64().unwrap_or(0)
     }
 
     fn wait_for_bursts(&self) {
@@ -116,7 +116,7 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
 
     let types = brain.ok("GET", "/v1/modulator/types", None);
     assert_eq!(
-        (types["types"].as_array().unwrap().len(), &types["types"][5]),
+        (types.as_array().unwrap().len(), &types[5]),
         (10, &json!("synaptic.gate"))
     );
     assert_eq!(brain.modulators(), json!({}));
@@ -177,7 +177,7 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
     // Used by a connection, and by an area
     let polo = area_named("Polo");
     let rules = json!({"src_cortical_area": marco, "dst_cortical_area": polo});
-    let mut rules = brain.ok("POST", "/v1/cortical_mapping/mapping_properties", Some(rules))["rules"].take();
+    let mut rules = brain.ok("POST", "/v1/cortical_mapping/mapping_properties", Some(rules));
     rules[0]["modulators"] = json!(["My gate/1"]);
     let edit = json!({"src_cortical_area": marco, "dst_cortical_area": polo, "mapping_string": rules});
     brain.ok("PUT", "/v1/cortical_mapping/mapping_properties", Some(edit.clone()));
@@ -201,12 +201,12 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
 
     // Changed as Brain Visualizer does it, without the driver, and with what was read. What uses it goes on using it under the new name
     let rename = json!({"old_modulator_id": "My gate/1", "new_modulator_id": " Door "});
-    assert_eq!(brain.ok("PUT", "/v1/modulator/rename", Some(rename.clone()))["new_modulator_id"], "Door");
+    assert_eq!(brain.ok("PUT", "/v1/modulator/rename", Some(rename.clone())), json!(""));
     assert_eq!(brain.refused("PUT", "/v1/modulator/rename", Some(rename)), (404, "No modulator has the old name".to_string()));
     let taken = json!({"old_modulator_id": "Alert", "new_modulator_id": "Door"});
     assert_eq!(brain.refused("PUT", "/v1/modulator/rename", Some(taken)), (409, "A modulator has the new name already".to_string()));
     let read = brain.ok("POST", "/v1/cortical_mapping/mapping_properties", Some(connection.clone()));
-    assert_eq!(read["rules"][0]["modulators"], json!(["Door"]));
+    assert_eq!(read[0]["modulators"], json!(["Door"]));
     let door = "/v1/modulator/modulator?modulator_id=Door";
     let changed = brain.ok("PUT", door, Some(settings(json!({"magnitude_percent": 50.0}))));
     assert_eq!(changed, settings(json!({"magnitude_percent": 50.0, "driver_cortical_id": driver})));
