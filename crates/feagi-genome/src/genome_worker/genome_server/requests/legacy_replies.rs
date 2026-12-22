@@ -21,7 +21,16 @@ const fn empty(method: FeagiMessageEnum, path: &'static str) -> FeagiLegacyReply
     }
 }
 
+const fn without_nulls(method: FeagiMessageEnum, path: &'static str) -> FeagiLegacyReply {
+    FeagiLegacyReply {
+        method,
+        path,
+        shape: FeagiLegacyReplyShape::WithoutNulls,
+    }
+}
+
 pub const GENOME_LEGACY_REPLIES: &[FeagiLegacyReply] = &[
+    without_nulls(FeagiMessageEnum::Create, "v1/cortical_area/cortical_area"),
     sole(FeagiMessageEnum::Read, "v1/cortical_area/ipu"),
     sole(FeagiMessageEnum::Read, "v1/cortical_area/opu"),
     sole(FeagiMessageEnum::Read, "v1/cortical_area/cortical_id_name_mapping"),

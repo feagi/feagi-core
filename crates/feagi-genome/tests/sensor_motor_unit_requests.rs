@@ -162,7 +162,7 @@ fn asking_again_changes_nothing_or_completes_the_unit() {
     assert_eq!(made.len(), 3);
 
     // As the old core answers: an area that is as asked for already is not named
-    let unchanged = json!({"message": "Created 0 cortical areas", "cortical_id": "", "cortical_ids": "", "unit_count": 0, "areas": []});
+    let unchanged = json!({"message": "Created 0 cortical areas", "cortical_id": "", "cortical_ids": "", "unit_count": 0, "areas": [], "forgotten_memories": null, "resized_twins": null});
     let _ = brain.steps_sent();
     assert_eq!(brain.create_unit(servo(2)).unwrap(), unchanged);
     assert_eq!(brain.steps_sent(), 0);
@@ -174,7 +174,7 @@ fn asking_again_changes_nothing_or_completes_the_unit() {
     brain.check_counts();
     assert_eq!(
         resized,
-        json!({"message": "Created 0 cortical areas, resized 3", "cortical_id": made[0], "cortical_ids": made.join(", "), "unit_count": 3, "areas": []}),
+        json!({"message": "Created 0 cortical areas, resized 3", "cortical_id": made[0], "cortical_ids": made.join(", "), "unit_count": 3, "areas": [], "forgotten_memories": null, "resized_twins": null}),
     );
     assert_eq!(sizes(&mut brain)[0], json!([5, 1, 20]));
 

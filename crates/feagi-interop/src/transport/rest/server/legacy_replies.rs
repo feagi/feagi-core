@@ -71,5 +71,10 @@ pub(super) fn shaped_body<Response: serde::Serialize>(shape: FeagiLegacyReplySha
             return Some(String::from(value.get()));
         }
     }
+    if shape == FeagiLegacyReplyShape::WithoutNulls {
+        let mut fields: BTreeMap<&str, &RawValue> = serde_json::from_str(&whole).ok()?;
+        fields.retain(|_, value| value.get() != "null");
+        return serde_json::to_string(&fields).ok();
+    }
     Some(whole)
 }

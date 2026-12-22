@@ -82,6 +82,8 @@ pub enum FeagiLegacyReplyShape {
     SoleField,
     /// No body
     Empty,
+    /// Without the fields of the reply that are null, for fields the old interface did not have
+    WithoutNulls,
 }
 
 /// A call whose reply the old interface shaped differently. Each crate that declares routes keeps a

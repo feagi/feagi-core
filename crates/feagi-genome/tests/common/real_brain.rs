@@ -672,6 +672,7 @@ pub fn unit_message(key: &str, cortical_type: &str, channels: u32, codings: &[(u
         neurons_per_voxel: None,
         per_device_dimensions: None,
         per_device_dimensions_by_subunit: None,
+        forget_memories: None,
     }
 }
 

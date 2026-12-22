@@ -788,7 +788,8 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
     UnitRefused(RequestError),
     #[error("Subunit {subunit} would have more neurons than can be indexed")]
     SubunitTooLarge { subunit: u8 },
-    #[error("Area {cortical_id} of the unit exists already and could not be resized: {reason}")]
+    /// If memory areas would forget for several areas of the unit, the ID is of the first, and the reason lists the memory areas for all
+    #[error("Area {cortical_id} of the unit, the first that is refused, exists already and could not be resized: {reason}")]
     ResizeRefused { cortical_id: CorticalIdentifierBase64, reason: EditCorticalAreaFeagiRequestMessageError },
     #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
@@ -1272,7 +1273,7 @@ define_request_message_category! {
         },
         "CorticalArea": {
             path: "cortical_area",
-            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already keeps its name, place and settings. If it has another size or device count than asked for, it is resized as by editing it (refused if memory areas would forget), and the missing areas of the unit are created. Asking twice changes nothing the second time",
+            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already keeps its name, place and settings. If it has another size or device count than asked for, it is resized as by editing it (refused if memory areas would forget, unless forget_memories is given), and the missing areas of the unit are created. Asking twice changes nothing the second time. If an area fails after others were resized, the reply is that error alone: those stay resized, what was forgotten for them stays forgotten, and neither is listed",
             alloc_only: true,
             payload: {
                 cortical_id: String, "IPU/OPU type key, e.g. 'isvi' or 'omot'",
@@ -1287,6 +1288,7 @@ define_request_message_category! {
                 neurons_per_voxel: Option<u32>, "Only 1 is supported, the default",
                 per_device_dimensions: Option<[u32; 3]>, "Per-device dimensions [x, y, z] of every sub-unit",
                 per_device_dimensions_by_subunit: Option<HashMap<u8, [u32; 3]>>, "Per-device dimensions [x, y, z] per sub-unit index, over `per_device_dimensions`",
+                forget_memories: Option<bool>, "Whether memory areas may forget all their memories for the areas that are resized, as in an edit",
             },
             response: {
                 message: String,
@@ -1294,6 +1296,8 @@ define_request_message_category! {
                 cortical_ids: String, "IDs of all areas of the unit in the order of its sub-units, also of those that existed already, separated by a comma and a space",
                 unit_count: u32, "Number of areas in `cortical_ids`",
                 areas: Vec<CorticalAreaInfo>, "Full details of every created area. Empty if the unit existed already",
+                forgotten_memories: Option<Vec<ForgottenMemories>>, "The memory areas that forgot for the resized areas, as in an edit. Left out over REST if none did",
+                resized_twins: Option<Vec<CorticalIdentifierBase64>>, "The twins that got the new size of their source. Left out over REST if none did",
             },
             error: CreateCorticalAreaFeagiRequestMessageError,
         },

@@ -182,6 +182,8 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let (status, made) = call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit));
     println!("POST cortical_area {status} {made}");
     assert_eq!((status, &made["message"], &made["unit_count"]), (200, &json!("Created 1 cortical areas"), &json!(1)));
+    // The old interface had neither, so they are left out if nothing was forgotten
+    assert!(made.get("forgotten_memories").is_none() && made.get("resized_twins").is_none(), "{made}");
     let motor = made["cortical_id"].as_str().unwrap().to_string();
     assert_eq!(call(address, "GET", "/v1/cortical_area/opu", None), (200, json!([motor])));
     assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([3, 1, 11]));

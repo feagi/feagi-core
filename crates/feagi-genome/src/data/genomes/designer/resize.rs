@@ -131,6 +131,23 @@ pub(crate) struct ResizedForMemories {
     pub(crate) forgotten: Vec<(CorticalIdentifier, u32)>,
 }
 
+impl ResizedForMemories {
+    /// Takes in what another resize did. An area that forgot for both is there once, with all it forgot, and so is a twin
+    pub(crate) fn add(&mut self, other: Self) {
+        for (memory, memories) in other.forgotten {
+            match self.forgotten.iter_mut().find(|(known, _)| *known == memory) {
+                Some((_, sum)) => *sum = sum.saturating_add(memories),
+                None => self.forgotten.push((memory, memories)),
+            }
+        }
+        for twin in other.twins {
+            if !self.twins.contains(&twin) {
+                self.twins.push(twin);
+            }
+        }
+    }
+}
+
 /// One mapping entry of a resized area, made again for the new size
 struct RebuiltEntry<FIQ: FeagiIndexQuantization> {
     mapping: CorticalMappingVoxelToVoxelIdentifier,

@@ -1,6 +1,6 @@
 //! Making the areas of a sensor or motor unit in the genome and the connectome together
 
-use super::{free_position, voxel_dimensions, CreateCorticalAreaError, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
+use super::{free_position, voxel_dimensions, CreateCorticalAreaError, ForgettingMemoryArea, ResizeNeeded, ResizedForMemories, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -33,6 +33,8 @@ pub(crate) struct UnitAreasMade {
     pub created: Vec<CorticalIdentifier>,
     /// Those that had another size or number of channels, and were given the one asked for
     pub resized: Vec<CorticalIdentifier>,
+    /// What those resizes did for memory areas
+    pub for_memories: ResizedForMemories,
 }
 
 /// Why a unit could not be made. Each, except `Connectome`, is found before anything is changed
@@ -49,6 +51,14 @@ pub(crate) enum CreateCorticalUnitError<FIQ: FeagiIndexQuantization> {
         id: CorticalIdentifier,
         error: ResizeCorticalAreaError<FIQ>,
     },
+    /// Areas of the unit would have to be resized, which memory areas would forget for, and that was not allowed
+    #[error("Resizing area {id} of the unit would make memory areas forget")]
+    ForgetsMemories {
+        /// The first area of the unit that memory areas would forget for
+        id: CorticalIdentifier,
+        /// The memory areas that would forget for any area of the unit, each once
+        forgetting: Vec<ForgettingMemoryArea>,
+    },
 }
 
 impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for CreateCorticalUnitError<FIQ> {
@@ -60,15 +70,16 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Creat
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Makes the areas of a unit, each with `name` if one is given or else its own. An area of the same group and coding that exists
     /// already keeps its name, place and settings. If it has another size or number of channels than asked for, it is resized
-    /// as by editing it, but memory areas never forget for it.
+    /// as by editing it. `memories` says whether memory areas may forget for that.
     ///
-    /// All is checked first. The areas are resized before the missing ones are made. If the connectome then fails one area, those
-    /// before it stay
+    /// All is checked first, and any other refusal comes before that for memories. The areas are resized before the missing ones
+    /// are made. If one then fails, those before it stay, and so does what was forgotten for them
     pub(crate) async fn create_cortical_unit(
         &mut self,
         request: CorticalUnitSpawnRequest,
         place: NewUnitPlace,
         name: Option<&str>,
+        memories: ResizeMemories,
     ) -> Result<UnitAreasMade, CreateCorticalUnitError<FIQ>> {
         use CreateCorticalUnitError as Error;
         if self.is_engine_damaged {
@@ -95,6 +106,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         let mut new_areas: Vec<(CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
         let mut resizes: Vec<(CorticalIdentifier, [u32; 3], Option<NonZeroU16>)> = Vec::new();
+        let mut forgetting: Vec<ForgettingMemoryArea> = Vec::new();
+        let mut first_forgetting = None;
         let mut taken = self.taken_positions();
         // The caller says where the unit goes, so it is the first of its row
         for new in checked.areas(0) {
@@ -111,8 +124,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let has_other_channels = existing_channels.is_some() && existing_channels != unit_area.channels();
                 if existing != Some(dimensions) || has_other_channels {
                     let channels = unit_area.channels();
-                    self.check_resize(&id, dimensions, channels, None, ResizeMemories::Refuse)
+                    // As if they may forget, so that whatever else is wrong is what is refused
+                    let needed = self.check_resize(&id, dimensions, channels, None, ResizeMemories::Forget)
                         .map_err(|error| Error::Resize { id, error })?;
+                    // Another number of channels alone leaves the neurons, and so the memories
+                    if matches!(needed, ResizeNeeded::Neurons(_)) {
+                        for area in self.memories_forgotten_with(&id) {
+                            first_forgetting.get_or_insert(id);
+                            match forgetting.iter_mut().find(|known| known.memory == area.memory) {
+                                Some(known) if area.learned_directly && !known.learned_directly => *known = area,
+                                Some(_) => {}
+                                None => forgetting.push(area),
+                            }
+                        }
+                    }
                     resizes.push((id, dimensions, channels));
                 }
                 continue;
@@ -153,17 +178,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             ));
         }
 
+        if let (ResizeMemories::Refuse, Some(id)) = (memories, first_forgetting) {
+            // Those that learned from an area of the unit come first
+            forgetting.sort_by_key(|area| !area.learned_directly);
+            return Err(Error::ForgetsMemories { id, forgetting });
+        }
+
         let mut resized = Vec::new();
+        let mut for_memories = ResizedForMemories::default();
         for (id, dimensions, channels) in resizes {
-            self.resize_cortical_area(&id, dimensions, channels, None, None, ResizeMemories::Refuse)
+            let done = self
+                .resize_cortical_area(&id, dimensions, channels, None, None, memories)
                 .await
                 .map_err(|error| Error::Resize { id, error })?;
+            for_memories.add(done);
             resized.push(id);
         }
 
         let mut created = Vec::new();
         if new_areas.is_empty() {
-            return Ok(UnitAreasMade { created, resized });
+            return Ok(UnitAreasMade { created, resized, for_memories });
         }
         // One pause for all of them
         let edit_paused = self.edit_will_pause();
@@ -179,7 +213,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let resumed = self.resume_after_edit(edit_paused).await;
         inserted?;
         resumed?;
-        Ok(UnitAreasMade { created, resized })
+        Ok(UnitAreasMade { created, resized, for_memories })
     }
 }
 

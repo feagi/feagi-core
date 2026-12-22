@@ -2444,7 +2444,7 @@ fn an_area_in_use_does_not_move_to_another_group_until_it_is_released() {
         position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
     };
     let request = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor));
-    let area = block_on_thread(brain.designer.create_cortical_unit(request, place, None)).unwrap().created[0];
+    let area = block_on_thread(brain.designer.create_cortical_unit(request, place, None, ResizeMemories::Refuse)).unwrap().created[0];
     let group = |brain: &TestBrain| brain.designer.cortical_areas[&area].0.get_unit_area().unwrap().group();
     let before = group(&brain);
 
