@@ -52,6 +52,7 @@ mod memory_edit;
 mod modulators;
 mod memory_inspection;
 mod move_groups;
+mod placement;
 mod regions;
 mod resize;
 #[cfg(all(test, feature = "std"))]
@@ -67,6 +68,7 @@ pub(crate) use modulators::{EditModulatorError, ModulatorUser};
 pub(crate) use memory_inspection::{InspectMemoryError, LinkedTo, MemoryLinksWith, MemorySourceSeen};
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;
+pub(crate) use placement::free_position;
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
 pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
 pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};

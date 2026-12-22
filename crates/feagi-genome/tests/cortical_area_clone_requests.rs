@@ -96,7 +96,8 @@ fn a_clone_has_the_settings_and_the_mappings_of_its_source() {
     }
     assert_eq!(
         (&of_clone["cortical_name"], &of_clone["coordinates_3d"]),
-        (&json!("Clone"), &json!(POSITION))
+        // The clone made before took the position asked for, so this one is a width and a fifth further
+        (&json!("Clone"), &json!([POSITION[0] + 5, POSITION[1], POSITION[2]]))
     );
     let region_areas = brain.region_areas(&layout.region);
     assert!([&alone, &clone_id].into_iter().all(|id| region_areas.contains(id)));

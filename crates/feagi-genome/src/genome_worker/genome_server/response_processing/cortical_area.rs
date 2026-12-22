@@ -11,7 +11,7 @@ use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_ARE
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
-    voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
+    free_position, voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -381,7 +381,11 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     let parent_region = BrainRegionID::try_from_uuid_str(&request.brain_region_id).map_err(|_| Error::RegionNotFound)?;
     let positioning = GenomeObjectPositioning {
         position_2d: position_2d_if_defined(request.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
-        position_3d: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
+        position_3d: free_position(
+            GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
+            request.cortical_dimensions[0],
+            &graph.taken_positions(),
+        ),
     };
     let metadata = GenomeObjectMetadata::new(request.cortical_name.clone(), String::new());
 
@@ -430,7 +434,11 @@ async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
     let [x, y] = request.coordinates_2d;
     let positioning = GenomeObjectPositioning {
         position_2d: position_2d_if_defined(Some([Some(x), Some(y)])).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
-        position_3d: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
+        position_3d: free_position(
+            GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
+            dimensions_and_density(&graph.cortical_areas[&source].0).0.x,
+            &graph.taken_positions(),
+        ),
     };
     let metadata = GenomeObjectMetadata::new(request.new_name.clone(), String::new());
     let refused = |error: &GenomeConnectomeEditError<FIQ>, otherwise: Error| match too_large(error) {

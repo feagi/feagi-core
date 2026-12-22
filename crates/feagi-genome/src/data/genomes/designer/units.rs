@@ -1,6 +1,6 @@
 //! Making the areas of a sensor or motor unit in the genome and the connectome together
 
-use super::{voxel_dimensions, CreateCorticalAreaError, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
+use super::{free_position, voxel_dimensions, CreateCorticalAreaError, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -95,6 +95,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         let mut new_areas: Vec<(CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
         let mut resizes: Vec<(CorticalIdentifier, [u32; 3], Option<NonZeroU16>)> = Vec::new();
+        let mut taken = self.taken_positions();
         // The caller says where the unit goes, so it is the first of its row
         for new in checked.areas(0) {
             let unit_area = new.unit_area();
@@ -128,14 +129,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
             let [x, y, z] = *anchor.as_data_slice();
             let [dx, dy, dz] = new.position();
-            let positioning = GenomeObjectPositioning {
-                position_2d,
-                position_3d: GenomeObjectCoordinate3D::new_from_array([
-                    x.saturating_add(i64::from(dx)),
-                    y.saturating_add(i64::from(dy)),
-                    z.saturating_add(i64::from(dz)),
-                ]),
-            };
+            let asked = GenomeObjectCoordinate3D::new_from_array([
+                x.saturating_add(i64::from(dx)),
+                y.saturating_add(i64::from(dy)),
+                z.saturating_add(i64::from(dz)),
+            ]);
+            let position_3d = free_position(asked, dimensions[0], &taken);
+            taken.insert(position_3d);
+            let positioning = GenomeObjectPositioning { position_2d, position_3d };
             let name = name.map_or_else(|| new.name().to_string(), str::to_string);
             let metadata = GenomeObjectMetadata::new(name, String::new());
             new_areas.push((
