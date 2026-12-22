@@ -7,6 +7,7 @@ pub mod cortical_mapping;
 pub mod genome;
 mod learned_rule;
 mod learning;
+mod legacy_rule_names;
 mod memory_inspection;
 mod memory_rule;
 pub mod modulator;

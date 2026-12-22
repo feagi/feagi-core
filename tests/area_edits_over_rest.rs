@@ -1109,3 +1109,64 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }
+
+/// Programs written for the old core name its connectivity rules. A name stands for the built in rule that connects as the old
+/// one did, and between sizes where the old one paired other voxels it is refused
+#[test]
+fn the_old_names_of_the_connectivity_rules_are_taken() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    assert_bursting(address);
+
+    let area = |name: &str, size: [u32; 3]| {
+        let custom = json!({"cortical_name": name, "cortical_dimensions": size, "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+        let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&custom));
+        assert_eq!(status, 200, "{made}");
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let (from, to, smaller) = (area("from", [32, 2, 1]), area("to", [32, 2, 1]), area("smaller", [14, 2, 1]));
+    // The request as the old core takes it
+    let map = |to: &str, name: &str| {
+        let rule = json!([{"morphology_id": name, "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+        let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rule});
+        call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping))
+    };
+
+    for name in ["sweeper", "first_to_last", "last_to_first", "rotator_z", "tile", "transpose_yz", "projector"] {
+        let (status, mapped) = map(&to, name);
+        assert_eq!(status, 200, "{name} {mapped}");
+    }
+    assert_eq!(map(&to, "projector").1["synapse_count"], json!(64));
+    let pair = json!({"src_cortical_area": from, "dst_cortical_area": to});
+    let (_, read) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&pair));
+    assert_eq!(read["rules"][0]["morphology_id"], json!("Projector"), "{read}");
+
+    let named = json!({"morphology_name": "projector"});
+    let (status, properties) = call(address, "POST", "/v1/morphology/morphology_properties", Some(&named));
+    assert_eq!((status, &properties["morphology_name"]), (200, &json!("projector")), "{properties}");
+    let (status, usage) = call(address, "POST", "/v1/morphology/morphology_usage", Some(&named));
+    assert_eq!((status, usage), (200, json!({"usage": [[from, to]]})));
+
+    // Between 32 and 14 the old projector paired other voxels, and these have no built in rule
+    let before = call(address, "GET", "/v1/connectome/synapse_count", None);
+    for (to, name) in [(&smaller, "projector"), (&to, "block_to_block"), (&to, "randomizer"), (&to, "all_to_0-0-0")] {
+        assert_eq!(map(to, name), (400, json!("InvalidMapping")), "{name}");
+    }
+    assert_eq!(call(address, "GET", "/v1/connectome/synapse_count", None), before);
+    // Under its own name the rule of the new core connects any sizes
+    assert_eq!(map(&smaller, "Projector").0, 200);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
