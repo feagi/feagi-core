@@ -45,7 +45,8 @@ pub(crate) fn build_router_with_routes<Routes: RestCategoryRoutes>(
         // Serves the Swagger UI page and the CSS and JS files it loads beside that page.
         #[cfg(feature = "swagger_web_ui")]
         let router = {
-            use picoserve::response::File;
+            use picoserve::response::{File, StatusCode};
+            use picoserve::routing::get;
 
             pub const HTML: &str = include_str!("../../../../resources_swagger/feagi-server.html");
             pub const CSS: &[u8] = include_bytes!("../../../../resources_swagger/swagger-ui.css");
@@ -53,11 +54,15 @@ pub(crate) fn build_router_with_routes<Routes: RestCategoryRoutes>(
 
             // TODO CDN link on our cloud for deployments where we cannot fit the above data in the library
 
+            const SWAGGER_FOLDER_PATH: &str = "/swagger-ui/";
             const SWAGGER_HTML_PATH: &str = "/swagger-ui/feagi-server.html";
             const SWAGGER_CSS_PATH: &str = "/swagger-ui/swagger-ui.css";
             const SWAGGER_JS_PATH: &str = "/swagger-ui/swagger-ui-bundle.js";
 
             router
+                // The root and the folder of the page, as the old interface had them
+                .route("/", get(|| async { (StatusCode::PERMANENT_REDIRECT, ("Location", SWAGGER_FOLDER_PATH), "") }))
+                .route(SWAGGER_FOLDER_PATH, get_service(File::html(HTML)))
                 .route(SWAGGER_HTML_PATH, get_service(File::html(HTML)))
                 .route(SWAGGER_CSS_PATH, get_service(File::with_content_type(File::MIME_CSS, CSS)))
                 .route(SWAGGER_JS_PATH, get_service(File::with_content_type(File::MIME_JS, JS)))

@@ -45,6 +45,21 @@ fn http_to(address: &str, method: &str, path: &str, body: Option<&str>) -> (u16,
     (status, body)
 }
 
+/// The root redirects to the folder of the Swagger page, which serves the same page as its file name
+#[cfg(feature = "swagger_web_ui")]
+fn check_swagger_paths() {
+    let mut stream = TcpStream::connect(LISTEN_ADDRESS).expect("server accepts connections");
+    write!(stream, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 308 "), "{response}");
+    assert!(response.to_ascii_lowercase().contains("\r\nlocation: /swagger-ui/\r\n"), "{response}");
+
+    let page = http("GET", "/swagger-ui/feagi-server.html", None);
+    assert_eq!(page.0, 200);
+    assert_eq!(http("GET", "/swagger-ui/", None), page);
+}
+
 /// The served OpenAPI document lists every message, with configurables as path parameters
 #[cfg(feature = "open_api_endpoint")]
 fn check_open_api_document() {
@@ -144,6 +159,8 @@ fn rest_server_sends_requests_through_category_channels() {
 
     #[cfg(feature = "open_api_endpoint")]
     check_open_api_document();
+    #[cfg(feature = "swagger_web_ui")]
+    check_swagger_paths();
 
     block_on_thread(server.stop()).expect("REST server acknowledges stopping");
     server.join().expect("REST server worker did not panic");
