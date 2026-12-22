@@ -2476,7 +2476,7 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
         CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)),
         CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor)),
     ];
-    let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None)).unwrap().created[0]);
+    let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None, ResizeMemories::Refuse)).unwrap().created[0]);
     let before = brain.designer.cortical_areas.len();
 
     let (requester, responder) = create_unit_areas_channels::<F>();
