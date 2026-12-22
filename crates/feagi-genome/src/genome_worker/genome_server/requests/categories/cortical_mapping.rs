@@ -1,6 +1,7 @@
 //! Cortical mappings: the synaptic connection rules between a source and a destination cortical
 //! area. Converted from the old `cortical_mapping` endpoints.
 
+use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
@@ -176,6 +177,81 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
     }
 }
 
+/// Errors the request "Replace the connection rules from one cortical area to another" can respond with. Written by hand, as generated
+/// errors can't carry the words of the board rule
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditMappingPropertiesFeagiRequestMessageError {
+    #[error("A cortical area does not exist")]
+    CorticalAreaNotFound,
+    #[error("The mapping rules are invalid")]
+    InvalidMapping,
+    #[error("a connection that feeds a memory area is the one rule episodic_memory, with postSynapticCurrent_multiplier 1, synaptic_delay_bursts 1 and no learning or modulators")]
+    MemoryInputTakesNoSettings,
+    #[error("two areas have at most one connection with the rule associative_memory")]
+    OneLearnedConnection,
+    #[error("plasticity_flag must be true for the rule associative_memory. To stop its learning, use plasticity_frozen")]
+    LearnedConnectionMustLearn,
+    #[error("a connection with the rule episodic_memory between the same two areas must be sent as it is when the one with the rule associative_memory is changed, and can't be added or removed in the same call")]
+    MemoryConnectionsOneAtATime,
+    #[error("The mapping conflicts with the current connectome")]
+    MappingConflict,
+    #[error("synaptic_delay_bursts must be from 1 to 255")]
+    UnsupportedSynapticDelay,
+    #[error("morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet")]
+    UnsupportedMorphologyScalar,
+    #[error("modulators has a name that no modulator of the genome has")]
+    UnknownModulator,
+    #[error("modulators has a name twice, or that of a modulator that acts on areas and not on connections")]
+    InvalidModulators,
+    #[error("A connection that learns can't go into an area that starts a reward for something that learns, as the brain could learn to reward itself")]
+    LearningIntoRewardDriver,
+    #[error("plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning")]
+    UnsupportedPlasticity,
+    #[error("plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet")]
+    UnsupportedRewardGatedPlasticity,
+    #[error("reward_source_area, punishment_source_area and classifier_instance_reward must be absent: they are not applied at runtime")]
+    UnsupportedRewardSource,
+    #[error("plasticity_constant was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from")]
+    MissingPlasticityConstant,
+    #[error("ltp_multiplier was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from")]
+    MissingLtpMultiplier,
+    #[error("ltd_multiplier was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from")]
+    MissingLtdMultiplier,
+    #[error("plasticity_window was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from")]
+    MissingPlasticityWindow,
+    #[error("plasticity_constant must be a whole number that fits 64 bits, as 5 or 5.0")]
+    InvalidPlasticityConstant,
+    #[error("ltp_multiplier and ltd_multiplier must be whole numbers from -128 to 127, as 2 or 2.0")]
+    InvalidLtpLtdMultiplier,
+    #[error("plasticity_window must be a whole number of bursts from 1 to 32767, as 3 or 3.0")]
+    InvalidPlasticityWindow,
+    #[error("plasticity_eta must be a number above 0 that a 32 bit float holds")]
+    InvalidPlasticityEta,
+    #[error("max_weight must be a number above 0 that a 32 bit float and the weights hold")]
+    InvalidMaxWeight,
+    #[error("eligibility_decay_bursts must be 0 or absent: it needs rstdp, which the genome can't hold yet")]
+    InvalidEligibilityDecay,
+    #[error("one_sided_firing must be decrement or ignore, in any case")]
+    InvalidOneSidedFiring,
+    /// The words of the board rule, which name the connections
+    #[error("{0}")]
+    BoardRule(ErrorWords),
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditMappingPropertiesFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+
+    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
+        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
+        match self {
+            Self::BoardRule(_) => Kind::Conflict,
+            _ => Kind::Invalid,
+        }
+    }
+}
+
 define_request_message_category! {
     category_name: "CorticalMapping",
     base_path: "v1/cortical_mapping",
@@ -312,34 +388,7 @@ define_request_message_category! {
                 src_region: Option<String>, "Always None for now",
                 dst_region: Option<String>, "Always None for now",
             },
-            error: {
-                CorticalAreaNotFound: "A cortical area does not exist",
-                InvalidMapping: "The mapping rules are invalid",
-                MemoryInputTakesNoSettings: "a connection that feeds a memory area is the one rule episodic_memory, with postSynapticCurrent_multiplier 1, synaptic_delay_bursts 1 and no learning or modulators",
-                OneLearnedConnection: "two areas have at most one connection with the rule associative_memory",
-                LearnedConnectionMustLearn: "plasticity_flag must be true for the rule associative_memory. To stop its learning, use plasticity_frozen",
-                MemoryConnectionsOneAtATime: "a connection with the rule episodic_memory between the same two areas must be sent as it is when the one with the rule associative_memory is changed, and can't be added or removed in the same call",
-                MappingConflict: "The mapping conflicts with the current connectome",
-                UnsupportedSynapticDelay: "synaptic_delay_bursts must be from 1 to 255",
-                UnsupportedMorphologyScalar: "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet",
-                UnknownModulator: "modulators has a name that no modulator of the genome has",
-                InvalidModulators: "modulators has a name twice, or that of a modulator that acts on areas and not on connections",
-                LearningIntoRewardDriver: "A connection that learns can't go into an area that starts a reward for something that learns, as the brain could learn to reward itself",
-                UnsupportedPlasticity: "plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning",
-                UnsupportedRewardGatedPlasticity: "plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet",
-                UnsupportedRewardSource: "reward_source_area, punishment_source_area and classifier_instance_reward must be absent: they are not applied at runtime",
-                MissingPlasticityConstant: "plasticity_constant was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
-                MissingLtpMultiplier: "ltp_multiplier was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
-                MissingLtdMultiplier: "ltd_multiplier was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
-                MissingPlasticityWindow: "plasticity_window was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from",
-                InvalidPlasticityConstant: "plasticity_constant must be a whole number that fits 64 bits, as 5 or 5.0",
-                InvalidLtpLtdMultiplier: "ltp_multiplier and ltd_multiplier must be whole numbers from -128 to 127, as 2 or 2.0",
-                InvalidPlasticityWindow: "plasticity_window must be a whole number of bursts from 1 to 32767, as 3 or 3.0",
-                InvalidPlasticityEta: "plasticity_eta must be a number above 0 that a 32 bit float holds",
-                InvalidMaxWeight: "max_weight must be a number above 0 that a 32 bit float and the weights hold",
-                InvalidEligibilityDecay: "eligibility_decay_bursts must be 0 or absent: it needs rstdp, which the genome can't hold yet",
-                InvalidOneSidedFiring: "one_sided_firing must be decrement or ignore, in any case",
-            },
+            error: EditMappingPropertiesFeagiRequestMessageError,
         },
         "Mapping": {
             path: "mapping",

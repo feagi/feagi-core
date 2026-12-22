@@ -238,3 +238,88 @@ fn an_edit_that_fails_part_way_still_leaves_the_ports_right() {
     assert_eq!(frame_of_a(&brain, &ids), Some(Frames::Absolute));
     brain.stop();
 }
+
+fn stated(brain: &mut TestBrain, region: BrainRegionID, area: CorticalIdentifier, signal: Option<PortSignal>) {
+    let edit = RegionPortsEdit {
+        signals: vec![(area, signal)],
+        ..Default::default()
+    };
+    brain.designer.edit_region_ports(&region, edit).unwrap();
+}
+
+fn remap(brain: &mut TestBrain, from: CorticalIdentifier, to: CorticalIdentifier) {
+    let rule = NewMappingRule::fixed(ConnectivityRuleIdentifier::AllToAll, 1.0, SynapticDelay::SHORTEST);
+    block_on_thread(brain.designer.replace_mapping(from, to, &[rule])).unwrap();
+}
+
+#[test]
+fn the_type_of_a_port_follows_the_sensors_it_is_rewired_to() {
+    let (genome, ids) = port_genome(Vec::new());
+    let mut brain = TestBrain::new(genome);
+    brain.delete_mapping(ids.second_sensor, ids.a).unwrap();
+    assert_eq!(ports(&brain, ids.inner).signal(&ids.a), Some(&PortSignal::of_coding(percentage(Frames::Absolute))));
+    brain.delete_mapping(ids.first_sensor, ids.a).unwrap();
+    // The root holds the sensors, and Inner has its port already
+    remap(&mut brain, ids.second_sensor, ids.a);
+    assert_eq!(ports(&brain, ids.inner).signal(&ids.a), Some(&PortSignal::of_coding(percentage(Frames::Incremental))));
+    brain.stop();
+}
+
+#[test]
+fn a_mapping_without_rules_says_nothing_about_a_port() {
+    let (genome, ids) = port_genome(Vec::new());
+    let mut brain = TestBrain::new(genome);
+    brain.delete_mapping(ids.second_sensor, ids.a).unwrap();
+    let pair = CorticalMappingVoxelToVoxelIdentifier {
+        source: ids.second_sensor,
+        destination: ids.a,
+    };
+    let context = CorticalMappingDesignerContext {
+        axon_bundle_indexes: HashMap::new(),
+    };
+    brain
+        .designer
+        .mappings_voxel_to_voxel
+        .insert(pair, (CorticalMappingVoxelToVoxelContainer::new(HashMap::new()), context));
+    brain.designer.refresh_ports();
+    assert_eq!(frame_of_a(&brain, &ids), Some(Frames::Absolute));
+    brain.stop();
+}
+
+#[test]
+fn a_stated_type_is_kept_through_rewiring_and_taking_it_back_lets_the_wiring_decide() {
+    let (genome, ids) = port_genome(Vec::new());
+    let mut brain = TestBrain::new(genome);
+    stated(&mut brain, ids.inner, ids.a, Some(STATED));
+    stated(&mut brain, ids.inner, ids.b, Some(STATED));
+    brain.delete_mapping(ids.first_sensor, ids.a).unwrap();
+    assert_eq!(ports(&brain, ids.inner).signal(&ids.a), Some(&STATED));
+    stated(&mut brain, ids.inner, ids.a, None);
+    let derived = PortSignal::of_coding(percentage(Frames::Incremental));
+    assert_eq!(ports(&brain, ids.inner).signal(&ids.a), Some(&derived));
+    // Stating one is a change of that one only
+    assert_eq!(ports(&brain, ids.inner).signal(&ids.b), Some(&STATED));
+    // Taking back what the wiring says, or what was never stated, does nothing
+    stated(&mut brain, ids.inner, ids.a, None);
+    stated(&mut brain, ids.inner, ids.spare, None);
+    assert_eq!(ports(&brain, ids.inner).signal(&ids.a), Some(&derived));
+    assert!(ports(&brain, ids.inner).signal(&ids.spare).is_none());
+    brain.stop();
+}
+
+#[test]
+fn a_sensor_that_is_a_port_has_the_type_of_its_own_coding() {
+    let (genome, ids) = port_genome(Vec::new());
+    let mut brain = TestBrain::new(genome);
+    let root = *brain.designer.get_root_brain_region_id();
+    let edit = RegionPortsEdit {
+        inputs: Some(vec![ids.second_sensor]),
+        ..Default::default()
+    };
+    brain.designer.edit_region_ports(&root, edit).unwrap();
+    assert_eq!(
+        brain.designer.root_brain_region.0.get_ports().signal(&ids.second_sensor),
+        Some(&PortSignal::of_coding(percentage(Frames::Incremental)))
+    );
+    brain.stop();
+}

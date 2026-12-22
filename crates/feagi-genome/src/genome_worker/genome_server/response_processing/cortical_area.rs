@@ -485,6 +485,7 @@ async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
         CloneCorticalAreaError::NotCustomArea(_) => Error::NotCustomArea,
         CloneCorticalAreaError::MemoryInputNotCloneable(_) => Error::MemoryInputNotCloneable,
         CloneCorticalAreaError::EngineDamaged => Error::EngineDamaged,
+        CloneCorticalAreaError::BoardRule(refused) => Error::BoardRule(refused.0),
         CloneCorticalAreaError::MappingsRefused(ReplaceMappingError::AddRefused(error)) => refused(&error, Error::MappingsRefused),
         CloneCorticalAreaError::MappingsRefused(_) => Error::MappingsRefused,
         CloneCorticalAreaError::MemoryInputRefused(CreateMemoryInputError::InputRefused(error) | CreateMemoryInputError::Connectome(error)) => {

@@ -193,6 +193,8 @@ fn a_memory_area_that_gets_another_input_forgets_nothing() {
     let held = memories(&mut brain, &memory);
     let numbers: Vec<Value> = held.iter().map(|memory| memory["number"].clone()).collect();
 
+    // Power is outside of the region, so the memory area has to be an input port of it
+    brain.mark_input_port(&layout.region, &memory);
     let power = layout.power.to_base_64().to_string();
     brain.edit_mapping_properties(&power, &memory, json!([input_rule()])).unwrap();
     for number in &numbers {
@@ -226,7 +228,8 @@ fn leads_to(pairs: &[[String; 2]], memory: &str) -> Vec<String> {
 fn a_memory_area_is_cloned_with_its_settings_inputs_and_learned_mappings() {
     let (mut brain, layout) = brain();
     let fed = base_64(&layout.areas[0].0).as_str().to_string();
-    let power = layout.power.to_base_64().to_string();
+    // Power is outside of the region, so the second input is an area of the region, which the copy of it can be connected from
+    let second = base_64(&layout.areas[1].0).as_str().to_string();
     let area = |brain: &mut RealBrain, sub_group| {
         brain.create(&layout.region, [1, 1, 1], sub_group).unwrap()["cortical_id"]
             .as_str()
@@ -241,7 +244,7 @@ fn a_memory_area_is_cloned_with_its_settings_inputs_and_learned_mappings() {
             json!({"neuron_init_lifespan": 1_000_000, "neuron_longterm_mem_threshold": 2_000_000}),
         )
         .unwrap();
-    for source in [&fed, &power] {
+    for source in [&fed, &second] {
         brain.edit_mapping_properties(source, &memory, json!([input_rule()])).unwrap();
     }
     brain.edit_mapping_properties(&memory, &other, json!([learned_rule()])).unwrap();
@@ -262,7 +265,7 @@ fn a_memory_area_is_cloned_with_its_settings_inputs_and_learned_mappings() {
     ] {
         assert_eq!(of_clone[field], of_source[field], "{field}");
     }
-    for source in [&fed, &power] {
+    for source in [&fed, &second] {
         assert_eq!(rules_of(&mut brain, source, &clone_id), rules_of(&mut brain, source, &memory));
     }
     assert_eq!(rules_of(&mut brain, &clone_id, &other), rules_of(&mut brain, &memory, &other));
@@ -277,9 +280,10 @@ fn a_memory_area_is_cloned_with_its_settings_inputs_and_learned_mappings() {
 
     // A custom area that feeds a memory area: the copy feeds it too, with a twin of its own
     let before = leads_to(&pairs, &memory).len();
-    let copy = cloned(&mut brain, &fed, true);
+    // Not of the one power feeds, as its copy would be connected across the edge of the region
+    let copy = cloned(&mut brain, &second, true);
     for of in [&memory, &clone_id] {
-        assert_eq!(rules_of(&mut brain, &copy, of), rules_of(&mut brain, &fed, of));
+        assert_eq!(rules_of(&mut brain, &copy, of), rules_of(&mut brain, &second, of));
     }
     let pairs = brain.mapping_pairs();
     assert_eq!(leads_to(&pairs, &memory).len(), before + 1);

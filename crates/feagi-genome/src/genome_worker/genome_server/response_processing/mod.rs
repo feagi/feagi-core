@@ -14,4 +14,5 @@ pub mod modulator;
 pub mod morphology;
 mod old_leak;
 pub mod region;
+mod region_ports;
 pub mod stubs;

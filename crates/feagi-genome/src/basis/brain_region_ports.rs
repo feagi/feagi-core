@@ -198,6 +198,13 @@ impl RegionPorts {
         self.signal_place(area).ok().map(|place| self.signals.remove(place).1)
     }
 
+    /// Replaces both lists, which keep the first place of an area that is named twice. The signal types stay
+    pub(crate) fn set_lists(&mut self, inputs: Vec<CorticalIdentifier>, outputs: Vec<CorticalIdentifier>) {
+        let signals = core::mem::take(&mut self.signals);
+        *self = Self::new(inputs, outputs, Vec::new());
+        self.signals = signals;
+    }
+
     pub(crate) fn retain_inputs(&mut self, keep: impl FnMut(&CorticalIdentifier) -> bool) {
         self.inputs.retain(keep);
     }

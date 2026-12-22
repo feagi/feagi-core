@@ -7,10 +7,21 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::basis::brain_region_ports::RegionPorts;
+use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
@@ -665,7 +676,7 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
     assert_eq!(parent_of(&inner), json!(root));
     assert_eq!((&regions()[&inner]["coordinate_2d"], &regions()[&outer]["areas"]), (&json!([10, 11]), &json!([moved])));
     let (status, position) = call(address, "PUT", "/v1/region/relocate_members", Some(&json!({"regions": {&inner: {"coordinate_3d": [1, 1, 1]}}})));
-    assert_eq!((status, position), (200, json!({"message": "Updated 1 objects", "region_ids": inner})));
+    assert_eq!((status, position), (200, json!({"message": "Updated 1 objects", "region_ids": inner, "notices": [], "violations": []})));
     assert_eq!((&regions()[&inner]["coordinate_3d"], parent_of(&inner)), (&json!([1, 1, 1]), json!(root)));
 
     // What can't be done is refused, and nothing changes
@@ -677,7 +688,7 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
         ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "No brain region has the ID given as parent_region_id")),
         ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "A region would be inside itself")),
         ("PUT", "region", json!({"region_id": unknown, "title": "X"}), refusal(400, "No brain region has that ID")),
-        ("PUT", "region", json!({"region_id": inner, "title": "X", "designated_inputs": [moved]}), refusal(400, "The genome can't hold this yet: designated_inputs")),
+        ("PUT", "region", json!({"region_id": inner, "title": "X", "colour": "red"}), refusal(400, "The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")),
         ("PUT", "relocate_members", json!({}), refusal(400, "Request cannot be empty")),
         ("PUT", "relocate_members", json!({&inner: {}}), refusal(400, "An entry has none of parent_region_id, coordinate_2d and coordinate_3d")),
         ("PUT", "relocate_members", json!({unknown: {"coordinate_2d": [0, 0]}}), refusal(400, "No brain region or cortical area has one of the IDs")),
@@ -881,12 +892,37 @@ fn the_health_check_gives_the_real_numbers_and_follows_edits() {
     brain.join().expect("the brain server did not panic");
 }
 
+/// The essentials genome with one more region: an area that is an input port of it, one that is an output port, and a memory area that is
+/// an input port, in this order
+fn genome_with_ported_areas() -> (GenomeStorageLite<FIQ>, [String; 3]) {
+    let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap());
+    let root = *builder.get_root_region_id();
+    let named = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
+    let region = builder.add_brain_region(named("Ported"), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let mut interconnect = |name: &str| {
+        let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+            FIQ,
+            <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+        >();
+        generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([2, 2, 1, 1]));
+        let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(generator);
+        let spawning = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
+        builder.add_cortical_area_with_spawning_request(named(name), Default::default(), region, spawning).unwrap()
+    };
+    let (fed, feeding) = (interconnect("Fed"), interconnect("Feeding"));
+    let memory_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(());
+    let memory = builder.add_cortical_area_with_spawning_request(named("memory"), Default::default(), region, memory_request).unwrap();
+    builder.set_region_ports(region, RegionPorts::new(vec![fed, memory], vec![feeding], Vec::new())).unwrap();
+    let ids = [fed, feeding, memory].map(|id| id.to_base_64().to_string());
+    (builder.export_as_storage_genome_lite(), ids)
+}
+
 /// Programs ask for the unit they need each time they start, at the size they need. An area of another size is resized and its
 /// connections are made again, unless memories would be forgotten
 #[test]
 fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
-    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
-    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    // The areas the units connect to are in the genome, as they are connected across the edge of their region, so have to be its ports
+    let (genome, [fed, feeding, memory_area]) = genome_with_ported_areas();
     let address = free_address();
     let mut zenoh = ZenohConfigurationBuilder::new();
     zenoh.set_ws_server_bind(free_address());
@@ -911,9 +947,7 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
         let (status, made) = ask(1, [4, 1, 10]);
         assert_eq!(status, 200, "{made}");
         let id = made["cortical_id"].as_str().unwrap();
-        let custom = json!({"cortical_name": key, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
-        let (_, other) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&custom));
-        let (from, to) = if cortical_type == "IPU" { (id, other["cortical_id"].as_str().unwrap()) } else { (other["cortical_id"].as_str().unwrap(), id) };
+        let (from, to) = if cortical_type == "IPU" { (id, fed.as_str()) } else { (feeding.as_str(), id) };
         let rule = json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
         let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rule});
         let (status, mapped) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
@@ -953,11 +987,8 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
 
         // A unit area a memory area learns from is not resized, as the memories would be forgotten
         if cortical_type == "IPU" {
-            let memory = json!({"cortical_name": "memory", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [5, 5, 5], "brain_region_id": region, "sub_group_id": "MEMORY"});
-            let (status, memory) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&memory));
-            assert_eq!(status, 200, "{memory}");
             let rule = json!([{"morphology_id": "episodic_memory", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
-            let mapping = json!({"src_cortical_area": id, "dst_cortical_area": memory["cortical_id"], "mapping_string": rule});
+            let mapping = json!({"src_cortical_area": id, "dst_cortical_area": memory_area, "mapping_string": rule});
             let (status, mapped) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
             assert_eq!(status, 200, "{mapped}");
             let before = state();

@@ -1,6 +1,7 @@
 //! Morphologies: named connection patterns (vectors, patterns, functions, composite) used by
 //! cortical mappings. Converted from the old `morphology` endpoints.
 
+use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use std::collections::HashMap;
@@ -82,6 +83,9 @@ pub enum EditMorphologyFeagiRequestMessageError {
     DoesNotFitMapping,
     #[error("The connectome refused the change. The morphology is as it was")]
     MappingConflict,
+    /// The words of the board rule, which name the connections
+    #[error("{0}")]
+    BoardRule(ErrorWords),
     #[error("This function is not implemented!")]
     NotImplemented,
 }
@@ -92,6 +96,7 @@ impl FeagiMessageError for EditMorphologyFeagiRequestMessageError {
     fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
         use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
         match self {
+            Self::BoardRule(_) => Kind::Conflict,
             Self::MorphologyNotFound => Kind::NotFound,
             _ => Kind::Invalid,
         }

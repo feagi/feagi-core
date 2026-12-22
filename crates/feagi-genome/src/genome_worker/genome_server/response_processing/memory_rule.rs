@@ -69,6 +69,7 @@ pub(super) async fn create_memory_input<FIQ: FeagiIndexQuantization>(
         | CreateMemoryInputError::EngineDamaged
         | CreateMemoryInputError::InputRefused(_)
         | CreateMemoryInputError::Connectome(_) => Error::MappingConflict,
+        CreateMemoryInputError::BoardRule(refused) => Error::BoardRule(refused.0),
     })?;
     Ok(if made { MappingApplied::Rebuilt } else { MappingApplied::InPlace })
 }

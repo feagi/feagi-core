@@ -3,6 +3,7 @@
 //!
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
+use crate::basis::error_words::ErrorWords;
 use super::cortical_mapping::{MappingRule, MappingRuleFieldType};
 use super::stub_errors::LegacyStubError;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
@@ -801,6 +802,9 @@ pub enum CreateCloneFeagiRequestMessageError {
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome refused the mappings of the clone, so it was not made")]
     MappingsRefused,
+    /// The words of the board rule, which name the connections. The clone was not made
+    #[error("{0}")]
+    BoardRule(ErrorWords),
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
     #[error("The cortical area could not be added to the connectome")]
@@ -814,6 +818,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
         use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
         match self {
             Self::MappingsRefused => Kind::Internal,
+            Self::BoardRule(_) => Kind::Conflict,
             Self::EngineDamaged => Kind::Internal,
             Self::CreationFailed => Kind::Internal,
             _ => Kind::Invalid,

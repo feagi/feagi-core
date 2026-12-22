@@ -4,7 +4,15 @@
 
 mod common;
 
-use common::real_brain::{base_64, genome, unit_message, RealBrain};
+use common::real_brain::{base_64, builder_with_learning, genome, id, unit_message, RealBrain};
+use common::FIQ;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_genome::basis::brain_region_ports::RegionPorts;
+use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use feagi_genome::basis::cortical_area::CorticalSubType;
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -648,8 +656,25 @@ fn a_refusal_lists_as_many_memory_areas_as_it_has_room_for_and_counts_the_others
 
 #[test]
 fn a_unit_is_only_resized_by_creating_it_again_once_the_caller_lets_the_memories_go() {
-    let (genome, layout) = genome(4, 3, numbers(7));
-    let mut brain = RealBrain::start(genome);
+    // Two memory areas of the file, as they are fed by motor areas of the root region, so have to be input ports of theirs
+    let (mut builder, layout) = builder_with_learning(4, 3, numbers(7), None);
+    let in_file: Vec<CorticalIdentifier> = (1..=2)
+        .map(|number| {
+            builder
+                .add_cortical_area_with_neurogenesis_and_specific_id(
+                    GenomeObjectMetadata::new(format!("Memory {number}"), String::new()),
+                    Default::default(),
+                    layout.region,
+                    id::<CSTProcessingMemory>(number, 1),
+                    CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(()).export_internal_neurogenesis(),
+                )
+                .unwrap()
+        })
+        .collect();
+    let areas: Vec<CorticalIdentifier> = layout.areas.iter().map(|(area, _)| *area).collect();
+    let inputs = areas.iter().chain(&in_file).copied().collect();
+    builder.set_region_ports(layout.region, RegionPorts::new(inputs, areas, Vec::new())).unwrap();
+    let mut brain = RealBrain::start(GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()));
     // Area 1 of the unit has incremental frames
     let servo = |channels| unit_message("opse", "OPU", channels, &[(0, 1), (1, 1 | 1 << 8), (2, 1)]);
     let made: Vec<String> = brain.create_unit(servo(2)).unwrap()["cortical_ids"]
@@ -664,11 +689,9 @@ fn a_unit_is_only_resized_by_creating_it_again_once_the_caller_lets_the_memories
         json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 100, "plasticity_flag": false});
     let memories: Vec<(String, u64)> = made[..2]
         .iter()
-        .map(|area| {
-            let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
-                .as_str()
-                .unwrap()
-                .to_string();
+        .zip(&in_file)
+        .map(|(area, memory)| {
+            let memory = base_64(memory).as_str().to_string();
             brain.edit_mapping_properties(&source, area, json!([all_to_all])).unwrap();
             brain.edit_mapping_properties(area, &memory, json!([memory_rule()])).unwrap();
             let held = freeze_holding_memories(&mut brain, &memory);

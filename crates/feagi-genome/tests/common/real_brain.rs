@@ -31,6 +31,7 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuro
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
 use feagi_genome::basis::brain_region::BrainRegionID;
+use feagi_genome::basis::brain_region_ports::RegionPorts;
 use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
@@ -238,6 +239,9 @@ pub fn builder_with_learning(
             .add_cortical_mapping_entry_voxel_to_voxel(areas[from].0, areas[to].0, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
             .unwrap();
     }
+    // Power is outside of the region, so every area in it is a port, for the edits that connect them across its edge
+    let ported: Vec<CorticalIdentifier> = areas.iter().map(|(area, _)| *area).collect();
+    builder.set_region_ports(region, RegionPorts::new(ported.clone(), ported, Vec::new())).unwrap();
     (builder, Layout { root, region, power, areas })
 }
 
@@ -416,6 +420,18 @@ impl RealBrain {
         let mut areas = region.areas.clone();
         areas.sort();
         areas
+    }
+
+    /// Makes a member area an input port of its region. The ports the region has stay
+    pub fn mark_input_port(&mut self, region: &BrainRegionID, area: &str) {
+        let region_id = region.to_uuid_string();
+        let request = RegionRequests::ReadRegionsMembers(ReadRegionsMembersFeagiRequestMessage {});
+        let RegionResponses::ReadRegionsMembers(Ok(reply)) = block_on_thread(self.requesters.region.make_request(request)).unwrap() else { panic!("regions could not be read") };
+        let mut inputs = reply.regions[&region_id].designated_inputs.clone();
+        inputs.push(area.to_string());
+        let edit = serde_json::from_value(serde_json::json!({"region_id": region_id, "designated_inputs": inputs})).unwrap();
+        let request = RegionRequests::EditRegion(EditRegionFeagiRequestMessage { edit });
+        let RegionResponses::EditRegion(Ok(_)) = block_on_thread(self.requesters.region.make_request(request)).unwrap() else { panic!("the port could not be marked") };
     }
 
     /// Where each area starts in the visualization, by base 64 ID, and the change counter

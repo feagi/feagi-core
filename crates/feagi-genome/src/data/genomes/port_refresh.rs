@@ -42,7 +42,7 @@ fn side_of(area: &CorticalIdentifier) -> Option<Side> {
     }
 }
 
-/// Drops the listed areas that are no ports any more, the deepest regions first, then works out the signal types of the
+/// Drops the listed areas that are no ports any more, the deepest regions first, and the signal types of members that are on no list. Then works out the signal types of the
 /// ports that are members, unless a person stated them. `wires` are the connections from one area to another that carry
 /// a signal: mappings with at least one rule, memory inputs and learned mappings
 pub(crate) fn refresh_ports(
@@ -106,9 +106,8 @@ pub(crate) fn refresh_ports(
             .filter(|(area, _)| is_member(area))
             .collect();
         let member_ports: HashSet<CorticalIdentifier> = ports.iter().map(|(area, _)| *area).collect();
-        region
-            .ports
-            .retain_signals(|area, signal| is_member(area) && (signal.source == PortSignalSource::Author || member_ports.contains(area)));
+        // An area that is on no list has no signal type, also not a stated one
+        region.ports.retain_signals(|area, _| member_ports.contains(area));
         for (area, side) in ports {
             if region.ports.signal(&area).is_some_and(|signal| signal.source == PortSignalSource::Author) {
                 continue;

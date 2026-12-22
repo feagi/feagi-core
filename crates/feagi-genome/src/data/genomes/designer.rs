@@ -43,6 +43,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
+mod board;
 mod clone;
 mod delete;
 mod learned_mapping_edit;
@@ -60,6 +61,7 @@ mod resize;
 mod tests;
 mod units;
 
+pub(crate) use board::{BoardRuleError, NamedViolation};
 pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
 pub(crate) use learned_mapping_edit::SetLearnedMappingError;
@@ -70,7 +72,9 @@ pub(crate) use memory_inspection::{InspectMemoryError, LinkedTo, MemoryLinksWith
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;
 pub(crate) use placement::free_position;
+pub(crate) use ports::{EditRegionPortsError, RegionPortView, RegionPortsEdit};
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
+pub(crate) use regions::MoveReport;
 pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
 pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 

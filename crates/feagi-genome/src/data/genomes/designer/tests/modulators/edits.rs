@@ -417,6 +417,9 @@ fn root_of(scene: &Scene) -> BrainRegionID {
 fn a_copy_of_an_area_has_the_same_modulators_and_so_have_its_connections() {
     for before in [5, 14, 25] {
         let (mut rig, it) = load();
+        // Power feeds the copied areas from the root, and a copy is no port: for this test power is in their region, so no edge is crossed
+        let region = rig.designer.cortical_areas[&it.gated].0.parent_region;
+        rig.designer.cortical_areas.get_mut(&it.power).expect("Power is in the genome").0.parent_region = region;
         rig.run(0, before);
         let mut copy = |area, with_mappings| {
             let name = GenomeObjectMetadata::new("Copy".to_string(), String::new());

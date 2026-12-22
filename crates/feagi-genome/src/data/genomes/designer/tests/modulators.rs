@@ -1,5 +1,6 @@
 //! Modulators of a loaded genome, in an engine whose bursts the test runs itself, one by one, with edits in between
 
+use crate::basis::brain_region_ports::RegionPorts;
 use super::super::modulators::LeftOut;
 use super::*;
 use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
@@ -259,6 +260,9 @@ fn scene() -> Scene {
     connect(&mut builder, power, held, FEED);
     builder.set_mapping_entry_modulators(power, gated, gated_entry, vec![gate]).unwrap();
     builder.set_area_modulators(held, vec![hold]).unwrap();
+    // Power and the driver of the gate are outside of Inner, so every area of it is a port
+    let ported = vec![gear, clock, gated, held];
+    builder.set_region_ports(region, RegionPorts::new(ported.clone(), ported, Vec::new())).unwrap();
     Scene {
         builder,
         region,

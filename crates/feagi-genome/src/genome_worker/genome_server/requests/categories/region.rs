@@ -1,9 +1,12 @@
 //! Brain regions: hierarchical groupings of cortical areas (and child regions), with their
 //! layout coordinates and IO designations. Converted from the old `region` endpoints.
 
+use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use crate::basis::brain_region_ports::PortKind;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use feagi_io_units::{Frames, Placement};
 use super::cortical_area::ModulatorsWithoutDriver;
 
 /// Summary of one brain region and its members, as listed by `RegionsMembers`
@@ -23,14 +26,89 @@ pub struct RegionMembersEntry {
     pub areas: Vec<CorticalIdentifierBase64>,
     /// IDs of child regions
     pub regions: Vec<String>,
-    /// Cortical area IDs acting as region inputs
+    /// Member areas that a connection from another region reaches, worked out from the connections
     pub inputs: Vec<String>,
-    /// Cortical area IDs acting as region outputs
+    /// Member areas that connect to an area of another region, worked out from the connections
     pub outputs: Vec<String>,
-    /// Cortical area IDs explicitly designated as region inputs
+    /// Input ports: areas marked as inputs of the region, its own or exported by a direct child, in the order they were declared
     pub designated_inputs: Vec<String>,
-    /// Cortical area IDs explicitly designated as region outputs
+    /// Output ports, as `designated_inputs`
     pub designated_outputs: Vec<String>,
+    /// What each port carries, by area ID. That of an exported port is read from the child region that owns it
+    pub port_encoding: BTreeMap<String, PortEncodingEntry>,
+    /// Always false: the core has no classifiers yet
+    pub classifier_circuit: bool,
+}
+
+/// What a port carries. A field that is null is not known
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PortEncodingEntry {
+    pub kind: Option<PortKind>,
+    pub signed: Option<bool>,
+    pub frame: Option<Frames>,
+    pub positioning: Option<Placement>,
+    pub source: PortEncodingSource,
+}
+
+/// `wiring`: worked out from the sensor and motor areas wired to the port. `author`: stated by a person
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PortEncodingSource {
+    Wiring,
+    Author,
+}
+
+/// One value of a request about ports, kept as it came if it is of the wrong type, so that the refusal can name it
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PortWord {
+    Text(String),
+    Flag(bool),
+    Other(serde_json::Value),
+}
+
+/// A list of port areas, as base64 cortical area IDs
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PortAreaList {
+    Areas(Vec<PortWord>),
+    Other(serde_json::Value),
+}
+
+/// The signal type a request states for one port. What is left out or null is not known
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PortEntryBody {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PortWord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed: Option<PortWord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<PortWord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub positioning: Option<PortWord>,
+    #[serde(flatten)]
+    pub others: BTreeMap<String, serde_json::Value>,
+}
+
+/// An entry, or anything else: null takes a stated signal type back
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PortChangeBody {
+    Entry(PortEntryBody),
+    Other(serde_json::Value),
+}
+
+/// The `port_encoding` of a request: what changes, by area ID. Ports that are not named keep their entry
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PortEncodingBody {
+    Changes(BTreeMap<String, PortChangeBody>),
+    Other(serde_json::Value),
+}
+
+/// Reads a field that was given, also as null, which is then refused and not taken as left out
+fn given<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 /// Where a region or a cortical area goes, used by `RelocateMembers`. What isn't given stays as it is
@@ -93,6 +171,15 @@ pub struct NewRegion {
     /// Regions to move into the region
     #[serde(default)]
     pub regions: Vec<String>,
+    /// Areas marked as input ports of the region. One that is no port of it once the members are in is dropped
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub designated_inputs: Option<PortAreaList>,
+    /// Output ports, as `designated_inputs`
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub designated_outputs: Option<PortAreaList>,
+    /// Signal types of member ports, by area ID. `source` may be left out; an entry of source wiring is worked out again
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub port_encoding: Option<PortEncodingBody>,
 }
 
 /// A brain region that was made
@@ -105,6 +192,15 @@ pub struct CreatedRegion {
     pub coordinate_3d: [i32; 3],
     pub areas: Vec<CorticalIdentifierBase64>,
     pub regions: Vec<String>,
+    /// What moving the members did to ports, in plain words. Left out if nothing
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
+    /// Members that a connection from another region reaches. Left out if none
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// Members that connect to another region. Left out if none
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
 }
 
 /// The type of a brain region. There is only one, which programs send
@@ -118,7 +214,7 @@ pub enum RegionType {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct RegionEdit {
     pub region_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none", alias = "name")]
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "name", alias = "region_title")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -126,6 +222,18 @@ pub struct RegionEdit {
     pub coordinate_2d: Option<[i32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none", alias = "coordinates_3d")]
     pub coordinate_3d: Option<[i32; 3]>,
+    /// Accepted and ignored: there is only one type of region
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_type: Option<serde_json::Value>,
+    /// Replaces the list of input ports
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub designated_inputs: Option<PortAreaList>,
+    /// Replaces the list of output ports
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub designated_outputs: Option<PortAreaList>,
+    /// Signal types to state, by area ID; null takes a stated one back. Only for member ports
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub port_encoding: Option<PortEncodingBody>,
     /// Every other key. The genome can't hold any of them, so they are refused
     #[serde(flatten)]
     pub others: HashMap<String, serde_json::Value>,
@@ -161,18 +269,80 @@ pub struct MembersRelocated {
     pub message: String,
     /// The IDs of what was moved, regions and cortical areas alike, separated by ", "
     pub region_ids: String,
+    /// Ports that were dropped or marked, in plain words
+    pub notices: Vec<String>,
+    /// Connections that cross a region edge outside its ports. All were there before the move
+    pub violations: Vec<BoardViolation>,
+}
+
+/// A connection that crosses the edge of a region without going through a port of it
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BoardViolation {
+    pub source_area: String,
+    pub destination_area: String,
+    pub region_id: String,
+    /// "output": the source is no output port of the region. "input": the destination is no input port of it
+    pub side: String,
+    pub message: String,
+}
+
+/// Which region goes into which, as the old interface read it: the first of the names of each that is given
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RegionParentChange {
+    #[serde(default)]
+    pub region_id: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub parent_region_id: Option<String>,
+    #[serde(default)]
+    pub new_parent_region_id: Option<String>,
+    #[serde(default)]
+    pub new_parent_id: Option<String>,
+}
+
+/// Which cortical area goes into which region, as the old interface read it
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AreaRegionChange {
+    #[serde(default)]
+    pub cortical_area_id: Option<String>,
+    #[serde(default)]
+    pub cortical_id: Option<String>,
+    #[serde(default)]
+    pub area_id: Option<String>,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub region_id: Option<String>,
+    #[serde(default)]
+    pub new_region_id: Option<String>,
+    #[serde(default)]
+    pub parent_region_id: Option<String>,
+}
+
+/// What moving one region or cortical area answers
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MembershipChanged {
+    pub message: String,
+    pub notices: Vec<String>,
+    pub violations: Vec<BoardViolation>,
+}
+
+/// A field a request has to have
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum RequiredRegionField {
+    #[error("region_id")]
+    RegionId,
+    #[error("parent_region_id")]
+    ParentRegionId,
+    #[error("cortical_area_id")]
+    CorticalAreaId,
 }
 
 /// A property of regions of the old core that the genome can't hold
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum UnsupportedRegionField {
-    #[error("designated_inputs")]
-    DesignatedInputs,
-    #[error("designated_outputs")]
-    DesignatedOutputs,
-    #[error("port_encoding")]
-    PortEncoding,
-    #[error("A field other than title, description, coordinate_2d and coordinate_3d")]
+    #[error("A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")]
     Other,
 }
 
@@ -206,6 +376,17 @@ pub enum EditRegionError {
     AreaOnlyAllowedInRoot(CorticalIdentifierBase64),
     #[error("A region would be inside itself")]
     RegionInsideItself,
+    /// The words of the board rule, which name the connections
+    #[error("{0}")]
+    BoardRule(ErrorWords),
+    /// A value about ports that can't be read
+    #[error("{0}")]
+    InvalidPorts(ErrorWords),
+    /// Ports or signal types the region can't have
+    #[error("{0}")]
+    PortRefused(ErrorWords),
+    #[error("{0} required")]
+    FieldRequired(RequiredRegionField),
     #[error("Request cannot be empty")]
     EmptyRequest,
     #[error("An entry has none of parent_region_id, coordinate_2d and coordinate_3d")]
@@ -234,6 +415,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
         match self {
             Self::NoRegionToDelete => Kind::NotFound,
             Self::AreaUsedByAgent => Kind::Conflict,
+            Self::BoardRule(_) | Self::PortRefused(_) => Kind::Conflict,
             Self::EngineDamaged => Kind::Internal,
             Self::ConnectomeEditFailed => Kind::Internal,
             _ => Kind::Invalid,
@@ -272,7 +454,7 @@ define_request_message_category! {
             path_item_descriptions: {
                 regions: "Every brain region, keyed by region ID",
             },
-            description: "Get all brain regions with their member cortical areas and child regions",
+            description: "Get all brain regions with their member cortical areas, child regions and ports",
             alloc_only: true,
             flatten: true,
             response: {
@@ -310,6 +492,7 @@ define_request_message_category! {
                 areas: Vec<String>, "IDs of member cortical areas",
                 regions: Vec<String>, "IDs of child regions",
                 parent_region_id: Option<String>, "ID of the parent region, None for the root region",
+                port_encoding: BTreeMap<String, PortEncodingEntry>, "What each port carries, by area ID: kind, signed, frame, positioning, and source (wiring or author)",
             },
             error: ReadRegionFeagiRequestMessageError,
         },
@@ -317,7 +500,7 @@ define_request_message_category! {
     create: {
         "Region": {
             path: "region",
-            description: "Create a new brain region, and move cortical areas and regions into it",
+            description: "Create a new brain region, move cortical areas and regions into it, and mark its ports",
             alloc_only: true,
             flatten: true,
             payload: {
@@ -351,7 +534,7 @@ define_request_message_category! {
     edit: {
         "Region": {
             path: "region",
-            description: "Change the title, the description or the position of a brain region",
+            description: "Change the title, the description, the position or the ports of a brain region. All or nothing",
             alloc_only: true,
             flatten: true,
             payload: {
@@ -371,25 +554,35 @@ define_request_message_category! {
                 relocations: RegionRelocations, "Where each goes, by ID. At the top level, or in a field named regions",
             },
             response: {
-                relocated: MembersRelocated, "message and region_ids",
+                relocated: MembersRelocated, "message, region_ids, notices about ports and earlier violations",
             },
             error: EditRegionError,
         },
         "ChangeRegionParent": {
             path: "change_region_parent",
-            description: "Change the parent of a brain region",
+            description: "Move a brain region into another. Refused if connections would newly cross an edge outside its ports",
             alloc_only: true,
-            response: {
-                message: String,
+            flatten: true,
+            payload: {
+                change: RegionParentChange, "region_id (or id) and parent_region_id (or new_parent_region_id, new_parent_id)",
             },
+            response: {
+                moved: MembershipChanged, "message, notices about ports and earlier violations",
+            },
+            error: EditRegionError,
         },
         "ChangeCorticalAreaRegion": {
             path: "change_cortical_area_region",
-            description: "Change the region association of a cortical area",
+            description: "Move a cortical area into another brain region. Refused if connections would newly cross an edge outside its ports",
             alloc_only: true,
-            response: {
-                message: String,
+            flatten: true,
+            payload: {
+                change: AreaRegionChange, "cortical_area_id (or cortical_id, area_id, id) and region_id (or new_region_id, parent_region_id)",
             },
+            response: {
+                moved: MembershipChanged, "message, notices about ports and earlier violations",
+            },
+            error: EditRegionError,
         },
     },
     delete: {
@@ -426,8 +619,5 @@ define_request_message_category! {
 // RegionsMembers: old response was a bare map of region ID -> object; wrapped in `regions`.
 // Regions / RegionTitles: old responses were a bare array / bare map; wrapped in `region_ids` / `titles`.
 // Coordinates typed as i32 arrays (guessed; old code passed raw JSON arrays through).
-// create Region: the old code took any other key as a property of the region; they are ignored here. It also answered inputs and outputs.
+// create Region: the old code took any other key as a property of the region; they are ignored here, but for the ports.
 // edit Region: the old code took any key; those the genome can't hold are refused here.
-// RelocateMembers: the old code also answered notices and violations about inputs and outputs, which the genome doesn't have.
-// PUT change_region_parent: unimplemented stub, payload unknown; response only had `message`.
-// PUT change_cortical_area_region: unimplemented stub, payload unknown; response only had `message`.

@@ -5,6 +5,7 @@
 
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use super::*;
+use crate::basis::brain_region_ports::RegionPorts;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, V2VMultiplier};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
@@ -358,6 +359,12 @@ fn builder_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeBuilder<F
         map_all_to_all(&mut builder, x, [3, 2, 2], x, [3, 2, 2]);
         builder.add_memory_input(x, memory, None).unwrap();
     }
+    // Power is outside of Inner, so every area of it is a port, for the edits that connect them across its edge
+    let mut ported = vec![a, b, c, d, e, s, memory];
+    if with_x {
+        ported.push(x);
+    }
+    builder.set_region_ports(region, RegionPorts::new(ported.clone(), ported, Vec::new())).unwrap();
     (builder, Ids { region, power, a, b, c, d, e, s, twin, memory, x })
 }
 
@@ -1415,6 +1422,13 @@ fn a_clone_with_a_mapping_the_engine_refuses_is_taken_away_again() {
 fn a_clone_has_the_leak_of_its_source() {
     let (genome, driven, _) = leak_genome(both_leaks(), [1, 3, 15], 1.0);
     let mut brain = TestBrain::new(genome);
+    // Power feeds the area from the root, and the copy would be no port: for this test power is in the region too, so that no edge is crossed
+    let region = brain.designer.cortical_areas[&driven].0.parent_region;
+    for (id, (area, _)) in brain.designer.cortical_areas.iter_mut() {
+        if matches!(id, CorticalIdentifier::Foundation(_)) {
+            area.parent_region = region;
+        }
+    }
     let clone = brain.clone_area(driven, true).unwrap();
     assert_eq!(brain.designer.cortical_areas[&clone].0.leak, Some(both_leaks()));
     brain.check_counts();
@@ -2532,4 +2546,5 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
 }
 
 mod modulators;
+mod board;
 mod ports;

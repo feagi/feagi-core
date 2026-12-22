@@ -1,9 +1,10 @@
 //! Making, moving and deleting brain regions. Regions only say where things are shown, so the connectome is only involved when cortical
 //! areas are deleted with their region
 
-use super::{DeleteCorticalAreasError, GenomeDesigner};
+use super::board::{Board, BoardRegion};
+use super::{BoardRuleError, DeleteCorticalAreasError, GenomeDesigner, NamedViolation, RegionPortsEdit};
 use crate::basis::brain_region::BrainRegionID;
-use crate::basis::brain_region_ports::{PortSignalSource, RegionPorts};
+use crate::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::CorticalAllowedRegions;
 use crate::basis::modulator::ModulatorID;
@@ -27,6 +28,17 @@ pub(crate) enum EditBrainRegionError {
     AreaNotAllowed(CorticalIdentifier, CorticalAllowedRegions),
     #[error("Brain region {0} would be inside itself")]
     RegionInsideItself(BrainRegionID),
+    #[error(transparent)]
+    BoardRule(#[from] BoardRuleError),
+}
+
+/// What moving members did to ports
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MoveReport {
+    /// Ports that were dropped or marked, in plain words
+    pub notices: Vec<String>,
+    /// The violations of the board rule there still are. All of them were there before the move
+    pub violations: Vec<NamedViolation>,
 }
 
 /// Something that is in a brain region
@@ -45,7 +57,8 @@ pub(crate) struct MemberRelocation {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Makes a brain region under `parent`, and moves `members` into it
+    /// Makes a brain region under `parent`, and moves `members` into it. `ports` are those asked for the new region: a listed area
+    /// that is no port of it is dropped, as is a signal type of an area that is not a listed member. All or nothing
     pub(crate) fn create_brain_region(
         &mut self,
         id: BrainRegionID,
@@ -53,10 +66,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         positioning: GenomeObjectPositioning,
         parent: BrainRegionID,
         members: &[RegionMember],
-    ) -> Result<(), EditBrainRegionError> {
-        let result = self.create_brain_region_edit(id, metadata, positioning, parent, members);
+        ports: RegionPortsEdit,
+    ) -> Result<MoveReport, EditBrainRegionError> {
+        let result = self.create_brain_region_edit(id, metadata, positioning, parent, members, ports);
         self.refresh_ports();
-        result
+        result.map(|notices| self.move_report(notices))
     }
 
     fn create_brain_region_edit(
@@ -66,7 +80,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         positioning: GenomeObjectPositioning,
         parent: BrainRegionID,
         members: &[RegionMember],
-    ) -> Result<(), EditBrainRegionError> {
+        ports: RegionPortsEdit,
+    ) -> Result<Vec<String>, EditBrainRegionError> {
         use EditBrainRegionError as Error;
         if self.contains_brain_region_id(&id) {
             return Err(Error::RegionIdTaken(id));
@@ -86,21 +101,44 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 }
             }
         }
+        let mut board = self.board();
+        let asked = RegionPorts::new(ports.inputs.unwrap_or_default(), ports.outputs.unwrap_or_default(), Vec::new());
+        let new_region =
+            BoardRegion { parent: Some(parent), name: metadata.name.clone(), inputs: asked.inputs().to_vec(), outputs: asked.outputs().to_vec() };
+        board.regions.insert(id, new_region);
+        let moves: Vec<(RegionMember, BrainRegionID)> = members.iter().map(|member| (*member, id)).collect();
+        let notices = board.move_members(&moves)?;
         self.insert_inner_brain_region(id, BrainRegionContainer::new_inner(id.into(), metadata, positioning, parent));
-        for member in members {
-            self.set_parent(member, id);
+        self.apply_moves(&moves, board);
+        self.state_new_region_signals(&id, ports.signals);
+        Ok(notices)
+    }
+
+    /// Signal types asked for a region that was just made. Only a listed member takes one, so that none is left hidden
+    fn state_new_region_signals(&mut self, id: &BrainRegionID, signals: Vec<(CorticalIdentifier, Option<PortSignal>)>) {
+        for (area, signal) in signals {
+            let is_member = self.cortical_areas.get(&area).is_some_and(|(area, _)| area.parent_region == *id);
+            let Some(ports) = self.region_ports_mut(id) else { return };
+            match signal {
+                Some(signal) if is_member && (ports.inputs().contains(&area) || ports.outputs().contains(&area)) => {
+                    ports.set_signal(area, PortSignal { source: PortSignalSource::Author, ..signal });
+                }
+                Some(_) => {}
+                None => {
+                    ports.take_signal(&area);
+                }
+            }
         }
-        Ok(())
     }
 
     /// Moves regions and cortical areas to other regions, to other positions, or both. All are checked first, as they are once all moved
-    pub(crate) fn relocate_members(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<(), EditBrainRegionError> {
+    pub(crate) fn relocate_members(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<MoveReport, EditBrainRegionError> {
         let result = self.relocate_members_edit(relocations);
         self.refresh_ports();
-        result
+        result.map(|notices| self.move_report(notices))
     }
 
-    fn relocate_members_edit(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<(), EditBrainRegionError> {
+    fn relocate_members_edit(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<Vec<String>, EditBrainRegionError> {
         use EditBrainRegionError as Error;
         for (member, relocation) in relocations {
             let to_root = match relocation.parent {
@@ -131,10 +169,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         }
 
+        let mut moves: Vec<(RegionMember, BrainRegionID)> =
+            relocations.iter().filter_map(|(member, relocation)| Some((*member, relocation.parent?))).collect();
+        // So that the same request gives the same notices
+        moves.sort_by_key(|(member, _)| member_order(member));
+        let mut board = self.board();
+        let notices = board.move_members(&moves)?;
+        self.apply_moves(&moves, board);
+
         for (member, relocation) in relocations {
-            if let Some(parent) = relocation.parent {
-                self.set_parent(member, parent);
-            }
             let positioning = match member {
                 RegionMember::Region(region) => self.inner_brain_regions.get_mut(region).map(|(region, _)| region.get_positioning_mut()),
                 RegionMember::Area(area) => self.cortical_areas.get_mut(area).map(|(area, _)| &mut area.positioning),
@@ -147,21 +190,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 positioning.position_3d = position;
             }
         }
-        Ok(())
+        Ok(notices)
     }
 
     /// Deletes a brain region. What was in it goes to the region it was in
-    pub(crate) fn delete_brain_region(&mut self, id: &BrainRegionID) -> Result<(), EditBrainRegionError> {
+    pub(crate) fn delete_brain_region(&mut self, id: &BrainRegionID) -> Result<MoveReport, EditBrainRegionError> {
         let result = self.delete_brain_region_edit(id);
         self.refresh_ports();
-        result
+        result.map(|notices| self.move_report(notices))
     }
 
-    fn delete_brain_region_edit(&mut self, id: &BrainRegionID) -> Result<(), EditBrainRegionError> {
+    fn delete_brain_region_edit(&mut self, id: &BrainRegionID) -> Result<Vec<String>, EditBrainRegionError> {
         self.check_is_inner_region(id)?;
         let (region, context) = &self.inner_brain_regions[id];
         let parent = region.hierarchy.parent_region;
-        let members: Vec<RegionMember> = context
+        let mut members: Vec<RegionMember> = context
             .contained_cortical_areas
             .iter()
             .copied()
@@ -174,11 +217,29 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 self.check_area_allowed(area, to_root)?;
             }
         }
-        for member in &members {
-            self.set_parent(member, parent);
-        }
+        members.sort_by_key(member_order);
+        let moves: Vec<(RegionMember, BrainRegionID)> = members.into_iter().map(|member| (member, parent)).collect();
+        let mut board = self.board();
+        let notices = board.move_members(&moves)?;
+        self.apply_moves(&moves, board);
         self.forget_brain_region(id);
-        Ok(())
+        Ok(notices)
+    }
+
+    fn move_report(&self, notices: Vec<String>) -> MoveReport {
+        MoveReport { notices, violations: self.crossing_violations() }
+    }
+
+    /// Moves members as was tried on the board, and gives the regions the lists of ports that came of it
+    fn apply_moves(&mut self, moves: &[(RegionMember, BrainRegionID)], board: Board) {
+        for (member, to) in moves {
+            self.set_parent(member, *to);
+        }
+        for (id, region) in board.regions {
+            if let Some(ports) = self.region_ports_mut(&id) {
+                ports.set_lists(region.inputs, region.outputs);
+            }
+        }
     }
 
     /// Deletes a brain region with all regions and cortical areas in it, however deep. If the areas can't be deleted, the regions stay. A
@@ -303,7 +364,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.inner_brain_regions.get_mut(id).map(|(_, context)| context)
     }
 
-    fn region_ports_mut(&mut self, id: &BrainRegionID) -> Option<&mut RegionPorts> {
+    pub(super) fn region_ports_mut(&mut self, id: &BrainRegionID) -> Option<&mut RegionPorts> {
         if self.get_root_brain_region_id() == id {
             return Some(&mut self.root_brain_region.0.ports);
         }
@@ -318,6 +379,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if let Some(context) = self.region_context_mut(&region.hierarchy.parent_region) {
             context.contained_brain_regions.remove(id);
         }
+    }
+}
+
+/// Areas before regions, each in the order of their IDs
+fn member_order(member: &RegionMember) -> (bool, String) {
+    match member {
+        RegionMember::Area(id) => (false, id.to_base_64().to_string()),
+        RegionMember::Region(id) => (true, id.to_uuid_string()),
     }
 }
 

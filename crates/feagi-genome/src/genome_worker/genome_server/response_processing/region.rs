@@ -1,15 +1,16 @@
 use super::cortical_area::modulators_without_driver;
+use super::region_ports::{area_texts, board_violations, encoding_entries, ports_edit, EntryForm};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use super::cortical_mapping::find_cortical_id;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::data::containers::brain_region::BrainRegionContainerUniversalMut;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::data::genomes::designer::{DeleteBrainRegionAndMembersError, DeleteCorticalAreasError, EditBrainRegionError, GenomeDesigner, MemberRelocation, RegionMember};
+use crate::data::genomes::designer::{DeleteBrainRegionAndMembersError, DeleteCorticalAreasError, EditBrainRegionError, GenomeDesigner, EditRegionPortsError, MemberRelocation, MoveReport, RegionMember, RegionPortsEdit};
 
 pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<RegionRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
@@ -69,6 +70,7 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                             areas: root_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64().to_string()).collect(),
                             regions: root_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect(),
                             parent_region_id: None,
+                            port_encoding: port_encoding_of(graph, &region_id),
                         }));
                     }
 
@@ -83,6 +85,7 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                                 areas: inner_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64().to_string()).collect(),
                                 regions: inner_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect(),
                                 parent_region_id: Some(inner_region.0.hierarchy.parent_region.to_uuid_string()),
+                                port_encoding: port_encoding_of(graph, &region_id),
                             }))
                         }
                         None => RegionResponses::ReadRegion(Err(ReadRegionFeagiRequestMessageError::RegionNotFound)),
@@ -102,16 +105,20 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                         relocate_members(graph, m.relocations.by_id()).map(|relocated| EditRelocateMembersFeagiRequestMessageResponse { relocated }),
                     )
                 }
-                RegionRequests::EditChangeRegionParent(_) => {
-                    RegionRequestCategory::not_implemented_response(&request)
+                RegionRequests::EditChangeRegionParent(m) => {
+                    RegionResponses::EditChangeRegionParent(
+                        change_region_parent(graph, &m.change).map(|moved| EditChangeRegionParentFeagiRequestMessageResponse { moved }),
+                    )
                 }
-                RegionRequests::EditChangeCorticalAreaRegion(_) => {
-                    RegionRequestCategory::not_implemented_response(&request)
+                RegionRequests::EditChangeCorticalAreaRegion(m) => {
+                    RegionResponses::EditChangeCorticalAreaRegion(
+                        change_area_region(graph, &m.change).map(|moved| EditChangeCorticalAreaRegionFeagiRequestMessageResponse { moved }),
+                    )
                 }
                 RegionRequests::DeleteRegion(m) => {
                     let result = match find_region(&m.region.region_id) {
                         Err(error) => Err(error),
-                        Ok(id) => graph.delete_brain_region(&id).map_err(region_error),
+                        Ok(id) => graph.delete_brain_region(&id).map(|_| ()).map_err(region_error),
                     }
                     .map_err(of_delete);
                     RegionResponses::DeleteRegion(result.map(|()| DeleteRegionFeagiRequestMessageResponse {
@@ -147,26 +154,43 @@ fn of_delete(error: EditRegionError) -> EditRegionError {
 
 /// Every brain region by its ID, with what it holds
 pub(crate) fn region_entries<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> HashMap<String, RegionMembersEntry> {
+    // Worked out once, for all regions
+    let mut views = graph.region_port_views();
+    let mut entry = |id: &BrainRegionID| {
+        let view = views.remove(id).unwrap_or_default();
+        RegionMembersEntry {
+            title: String::new(),
+            description: String::new(),
+            parent_region_id: None,
+            coordinate_2d: [0, 0],
+            coordinate_3d: [0, 0, 0],
+            areas: Vec::new(),
+            regions: Vec::new(),
+            inputs: area_texts(&view.inputs),
+            outputs: area_texts(&view.outputs),
+            designated_inputs: area_texts(&view.designated_inputs),
+            designated_outputs: area_texts(&view.designated_outputs),
+            port_encoding: encoding_entries(&view),
+            classifier_circuit: false,
+        }
+    };
+
     let root_region = &graph.root_brain_region;
+    let root_id = root_region.0.hierarchy.root_id;
+    // The root region has no positioning, but the reply needs it
     let root_region_entry = RegionMembersEntry {
         title: root_region.0.metadata.name.clone(),
         description: root_region.0.metadata.description.clone(),
-        parent_region_id: None,
-        coordinate_2d: [0, 0],
-        coordinate_3d: [0, 0, 0], // Required even though the container here doesnt have em
         areas: root_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64()).collect(),
-        regions: root_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect() ,
-        inputs: vec![], // TODO
-        outputs: vec![],
-        designated_inputs: vec![],
-        designated_outputs: vec![],
+        regions: root_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect(),
+        ..entry(&root_id)
     };
 
-    let mut regions = HashMap::from([(root_region.0.hierarchy.root_id.to_uuid_string(), root_region_entry)]);
+    let mut regions = HashMap::from([(root_id.to_uuid_string(), root_region_entry)]);
 
     for (id, inner_region) in &graph.inner_brain_regions {
         let positioning = inner_region.0.get_positioning();
-        let entry = RegionMembersEntry {
+        let inner_entry = RegionMembersEntry {
             title: inner_region.0.metadata.name.clone(),
             description: inner_region.0.metadata.description.clone(),
             parent_region_id: Some(inner_region.0.hierarchy.parent_region.to_uuid_string()),
@@ -174,16 +198,17 @@ pub(crate) fn region_entries<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner
             coordinate_3d: coord_3d_to_array(&positioning.position_3d),
             areas: inner_region.1.contained_cortical_areas.iter().map(|id| id.to_base_64()).collect(),
             regions: inner_region.1.contained_brain_regions.iter().map(|id| id.to_uuid_string()).collect(),
-            inputs: vec![], // TODO
-            outputs: vec![],
-            designated_inputs: vec![],
-            designated_outputs: vec![],
+            ..entry(id)
         };
 
-        regions.insert(id.to_uuid_string(), entry);
+        regions.insert(id.to_uuid_string(), inner_entry);
     }
 
     regions
+}
+
+fn port_encoding_of<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id: &BrainRegionID) -> BTreeMap<String, PortEncodingEntry> {
+    graph.region_port_views().get(id).map(encoding_entries).unwrap_or_default()
 }
 
 /// Text that isn't even a region ID can't be the ID of any region
@@ -212,11 +237,17 @@ fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, n
         members.push(RegionMember::Region(find_region(region)?));
     }
     let positioning = GenomeObjectPositioning { position_2d: position_2d(new.coordinate_2d), position_3d: position_3d(new.coordinate_3d) };
-    graph
-        .create_brain_region(id, GenomeObjectMetadata::new(title.to_string(), String::new()), positioning, parent, &members)
+    // Read first, so that a value that can't be read makes nothing
+    let ports = ports_edit(new.designated_inputs.as_ref(), new.designated_outputs.as_ref(), new.port_encoding.as_ref(), EntryForm::Stored)?;
+    let report = graph
+        .create_brain_region(id, GenomeObjectMetadata::new(title.to_string(), String::new()), positioning, parent, &members, ports)
         .map_err(region_error)?;
+    let view = graph.region_port_views().remove(&id).unwrap_or_default();
     let (_, context) = &graph.inner_brain_regions[&id];
     Ok(CreatedRegion {
+        notices: report.notices,
+        inputs: area_texts(&view.inputs),
+        outputs: area_texts(&view.outputs),
         region_id: id.to_uuid_string(),
         title: title.to_string(),
         parent_region_id: parent.to_uuid_string(),
@@ -227,20 +258,20 @@ fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, n
     })
 }
 
-/// Changes what was given. A blank title is as if not given, as in the old core
+/// Changes what was given. A blank title is as if not given, as in the old core. All or nothing: only the ports can be refused once
+/// the request was read, and they are changed first
 fn edit_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, edit: &RegionEdit) -> Result<RegionChanged, EditRegionError> {
-    if let Some(key) = edit.others.iter().filter(|(_, value)| !value.is_null()).map(|(key, _)| key.as_str()).min() {
-        return Err(EditRegionError::FieldNotSupported(match key {
-            "designated_inputs" => UnsupportedRegionField::DesignatedInputs,
-            "designated_outputs" => UnsupportedRegionField::DesignatedOutputs,
-            "port_encoding" => UnsupportedRegionField::PortEncoding,
-            _ => UnsupportedRegionField::Other,
-        }));
+    if edit.others.values().any(|value| !value.is_null()) {
+        return Err(EditRegionError::FieldNotSupported(UnsupportedRegionField::Other));
     }
+    let ports = ports_edit(edit.designated_inputs.as_ref(), edit.designated_outputs.as_ref(), edit.port_encoding.as_ref(), EntryForm::Stated)?;
     let id = find_region(&edit.region_id)?;
     let is_root = graph.is_root_region_id(&id).ok_or(EditRegionError::RegionNotFound)?;
     if is_root && (edit.coordinate_2d.is_some() || edit.coordinate_3d.is_some()) {
         return Err(EditRegionError::RootRegion);
+    }
+    if edit.designated_inputs.is_some() || edit.designated_outputs.is_some() || edit.port_encoding.is_some() {
+        change_ports(graph, &id, ports)?;
     }
     let metadata = match graph.inner_brain_regions.get_mut(&id) {
         Some((region, _)) => {
@@ -262,6 +293,58 @@ fn edit_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, edi
         metadata.description = description.clone();
     }
     Ok(RegionChanged { message: "Brain region updated".to_string(), region_id: edit.region_id.clone() })
+}
+
+fn change_ports<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, id: &BrainRegionID, ports: RegionPortsEdit) -> Result<(), EditRegionError> {
+    graph.edit_region_ports(id, ports).map_err(|error| match error {
+        EditRegionPortsError::RegionNotFound(_) => EditRegionError::RegionNotFound,
+        EditRegionPortsError::NotAPort(words) | EditRegionPortsError::ExportedPort(words) | EditRegionPortsError::NotDesignated(words) => {
+            EditRegionError::PortRefused(words)
+        }
+        EditRegionPortsError::BoardRule(refused) => EditRegionError::BoardRule(refused.0),
+    })
+}
+
+/// The first of the names of a field that is given, as the old interface read them. A blank one is as if not given
+fn first_given(names: &[&Option<String>], field: RequiredRegionField) -> Result<String, EditRegionError> {
+    let given = names.iter().find_map(|name| name.as_deref()).map(str::trim).filter(|value| !value.is_empty());
+    given.map(str::to_string).ok_or(EditRegionError::FieldRequired(field))
+}
+
+fn change_region_parent<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, change: &RegionParentChange) -> Result<MembershipChanged, EditRegionError> {
+    let region = first_given(&[&change.region_id, &change.id], RequiredRegionField::RegionId)?;
+    let parent = first_given(
+        &[&change.parent_region_id, &change.new_parent_region_id, &change.new_parent_id],
+        RequiredRegionField::ParentRegionId,
+    )?;
+    let region = find_region(&region)?;
+    if !graph.contains_brain_region_id(&region) {
+        return Err(EditRegionError::RegionNotFound);
+    }
+    let parent = find_parent(graph, &parent)?;
+    move_member(graph, RegionMember::Region(region), parent, "Region parent changed")
+}
+
+fn change_area_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, change: &AreaRegionChange) -> Result<MembershipChanged, EditRegionError> {
+    let area = first_given(&[&change.cortical_area_id, &change.cortical_id, &change.area_id, &change.id], RequiredRegionField::CorticalAreaId)?;
+    let region = first_given(&[&change.region_id, &change.new_region_id, &change.parent_region_id], RequiredRegionField::RegionId)?;
+    let region = find_region(&region)?;
+    if !graph.contains_brain_region_id(&region) {
+        return Err(EditRegionError::RegionNotFound);
+    }
+    let area = area.parse::<CorticalIdentifierBase64>().ok().and_then(|id| find_cortical_id(graph, &id));
+    move_member(graph, RegionMember::Area(area.ok_or(EditRegionError::CorticalAreaNotFound)?), region, "Cortical area moved")
+}
+
+fn move_member<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    member: RegionMember,
+    to: BrainRegionID,
+    message: &str,
+) -> Result<MembershipChanged, EditRegionError> {
+    let relocation = MemberRelocation { parent: Some(to), position_2d: None, position_3d: None };
+    let report = graph.relocate_members(&HashMap::from([(member, relocation)])).map_err(region_error)?;
+    Ok(MembershipChanged { message: message.to_string(), violations: board_violations(&report.violations), notices: report.notices })
 }
 
 /// Moves regions and cortical areas. The connectome isn't involved
@@ -292,10 +375,18 @@ fn relocate_members<FIQ: FeagiIndexQuantization>(
         let position_3d = relocation.coordinate_3d.map(position_3d);
         relocations.insert(member, MemberRelocation { parent, position_2d, position_3d });
     }
-    graph.relocate_members(&relocations).map_err(region_error)?;
+    let moves = relocations.values().any(|relocation| relocation.parent.is_some());
+    let report = graph.relocate_members(&relocations).map_err(region_error)?;
+    // A request that only places things says nothing about ports
+    let report = if moves { report } else { MoveReport::default() };
     let mut ids: Vec<&str> = asked.keys().map(String::as_str).collect();
     ids.sort_unstable();
-    Ok(MembersRelocated { message: format!("Updated {} objects", ids.len()), region_ids: ids.join(", ") })
+    Ok(MembersRelocated {
+        message: format!("Updated {} objects", ids.len()),
+        region_ids: ids.join(", "),
+        violations: board_violations(&report.violations),
+        notices: report.notices,
+    })
 }
 
 /// The region something is to go into
@@ -312,6 +403,7 @@ fn region_error(error: EditBrainRegionError) -> EditRegionError {
         EditBrainRegionError::AreaNotAllowed(area, allowed) if allowed.is_inner_allowed() => EditRegionError::AreaNotAllowedInRoot(area.to_base_64()),
         EditBrainRegionError::AreaNotAllowed(area, _) => EditRegionError::AreaOnlyAllowedInRoot(area.to_base_64()),
         EditBrainRegionError::RegionInsideItself(_) => EditRegionError::RegionInsideItself,
+        EditBrainRegionError::BoardRule(refused) => EditRegionError::BoardRule(refused.0),
     }
 }
 

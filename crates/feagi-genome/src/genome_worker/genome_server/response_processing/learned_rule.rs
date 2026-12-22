@@ -93,6 +93,7 @@ pub(super) async fn edit_learned_mapping<FIQ: FeagiIndexQuantization>(
             SetLearnedMappingError::Modulators(error) => modulator_list_error(error),
             SetLearnedMappingError::LearningIntoRewardDriver(_) => Error::LearningIntoRewardDriver,
             SetLearnedMappingError::EngineDamaged | SetLearnedMappingError::Connectome(_) => Error::MappingConflict,
+            SetLearnedMappingError::BoardRule(refused) => Error::BoardRule(refused.0),
         })
 }
 

@@ -245,6 +245,7 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::EngineDamaged
         | ReplaceMappingError::AddRefused(_)
         | ReplaceMappingError::Connectome(_) => Error::MappingConflict,
+        ReplaceMappingError::BoardRule(refused) => Error::BoardRule(refused.0),
     })?;
     Ok(EditMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
 }

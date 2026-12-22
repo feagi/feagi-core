@@ -1,6 +1,7 @@
 //! Editing memory areas while the brain runs
 
 use super::mapping_edit::DeleteMappingError;
+use super::BoardRuleError;
 use super::modulators::LeftOut;
 use super::*;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
@@ -17,6 +18,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::Conne
 pub(crate) enum CreateMemoryInputError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
+    #[error(transparent)]
+    BoardRule(#[from] BoardRuleError),
     #[error("Cortical area {0} is not a memory area")]
     DestinationNotMemory(CorticalIdentifier),
     #[error("Memory area {0} can't feed itself")]
@@ -93,6 +96,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if self.memory_inputs.contains_key(&input_id) {
             return Ok(false);
         }
+        self.board().check_new_wires(&[(source, memory)])?;
         let twin = match CSTProcessingInterconnect::owns_cortical_identifier(&source) {
             false => None,
             true => {

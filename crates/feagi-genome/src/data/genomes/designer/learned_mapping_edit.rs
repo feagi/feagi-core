@@ -1,6 +1,7 @@
 //! Adding, changing and removing learned mappings while the brain runs
 
 use super::modulators::LeftOut;
+use super::BoardRuleError;
 use super::*;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
@@ -20,6 +21,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
 pub(crate) enum SetLearnedMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
+    #[error(transparent)]
+    BoardRule(#[from] BoardRuleError),
     #[error("Cortical area {0} is not a memory area, and only memories make connections by themselves")]
     SourceNotMemory(CorticalIdentifier),
     #[error("A connection can't learn with these settings: {0}")]
@@ -87,6 +90,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(Error::LearningIntoRewardDriver(area));
         }
         self.check_lists_fit(usize::from(!modulators.is_empty()))?;
+        self.board().check_new_wires(&[(source, destination)])?;
 
         let pair = CorticalMappingLearnedMappingIdentifier { source, destination };
         let Some(stored) = self.learned_mappings.get(&pair) else {

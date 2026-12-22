@@ -1,7 +1,7 @@
 //! Editing the mappings between cortical areas in the genome and the connectome together
 
 use super::modulators::LeftOut;
-use super::{ConnectivityRulesDesignerContext, CorticalMappingDesignerContext, GenomeConnectomeEditError, GenomeDesigner};
+use super::{BoardRuleError, ConnectivityRulesDesignerContext, CorticalMappingDesignerContext, GenomeConnectomeEditError, GenomeDesigner};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
 use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
@@ -278,6 +278,8 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     TwinUsedByAgent(CorticalIdentifier),
     #[error("The connectome refuses to remove cortical area {0}, which plays back the memory input")]
     TwinRefusedRemoval(CorticalIdentifier),
+    #[error(transparent)]
+    BoardRule(#[from] BoardRuleError),
     #[error("Cortical area {0} has no voxels to connect, as it is a memory area")]
     NotVoxelArea(CorticalIdentifier),
     #[error("The connectivity rule {0:?} is not in this genome")]
@@ -598,6 +600,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if self.is_memory_input_pair(&source, &destination) {
             return Err(Error::MemoryInputNotEditable { from: source, to: destination });
         }
+        self.board().check_new_wires(&[(source, destination)])?;
         // New axon bundles of a mapping whose learning is stopped don't learn either, until it is started
         let prepared = self.prepare_rules(&pair, rules, self.are_bundles_frozen(&pair) == Some(true))?;
 

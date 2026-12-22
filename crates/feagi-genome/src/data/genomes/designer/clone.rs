@@ -1,7 +1,8 @@
 //! Copying a cortical area of the genome, with its mappings
 
+use super::board::BoardArea;
 use super::mapping_edit::PreparedRules;
-use super::{CreateMemoryInputError, GenomeConnectomeEditError, GenomeDesigner, ReplaceMappingError};
+use super::{BoardRuleError, CreateMemoryInputError, GenomeConnectomeEditError, GenomeDesigner, ReplaceMappingError};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
@@ -23,6 +24,9 @@ pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
     /// The others are of a kind of which there can't be a second one, or are held together with other areas
     #[error("Cortical area {0} is not a custom or memory area")]
     NotCustomArea(CorticalIdentifier),
+    /// The copy would be connected across the edge of a region without being a port of it
+    #[error(transparent)]
+    BoardRule(#[from] BoardRuleError),
     /// A twin is written by its memory area only
     #[error("Cortical area {0} plays back a memory, and that connection can't be copied")]
     MemoryInputNotCloneable(CorticalIdentifier),
@@ -87,6 +91,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if self.contains_cortical_area_id(&copy_id) {
             return Err(Error::CollidingCorticalID(copy_id));
         }
+        let board_copy = BoardArea { region: area.parent_region, name: metadata.name.clone() };
         let mut copy = CorticalAreaContainer::new(
             metadata,
             positioning,
@@ -112,6 +117,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             true => self.prepare_mappings_of_copy(source, copy_id).map_err(Error::MappingsRefused)?,
             false => Vec::new(),
         };
+
+        // The copy is on no list of ports, so what it is connected to across an edge is refused before it is made. The twins the copy
+        // gets are not judged, as making a twin never is
+        let wires: Vec<(CorticalIdentifier, CorticalIdentifier)> = mappings
+            .iter()
+            .filter(|(_, rules)| !rules.is_empty())
+            .map(|(pair, _)| (pair.source, pair.destination))
+            .chain(inputs.iter().map(|id| (id.source, id.memory)))
+            .chain(learned.iter().map(|(pair, _)| (pair.source, pair.destination)))
+            .collect();
+        let mut board = self.board();
+        board.areas.insert(copy_id, board_copy);
+        board.check_new_wires(&wires)?;
 
         let edit_paused = self.edit_will_pause();
         let result = match self.insert_cortical_area(copy_id, copy).await {
