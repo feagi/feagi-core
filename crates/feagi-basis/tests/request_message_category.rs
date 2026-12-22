@@ -4,7 +4,7 @@ use feagi_basis::feagi_message::feagi_message_path::parameters::MessagePathSlotE
 use feagi_basis::feagi_message::feagi_message_path::FeagiMessagePath;
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
 use feagi_basis::feagi_message::request::feagi_request_message::FeagiRequestMessage;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiMessageErrorVisitor, FeagiRequestCategory};
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::{NMDes, NNull};
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiMessageError, FeagiUnexpectedError};
 
@@ -293,6 +293,27 @@ fn responses_serialize_as_their_payload_or_error() {
     let error = CoffeeShopResponses::ReadOrder(Err(ReadOrderFeagiRequestMessageError::OrderNotFound));
     assert_eq!(serde_json::to_string(&error).unwrap(), r#""OrderNotFound""#);
     assert!(CoffeeShopRequestCategory::response_is_error(&error));
+}
+
+/// Gives the text of the error it is shown
+struct ErrorText;
+
+impl FeagiMessageErrorVisitor for ErrorText {
+    type Output = String;
+
+    fn visit<Error: FeagiMessageError>(self, error: &Error) -> String {
+        error.to_string()
+    }
+}
+
+#[test]
+fn the_error_of_a_failed_response_can_be_read() {
+    let ok = CoffeeShopResponses::ReadOrder(Ok(ReadOrderFeagiRequestMessageResponse { drink: 2, price: None }));
+    assert_eq!(CoffeeShopRequestCategory::visit_response_error(&ok, ErrorText), None);
+    assert_eq!(CoffeeShopRequestCategory::visit_response_error(&CoffeeShopResponses::Nothing, ErrorText), None);
+
+    let error = CoffeeShopResponses::ReadOrder(Err(ReadOrderFeagiRequestMessageError::OrderNotFound));
+    assert_eq!(CoffeeShopRequestCategory::visit_response_error(&error, ErrorText).as_deref(), Some("No order has that ID"));
 }
 
 //endregion

@@ -215,6 +215,7 @@ impl FeagiRequestMessageCategory {
         let mut response_variants = proc_macro2::TokenStream::new();
         let mut response_serialize_arms = proc_macro2::TokenStream::new();
         let mut response_error_arms = proc_macro2::TokenStream::new();
+        let mut visit_error_arms = proc_macro2::TokenStream::new();
         let mut not_implemented_arms = proc_macro2::TokenStream::new();
         let mut froms = proc_macro2::TokenStream::new();
         let mut descriptors = Vec::new();
@@ -239,6 +240,11 @@ impl FeagiRequestMessageCategory {
             });
             response_error_arms.extend(quote! {
                 #response_enum::#variant(::core::result::Result::Err(_)) => true,
+            });
+            visit_error_arms.extend(quote! {
+                #response_enum::#variant(::core::result::Result::Err(response_error)) => ::core::option::Option::Some(
+                    #basis::feagi_message::request::feagi_request_message_category::FeagiMessageErrorVisitor::visit(visitor, response_error),
+                ),
             });
             not_implemented_arms.extend(quote! {
                 #request_enum::#variant(_) => #response_enum::#variant(::core::result::Result::Err(
@@ -348,6 +354,16 @@ impl FeagiRequestMessageCategory {
                     match response {
                         #response_error_arms
                         _ => false,
+                    }
+                }
+
+                fn visit_response_error<Visitor: #basis::feagi_message::request::feagi_request_message_category::FeagiMessageErrorVisitor>(
+                    response: &#response_enum,
+                    visitor: Visitor,
+                ) -> ::core::option::Option<Visitor::Output> {
+                    match response {
+                        #visit_error_arms
+                        _ => ::core::option::Option::None,
                     }
                 }
 
