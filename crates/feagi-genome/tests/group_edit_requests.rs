@@ -27,7 +27,11 @@ fn a_group_is_taken_as_a_number_float_or_text_and_the_id_stays() {
     let (mut brain, [first, _], _) = brain();
     for (written, read) in [(json!(2), 2), (json!(3.0), 3), (json!("4"), 4)] {
         let reply = brain.edit(&first, json!({"group_id": written})).unwrap();
-        assert_eq!(reply["result"]["cortical_id"].as_str().or(reply["cortical_id"].as_str()), Some(first.as_str()), "{reply}");
+        assert_eq!(
+            reply["result"]["cortical_id"].as_str().or(reply["cortical_id"].as_str()),
+            Some(first.as_str()),
+            "{reply}"
+        );
         assert_eq!(group(&mut brain, &first), json!(read));
     }
     brain.stop();
@@ -37,11 +41,16 @@ fn a_group_is_taken_as_a_number_float_or_text_and_the_id_stays() {
 fn a_refused_move_changes_nothing_and_a_swap_works() {
     let (mut brain, [first, second], other) = brain();
     let before = brain.area_properties(&first);
-    assert_eq!(brain.edit(&first, json!({"group_id": 1, "cortical_name": "Moved"})).unwrap_err(), json!("GroupTaken"));
+    assert_eq!(
+        brain.edit(&first, json!({"group_id": 1, "cortical_name": "Moved"})).unwrap_err(),
+        json!("GroupTaken")
+    );
     assert_eq!(brain.edit(&other, json!({"group_id": 1})).unwrap_err(), json!("NotOfAUnit"));
     assert_eq!(brain.edit(&first, json!({"group_id": 70000})).unwrap_err(), json!("InvalidInput"));
     assert_eq!(brain.area_properties(&first), before);
-    brain.edit_multi(json!({"cortical_id_list": [first, second], first.as_str(): {"group_id": 1}, second.as_str(): {"group_id": 0}})).unwrap();
+    brain
+        .edit_multi(json!({"cortical_id_list": [first, second], first.as_str(): {"group_id": 1}, second.as_str(): {"group_id": 0}}))
+        .unwrap();
     assert_eq!((group(&mut brain, &first), group(&mut brain, &second)), (json!(1), json!(0)));
     assert_eq!(brain.edit_multi(json!({"cortical_id_list": []})).unwrap_err(), json!("InvalidInput"));
     brain.stop();

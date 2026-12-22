@@ -22,8 +22,18 @@ fn old_spellings_change_what_their_keys_do() {
         ("coordinate_2d", json!({"x": 7, "y": 8}), "coordinates_2d", json!([7, 8])),
         ("firing_threshold", json!(3.0), "neuron_fire_threshold", json!(3.0)),
         ("firing_threshold_limit", json!(9.0), "neuron_firing_threshold_limit", json!(9.0)),
-        ("firing_threshold_increment", json!(0.5), "neuron_fire_threshold_increment", json!([0.5, 0.5, 0.5])),
-        ("firing_threshold_increment_y", json!(1.0), "neuron_fire_threshold_increment", json!([0.5, 1.0, 0.5])),
+        (
+            "firing_threshold_increment",
+            json!(0.5),
+            "neuron_fire_threshold_increment",
+            json!([0.5, 0.5, 0.5]),
+        ),
+        (
+            "firing_threshold_increment_y",
+            json!(1.0),
+            "neuron_fire_threshold_increment",
+            json!([0.5, 1.0, 0.5]),
+        ),
         ("refrac", json!(2), "neuron_refractory_period", json!(2)),
         ("leak", json!(0.25), "neuron_leak_coefficient", json!(0.25)),
         ("snooze_length", json!(4), "neuron_snooze_period", json!(4)),
@@ -34,7 +44,9 @@ fn old_spellings_change_what_their_keys_do() {
         ("mp_charge_accumulation", json!(true), "neuron_mp_charge_accumulation", json!(true)),
     ];
     for (key, value, read_as, expected) in spellings {
-        brain.edit(&area, json!({key: value, "requester_agent_id": "somebody"})).unwrap_or_else(|error| panic!("{key}: {error}"));
+        brain
+            .edit(&area, json!({key: value, "requester_agent_id": "somebody"}))
+            .unwrap_or_else(|error| panic!("{key}: {error}"));
         assert_eq!(brain.area_properties(&area)[read_as], expected, "{key}");
     }
     brain.stop();
@@ -57,9 +69,18 @@ fn leaks_are_set_and_cleared() {
     assert_eq!(steps(&mut brain, json!({"rate_modulated_leak": null, "neuron_constant_leak": 0.0})), 1);
     for (body, refusal) in [
         (json!({"neuron_constant_leak": -0.5}), json!("InvalidInput")),
-        (json!({"rate_modulated_leak": {"enabled": true, "update_rule": "other"}}), json!("InvalidInput")),
-        (json!({"rate_modulated_leak": {"enabled": true, "arm_epoch": 2}}), json!({"FieldsNotSupported": "rate_modulated_leak.arm_epoch"})),
-        (json!({"sensory_hold_last_frame": true}), json!({"FieldsNotSupported": "sensory_hold_last_frame"})),
+        (
+            json!({"rate_modulated_leak": {"enabled": true, "update_rule": "other"}}),
+            json!("InvalidInput"),
+        ),
+        (
+            json!({"rate_modulated_leak": {"enabled": true, "arm_epoch": 2}}),
+            json!({"FieldsNotSupported": "rate_modulated_leak.arm_epoch"}),
+        ),
+        (
+            json!({"sensory_hold_last_frame": true}),
+            json!({"FieldsNotSupported": "sensory_hold_last_frame"}),
+        ),
         (json!({"spike_train": true}), json!({"FieldsNotSupported": "spike_train"})),
     ] {
         assert_eq!(brain.edit(&area, body.clone()).unwrap_err(), refusal, "{body}");

@@ -1,6 +1,9 @@
 //! Making the areas of a sensor or motor unit in the genome and the connectome together
 
-use super::{free_position, voxel_dimensions, CreateCorticalAreaError, ForgettingMemoryArea, ResizeNeeded, ResizedForMemories, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
+use super::{
+    free_position, voxel_dimensions, CreateCorticalAreaError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner,
+    ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories,
+};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -125,7 +128,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 if existing != Some(dimensions) || has_other_channels {
                     let channels = unit_area.channels();
                     // As if they may forget, so that whatever else is wrong is what is refused
-                    let needed = self.check_resize(&id, dimensions, channels, None, ResizeMemories::Forget)
+                    let needed = self
+                        .check_resize(&id, dimensions, channels, None, ResizeMemories::Forget)
                         .map_err(|error| Error::Resize { id, error })?;
                     // Another number of channels alone leaves the neurons, and so the memories
                     if matches!(needed, ResizeNeeded::Neurons(_)) {
@@ -197,7 +201,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         let mut created = Vec::new();
         if new_areas.is_empty() {
-            return Ok(UnitAreasMade { created, resized, for_memories });
+            return Ok(UnitAreasMade {
+                created,
+                resized,
+                for_memories,
+            });
         }
         // One pause for all of them
         let edit_paused = self.edit_will_pause();
@@ -213,7 +221,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let resumed = self.resume_after_edit(edit_paused).await;
         inserted?;
         resumed?;
-        Ok(UnitAreasMade { created, resized, for_memories })
+        Ok(UnitAreasMade {
+            created,
+            resized,
+            for_memories,
+        })
     }
 }
 

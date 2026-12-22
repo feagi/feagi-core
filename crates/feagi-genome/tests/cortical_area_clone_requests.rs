@@ -157,7 +157,9 @@ fn memories(brain: &mut RealBrain, id: &str) -> Vec<Value> {
 fn recalls(brain: &mut RealBrain, id: &str, number: &Value) -> u64 {
     let listed = memories(brain, id);
     let found = listed.iter().find(|memory| &memory["number"] == number);
-    found.unwrap_or_else(|| panic!("memory {number} is forgotten: {listed:?}"))["times_recalled"].as_u64().unwrap()
+    found.unwrap_or_else(|| panic!("memory {number} is forgotten: {listed:?}"))["times_recalled"]
+        .as_u64()
+        .unwrap()
 }
 
 fn wait_until(brain: &mut RealBrain, what: &str, mut is_so: impl FnMut(&mut RealBrain) -> bool) {
@@ -172,13 +174,21 @@ fn wait_until(brain: &mut RealBrain, what: &str, mut is_so: impl FnMut(&mut Real
 fn a_memory_area_that_gets_another_input_forgets_nothing() {
     let (mut brain, layout) = brain();
     let fed = base_64(&layout.areas[0].0).as_str().to_string();
-    let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+    let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     brain
-        .edit(&memory, json!({"neuron_init_lifespan": 1_000_000, "neuron_longterm_mem_threshold": 2_000_000}))
+        .edit(
+            &memory,
+            json!({"neuron_init_lifespan": 1_000_000, "neuron_longterm_mem_threshold": 2_000_000}),
+        )
         .unwrap();
     brain.edit_mapping_properties(&fed, &memory, json!([input_rule()])).unwrap();
     wait_until(&mut brain, "a recalled memory", |brain| {
-        memories(brain, &memory).first().is_some_and(|first| first["times_recalled"].as_u64() > Some(3))
+        memories(brain, &memory)
+            .first()
+            .is_some_and(|first| first["times_recalled"].as_u64() > Some(3))
     });
     let held = memories(&mut brain, &memory);
     let numbers: Vec<Value> = held.iter().map(|memory| memory["number"].clone()).collect();
@@ -188,7 +198,9 @@ fn a_memory_area_that_gets_another_input_forgets_nothing() {
     for number in &numbers {
         recalls(&mut brain, &memory, number);
     }
-    wait_until(&mut brain, "a memory of both inputs", |brain| memories(brain, &memory).len() > numbers.len());
+    wait_until(&mut brain, "a memory of both inputs", |brain| {
+        memories(brain, &memory).len() > numbers.len()
+    });
     let before: Vec<u64> = numbers.iter().map(|number| recalls(&mut brain, &memory, number)).collect();
     let from = brain.burst_count();
     wait_until(&mut brain, "more bursts", |brain| brain.burst_count() > from + 20);
@@ -216,12 +228,18 @@ fn a_memory_area_is_cloned_with_its_settings_inputs_and_learned_mappings() {
     let fed = base_64(&layout.areas[0].0).as_str().to_string();
     let power = layout.power.to_base_64().to_string();
     let area = |brain: &mut RealBrain, sub_group| {
-        brain.create(&layout.region, [1, 1, 1], sub_group).unwrap()["cortical_id"].as_str().unwrap().to_string()
+        brain.create(&layout.region, [1, 1, 1], sub_group).unwrap()["cortical_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
     };
     let memory = area(&mut brain, Some("MEMORY"));
     let other = area(&mut brain, Some("MEMORY"));
     brain
-        .edit(&memory, json!({"neuron_init_lifespan": 1_000_000, "neuron_longterm_mem_threshold": 2_000_000}))
+        .edit(
+            &memory,
+            json!({"neuron_init_lifespan": 1_000_000, "neuron_longterm_mem_threshold": 2_000_000}),
+        )
         .unwrap();
     for source in [&fed, &power] {
         brain.edit_mapping_properties(source, &memory, json!([input_rule()])).unwrap();
@@ -235,7 +253,13 @@ fn a_memory_area_is_cloned_with_its_settings_inputs_and_learned_mappings() {
 
     let clone_id = cloned(&mut brain, &memory, true);
     let (of_source, of_clone) = (brain.area_properties(&memory), brain.area_properties(&clone_id));
-    for field in ["neuron_init_lifespan", "neuron_longterm_mem_threshold", "parent_region_id", "cortical_type", "temporal_depth"] {
+    for field in [
+        "neuron_init_lifespan",
+        "neuron_longterm_mem_threshold",
+        "parent_region_id",
+        "cortical_type",
+        "temporal_depth",
+    ] {
         assert_eq!(of_clone[field], of_source[field], "{field}");
     }
     for source in [&fed, &power] {
@@ -245,7 +269,10 @@ fn a_memory_area_is_cloned_with_its_settings_inputs_and_learned_mappings() {
     let pairs = brain.mapping_pairs();
     let (of_source, of_clone) = (leads_to(&pairs, &memory), leads_to(&pairs, &clone_id));
     assert_eq!(of_clone.len(), of_source.len());
-    assert!(of_clone.iter().all(|twin| twin == &other || !of_source.contains(twin)), "{of_source:?} {of_clone:?}");
+    assert!(
+        of_clone.iter().all(|twin| twin == &other || !of_source.contains(twin)),
+        "{of_source:?} {of_clone:?}"
+    );
     assert!(memories(&mut brain, &memory).len() >= held);
 
     // A custom area that feeds a memory area: the copy feeds it too, with a twin of its own

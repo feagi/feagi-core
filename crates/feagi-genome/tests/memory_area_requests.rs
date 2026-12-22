@@ -652,14 +652,23 @@ fn a_unit_is_only_resized_by_creating_it_again_once_the_caller_lets_the_memories
     let mut brain = RealBrain::start(genome);
     // Area 1 of the unit has incremental frames
     let servo = |channels| unit_message("opse", "OPU", channels, &[(0, 1), (1, 1 | 1 << 8), (2, 1)]);
-    let made: Vec<String> = brain.create_unit(servo(2)).unwrap()["cortical_ids"].as_str().unwrap().split(", ").map(str::to_string).collect();
+    let made: Vec<String> = brain.create_unit(servo(2)).unwrap()["cortical_ids"]
+        .as_str()
+        .unwrap()
+        .split(", ")
+        .map(str::to_string)
+        .collect();
     // Two areas of the unit, each with a memory of its own
     let source = base_64(&layout.areas[0].0).as_str().to_string();
-    let all_to_all = json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 100, "plasticity_flag": false});
+    let all_to_all =
+        json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 100, "plasticity_flag": false});
     let memories: Vec<(String, u64)> = made[..2]
         .iter()
         .map(|area| {
-            let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"].as_str().unwrap().to_string();
+            let memory = brain.create(&layout.region, [1, 1, 1], Some("MEMORY")).unwrap()["cortical_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
             brain.edit_mapping_properties(&source, area, json!([all_to_all])).unwrap();
             brain.edit_mapping_properties(area, &memory, json!([memory_rule()])).unwrap();
             let held = freeze_holding_memories(&mut brain, &memory);
@@ -676,9 +685,17 @@ fn a_unit_is_only_resized_by_creating_it_again_once_the_caller_lets_the_memories
     let refused = brain.create_unit(servo(5)).unwrap_err();
     assert_eq!(refused["ResizeRefused"]["cortical_id"], made[0].as_str(), "{refused}");
     let named = &refused["ResizeRefused"]["reason"]["ResizeForgetsMemories"];
-    let listed: Vec<(&str, u64)> = named["memory_areas"].as_array().unwrap().iter().map(|area| (area["cortical_id"].as_str().unwrap(), area["memories"].as_u64().unwrap())).collect();
+    let listed: Vec<(&str, u64)> = named["memory_areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|area| (area["cortical_id"].as_str().unwrap(), area["memories"].as_u64().unwrap()))
+        .collect();
     assert_eq!(listed.len(), 2, "{refused}");
-    assert!(memories.iter().all(|(memory, held)| listed.contains(&(memory.as_str(), *held))), "{refused}");
+    assert!(
+        memories.iter().all(|(memory, held)| listed.contains(&(memory.as_str(), *held))),
+        "{refused}"
+    );
     assert_eq!(everything(&mut brain), before);
 
     let mut with_go = servo(5);
@@ -687,7 +704,12 @@ fn a_unit_is_only_resized_by_creating_it_again_once_the_caller_lets_the_memories
     assert_eq!(reply["message"], "Created 0 cortical areas, resized 3");
     let forgotten = reply["forgotten_memories"].as_array().unwrap();
     assert_eq!(forgotten.len(), 2, "{reply}");
-    assert!(memories.iter().all(|(memory, held)| forgotten.contains(&json!({"cortical_id": memory, "memories": held}))), "{reply}");
+    assert!(
+        memories
+            .iter()
+            .all(|(memory, held)| forgotten.contains(&json!({"cortical_id": memory, "memories": held}))),
+        "{reply}"
+    );
     // Areas of units are given no twins
     assert!(reply["resized_twins"].is_null(), "{reply}");
     assert!(memories.iter().all(|(memory, _)| memories_held(&mut brain, memory) == 0));

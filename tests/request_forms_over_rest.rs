@@ -133,7 +133,12 @@ fn bodies_in_the_old_forms_are_taken() {
 }
 
 fn properties(address: SocketAddr, id: &Value) -> Value {
-    let (status, body) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": id})));
+    let (status, body) = call(
+        address,
+        "POST",
+        "/v1/cortical_area/cortical_area_properties",
+        Some(&json!({"cortical_id": id})),
+    );
     assert_eq!(status, 200, "{body}");
     body
 }
@@ -143,21 +148,35 @@ fn the_lenient_create_bodies_of_the_old_interface_are_taken() {
     let (_brain, address, region) = start_server();
 
     // A memory area asked for in small letters, with dimensions it does not have
-    for (sub_group, key, dimensions) in [("memory", "psp_uniform_distribution", [5, 6, 7]), ("Memory", "neuron_psp_uniform_distribution", [0, 0, 0])] {
+    for (sub_group, key, dimensions) in [
+        ("memory", "psp_uniform_distribution", [5, 6, 7]),
+        ("Memory", "neuron_psp_uniform_distribution", [0, 0, 0]),
+    ] {
         for is_uniform in [true, false] {
             let mut body = json!({"cortical_name": "Kept", "cortical_dimensions": dimensions, "coordinates_3d": [0, 900, 0], "brain_region_id": region, "sub_group_id": sub_group});
             body[key] = json!(is_uniform);
             let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&body));
             assert_eq!(status, 200, "{made}");
             let area = properties(address, &made["cortical_id"]);
-            assert_eq!((&area["cortical_group"], &area["cortical_dimensions"], &area["neuron_psp_uniform_distribution"]), (&json!("MEMORY"), &json!([1, 1, 1]), &json!(is_uniform)), "{area}");
+            assert_eq!(
+                (
+                    &area["cortical_group"],
+                    &area["cortical_dimensions"],
+                    &area["neuron_psp_uniform_distribution"]
+                ),
+                (&json!("MEMORY"), &json!([1, 1, 1]), &json!(is_uniform)),
+                "{area}"
+            );
         }
     }
     for is_uniform in [true, false] {
         let body = json!({"cortical_name": "Plain", "cortical_dimensions": [2, 1, 1], "coordinates_3d": [0, 950, 0], "brain_region_id": region, "neuron_psp_uniform_distribution": is_uniform});
         let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&body));
         assert_eq!(status, 200, "{made}");
-        assert_eq!(properties(address, &made["cortical_id"])["neuron_psp_uniform_distribution"], json!(is_uniform));
+        assert_eq!(
+            properties(address, &made["cortical_id"])["neuron_psp_uniform_distribution"],
+            json!(is_uniform)
+        );
     }
 
     // Numbers written as fractions or as text
@@ -166,7 +185,11 @@ fn the_lenient_create_bodies_of_the_old_interface_are_taken() {
         let (status, made) = call(address, "POST", "/v1/cortical_area/cortical_area", Some(&body));
         assert_eq!(status, 200, "{made}");
         let area = properties(address, &made["cortical_id"]);
-        assert_eq!((&area["dev_count"], &area["neuron_psp_uniform_distribution"]), (&json!(2), &json!(true)), "{area}");
+        assert_eq!(
+            (&area["dev_count"], &area["neuron_psp_uniform_distribution"]),
+            (&json!(2), &json!(true)),
+            "{area}"
+        );
     }
     for wrong in [json!(2.5), json!(-1), json!("two")] {
         let body = json!({"cortical_id": "omot", "cortical_type": "OPU", "device_count": wrong, "coordinates_3d": [0, 990, 0], "data_type_configs_by_subunit": {"0": 5}});

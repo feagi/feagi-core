@@ -168,12 +168,27 @@ fn calls_that_did_nothing_answer_as_before() {
         ("POST", "/v1/training/config", None, done("Training configured successfully")),
         ("GET", "/v1/agent/shared_mem", None, json!({})),
         ("GET", "/v1/cortical_area/visualization", None, json!({"enabled": true})),
-        ("POST", "/v1/cortical_area/batch_operations", Some(json!([{"a": 1}])), json!({"processed": 0})),
-        ("DELETE", "/v1/cortical_area/bulk_delete", Some(json!(["_power"])), json!({"deleted_count": 0})),
+        (
+            "POST",
+            "/v1/cortical_area/batch_operations",
+            Some(json!([{"a": 1}])),
+            json!({"processed": 0}),
+        ),
+        (
+            "DELETE",
+            "/v1/cortical_area/bulk_delete",
+            Some(json!(["_power"])),
+            json!({"deleted_count": 0}),
+        ),
         ("GET", "/v1/cortical_area/mapping_restrictions?a=1", None, json!({})),
         ("POST", "/v1/cortical_area/mapping_restrictions", Some(json!({"a": "b"})), json!({})),
         ("POST", "/v1/cortical_area/mapping_restrictions_between_areas", Some(json!({})), json!({})),
-        ("POST", "/v1/cortical_area/cortical_type_options", None, json!(["Sensory", "Motor", "Custom", "Memory"])),
+        (
+            "POST",
+            "/v1/cortical_area/cortical_type_options",
+            None,
+            json!(["Sensory", "Motor", "Custom", "Memory"]),
+        ),
         (
             "POST",
             "/v1/agent/configure",
@@ -184,7 +199,12 @@ fn calls_that_did_nothing_answer_as_before() {
     for (method, path, body, reply) in calls {
         assert_eq!(call(address, method, path, body.as_ref()), (200, reply), "{method} {path}");
     }
-    for (method, path) in [("POST", "/v1/cortical_area/resize"), ("PUT", "/v1/cortical_area/coordinates_3d"), ("POST", "/v1/cortical_area/reposition"), ("PUT", "/v1/cortical_area/coord_3d")] {
+    for (method, path) in [
+        ("POST", "/v1/cortical_area/resize"),
+        ("PUT", "/v1/cortical_area/coordinates_3d"),
+        ("POST", "/v1/cortical_area/reposition"),
+        ("PUT", "/v1/cortical_area/coord_3d"),
+    ] {
         assert_eq!(call(address, method, path, Some(&json!({}))).0, 404, "{method} {path}");
     }
 
@@ -207,7 +227,11 @@ fn calls_that_did_nothing_answer_as_before() {
         );
     }
     for path in ["/v1/cortical_area/coord_2d", "/v1/cortical_area/suppress_cortical_visibility"] {
-        assert_eq!(call(address, "PUT", path, Some(&json!({}))), (500, refusal(500, "Not yet implemented")), "{path}");
+        assert_eq!(
+            call(address, "PUT", path, Some(&json!({}))),
+            (500, refusal(500, "Not yet implemented")),
+            "{path}"
+        );
     }
     assert_eq!(
         call(address, "POST", "/v1/feagi/genome/append", None),

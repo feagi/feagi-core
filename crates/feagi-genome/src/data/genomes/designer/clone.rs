@@ -7,11 +7,11 @@ use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, Cort
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::data::containers::cortical_area::CorticalAreaContainer;
+use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
@@ -86,7 +86,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         );
         let has_modulators = !copy.modulators.is_empty();
         let (inputs, learned) = match with_mappings {
-            true => (self.memory_inputs_of_copy(source, copy_id)?, self.learned_mappings_of_copy(source, copy_id)),
+            true => (
+                self.memory_inputs_of_copy(source, copy_id)?,
+                self.learned_mappings_of_copy(source, copy_id),
+            ),
             false => (Vec::new(), Vec::new()),
         };
         let learned_lists = learned.iter().filter(|(_, mapping)| !mapping.modulators.is_empty()).count();
@@ -127,14 +130,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let mut inputs = Vec::new();
         for (id, input) in &self.memory_inputs {
             if id.memory == area {
-                inputs.push(CorticalMappingMemoryInputIdentifier { source: id.source, memory: copy });
+                inputs.push(CorticalMappingMemoryInputIdentifier {
+                    source: id.source,
+                    memory: copy,
+                });
             }
             if id.source == area {
-                let twins = self.memory_inputs.iter().filter(|(other, input)| other.memory == id.memory && input.twin.is_some()).count();
+                let twins = self
+                    .memory_inputs
+                    .iter()
+                    .filter(|(other, input)| other.memory == id.memory && input.twin.is_some())
+                    .count();
                 if input.twin.is_some() && twins >= MOST_REPLAY_TWINS {
-                    return Err(CloneCorticalAreaError::MemoryInputRefused(CreateMemoryInputError::TooManyTwins(id.memory)));
+                    return Err(CloneCorticalAreaError::MemoryInputRefused(CreateMemoryInputError::TooManyTwins(
+                        id.memory,
+                    )));
                 }
-                inputs.push(CorticalMappingMemoryInputIdentifier { source: copy, memory: id.memory });
+                inputs.push(CorticalMappingMemoryInputIdentifier {
+                    source: copy,
+                    memory: id.memory,
+                });
             }
         }
         inputs.sort_by_key(|id| (id.source.to_bytes(), id.memory.to_bytes()));
@@ -153,7 +168,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .iter()
             .filter(|(pair, _)| pair.source == area || pair.destination == area)
             .map(|(pair, mapping)| {
-                let of_copy = CorticalMappingLearnedMappingIdentifier { source: instead(pair.source), destination: instead(pair.destination) };
+                let of_copy = CorticalMappingLearnedMappingIdentifier {
+                    source: instead(pair.source),
+                    destination: instead(pair.destination),
+                };
                 (of_copy, mapping.clone())
             })
             .collect();
@@ -170,7 +188,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     ) -> Result<(), CloneCorticalAreaError<FIQ>> {
         use CloneCorticalAreaError as Error;
         if !mappings.is_empty() {
-            self.rebuild_mappings(mappings).await.map_err(Error::MappingsRefused)?.map_err(Error::Connectome)?;
+            self.rebuild_mappings(mappings)
+                .await
+                .map_err(Error::MappingsRefused)?
+                .map_err(Error::Connectome)?;
         }
         for id in inputs {
             self.create_memory_input(id.source, id.memory).await.map_err(Error::MemoryInputRefused)?;
@@ -183,8 +204,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Removes a copy that could not be connected. Its memory inputs go first, as that takes their twins too
     async fn take_copy_away(&mut self, copy: CorticalIdentifier) -> Result<(), CloneCorticalAreaError<FIQ>> {
-        let inputs: Vec<CorticalMappingMemoryInputIdentifier> =
-            self.memory_inputs.keys().filter(|id| id.source == copy || id.memory == copy).copied().collect();
+        let inputs: Vec<CorticalMappingMemoryInputIdentifier> = self
+            .memory_inputs
+            .keys()
+            .filter(|id| id.source == copy || id.memory == copy)
+            .copied()
+            .collect();
         for id in inputs {
             if self.remove_memory_input(id).await.is_err() {
                 // The twin would stay without an owner

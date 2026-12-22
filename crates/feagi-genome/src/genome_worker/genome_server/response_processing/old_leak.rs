@@ -34,13 +34,28 @@ pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeost
     if !pick(&change.enabled, now.map(|_| true), false) {
         return Some(None);
     }
-    let rule = word(&change.update_rule, now.map(|now| now.rule), [(OLD_LEAK_PROPORTIONAL, LeakRule::Proportional), (OLD_LEAK_COUNTER, LeakRule::Counter)])?;
-    let target = word(&change.leak_target, now.map(|now| now.target), [(OLD_LEAK_COEFFICIENT, LeakTarget::Coefficient), (OLD_LEAK_CURRENT, LeakTarget::Current)])?;
-    let set_point = word(&change.target_mode, now.map(|now| now.set_point), [(OLD_LEAK_AREA, LeakSetPoint::Area), (OLD_LEAK_PER_NEURON, LeakSetPoint::PerNeuron)])?;
+    let rule = word(
+        &change.update_rule,
+        now.map(|now| now.rule),
+        [(OLD_LEAK_PROPORTIONAL, LeakRule::Proportional), (OLD_LEAK_COUNTER, LeakRule::Counter)],
+    )?;
+    let target = word(
+        &change.leak_target,
+        now.map(|now| now.target),
+        [(OLD_LEAK_COEFFICIENT, LeakTarget::Coefficient), (OLD_LEAK_CURRENT, LeakTarget::Current)],
+    )?;
+    let set_point = word(
+        &change.target_mode,
+        now.map(|now| now.set_point),
+        [(OLD_LEAK_AREA, LeakSetPoint::Area), (OLD_LEAK_PER_NEURON, LeakSetPoint::PerNeuron)],
+    )?;
     let silent_neurons = word(
         &change.silent_neurons,
         now.map(|now| now.silent_neurons),
-        [(OLD_LEAK_ONE_SIDED, SilentNeurons::OneSided), (OLD_LEAK_UNREGULATED, SilentNeurons::Unregulated)],
+        [
+            (OLD_LEAK_ONE_SIDED, SilentNeurons::OneSided),
+            (OLD_LEAK_UNREGULATED, SilentNeurons::Unregulated),
+        ],
     )?;
     // The bounds of the other target are of another unit
     let bounds = now.filter(|now| now.target == target);
@@ -49,7 +64,10 @@ pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeost
             pick(&change.leak_min, bounds.map(|now| now.min), OLD_LEAK_MIN),
             pick(&change.leak_max, bounds.map(|now| now.max), OLD_LEAK_MAX),
         ),
-        LeakTarget::Current => (needed(&change.leak_current_min, bounds.map(|now| now.min))?, needed(&change.leak_current_max, bounds.map(|now| now.max))?),
+        LeakTarget::Current => (
+            needed(&change.leak_current_min, bounds.map(|now| now.min))?,
+            needed(&change.leak_current_max, bounds.map(|now| now.max))?,
+        ),
     };
     // Only a counter reads these, and it has to give both
     let counter = now.filter(|now| now.rule == LeakRule::Counter);
@@ -60,7 +78,11 @@ pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeost
         ),
         LeakRule::Proportional => (
             pick(&change.leak_levels, now.map(|now| now.leak_levels), OLD_LEAK_LEVELS),
-            pick(&change.counter_timeout_bursts, now.map(|now| now.counter_timeout_bursts), OLD_LEAK_COUNTER_TIMEOUT),
+            pick(
+                &change.counter_timeout_bursts,
+                now.map(|now| now.counter_timeout_bursts),
+                OLD_LEAK_COUNTER_TIMEOUT,
+            ),
         ),
     };
     if leak_levels < 2 || counter_timeout_bursts < 1 {
@@ -75,15 +97,27 @@ pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeost
         target,
         set_point,
         silent_neurons,
-        target_firing_per_burst: pick(&change.target_firing_per_burst, now.map(|now| now.target_firing_per_burst), OLD_LEAK_TARGET_RATE),
+        target_firing_per_burst: pick(
+            &change.target_firing_per_burst,
+            now.map(|now| now.target_firing_per_burst),
+            OLD_LEAK_TARGET_RATE,
+        ),
         rate_ema_tau_bursts: pick(&change.rate_ema_tau_bursts, now.map(|now| now.rate_ema_tau_bursts), OLD_LEAK_RATE_TAU),
         gain: pick(&change.gain, now.map(|now| now.gain), OLD_LEAK_GAIN),
         min,
         max,
-        update_every_n_bursts: pick(&change.update_every_n_bursts, now.map(|now| now.update_every_n_bursts), OLD_LEAK_UPDATE_EVERY),
+        update_every_n_bursts: pick(
+            &change.update_every_n_bursts,
+            now.map(|now| now.update_every_n_bursts),
+            OLD_LEAK_UPDATE_EVERY,
+        ),
         arm_bursts: pick(&change.arm_bursts, now.map(|now| now.arm_bursts), OLD_LEAK_ARM_BURSTS),
         arm_tau_bursts,
-        min_target_firing_per_burst: pick(&change.min_target_firing_per_burst, now.map(|now| now.min_target_firing_per_burst), OLD_LEAK_MIN_TARGET_RATE),
+        min_target_firing_per_burst: pick(
+            &change.min_target_firing_per_burst,
+            now.map(|now| now.min_target_firing_per_burst),
+            OLD_LEAK_MIN_TARGET_RATE,
+        ),
         leak_levels,
         counter_timeout_bursts,
     }))
