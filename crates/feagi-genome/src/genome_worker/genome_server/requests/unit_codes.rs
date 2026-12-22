@@ -5,7 +5,7 @@
 //! The migrator has a table of the same letters and numbers for reading old IDs. A test of the migrator compares the two
 
 use crate::basis::brain_region_ports::PortKind;
-use crate::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, choices_that_fit};
+use crate::basis::cortical_unit::{choices_that_fit, AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit};
 use feagi_io_units::PoseSchema;
 
 /// The number of a coding has the frames in this bit, set if incremental

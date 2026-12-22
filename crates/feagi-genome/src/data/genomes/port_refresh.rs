@@ -2,10 +2,10 @@
 
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
-use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::basis::cortical_area::CorticalSubType;
 use feagi_io_units::AreaCoding;
 use std::collections::{HashMap, HashSet};
 

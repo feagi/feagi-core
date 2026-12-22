@@ -289,11 +289,19 @@ fn the_visibility_and_sub_group_of_an_area_are_stored_and_read_back() {
 
     brain.edit(&area, json!({"visible": false, "cortical_sub_group": "eyes"})).unwrap();
     let properties = brain.area_properties(&area);
-    assert_eq!((&properties["visible"], &properties["cortical_sub_group"]), (&json!(false), &json!("eyes")));
+    assert_eq!(
+        (&properties["visible"], &properties["cortical_sub_group"]),
+        (&json!(false), &json!("eyes"))
+    );
     let geometry = brain.geometry()[area.as_str()].clone();
-    assert_eq!((&geometry["visible"], &geometry["visualization"], &geometry["cortical_sub_group"]), (&json!(false), &json!(false), &json!("eyes")));
+    assert_eq!(
+        (&geometry["visible"], &geometry["visualization"], &geometry["cortical_sub_group"]),
+        (&json!(false), &json!(false), &json!("eyes"))
+    );
 
-    brain.edit_multi(json!({"cortical_id_list": [area, power], "visible": true, "cortical_sub_group": ""})).unwrap();
+    brain
+        .edit_multi(json!({"cortical_id_list": [area, power], "visible": true, "cortical_sub_group": ""}))
+        .unwrap();
     let properties = brain.area_properties(&area);
     assert_eq!((&properties["visible"], properties.get("cortical_sub_group")), (&json!(true), None));
     brain.stop();

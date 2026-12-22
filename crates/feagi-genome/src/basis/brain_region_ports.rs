@@ -113,7 +113,11 @@ impl PortSignal {
     /// The fields both agree on. The others are not known
     pub(crate) fn agreed_with(self, other: Self) -> Self {
         fn agreed<T: PartialEq>(left: Option<T>, right: Option<T>) -> Option<T> {
-            if left == right { left } else { None }
+            if left == right {
+                left
+            } else {
+                None
+            }
         }
         Self {
             kind: agreed(self.kind, other.kind),

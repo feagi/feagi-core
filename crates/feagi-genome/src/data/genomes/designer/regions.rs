@@ -193,10 +193,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         result
     }
 
-    async fn delete_brain_region_and_members_edit(
-        &mut self,
-        id: &BrainRegionID,
-    ) -> Result<Vec<ModulatorID>, DeleteBrainRegionAndMembersError<FIQ>> {
+    async fn delete_brain_region_and_members_edit(&mut self, id: &BrainRegionID) -> Result<Vec<ModulatorID>, DeleteBrainRegionAndMembersError<FIQ>> {
         self.check_is_inner_region(id)?;
         let mut regions = vec![*id];
         let mut areas: Vec<CorticalIdentifier> = Vec::new();
