@@ -61,6 +61,13 @@ pub(crate) struct MemoryLinksItem {
     pub links: Vec<MemoryLinkItem>,
 }
 
+/// A cortical area, by name
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CorticalAreaSummary {
+    pub cortical_id: CorticalIdentifierBase64,
+    pub cortical_name: String,
+}
+
 define_request_message_category! {
     category_name: "Connectome",
     base_path: "v1/connectome",
@@ -283,6 +290,14 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 total_fires: u64,
+            },
+        },
+        "CorticalAreasListSummary": {
+            path: "cortical_areas/list/summary",
+            description: "The ID and name of every cortical area",
+            alloc_only: true,
+            response: {
+                areas: Vec<CorticalAreaSummary>,
             },
         },
     },

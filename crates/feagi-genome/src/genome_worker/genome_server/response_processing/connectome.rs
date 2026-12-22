@@ -51,6 +51,18 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
                 neuron_count: graph.cortical_areas.values().map(|(area, _)| neuron_count_of(area)).sum(),
                 cortical_area_count: graph.cortical_areas.len() as u64,
             })),
+            // Counted as the stats do
+            ConnectomeRequests::ReadNeuronCount(_) => ConnectomeResponses::ReadNeuronCount(Ok(ReadNeuronCountFeagiRequestMessageResponse {
+                count: i64::try_from(graph.cortical_areas.values().map(|(area, _)| neuron_count_of(area)).sum::<u64>()).unwrap_or(i64::MAX),
+            })),
+            ConnectomeRequests::ReadCorticalAreasListSummary(_) => {
+                let areas = graph
+                    .cortical_areas
+                    .iter()
+                    .map(|(id, (area, _))| CorticalAreaSummary { cortical_id: id.to_base_64(), cortical_name: area.metadata.name.clone() })
+                    .collect();
+                ConnectomeResponses::ReadCorticalAreasListSummary(Ok(ReadCorticalAreasListSummaryFeagiRequestMessageResponse { areas }))
+            }
             ConnectomeRequests::ReadSynapseCount(_) => ConnectomeResponses::ReadSynapseCount(Ok(ReadSynapseCountFeagiRequestMessageResponse {
                 count: i64::try_from(graph.total_synapse_count()).unwrap_or(i64::MAX),
             })),

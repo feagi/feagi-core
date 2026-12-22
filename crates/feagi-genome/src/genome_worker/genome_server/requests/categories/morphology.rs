@@ -247,6 +247,14 @@ define_request_message_category! {
             },
             error: ReadInfoFeagiRequestMessageError,
         },
+        "List": {
+            path: "list",
+            description: "The names of all morphologies in alphabetical order",
+            alloc_only: true,
+            response: {
+                names: Vec<String>,
+            },
+        },
     },
     create: {
         "Morphology": {

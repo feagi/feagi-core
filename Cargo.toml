@@ -152,6 +152,10 @@ required-features = ["runtime_feagi_design_server"]
 name = "request_forms_over_rest"
 required-features = ["runtime_feagi_design_server"]
 
+[[test]]
+name = "read_routes_over_rest"
+required-features = ["runtime_feagi_design_server"]
+
 
 # ============================================================================
 #                             WORKSPACE CONFIGURATION

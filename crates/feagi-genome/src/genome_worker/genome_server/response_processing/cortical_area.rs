@@ -66,6 +66,36 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Motor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadOpu(Ok(ReadOpuFeagiRequestMessageResponse { cortical_ids }))
                 }
+                CorticalAreaRequests::ReadIpuList(_) => {
+                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
+                    CorticalAreaResponses::ReadIpuList(Ok(ReadIpuListFeagiRequestMessageResponse { cortical_ids }))
+                }
+                CorticalAreaRequests::ReadOpuList(_) => {
+                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Motor(_))).map(|id| id.to_base_64()).collect();
+                    CorticalAreaResponses::ReadOpuList(Ok(ReadOpuListFeagiRequestMessageResponse { cortical_ids }))
+                }
+                CorticalAreaRequests::ReadCorticalAreaIndexList(_) => {
+                    let mut indices: Vec<u32> = graph.cortical_areas.values().map(|(_, context)| context.cortical_area_index.quant_to_u32_unchecked()).collect();
+                    indices.sort_unstable();
+                    CorticalAreaResponses::ReadCorticalAreaIndexList(Ok(ReadCorticalAreaIndexListFeagiRequestMessageResponse { indices }))
+                }
+                CorticalAreaRequests::ReadCorticalIdxMapping(_) => {
+                    let mapping = graph
+                        .cortical_areas
+                        .iter()
+                        .map(|(id, (_, context))| (id.to_base_64().as_str().to_string(), context.cortical_area_index.quant_to_u32_unchecked()))
+                        .collect();
+                    CorticalAreaResponses::ReadCorticalIdxMapping(Ok(ReadCorticalIdxMappingFeagiRequestMessageResponse { mapping }))
+                }
+                CorticalAreaRequests::ReadAreaNeuronCount(m) => CorticalAreaResponses::ReadAreaNeuronCount(match neurons_in(graph, &m.cortical_id) {
+                    Some(neuron_count) => Ok(ReadAreaNeuronCountFeagiRequestMessageResponse { neuron_count }),
+                    None => Err(ReadAreaNeuronCountFeagiRequestMessageError::CorticalAreaNotFound),
+                }),
+                CorticalAreaRequests::ReadAreaMemoryUsage(m) => CorticalAreaResponses::ReadAreaMemoryUsage(match neurons_in(graph, &m.cortical_id) {
+                    // The old core's estimate of 48 bytes for each neuron
+                    Some(neurons) => Ok(ReadAreaMemoryUsageFeagiRequestMessageResponse { memory_bytes: neurons.saturating_mul(48) }),
+                    None => Err(ReadAreaMemoryUsageFeagiRequestMessageError::CorticalAreaNotFound),
+                }),
                 CorticalAreaRequests::ReadIpuTypes(_) => {
                     let types = unit_codes::sensors().map(|unit| (unit_codes::unit_key(unit).to_string(), unit_type_metadata(unit))).collect();
                     CorticalAreaResponses::ReadIpuTypes(Ok(ReadIpuTypesFeagiRequestMessageResponse { types }))
@@ -1405,6 +1435,11 @@ fn dimensions_and_density<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContai
 pub(crate) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u64 {
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
     dimensions.as_arr().map(u64::from).iter().product::<u64>() * u64::from(neurons_per_voxel)
+}
+
+/// How many neurons the area with this base 64 ID has, if there is one
+fn neurons_in<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &str) -> Option<u64> {
+    graph.cortical_areas.iter().find(|(id, _)| id.to_base_64().as_str() == cortical_id).map(|(_, (area, _))| neuron_count_of(area))
 }
 
 /// Everything known of a cortical area. Neural parameters are 0 if its neuron model isn't supported

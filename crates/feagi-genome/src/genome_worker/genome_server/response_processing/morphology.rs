@@ -39,6 +39,11 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                         }
                     ))
                 }
+                MorphologyRequests::ReadList(_) => {
+                    let mut names: Vec<String> = morphology_definitions(graph).map(|definition| definition.name).collect();
+                    names.sort();
+                    MorphologyResponses::ReadList(Ok(ReadListFeagiRequestMessageResponse { names }))
+                }
                 MorphologyRequests::ReadMorphologyTypes(_) => {
 
                     // The legacy morphology types, and those added since. This is constant

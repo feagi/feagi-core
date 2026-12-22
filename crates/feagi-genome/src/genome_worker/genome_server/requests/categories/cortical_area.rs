@@ -1170,6 +1170,66 @@ define_request_message_category! {
                 IntrospectionUnavailable: "The engine cannot provide memory runtime detail",
             },
         },
+        "IpuList": {
+            path: "ipu/list",
+            description: "The same as ipu",
+            alloc_only: true,
+            response: {
+                cortical_ids: Vec<CorticalIdentifierBase64>,
+            },
+        },
+        "OpuList": {
+            path: "opu/list",
+            description: "The same as opu",
+            alloc_only: true,
+            response: {
+                cortical_ids: Vec<CorticalIdentifierBase64>,
+            },
+        },
+        "CorticalAreaIndexList": {
+            path: "cortical_area_index_list",
+            description: "The indices of all cortical areas in the connectome",
+            alloc_only: true,
+            response: {
+                indices: Vec<u32>,
+            },
+        },
+        "CorticalIdxMapping": {
+            path: "cortical_idx_mapping",
+            description: "The index of every cortical area in the connectome",
+            alloc_only: true,
+            response: {
+                mapping: std::collections::BTreeMap<String, u32>,
+            },
+        },
+        "AreaNeuronCount": {
+            path: ":cortical_id<String>/neuron_count",
+            path_item_descriptions: {
+                cortical_id: "Cortical area ID",
+            },
+            description: "How many neurons a cortical area has",
+            alloc_only: true,
+            response: {
+                neuron_count: u64,
+            },
+            error: {
+                CorticalAreaNotFound: "The cortical area does not exist",
+            },
+        },
+        "AreaMemoryUsage": {
+            path: ":cortical_id<String>/memory_usage",
+            path_item_descriptions: {
+                cortical_id: "Cortical area ID",
+            },
+            description: "Roughly how much memory the neurons of a cortical area take",
+            alloc_only: true,
+            response: {
+                memory_bytes: u64,
+            },
+            error: {
+                CorticalAreaNotFound: "The cortical area does not exist",
+            },
+        },
     },
     create: {
         "CorticalNameLocation": {

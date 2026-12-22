@@ -45,6 +45,13 @@ pub const GENOME_LEGACY_REPLIES: &[FeagiLegacyReply] = &[
     sole(FeagiMessageEnum::Create, "v1/morphology/morphology_usage"),
     empty(FeagiMessageEnum::Delete, "v1/modulator/modulator"),
     empty(FeagiMessageEnum::Edit, "v1/modulator/rename"),
+    sole(FeagiMessageEnum::Read, "v1/cortical_area/ipu/list"),
+    sole(FeagiMessageEnum::Read, "v1/cortical_area/opu/list"),
+    sole(FeagiMessageEnum::Read, "v1/cortical_area/cortical_area_index_list"),
+    sole(FeagiMessageEnum::Read, "v1/cortical_area/cortical_idx_mapping"),
+    sole(FeagiMessageEnum::Read, "v1/cortical_area/:cortical_id/neuron_count"),
+    sole(FeagiMessageEnum::Read, "v1/connectome/cortical_areas/list/summary"),
+    sole(FeagiMessageEnum::Read, "v1/morphology/list"),
 ];
 
 const fn takes(method: FeagiMessageEnum, path: &'static str, body: FeagiLegacyBody) -> FeagiLegacyRequest {
