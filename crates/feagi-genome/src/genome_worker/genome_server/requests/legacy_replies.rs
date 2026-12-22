@@ -1,14 +1,24 @@
 //! The calls whose replies or bodies the old interface wrote differently, for the REST server
 
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest};
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::{
+    FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest,
+};
 
 const fn sole(method: FeagiMessageEnum, path: &'static str) -> FeagiLegacyReply {
-    FeagiLegacyReply { method, path, shape: FeagiLegacyReplyShape::SoleField }
+    FeagiLegacyReply {
+        method,
+        path,
+        shape: FeagiLegacyReplyShape::SoleField,
+    }
 }
 
 const fn empty(method: FeagiMessageEnum, path: &'static str) -> FeagiLegacyReply {
-    FeagiLegacyReply { method, path, shape: FeagiLegacyReplyShape::Empty }
+    FeagiLegacyReply {
+        method,
+        path,
+        shape: FeagiLegacyReplyShape::Empty,
+    }
 }
 
 pub const GENOME_LEGACY_REPLIES: &[FeagiLegacyReply] = &[
@@ -59,9 +69,21 @@ const fn takes(method: FeagiMessageEnum, path: &'static str, body: FeagiLegacyBo
 }
 
 pub const GENOME_LEGACY_REQUESTS: &[FeagiLegacyRequest] = &[
-    takes(FeagiMessageEnum::Delete, "v1/cortical_area/multi/cortical_area", FeagiLegacyBody::BareAs("cortical_ids")),
-    takes(FeagiMessageEnum::Create, "v1/cortical_area/multi/cortical_area_properties", FeagiLegacyBody::BareAs("cortical_id_list")),
-    takes(FeagiMessageEnum::Edit, "v1/neuroplasticity/plasticity_queue_depth", FeagiLegacyBody::BareAs("depth")),
+    takes(
+        FeagiMessageEnum::Delete,
+        "v1/cortical_area/multi/cortical_area",
+        FeagiLegacyBody::BareAs("cortical_ids"),
+    ),
+    takes(
+        FeagiMessageEnum::Create,
+        "v1/cortical_area/multi/cortical_area_properties",
+        FeagiLegacyBody::BareAs("cortical_id_list"),
+    ),
+    takes(
+        FeagiMessageEnum::Edit,
+        "v1/neuroplasticity/plasticity_queue_depth",
+        FeagiLegacyBody::BareAs("depth"),
+    ),
     takes(
         FeagiMessageEnum::Edit,
         "v1/morphology/rename",

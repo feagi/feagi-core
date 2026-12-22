@@ -5,7 +5,11 @@ use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageE
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyReply, FeagiLegacyReplyShape};
 
 const fn sole(method: FeagiMessageEnum, path: &'static str) -> FeagiLegacyReply {
-    FeagiLegacyReply { method, path, shape: FeagiLegacyReplyShape::SoleField }
+    FeagiLegacyReply {
+        method,
+        path,
+        shape: FeagiLegacyReplyShape::SoleField,
+    }
 }
 
 pub(crate) const BRAIN_SERVER_LEGACY_REPLIES: &[FeagiLegacyReply] = &[

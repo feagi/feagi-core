@@ -17,18 +17,32 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 type FIQ = FeagiIndexQuantizationLegacy;
 
 fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port")
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
 }
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).expect("server accepts connections");
     let body = body.map(Value::to_string).unwrap_or_default();
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
-    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("response has a status line");
-    let text = response.split_once("\r\n\r\n").map(|(_, body)| body.trim().to_string()).unwrap_or_default();
+    let status = response
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("response has a status line");
+    let text = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.trim().to_string())
+        .unwrap_or_default();
     (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
@@ -58,12 +72,33 @@ fn replies_are_not_wrapped_where_the_old_interface_did_not() {
         body
     };
 
-    for path in ["/v1/cortical_area/ipu", "/v1/cortical_area/opu", "/v1/cortical_area/cortical_types", "/v1/region/regions", "/v1/cortical_mapping/mapping_list", "/v1/morphology/morphology_types", "/v1/modulator/types"] {
+    for path in [
+        "/v1/cortical_area/ipu",
+        "/v1/cortical_area/opu",
+        "/v1/cortical_area/cortical_types",
+        "/v1/region/regions",
+        "/v1/cortical_mapping/mapping_list",
+        "/v1/morphology/morphology_types",
+        "/v1/modulator/types",
+    ] {
         assert!(get(path).is_array(), "{path}: {}", get(path));
     }
-    for path in ["/v1/cortical_area/cortical_id_name_mapping", "/v1/cortical_area/cortical_visibility", "/v1/region/region_titles", "/v1/morphology/list/types"] {
+    for path in [
+        "/v1/cortical_area/cortical_id_name_mapping",
+        "/v1/cortical_area/cortical_visibility",
+        "/v1/region/region_titles",
+        "/v1/morphology/list/types",
+    ] {
         let body = get(path);
-        assert!(body.is_object() && body.as_object().unwrap().keys().all(|key| key != "mapping" && key != "visibility" && key != "titles" && key != "types"), "{path}: {body}");
+        assert!(
+            body.is_object()
+                && body
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|key| key != "mapping" && key != "visibility" && key != "titles" && key != "types"),
+            "{path}: {body}"
+        );
     }
     let locations = get("/v1/cortical_area/cortical_locations_2d");
     assert!(locations.get("locations").is_none(), "{locations}");
@@ -75,10 +110,21 @@ fn replies_are_not_wrapped_where_the_old_interface_did_not() {
     }
     assert_eq!(get("/v1/burst_engine/simulation_timestep"), json!(0.001));
     assert_eq!(get("/v1/connectome/properties/dimensions"), json!([0, 0, 0]));
-    for path in ["/v1/connectome/paths", "/v1/connectome/path", "/v1/connectome/area_neurons", "/v1/connectome/cortical_areas/list/transforming", "/v1/genome/circuits", "/v1/neuroplasticity/transforming"] {
+    for path in [
+        "/v1/connectome/paths",
+        "/v1/connectome/path",
+        "/v1/connectome/area_neurons",
+        "/v1/connectome/cortical_areas/list/transforming",
+        "/v1/genome/circuits",
+        "/v1/neuroplasticity/transforming",
+    ] {
         assert_eq!(get(path), json!([]), "{path}");
     }
-    for path in ["/v1/genome/timestamp", "/v1/genome/genome_number", "/v1/neuroplasticity/plasticity_queue_depth"] {
+    for path in [
+        "/v1/genome/timestamp",
+        "/v1/genome/genome_number",
+        "/v1/neuroplasticity/plasticity_queue_depth",
+    ] {
         assert_eq!(get(path), json!(0), "{path}");
     }
     assert!(get("/v1/system/cortical_area_visualization_skip_rate").is_u64());
@@ -87,18 +133,49 @@ fn replies_are_not_wrapped_where_the_old_interface_did_not() {
     assert!(get("/v1/system/versions")["feagi"].is_string());
     assert!(get("/v1/agent/list").is_array());
 
-    let (status, body) = call(address, "POST", "/v1/morphology/morphology_usage", Some(&json!({"morphology_name": "projector"})));
+    let (status, body) = call(
+        address,
+        "POST",
+        "/v1/morphology/morphology_usage",
+        Some(&json!({"morphology_name": "projector"})),
+    );
     assert!(status == 200 && body.is_array(), "{status} {body}");
-    let (status, body) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": "X19fcG93ZXI=", "dst_cortical_area": "X19fcG93ZXI="})));
+    let (status, body) = call(
+        address,
+        "POST",
+        "/v1/cortical_mapping/mapping_properties",
+        Some(&json!({"src_cortical_area": "X19fcG93ZXI=", "dst_cortical_area": "X19fcG93ZXI="})),
+    );
     assert_eq!((status, body), (200, json!([])));
 
     // Renamed and deleted with no body in the reply
-    let (status, body) = call(address, "POST", "/v1/modulator/modulator?modulator_id=Gate", Some(&json!({"type": "synaptic.gate", "magnitude_percent": 100.0, "effect_duration_bursts": 3, "rest_bursts": 0, "graded": false})));
+    let (status, body) = call(
+        address,
+        "POST",
+        "/v1/modulator/modulator?modulator_id=Gate",
+        Some(&json!({"type": "synaptic.gate", "magnitude_percent": 100.0, "effect_duration_bursts": 3, "rest_bursts": 0, "graded": false})),
+    );
     assert_eq!(status, 200, "{body}");
-    assert_eq!(call(address, "PUT", "/v1/modulator/rename", Some(&json!({"old_modulator_id": "Gate", "new_modulator_id": "Door"}))), (200, json!("")));
-    assert_eq!(call(address, "DELETE", "/v1/modulator/modulator?modulator_id=Door", None), (200, json!("")));
+    assert_eq!(
+        call(
+            address,
+            "PUT",
+            "/v1/modulator/rename",
+            Some(&json!({"old_modulator_id": "Gate", "new_modulator_id": "Door"}))
+        ),
+        (200, json!(""))
+    );
+    assert_eq!(
+        call(address, "DELETE", "/v1/modulator/modulator?modulator_id=Door", None),
+        (200, json!(""))
+    );
 
     // A refusal keeps its body whatever the shape of the reply
-    let (status, body) = call(address, "PUT", "/v1/modulator/rename", Some(&json!({"old_modulator_id": "none", "new_modulator_id": "other"})));
+    let (status, body) = call(
+        address,
+        "PUT",
+        "/v1/modulator/rename",
+        Some(&json!({"old_modulator_id": "none", "new_modulator_id": "other"})),
+    );
     assert!(status == 404 && body["message"].is_string(), "{status} {body}");
 }

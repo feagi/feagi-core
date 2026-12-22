@@ -41,7 +41,10 @@ impl<'a, Category: FeagiRequestCategory> LegacyErrorBody<'a, Category> {
     pub(super) fn new(status: StatusCode, response: &'a Category::ResponseEnum) -> Self {
         LegacyErrorBody {
             code: status.as_u16(),
-            message: ErrorText { response, category: PhantomData },
+            message: ErrorText {
+                response,
+                category: PhantomData,
+            },
             #[cfg(feature = "alloc")]
             error_data: Category::visit_response_error(response, DataOfError).flatten(),
         }
@@ -70,7 +73,9 @@ struct ErrorText<'a, Category: FeagiRequestCategory> {
 impl<Category: FeagiRequestCategory> serde::Serialize for ErrorText<'_, Category> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match Category::visit_response_error(self.response, IsError) {
-            Some(()) => Category::visit_response_error(self.response, WriteText(serializer)).unwrap_or_else(|| Err(serde::ser::Error::custom("not an error"))),
+            Some(()) => {
+                Category::visit_response_error(self.response, WriteText(serializer)).unwrap_or_else(|| Err(serde::ser::Error::custom("not an error")))
+            }
             None => serializer.serialize_str(""),
         }
     }

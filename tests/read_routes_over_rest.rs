@@ -17,18 +17,32 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 type FIQ = FeagiIndexQuantizationLegacy;
 
 fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port")
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
 }
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).expect("server accepts connections");
     let body = body.map(Value::to_string).unwrap_or_default();
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
-    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("response has a status line");
-    let text = response.split_once("\r\n\r\n").map(|(_, body)| body.trim().to_string()).unwrap_or_default();
+    let status = response
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("response has a status line");
+    let text = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.trim().to_string())
+        .unwrap_or_default();
     (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
@@ -88,6 +102,9 @@ fn lists_and_counts_are_read_as_before() {
     let names = get("/v1/morphology/list");
     assert!(names.as_array().unwrap().contains(&json!("Projector")), "{names}");
 
-    assert_eq!(get("/v1/system/cortical_area_types"), json!(["Sensory", "Motor", "Custom", "Memory", "Core"]));
+    assert_eq!(
+        get("/v1/system/cortical_area_types"),
+        json!(["Sensory", "Motor", "Custom", "Memory", "Core"])
+    );
     assert_eq!(get("/v1/system/beacon/subscribers"), json!([]));
 }

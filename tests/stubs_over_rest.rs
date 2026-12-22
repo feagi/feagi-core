@@ -17,18 +17,32 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 type FIQ = FeagiIndexQuantizationLegacy;
 
 fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port")
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
 }
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).expect("server accepts connections");
     let body = body.map(Value::to_string).unwrap_or_default();
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
-    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("response has a status line");
-    let text = response.split_once("\r\n\r\n").map(|(_, body)| body.trim().to_string()).unwrap_or_default();
+    let status = response
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("response has a status line");
+    let text = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.trim().to_string())
+        .unwrap_or_default();
     (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
@@ -75,24 +89,74 @@ fn calls_that_did_nothing_answer_as_before() {
         ("POST", "/v1/genome/export_format", None, done("Format export not yet implemented")),
         ("POST", "/v1/morphology/create", None, done("Morphology creation not yet implemented")),
         ("PUT", "/v1/morphology/update", None, done("Morphology update not yet implemented")),
-        ("DELETE", "/v1/morphology/delete/abc", None, done("Morphology abc deletion not yet implemented")),
-        ("POST", "/v1/cortical_mapping/batch_update", None, json!({"message": "Batch update not yet implemented", "updated_count": 0})),
+        (
+            "DELETE",
+            "/v1/morphology/delete/abc",
+            None,
+            done("Morphology abc deletion not yet implemented"),
+        ),
+        (
+            "POST",
+            "/v1/cortical_mapping/batch_update",
+            None,
+            json!({"message": "Batch update not yet implemented", "updated_count": 0}),
+        ),
         ("POST", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
         ("PUT", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
-        ("GET", "/v1/evolution/status", None, json!({"active": false, "generation": 0, "population_size": 0})),
-        ("POST", "/v1/evolution/config", Some(json!({"config": {"a": 1}})), done("Evolution configured successfully")),
-        ("PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(json!({"depth": 3})), done("Plasticity queue depth set to 3")),
-        ("POST", "/v1/neuroplasticity/configure", None, done("Neuroplasticity configuration updated")),
-        ("POST", "/v1/neuroplasticity/enable/_power", None, done("Plasticity enabled for area _power")),
-        ("POST", "/v1/neuroplasticity/disable/_power", None, done("Plasticity disabled for area _power")),
-        ("POST", "/v1/training/shock", Some(json!({"shock": "x"})), done("Shock configured successfully")),
+        (
+            "GET",
+            "/v1/evolution/status",
+            None,
+            json!({"active": false, "generation": 0, "population_size": 0}),
+        ),
+        (
+            "POST",
+            "/v1/evolution/config",
+            Some(json!({"config": {"a": 1}})),
+            done("Evolution configured successfully"),
+        ),
+        (
+            "PUT",
+            "/v1/neuroplasticity/plasticity_queue_depth",
+            Some(json!({"depth": 3})),
+            done("Plasticity queue depth set to 3"),
+        ),
+        (
+            "POST",
+            "/v1/neuroplasticity/configure",
+            None,
+            done("Neuroplasticity configuration updated"),
+        ),
+        (
+            "POST",
+            "/v1/neuroplasticity/enable/_power",
+            None,
+            done("Plasticity enabled for area _power"),
+        ),
+        (
+            "POST",
+            "/v1/neuroplasticity/disable/_power",
+            None,
+            done("Plasticity disabled for area _power"),
+        ),
+        (
+            "POST",
+            "/v1/training/shock",
+            Some(json!({"shock": "x"})),
+            done("Shock configured successfully"),
+        ),
         ("POST", "/v1/training/shock/activate", None, done("Shock activated")),
         ("GET", "/v1/training/shock/options", None, json!({"options": []})),
         ("GET", "/v1/training/shock/status", None, json!({"active": false, "scenarios": []})),
         ("POST", "/v1/training/gameover", None, done("Game over processed")),
         ("GET", "/v1/training/brain_fitness", None, json!({"fitness": 0.0})),
         ("GET", "/v1/training/fitness_criteria", None, json!({"criteria": {}})),
-        ("PUT", "/v1/training/fitness_criteria", None, done("Fitness criteria updated successfully")),
+        (
+            "PUT",
+            "/v1/training/fitness_criteria",
+            None,
+            done("Fitness criteria updated successfully"),
+        ),
         ("POST", "/v1/training/fitness_criteria", None, done("Fitness criteria set")),
         ("GET", "/v1/training/fitness_stats", None, json!({"stats": {}})),
         ("PUT", "/v1/training/fitness_stats", None, done("Fitness stats updated")),
@@ -103,7 +167,12 @@ fn calls_that_did_nothing_answer_as_before() {
         ("GET", "/v1/training/stats", None, json!({"total_episodes": 0, "total_rewards": 0.0})),
         ("POST", "/v1/training/config", None, done("Training configured successfully")),
         ("GET", "/v1/agent/shared_mem", None, json!({})),
-        ("POST", "/v1/agent/configure", None, json!({"message": "Agent configuration updated", "status": "not_yet_implemented"})),
+        (
+            "POST",
+            "/v1/agent/configure",
+            None,
+            json!({"message": "Agent configuration updated", "status": "not_yet_implemented"}),
+        ),
     ];
     for (method, path, body, reply) in calls {
         assert_eq!(call(address, method, path, body.as_ref()), (200, reply), "{method} {path}");
@@ -112,10 +181,23 @@ fn calls_that_did_nothing_answer_as_before() {
     for (path, message) in [
         ("/v1/training/shock", "Missing 'shock' field"),
         ("/v1/evolution/config", "Missing 'config' field"),
-        ("/v1/training/reward/intensity", "Reward strength is each Reward modulator's magnitude_percent; update the modulator"),
-        ("/v1/training/punishment/intensity", "Punishment strength is each Reward modulator's magnitude_percent; update the modulator"),
+        (
+            "/v1/training/reward/intensity",
+            "Reward strength is each Reward modulator's magnitude_percent; update the modulator",
+        ),
+        (
+            "/v1/training/punishment/intensity",
+            "Punishment strength is each Reward modulator's magnitude_percent; update the modulator",
+        ),
     ] {
-        assert_eq!(call(address, "POST", path, (!path.ends_with("intensity")).then(|| json!({})).as_ref()), (400, refusal(400, message)), "{path}");
+        assert_eq!(
+            call(address, "POST", path, (!path.ends_with("intensity")).then(|| json!({})).as_ref()),
+            (400, refusal(400, message)),
+            "{path}"
+        );
     }
-    assert_eq!(call(address, "POST", "/v1/feagi/genome/append", None), (500, refusal(500, "Not yet implemented")));
+    assert_eq!(
+        call(address, "POST", "/v1/feagi/genome/append", None),
+        (500, refusal(500, "Not yet implemented"))
+    );
 }

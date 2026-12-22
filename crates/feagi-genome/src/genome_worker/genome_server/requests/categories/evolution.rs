@@ -1,7 +1,7 @@
 //! The old interface's evolution calls. It did nothing with them, and neither does this
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 
 define_request_message_category! {
     category_name: "Evolution",

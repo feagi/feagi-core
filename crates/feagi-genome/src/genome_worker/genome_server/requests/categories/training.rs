@@ -1,7 +1,7 @@
 //! The old interface's training calls. It did nothing with them, and neither does this
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 define_request_message_category! {

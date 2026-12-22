@@ -3,7 +3,9 @@
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest};
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::{
+    FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest,
+};
 use serde::de::value::MapDeserializer;
 use serde_json::value::RawValue;
 use serde_json::Value;
@@ -49,7 +51,11 @@ pub(super) fn old_payload<Payload: serde::de::DeserializeOwned>(form: FeagiLegac
 }
 
 fn is_at(path: &str, segments: &[&str]) -> bool {
-    path.split('/').count() == segments.len() && path.split('/').zip(segments).all(|(part, segment)| part.starts_with(':') || part == *segment)
+    path.split('/').count() == segments.len()
+        && path
+            .split('/')
+            .zip(segments)
+            .all(|(part, segment)| part.starts_with(':') || part == *segment)
 }
 
 /// The body of a successful reply in a shape other than the message's. `None` if it can't be written
