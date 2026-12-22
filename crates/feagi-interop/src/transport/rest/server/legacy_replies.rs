@@ -1,10 +1,12 @@
-//! Writes replies the way the old interface did, where its shape differs from the message's
+//! Reads bodies and writes replies the way the old interface did, where it differs from the message
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyReply, FeagiLegacyReplyShape};
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest};
+use serde::de::value::MapDeserializer;
 use serde_json::value::RawValue;
+use serde_json::Value;
 
 /// How the reply of the call at `segments` is written
 pub(super) fn shape_of(tables: &[&[FeagiLegacyReply]], method: Option<FeagiMessageEnum>, segments: &[&str]) -> FeagiLegacyReplyShape {
@@ -13,6 +15,37 @@ pub(super) fn shape_of(tables: &[&[FeagiLegacyReply]], method: Option<FeagiMessa
         .flat_map(|table| table.iter())
         .find(|reply| Some(reply.method) == method && is_at(reply.path, segments))
         .map_or(FeagiLegacyReplyShape::AsIs, |reply| reply.shape)
+}
+
+/// What the old interface took as the body of the call at `segments`, if not what the message does
+pub(super) fn body_of(tables: &[&[FeagiLegacyRequest]], method: Option<FeagiMessageEnum>, segments: &[&str]) -> Option<FeagiLegacyBody> {
+    tables
+        .iter()
+        .flat_map(|table| table.iter())
+        .find(|request| Some(request.method) == method && is_at(request.path, segments))
+        .map(|request| request.body)
+}
+
+/// The payload from a body in its old form. `None` if it is not in that form
+pub(super) fn old_payload<Payload: serde::de::DeserializeOwned>(form: FeagiLegacyBody, body: &[u8]) -> Option<Payload> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    match (form, value) {
+        (FeagiLegacyBody::BareAs(_), Value::Object(_)) => None,
+        (FeagiLegacyBody::BareAs(field), value) => {
+            Payload::deserialize(MapDeserializer::<_, serde_json::Error>::new(core::iter::once((field, value)))).ok()
+        }
+        (FeagiLegacyBody::Aliases(aliases), Value::Object(mut fields)) => {
+            for (old, new) in aliases {
+                if !fields.contains_key(*new) {
+                    if let Some(value) = fields.remove(*old) {
+                        fields.insert(String::from(*new), value);
+                    }
+                }
+            }
+            Payload::deserialize(Value::Object(fields)).ok()
+        }
+        (FeagiLegacyBody::Aliases(_), _) => None,
+    }
 }
 
 fn is_at(path: &str, segments: &[&str]) -> bool {

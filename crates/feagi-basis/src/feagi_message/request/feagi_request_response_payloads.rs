@@ -83,3 +83,22 @@ pub struct FeagiLegacyReply {
     pub path: &'static str,
     pub shape: FeagiLegacyReplyShape,
 }
+
+/// What the old interface took as the body of a call, where the message's own body differs
+#[derive(Clone, Copy, Debug)]
+pub enum FeagiLegacyBody {
+    /// A body that is not an object is the value of this field: a bare list or number
+    BareAs(&'static str),
+    /// `(old name, name of the message)`: fields that may also be sent under their old names
+    Aliases(&'static [(&'static str, &'static str)]),
+}
+
+/// A call that takes an old form of its body. Each crate that declares routes keeps a table of these
+/// for the REST server
+#[derive(Clone, Copy, Debug)]
+pub struct FeagiLegacyRequest {
+    pub method: FeagiMessageEnum,
+    /// As in [`FeagiLegacyReply`]
+    pub path: &'static str,
+    pub body: FeagiLegacyBody,
+}

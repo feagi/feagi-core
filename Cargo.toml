@@ -148,6 +148,10 @@ required-features = ["runtime_feagi_design_server"]
 name = "reply_shapes_over_rest"
 required-features = ["runtime_feagi_design_server"]
 
+[[test]]
+name = "request_forms_over_rest"
+required-features = ["runtime_feagi_design_server"]
+
 
 # ============================================================================
 #                             WORKSPACE CONFIGURATION

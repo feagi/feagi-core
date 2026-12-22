@@ -2,7 +2,7 @@
 
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiLegacyReply;
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyReply, FeagiLegacyRequest};
 use routing::{FeagiRestGroupRouter, RestCategoryRoutes};
 
 /// The routes serving every category of `Group`, paired with their configurables
@@ -29,9 +29,10 @@ pub(crate) fn build_router_with_routes<Routes: RestCategoryRoutes>(
     routes: Routes,
     max_body_len: Option<usize>,
     legacy_replies: &'static [&'static [FeagiLegacyReply]],
+    legacy_requests: &'static [&'static [FeagiLegacyRequest]],
     #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
-    let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(routes, max_body_len, legacy_replies));
+    let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(routes, max_body_len, legacy_replies, legacy_requests));
 
     // OpenAPI / Swagger
     #[cfg(feature = "open_api_endpoint")]
@@ -112,8 +113,8 @@ pub mod routing {
     use picoserve::ResponseSent;
     use super::super::legacy_errors::{LegacyErrorBody, StatusOfError};
     #[cfg(feature = "alloc")]
-    use super::super::legacy_replies::{shape_of, shaped_body};
-    use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyReply, FeagiLegacyReplyShape};
+    use super::super::legacy_replies::{body_of, old_payload, shape_of, shaped_body};
+    use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest};
 
     /// Most segments a request path may have. Longer paths are answered with 404
     pub const MAX_PATH_SEGMENTS: usize = 16;
@@ -159,13 +160,14 @@ pub mod routing {
         routes: Routes,
         max_body_len: Option<usize>,
         legacy_replies: &'static [&'static [FeagiLegacyReply]],
+        legacy_requests: &'static [&'static [FeagiLegacyRequest]],
     }
 
     impl<Routes: RestCategoryRoutes> FeagiRestGroupRouter<Routes> {
         /// `max_body_len` is the longest body that is taken, in bytes. With none, a body has to fit the
         /// request buffer, as it always has to without an allocator
-        pub fn new(routes: Routes, max_body_len: Option<usize>, legacy_replies: &'static [&'static [FeagiLegacyReply]]) -> Self {
-            FeagiRestGroupRouter { routes, max_body_len, legacy_replies }
+        pub fn new(routes: Routes, max_body_len: Option<usize>, legacy_replies: &'static [&'static [FeagiLegacyReply]], legacy_requests: &'static [&'static [FeagiLegacyRequest]]) -> Self {
+            FeagiRestGroupRouter { routes, max_body_len, legacy_replies, legacy_requests }
         }
     }
 
@@ -192,11 +194,14 @@ pub mod routing {
 
             let method = message_method(request.parts.method());
             #[cfg(feature = "alloc")]
-            let shape = shape_of(self.legacy_replies, method, &segments);
-            // Without an allocator every reply is written as its message writes it
+            let legacy = LegacyCall {
+                reply: shape_of(self.legacy_replies, method, &segments),
+                body: body_of(self.legacy_requests, method, &segments),
+            };
+            // Without an allocator every call is read and written as its message says
             #[cfg(not(feature = "alloc"))]
-            let shape = FeagiLegacyReplyShape::AsIs;
-            match self.routes.try_handle(&segments, method, self.max_body_len, shape, request, response_writer).await {
+            let legacy = LegacyCall { reply: FeagiLegacyReplyShape::AsIs, body: None };
+            match self.routes.try_handle(&segments, method, self.max_body_len, legacy, request, response_writer).await {
                 RouteOutcome::Handled(result) => result,
                 // Only on a miss: was it the method, or the path
                 RouteOutcome::NotHandled { request, response_writer } if self.routes.any_path_matches(&segments) => {
@@ -223,7 +228,7 @@ pub mod routing {
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
             max_body_len: Option<usize>,
-            shape: FeagiLegacyReplyShape,
+            legacy: LegacyCall,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W>;
@@ -238,7 +243,7 @@ pub mod routing {
             _segments: &[&str],
             _method: Option<FeagiMessageEnum>,
             _max_body_len: Option<usize>,
-            _shape: FeagiLegacyReplyShape,
+            _legacy: LegacyCall,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W> {
@@ -262,17 +267,17 @@ pub mod routing {
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
             max_body_len: Option<usize>,
-            shape: FeagiLegacyReplyShape,
+            legacy: LegacyCall,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W> {
             let path_match = method.and_then(|method| Category::match_message_path(self.head.configurables, method, segments));
             match (path_match, method) {
                 (Some(path_match), Some(method)) => {
-                    RouteOutcome::Handled(respond_to_message::<Category, Channels, R, W>(&self.head.requester, path_match, method, max_body_len, shape, request, response_writer).await)
+                    RouteOutcome::Handled(respond_to_message::<Category, Channels, R, W>(&self.head.requester, path_match, method, max_body_len, legacy, request, response_writer).await)
                 }
                 // Categories may share a base path, so the rest are still tried
-                _ => self.tail.try_handle(segments, method, max_body_len, shape, request, response_writer).await,
+                _ => self.tail.try_handle(segments, method, max_body_len, legacy, request, response_writer).await,
             }
         }
 
@@ -292,7 +297,7 @@ pub mod routing {
         path_match: Category::PathMatch,
         method: FeagiMessageEnum,
         max_body_len: Option<usize>,
-        shape: FeagiLegacyReplyShape,
+        legacy: LegacyCall,
         mut request: Request<'_, R>,
         response_writer: W,
     ) -> Result<ResponseSent, W::Error>
@@ -336,7 +341,7 @@ pub mod routing {
             let read = body.read_all().await.ok().map(|body| &*body);
             read.and_then(|body| {
                 let query = request.parts.query().unwrap_or_default();
-                Category::decode_request(path_match, RestPayload::Json { body, query })
+                Category::decode_request(path_match, RestPayload::Json { body, query, old_form: legacy.body })
             })
         };
         let Some(category_request) = category_request else {
@@ -357,7 +362,7 @@ pub mod routing {
                         .write_to(connection, response_writer)
                         .await
                 }
-                None => write_reply(shape, response, connection, response_writer).await,
+                None => write_reply(legacy.reply, response, connection, response_writer).await,
             },
             Err(channel_error) => {
                 (StatusCode::SERVICE_UNAVAILABLE, format_args!("{channel_error}\r\n"))
@@ -385,12 +390,19 @@ pub mod routing {
         Json(response).write_to(connection, response_writer).await
     }
 
+    /// How the old interface read and wrote a call, where it differs from the message
+    #[derive(Clone, Copy)]
+    pub struct LegacyCall {
+        reply: FeagiLegacyReplyShape,
+        body: Option<FeagiLegacyBody>,
+    }
+
     /// Where a REST request's payload comes from
     enum RestPayload<'a> {
         /// The URL query, for Read messages and body-less Delete messages
         Query(UrlEncodedString<'a>),
         /// A json body. A URL query adds to its fields
-        Json { body: &'a [u8], query: UrlEncodedString<'a> },
+        Json { body: &'a [u8], query: UrlEncodedString<'a>, old_form: Option<FeagiLegacyBody> },
         /// No body was sent
         Empty,
     }
@@ -399,13 +411,16 @@ pub mod routing {
         fn decode_payload<Payload: serde::de::DeserializeOwned>(self) -> Option<Payload> {
             match self {
                 RestPayload::Query(query) => picoserve::url_encoded::deserialize_form(query).ok().or_else(deserialize_nothing),
+                // A call without a payload takes any body, as the old interface never looked at it
                 #[cfg(feature = "alloc")]
-                RestPayload::Json { body, query } if query.is_empty() => serde_json::from_slice(body).ok(),
-                #[cfg(feature = "alloc")]
-                RestPayload::Json { body, query } => super::body_and_query::decode(body, query),
+                RestPayload::Json { body, query, old_form } => deserialize_nothing().or_else(|| match old_form.and_then(|form| old_payload(form, body)) {
+                    Some(payload) => Some(payload),
+                    None if query.is_empty() => serde_json::from_slice(body).ok(),
+                    None => super::body_and_query::decode(body, query),
+                }),
                 // Can't parse flattened payloads, or any other whose fields aren't known ahead
                 #[cfg(not(feature = "alloc"))]
-                RestPayload::Json { body, .. } => serde_json_core::from_slice_escaped(body, &mut [0; JSON_UNESCAPE_BUFFER_LEN]).ok().map(|(payload, _)| payload),
+                RestPayload::Json { body, .. } => deserialize_nothing().or_else(|| serde_json_core::from_slice_escaped(body, &mut [0; JSON_UNESCAPE_BUFFER_LEN]).ok().map(|(payload, _)| payload)),
                 RestPayload::Empty => deserialize_nothing(),
             }
         }

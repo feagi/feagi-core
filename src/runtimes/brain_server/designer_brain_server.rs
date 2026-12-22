@@ -34,7 +34,7 @@ use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::rest::server::error::FeagiRestServerError;
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
 use crate::runtimes::brain_server::legacy_replies::BRAIN_SERVER_LEGACY_REPLIES;
-use feagi_genome::genome_worker::genome_server::requests::legacy_replies::GENOME_LEGACY_REPLIES;
+use feagi_genome::genome_worker::genome_server::requests::legacy_replies::{GENOME_LEGACY_REPLIES, GENOME_LEGACY_REQUESTS};
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
@@ -172,6 +172,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         rest_server_builder.web_page_access = self.rest_web_page_access;
         rest_server_builder.max_body_len = Some(REST_MAX_BODY_LEN);
         rest_server_builder.legacy_replies = &[GENOME_LEGACY_REPLIES, BRAIN_SERVER_LEGACY_REPLIES];
+        rest_server_builder.legacy_requests = &[GENOME_LEGACY_REQUESTS];
         #[cfg(feature = "rest_open_api")]
         {
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);

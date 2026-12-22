@@ -1,7 +1,7 @@
-//! The calls whose replies the old interface did not wrap in an object, for the REST server
+//! The calls whose replies or bodies the old interface wrote differently, for the REST server
 
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyReply, FeagiLegacyReplyShape};
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest};
 
 const fn sole(method: FeagiMessageEnum, path: &'static str) -> FeagiLegacyReply {
     FeagiLegacyReply { method, path, shape: FeagiLegacyReplyShape::SoleField }
@@ -45,4 +45,19 @@ pub const GENOME_LEGACY_REPLIES: &[FeagiLegacyReply] = &[
     sole(FeagiMessageEnum::Create, "v1/morphology/morphology_usage"),
     empty(FeagiMessageEnum::Delete, "v1/modulator/modulator"),
     empty(FeagiMessageEnum::Edit, "v1/modulator/rename"),
+];
+
+const fn takes(method: FeagiMessageEnum, path: &'static str, body: FeagiLegacyBody) -> FeagiLegacyRequest {
+    FeagiLegacyRequest { method, path, body }
+}
+
+pub const GENOME_LEGACY_REQUESTS: &[FeagiLegacyRequest] = &[
+    takes(FeagiMessageEnum::Delete, "v1/cortical_area/multi/cortical_area", FeagiLegacyBody::BareAs("cortical_ids")),
+    takes(FeagiMessageEnum::Create, "v1/cortical_area/multi/cortical_area_properties", FeagiLegacyBody::BareAs("cortical_id_list")),
+    takes(FeagiMessageEnum::Edit, "v1/neuroplasticity/plasticity_queue_depth", FeagiLegacyBody::BareAs("depth")),
+    takes(
+        FeagiMessageEnum::Edit,
+        "v1/morphology/rename",
+        FeagiLegacyBody::Aliases(&[("old_morphology_name", "old_morphology_id"), ("new_morphology_name", "new_morphology_id")]),
+    ),
 ];
