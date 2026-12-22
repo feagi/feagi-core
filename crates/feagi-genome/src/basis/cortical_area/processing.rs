@@ -377,7 +377,6 @@ pub mod interconnect {
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -423,7 +422,6 @@ pub mod interconnect {
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
-            #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                 <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
                     FIQ,
@@ -440,7 +438,6 @@ pub mod interconnect {
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -479,7 +476,6 @@ pub mod interconnect {
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
-            #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                 <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
                     FIQ,
@@ -496,7 +492,6 @@ pub mod interconnect {
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -547,7 +542,6 @@ pub mod interconnect {
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
-            #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                 <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
                     FIQ,
@@ -582,7 +576,6 @@ pub mod memory {
     use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
     use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-    #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
     #[cfg(feature = "alloc")]
@@ -825,7 +818,6 @@ pub mod memory {
         }
 
         /// Storage is converted using this cortical subtype's default neuron internal data
-        #[cfg(feature = "alloc")]
         fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
             <Self as CorticalSubTypeNM<CSTProcessingMemory>>::spawn_neurogenesis_generator::<FIQ, <CSTProcessingMemory as CorticalSubType>::NeuronLayoutDefault<FIQ>>().neuron_internal
         }

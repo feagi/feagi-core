@@ -1,5 +1,4 @@
 use core::marker::PhantomData;
-#[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
@@ -43,7 +42,7 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisG
 
     fn copy_as_generator<NM: NeuronModel>(
         data: &NM::NeurogenesisByGenerator<FIQ>,
-        #[cfg(feature = "alloc")] _other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
+        _other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
     ) -> NM::NeurogenesisByGenerator<FIQ> {
         data.clone()
     }

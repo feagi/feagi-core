@@ -340,7 +340,6 @@ pub mod power {
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
@@ -382,7 +381,6 @@ pub mod power {
                         CSTFoundationPowerNMEnum::ExclusivePower(<Self as NeuronModel>::wrap::<P>(data))
                     }
 
-                    #[cfg(feature = "alloc")]
                     fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                         NMExclusivePowerDataNeuronInternal::new()
                     }

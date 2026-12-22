@@ -13,7 +13,6 @@ use crate::basis::cortical_area::motor::{CTMotorEnum, CTMotorKind};
 use core::marker::PhantomData;
 use cortical_identifiers::inner::CorticalIdentifierInner;
 use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
-#[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -192,7 +191,6 @@ pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModel {
     fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CST::SubTypeNMEnum<P>;
 
     /// The data a generator needs beyond what a storage holds, as this subtype defaults it
-    #[cfg(feature = "alloc")]
     fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self>;
 
     //region Default Impls
@@ -802,10 +800,7 @@ impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType
     for NMMapCopyAsGenerator
 {
     fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &P::Of<NM>) -> NM::NeurogenesisByGenerator<FIQ> {
-        #[cfg(feature = "alloc")]
-        return <P as NMNeurogenesisTagType<FIQ>>::copy_as_generator::<NM>(data, || NM::storage_other_data::<FIQ>());
-        #[cfg(not(feature = "alloc"))]
-        return <P as NMNeurogenesisTagType<FIQ>>::copy_as_generator::<NM>(data);
+        <P as NMNeurogenesisTagType<FIQ>>::copy_as_generator::<NM>(data, || NM::storage_other_data::<FIQ>())
     }
 }
 
