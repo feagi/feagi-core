@@ -23,6 +23,16 @@ pub trait FeagiMessageError: Sized + core::error::Error + serde::Serialize + ser
     fn kind(&self) -> FeagiMessageErrorKind {
         FeagiMessageErrorKind::Invalid
     }
+
+    /// A stable name of the refusal, such as `registration_depth_conflict`, for callers that act on it
+    fn error_code(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The items in the way, if the refusal names them
+    fn conflicts(&self) -> Option<impl serde::Serialize + '_> {
+        None::<()>
+    }
 }
 
 /// The kind of a message error, such as an HTTP status stands for
