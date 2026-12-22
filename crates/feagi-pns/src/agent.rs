@@ -33,6 +33,7 @@ const SEND_AGAIN_AFTER_BURSTS: u32 = 5;
 
 //region Events
 
+#[allow(clippy::large_enum_variant)] // Given one at a time
 #[derive(Debug)]
 pub enum AgentEvent {
     /// Nothing happened within the time to wait

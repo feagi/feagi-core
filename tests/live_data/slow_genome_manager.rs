@@ -152,6 +152,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
         areas: Vec::new(),
         stimulated_areas: Vec::new(),
         refused: None,
+        size_conflicts: Vec::new(),
         stimuli: Stimuli::default(),
     };
     let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()], SafeStop::LeftToController).unwrap();

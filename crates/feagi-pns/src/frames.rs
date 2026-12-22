@@ -22,7 +22,7 @@
 use feagi_io_units::Voxel;
 
 /// Both sides must have the same. The first two bytes of a frame stay as they are in every version
-pub const FRAME_VERSION: u8 = 1;
+pub const FRAME_VERSION: u8 = 2;
 
 const KIND_SENSOR: u8 = 0xA1;
 const KIND_BRAIN: u8 = 0xB1;

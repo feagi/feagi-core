@@ -18,6 +18,9 @@ pub const MAX_VOXELS_OF_AGENT: u64 = 2_000_000;
 /// No request or reply is longer. A unit takes at most 170 bytes and an area at most 20
 pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
 
+/// A conflict takes at most 40 bytes, and a refusal has room for every area an agent can have
+const _: () = assert!(MAX_REGISTRATION_BYTES > MAX_AREAS_OF_AGENT * (2 + 8 + 2 * 3 * 5) + 16);
+
 const _: () =
     assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + 64);
 
@@ -200,7 +203,39 @@ pub enum AgentRegistrationReply {
     Refused(RegistrationRefusal),
 }
 
+/// An area that has another size or number of channels in the brain than asked for
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SizeConflict {
+    /// The place of its unit in the request
+    pub unit: u8,
+    pub area: u8,
+    pub cortical_id: CorticalIdBytes,
+    pub asked: [u32; 3],
+    pub found: [u32; 3],
+}
+
+/// Every area that does not fit. Without names, so that it always fits in a reply
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SizeConflicts(pub heapless::Vec<SizeConflict, MAX_AREAS_OF_AGENT>);
+
+impl core::fmt::Display for SizeConflicts {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for (
+            place,
+            SizeConflict {
+                unit, area, asked, found, ..
+            },
+        ) in self.0.iter().enumerate()
+        {
+            let separator = if place == 0 { "" } else { "; " };
+            write!(f, "{separator}area {area} of unit {unit} is {found:?} instead of {asked:?}")?;
+        }
+        Ok(())
+    }
+}
+
 /// `unit` is the place of the unit in the request
+#[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the conflicts
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum RegistrationRefusal {
     #[error("The brain supports version {supported} of the registration")]
@@ -221,8 +256,8 @@ pub enum RegistrationRefusal {
     UnitRefused { unit: u8 },
     #[error("The brain has no area {area} of unit {unit}")]
     AreaMissing { unit: u8, area: u8 },
-    #[error("Area {area} of unit {unit} has another size or number of channels in the brain: {found:?} instead of {asked:?}")]
-    SizeDiffers { unit: u8, area: u8, asked: [u32; 3], found: [u32; 3] },
+    #[error("Areas have another size or number of channels in the brain: {0}")]
+    SizeDiffers(SizeConflicts),
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor

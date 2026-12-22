@@ -75,8 +75,23 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     pub stimulated_areas: Vec<FoundStimulatedArea<FIQ>>,
     /// Why not all areas could be found, if so
     pub refused: Option<UnitAreasError>,
+    /// Every area of the units that has another size or number of channels, in the order of `areas`. Only if `refused` is
+    /// [`UnitAreasError::SizeDiffers`]
+    pub size_conflicts: Vec<SizeConflict>,
     /// Only for `Stimulate`
     pub stimuli: Stimuli<FIQ>,
+}
+
+/// An area of a unit that does not fit what the genome has
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SizeConflict {
+    /// The place of the unit in the question
+    pub unit: u8,
+    pub area: u8,
+    pub cortical_id: CorticalIdentifier,
+    pub name: String,
+    pub asked: [u32; 3],
+    pub found: [u32; 3],
 }
 
 /// What is stimulated by hand. As in the input of a burst, the signals of the areas follow each other
@@ -142,8 +157,8 @@ pub enum UnitAreasError {
     UnitRefused { unit: u8 },
     #[error("The genome has no area {area} of unit {unit}")]
     AreaMissing { unit: u8, area: u8 },
-    #[error("Area {area} of unit {unit} has another size or number of channels in the genome: {found:?} instead of {asked:?}")]
-    SizeDiffers { unit: u8, area: u8, asked: [u32; 3], found: [u32; 3] },
+    #[error("Areas of the units have another size or number of channels in the genome")]
+    SizeDiffers,
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
     #[error("The genome has no area with the ID of stimulated area {place}")]
@@ -171,6 +186,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             areas: Vec::new(),
             stimulated_areas: Vec::new(),
             refused: None,
+            size_conflicts: Vec::new(),
             stimuli: Stimuli::default(),
         }
     }
@@ -180,6 +196,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.areas.clear();
         self.stimulated_areas.clear();
         self.refused = None;
+        self.size_conflicts.clear();
         self.stimuli.areas.clear();
         self.stimuli.signals.clear();
     }
@@ -223,9 +240,9 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             genome.release_areas_used_by_agent(question.number);
             return true;
         }
-        let found = find_unit_areas(genome, &question.units)
-            .and_then(|(areas, ids)| Ok((areas, ids, find_stimulated_areas(genome, &question.stimulated_areas)?)));
         let mut answer = UnitAreasAnswer::new_for_recycler();
+        let found = find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
+            .and_then(|(areas, ids)| Ok((areas, ids, find_stimulated_areas(genome, &question.stimulated_areas)?)));
         answer.number = question.number;
         match found {
             Ok((areas, mut ids, (stimulated_areas, stimulated_ids))) => {
@@ -265,6 +282,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
 fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
     units: &[CorticalUnitSpawnRequest],
+    size_conflicts: &mut Vec<SizeConflict>,
 ) -> Result<(Vec<FoundUnitArea<FIQ>>, Vec<CorticalIdentifier>), UnitAreasError> {
     let mut found = Vec::new();
     let mut ids = Vec::new();
@@ -293,12 +311,16 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
             let (size, layout) = size_and_layout(container).map_err(|_| not_supported)?;
             let has_other_channels = unit_area.channels().is_some() && unit_area.channels() != asked_area.channels();
             if size != asked.size() || has_other_channels {
-                return Err(UnitAreasError::SizeDiffers {
+                // The other areas are still looked at, so that all that don't fit are told at once
+                size_conflicts.push(SizeConflict {
                     unit,
                     area,
+                    cortical_id: *cortical_id,
+                    name: container.metadata.name.clone(),
                     asked: asked.size(),
                     found: size,
                 });
+                continue;
             }
             ids.push(*cortical_id);
             found.push(FoundUnitArea {
@@ -309,6 +331,9 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
                 layout,
             });
         }
+    }
+    if !size_conflicts.is_empty() {
+        return Err(UnitAreasError::SizeDiffers);
     }
     Ok((found, ids))
 }

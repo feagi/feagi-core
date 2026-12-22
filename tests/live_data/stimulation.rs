@@ -247,6 +247,7 @@ fn stimulating_agent(stand: &Stand, name: String) -> Connection {
             layout: stimulated_layout(1),
         }],
         refused: None,
+        size_conflicts: Vec::new(),
         stimuli: Stimuli::default(),
     };
     FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().unwrap();

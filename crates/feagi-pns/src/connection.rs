@@ -155,6 +155,7 @@ async fn find_first_brain(worker: &mut ZenohStdWorker, own_node_id: FeagiNodeID)
     Err(ConnectionError::NoBrainFound)
 }
 
+#[allow(clippy::large_enum_variant)] // Only made when a connection fails
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
     #[error("The network can't be reached: {0}")]

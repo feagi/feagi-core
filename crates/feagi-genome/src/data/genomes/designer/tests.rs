@@ -2459,4 +2459,48 @@ fn an_area_in_use_does_not_move_to_another_group_until_it_is_released() {
     brain.stop();
 }
 
+#[test]
+fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes() {
+    use crate::basis::cortical_unit::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+    use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+    use crate::genome_worker::genome_server::unit_areas::{create_unit_areas_channels, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind};
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let root = *brain.designer.get_root_brain_region_id();
+    let place = || NewUnitPlace {
+        parent_region: root,
+        anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+        position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
+    };
+    let units = [
+        CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)),
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor)),
+    ];
+    let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None)).unwrap().created[0]);
+    let before = brain.designer.cortical_areas.len();
+
+    let (requester, responder) = create_unit_areas_channels::<F>();
+    let question = UnitAreasQuestion {
+        number: 1,
+        kind: UnitAreasQuestionKind::Find,
+        units: units.iter().map(|unit| unit.with_channels(2.try_into().unwrap())).collect(),
+        stimulated_areas: Vec::new(),
+    };
+    requester.questions.try_send(question).unwrap();
+    assert!(responder.answer_next(&mut brain.designer));
+    let answer = requester.answers.try_recv().unwrap();
+
+    assert_eq!(answer.refused, Some(UnitAreasError::SizeDiffers));
+    assert!(answer.areas.is_empty());
+    for (unit, area) in areas.iter().enumerate() {
+        let name = &brain.designer.cortical_areas[area].0.metadata.name;
+        let conflict = answer.size_conflicts.iter().find(|conflict| conflict.cortical_id == *area).unwrap();
+        assert_eq!((usize::from(conflict.unit), &conflict.name), (unit, name));
+        assert_eq!(conflict.asked[0], 2 * conflict.found[0]);
+    }
+    assert_eq!(brain.designer.cortical_areas.len(), before);
+    assert!(!brain.designer.is_used_by_agent(&areas[0]));
+    brain.stop();
+}
+
 mod modulators;

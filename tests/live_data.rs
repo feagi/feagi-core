@@ -1,6 +1,9 @@
 //! One sensor value goes into a running brain, and one motor value comes back out: the real brain server, the real
 //! agent library, and Zenoh between them
 
+// Refusals hold every area that does not fit
+#![allow(clippy::result_large_err)]
+
 #[path = "live_data/agent_questions.rs"]
 mod agent_questions;
 #[path = "live_data/area_kinds.rs"]
@@ -586,6 +589,16 @@ fn wrong_messages_are_refused_and_harm_nothing() {
 
 #[test]
 fn registrations_that_do_not_fit_are_refused_with_the_reason() {
+    let conflicts = |refusal: RegistrationRefusal| match refusal {
+        RegistrationRefusal::SizeDiffers(list) => {
+            assert!(list.0.iter().all(|conflict| conflict.cortical_id != [0; 8]));
+            list.0
+                .iter()
+                .map(|conflict| (conflict.unit, conflict.area, conflict.asked, conflict.found))
+                .collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
     let address = free_address();
     let brain = start_brain(address);
     let refused = |units: &[CorticalUnitSpawnRequest]| match connection(address, "refused", units) {
@@ -600,25 +613,13 @@ fn registrations_that_do_not_fit_are_refused_with_the_reason() {
         RegistrationRefusal::AreaMissing { unit: 0, area: 0 }
     );
     let shorter = proximity().with_channel_size(0, [1, 1, 10]).unwrap();
-    assert_eq!(
-        refused(&[shorter]),
-        RegistrationRefusal::SizeDiffers {
-            unit: 0,
-            area: 0,
-            asked: [1, 1, 10],
-            found: [1, 1, DEPTH]
-        }
-    );
+    assert_eq!(conflicts(refused(&[shorter])), [(0, 0, [1, 1, 10], [1, 1, DEPTH])]);
     let two_channels = proximity().with_channels(2.try_into().unwrap());
-    assert_eq!(
-        refused(&[two_channels]),
-        RegistrationRefusal::SizeDiffers {
-            unit: 0,
-            area: 0,
-            asked: [2, 1, DEPTH],
-            found: [1, 1, DEPTH]
-        }
-    );
+    assert_eq!(conflicts(refused(&[two_channels])), [(0, 0, [2, 1, DEPTH], [1, 1, DEPTH])]);
+    let narrower_servo = servo().with_channel_size(0, [1, 1, 20]).unwrap();
+    let both = conflicts(refused(&[shorter, narrower_servo]));
+    assert_eq!(both[0], (0, 0, [1, 1, 10], [1, 1, DEPTH]));
+    assert!(both.contains(&(1, 0, [1, 1, 20], [1, 1, DEPTH])), "{both:?}");
     assert_eq!(refused(&[]), RegistrationRefusal::NoUnits);
     stop_brain(brain);
 }

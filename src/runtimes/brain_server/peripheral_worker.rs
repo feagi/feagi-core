@@ -31,8 +31,8 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
 };
 use feagi_genome::basis::cortical_unit::{AreaCoding, UnitArea, UnitAreaRole};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundStimulatedArea, FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
-    UnitAreasRequester,
+    FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError,
+    UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
@@ -42,8 +42,8 @@ use feagi_interop::transport::zenoh::zenoh_worker_requests::{
 use feagi_pns::frames::{place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES, VOXEL_BYTES};
 use feagi_pns::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
 use feagi_pns::registration::{
-    AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, MAX_REGISTRATION_BYTES,
-    MAX_VOXELS_OF_AGENT,
+    AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
+    MAX_REGISTRATION_BYTES, MAX_VOXELS_OF_AGENT,
 };
 use feagi_pns::registry::{is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
 use std::collections::VecDeque;
@@ -385,7 +385,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             };
             let WaitingRegistration { session, query, request, .. } = self.waiting_registrations.remove(index);
             let outcome = match answer.refused {
-                Some(error) => Err(refusal_of(error)),
+                Some(error) => {
+                    // Nothing was noted as used, so there is nothing to release
+                    Err(refusal_of(error, &answer.size_conflicts))
+                }
                 None => self.register(session, request, answer),
             };
             reply(
@@ -431,6 +434,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         self.forget(&ended);
     }
 
+    #[allow(clippy::result_large_err)] // The refusal is sent as it is
     fn register(
         &mut self,
         session: NonZeroU32,
@@ -763,11 +767,23 @@ fn reply(query: &ZenohIncomingQuery, reply: &AgentRegistrationReply) {
     let _ = query.reply(payload.to_vec());
 }
 
-fn refusal_of(error: UnitAreasError) -> RegistrationRefusal {
+fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> RegistrationRefusal {
     match error {
         UnitAreasError::UnitRefused { unit } => RegistrationRefusal::UnitRefused { unit },
         UnitAreasError::AreaMissing { unit, area } => RegistrationRefusal::AreaMissing { unit, area },
-        UnitAreasError::SizeDiffers { unit, area, asked, found } => RegistrationRefusal::SizeDiffers { unit, area, asked, found },
+        // A registration that was read has no more areas than the list holds
+        UnitAreasError::SizeDiffers => RegistrationRefusal::SizeDiffers(SizeConflicts(
+            size_conflicts
+                .iter()
+                .map(|conflict| SizeConflict {
+                    unit: conflict.unit,
+                    area: conflict.area,
+                    cortical_id: conflict.cortical_id.to_bytes(),
+                    asked: conflict.asked,
+                    found: conflict.found,
+                })
+                .collect(),
+        )),
         UnitAreasError::NotSupportedYet { unit, area } => RegistrationRefusal::NotSupportedYet { unit, area },
         UnitAreasError::StimulatedAreaMissing { place } => RegistrationRefusal::StimulatedAreaMissing { place },
         UnitAreasError::StimulatedAreaNotSupported { place } => RegistrationRefusal::StimulatedAreaNotSupported { place },
