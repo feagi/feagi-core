@@ -4,6 +4,7 @@
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
 use super::cortical_mapping::{MappingRule, MappingRuleFieldType};
+use super::stub_errors::LegacyStubError;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -982,6 +983,23 @@ define_request_message_category! {
     base_path: "v1/cortical_area",
     category_description: "Cortical area management: listing, properties, creation, cloning, updates, runtime resets and deletion, plus IPU/OPU type metadata and voxel/memory introspection",
     read: {
+        "Visualization": {
+            path: "visualization",
+            description: "Always enabled, as in the old interface",
+            alloc_only: true,
+            response: {
+                enabled: bool,
+            },
+        },
+        "MappingRestrictions": {
+            path: "mapping_restrictions",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            flatten: true,
+            response: {
+                restrictions: HashMap<String, Vec<String>>,
+            },
+        },
         "Ipu": {
             path: "ipu",
             description: "List the IDs of all IPU (sensory) cortical areas",
@@ -1233,6 +1251,51 @@ define_request_message_category! {
         },
     },
     create: {
+        "BatchOperations": {
+            path: "batch_operations",
+            description: "Does nothing, as in the old interface, whose body is the bare list",
+            alloc_only: true,
+            payload: {
+                operations: Vec<HashMap<String, serde_json::Value>>,
+            },
+            response: {
+                processed: u32,
+            },
+        },
+        "Reposition": {
+            path: "reposition",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+        },
+        "MappingRestrictions": {
+            path: "mapping_restrictions",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            flatten: true,
+            response: {
+                restrictions: HashMap<String, Vec<String>>,
+            },
+        },
+        "MappingRestrictionsBetweenAreas": {
+            path: "mapping_restrictions_between_areas",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            flatten: true,
+            response: {
+                restrictions: HashMap<String, Vec<String>>,
+            },
+        },
+        "CorticalTypeOptions": {
+            path: "cortical_type_options",
+            description: "The kinds of cortical areas, as in the old interface",
+            alloc_only: true,
+            response: {
+                options: Vec<String>,
+            },
+        },
         "CorticalNameLocation": {
             path: "cortical_name_location",
             description: "Get the 2D location of a cortical area by name",
@@ -1467,16 +1530,12 @@ define_request_message_category! {
         "Coord2d": {
             path: "coord_2d",
             description: "Update the 2D visualization coordinates of a cortical area (not yet implemented)",
-            error: {
-                NotImplemented: "This endpoint is not implemented",
-            },
+            error: LegacyStubError,
         },
         "SuppressCorticalVisibility": {
             path: "suppress_cortical_visibility",
             description: "Hide or show cortical areas in visualizations (not yet implemented)",
-            error: {
-                NotImplemented: "This endpoint is not implemented",
-            },
+            error: LegacyStubError,
         },
         "Coordinates3d": {
             path: "coordinates_3d",
@@ -1496,6 +1555,17 @@ define_request_message_category! {
         },
     },
     delete: {
+        "BulkDelete": {
+            path: "bulk_delete",
+            description: "Deletes nothing, as in the old interface, whose body is the bare list of IDs",
+            alloc_only: true,
+            payload: {
+                cortical_ids: Vec<String>,
+            },
+            response: {
+                deleted_count: u32,
+            },
+        },
         "CorticalArea": {
             path: "cortical_area",
             description: "Delete a cortical area with all its neurons and synapses",

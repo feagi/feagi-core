@@ -15,6 +15,7 @@ use crate::data::genomes::designer::{
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
+use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
@@ -57,6 +58,33 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
            match &request {
                 CorticalAreaRequests::Nothing => {
                     CorticalAreaResponses::Nothing
+                }
+                // Answered as the old interface did, which did nothing for them
+                CorticalAreaRequests::ReadVisualization(_) => {
+                    CorticalAreaResponses::ReadVisualization(Ok(ReadVisualizationFeagiRequestMessageResponse { enabled: true }))
+                }
+                CorticalAreaRequests::ReadMappingRestrictions(_) => {
+                    CorticalAreaResponses::ReadMappingRestrictions(Ok(ReadMappingRestrictionsFeagiRequestMessageResponse { restrictions: HashMap::new() }))
+                }
+                CorticalAreaRequests::CreateMappingRestrictions(_) => {
+                    CorticalAreaResponses::CreateMappingRestrictions(Ok(CreateMappingRestrictionsFeagiRequestMessageResponse { restrictions: HashMap::new() }))
+                }
+                CorticalAreaRequests::CreateMappingRestrictionsBetweenAreas(_) => CorticalAreaResponses::CreateMappingRestrictionsBetweenAreas(Ok(
+                    CreateMappingRestrictionsBetweenAreasFeagiRequestMessageResponse { restrictions: HashMap::new() },
+                )),
+                CorticalAreaRequests::CreateCorticalTypeOptions(_) => {
+                    CorticalAreaResponses::CreateCorticalTypeOptions(Ok(CreateCorticalTypeOptionsFeagiRequestMessageResponse {
+                        options: ["Sensory", "Motor", "Custom", "Memory"].map(str::to_string).to_vec(),
+                    }))
+                }
+                CorticalAreaRequests::CreateBatchOperations(_) => {
+                    CorticalAreaResponses::CreateBatchOperations(Ok(CreateBatchOperationsFeagiRequestMessageResponse { processed: 0 }))
+                }
+                CorticalAreaRequests::CreateReposition(_) => {
+                    CorticalAreaResponses::CreateReposition(Ok(CreateRepositionFeagiRequestMessageResponse { message: not_yet_implemented() }))
+                }
+                CorticalAreaRequests::DeleteBulkDelete(_) => {
+                    CorticalAreaResponses::DeleteBulkDelete(Ok(DeleteBulkDeleteFeagiRequestMessageResponse { deleted_count: 0 }))
                 }
                 CorticalAreaRequests::ReadIpu(_) => {
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
@@ -313,9 +341,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::CreateVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
-                CorticalAreaRequests::CreateResize(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
+                CorticalAreaRequests::CreateResize(_) => CorticalAreaResponses::CreateResize(Ok(CreateResizeFeagiRequestMessageResponse { message: not_yet_implemented() })),
                 CorticalAreaRequests::EditCorticalArea(m) => {
                     CorticalAreaResponses::EditCorticalArea(
                         edit_cortical_area(graph, &m.edit).await.map(|result| EditCorticalAreaFeagiRequestMessageResponse { result }),
@@ -331,18 +357,10 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 }
                 CorticalAreaRequests::EditResetWeights(m) => CorticalAreaResponses::EditResetWeights(reset_incoming_weights(graph, m).await),
                 CorticalAreaRequests::EditLearningFrozen(m) => CorticalAreaResponses::EditLearningFrozen(set_area_frozen(graph, m).await),
-                CorticalAreaRequests::EditCoord2d(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
-                CorticalAreaRequests::EditSuppressCorticalVisibility(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
-                CorticalAreaRequests::EditCoordinates3d(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
-                CorticalAreaRequests::EditCoord3d(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
+                CorticalAreaRequests::EditCoord2d(_) => CorticalAreaResponses::EditCoord2d(Err(LegacyStubError::NotYetImplemented)),
+                CorticalAreaRequests::EditSuppressCorticalVisibility(_) => CorticalAreaResponses::EditSuppressCorticalVisibility(Err(LegacyStubError::NotYetImplemented)),
+                CorticalAreaRequests::EditCoordinates3d(_) => CorticalAreaResponses::EditCoordinates3d(Ok(EditCoordinates3dFeagiRequestMessageResponse { message: not_yet_implemented() })),
+                CorticalAreaRequests::EditCoord3d(_) => CorticalAreaResponses::EditCoord3d(Ok(EditCoord3dFeagiRequestMessageResponse { message: not_yet_implemented() })),
                 CorticalAreaRequests::DeleteCorticalArea(m) => {
                     CorticalAreaResponses::DeleteCorticalArea(delete_one_cortical_area(graph, &m.cortical_id).await)
                 }
@@ -352,6 +370,11 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
+}
+
+/// What the old interface answered to calls it took but did nothing for
+fn not_yet_implemented() -> String {
+    "Not yet implemented".to_string()
 }
 
 /// What the old interface calls memory areas when one is created

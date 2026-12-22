@@ -60,6 +60,7 @@ pub const GENOME_LEGACY_REPLIES: &[FeagiLegacyReply] = &[
     sole(FeagiMessageEnum::Read, "v1/neuroplasticity/plasticity_queue_depth"),
     sole(FeagiMessageEnum::Read, "v1/neuroplasticity/transforming"),
     sole(FeagiMessageEnum::Create, "v1/cortical_area/cortical_name_location"),
+    sole(FeagiMessageEnum::Create, "v1/cortical_area/cortical_type_options"),
     sole(FeagiMessageEnum::Create, "v1/cortical_mapping/mapping_properties"),
     sole(FeagiMessageEnum::Create, "v1/morphology/morphology_usage"),
     empty(FeagiMessageEnum::Delete, "v1/modulator/modulator"),
@@ -78,6 +79,16 @@ const fn takes(method: FeagiMessageEnum, path: &'static str, body: FeagiLegacyBo
 }
 
 pub const GENOME_LEGACY_REQUESTS: &[FeagiLegacyRequest] = &[
+    takes(
+        FeagiMessageEnum::Create,
+        "v1/cortical_area/batch_operations",
+        FeagiLegacyBody::BareAs("operations"),
+    ),
+    takes(
+        FeagiMessageEnum::Delete,
+        "v1/cortical_area/bulk_delete",
+        FeagiLegacyBody::BareAs("cortical_ids"),
+    ),
     takes(
         FeagiMessageEnum::Delete,
         "v1/cortical_area/multi/cortical_area",
