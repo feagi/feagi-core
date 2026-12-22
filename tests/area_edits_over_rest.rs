@@ -141,12 +141,14 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
         address,
         "PUT",
         "/v1/cortical_area/multi/cortical_area",
-        Some(&json!({"cortical_id_list": [mapped, id], "cortical_dimensions": [5, 5, 5], id.as_str(): {"cortical_dimensions": [2, 2, 2]}})),
+        Some(&json!({"cortical_id_list": [mapped, id], "cortical_dimensions": [5, 5, 5], "coordinates_3d": [9, 8, 7], id.as_str(): {"cortical_dimensions": [2, 2, 2]}})),
     );
     println!("PUT multi/cortical_area (resize) {status} {several}");
     assert_eq!(status, 200);
     assert_eq!(geometry(address)[&mapped]["cortical_dimensions"], json!([5, 5, 5]));
     assert_eq!(geometry(address)[&id]["cortical_dimensions"], json!([2, 2, 2]));
+    assert_eq!(geometry(address)[&mapped]["coordinates_3d"], json!([9, 8, 7]));
+    assert_eq!(geometry(address)[&id]["coordinates_3d"], json!([9, 8, 7]));
     assert_visualization_follows_areas(address);
     assert_bursting(address);
 

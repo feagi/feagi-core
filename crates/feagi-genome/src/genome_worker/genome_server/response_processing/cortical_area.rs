@@ -343,7 +343,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::CreateVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
-                CorticalAreaRequests::CreateResize(_) => CorticalAreaResponses::CreateResize(Ok(CreateResizeFeagiRequestMessageResponse { message: not_yet_implemented() })),
                 CorticalAreaRequests::EditCorticalArea(m) => {
                     CorticalAreaResponses::EditCorticalArea(
                         edit_cortical_area(graph, &m.edit).await.map(|result| EditCorticalAreaFeagiRequestMessageResponse { result }),
@@ -361,7 +360,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::EditLearningFrozen(m) => CorticalAreaResponses::EditLearningFrozen(set_area_frozen(graph, m).await),
                 CorticalAreaRequests::EditCoord2d(_) => CorticalAreaResponses::EditCoord2d(Err(LegacyStubError::NotYetImplemented)),
                 CorticalAreaRequests::EditSuppressCorticalVisibility(_) => CorticalAreaResponses::EditSuppressCorticalVisibility(Err(LegacyStubError::NotYetImplemented)),
-                CorticalAreaRequests::EditCoordinates3d(_) => CorticalAreaResponses::EditCoordinates3d(Ok(EditCoordinates3dFeagiRequestMessageResponse { message: not_yet_implemented() })),
                 CorticalAreaRequests::EditCoord3d(_) => CorticalAreaResponses::EditCoord3d(Ok(EditCoord3dFeagiRequestMessageResponse { message: not_yet_implemented() })),
                 CorticalAreaRequests::DeleteCorticalArea(m) => {
                     CorticalAreaResponses::DeleteCorticalArea(delete_one_cortical_area(graph, &m.cortical_id).await)
