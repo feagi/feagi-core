@@ -310,10 +310,16 @@ impl FeagiMessageErrorVisitor for ErrorText {
 fn the_error_of_a_failed_response_can_be_read() {
     let ok = CoffeeShopResponses::ReadOrder(Ok(ReadOrderFeagiRequestMessageResponse { drink: 2, price: None }));
     assert_eq!(CoffeeShopRequestCategory::visit_response_error(&ok, ErrorText), None);
-    assert_eq!(CoffeeShopRequestCategory::visit_response_error(&CoffeeShopResponses::Nothing, ErrorText), None);
+    assert_eq!(
+        CoffeeShopRequestCategory::visit_response_error(&CoffeeShopResponses::Nothing, ErrorText),
+        None
+    );
 
     let error = CoffeeShopResponses::ReadOrder(Err(ReadOrderFeagiRequestMessageError::OrderNotFound));
-    assert_eq!(CoffeeShopRequestCategory::visit_response_error(&error, ErrorText).as_deref(), Some("No order has that ID"));
+    assert_eq!(
+        CoffeeShopRequestCategory::visit_response_error(&error, ErrorText).as_deref(),
+        Some("No order has that ID")
+    );
 }
 
 //endregion
