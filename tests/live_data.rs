@@ -35,6 +35,7 @@ use feagi_pns::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_pns::connection::{Connection, ConnectionError};
 use feagi_pns::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
 use feagi_pns::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
+use feagi_pns::registry::is_newer;
 use feagi_pns::safe_stop::SafeStop;
 use genome::{proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use std::collections::HashMap;
@@ -167,21 +168,27 @@ fn check_values(agent: &mut FeagiAgent, values: &[OldCoreValue]) {
     let mut used_in = Vec::new();
     for value in values {
         agent.set_sensor(PROXIMITY, 0, 0, &[value.sensor]).unwrap();
-        let mut sent = agent.send();
+        // The first frame with this value. Every frame from it on has it, and every frame before it has an older one
+        let mut first_sent = agent.send();
         let mut waited = 0;
         loop {
             let report = next_burst(agent);
             assert_eq!(report.refused, None);
             motor_by_burst.insert(report.burst, (servo_target(agent), agent.changed_channels(SERVO).unwrap()[0]));
-            if sent.is_some() && report.newest_sensor_frame == sent {
+            let is_used = first_sent
+                .zip(report.newest_sensor_frame)
+                .is_some_and(|(first, newest)| !is_newer(first, newest));
+            if is_used {
                 used_in.push(report.burst);
                 break;
             }
             waited += 1;
             if waited == 5 {
-                // Dropped on the way. Not on a connection within one computer, but the test must not hang on it
+                // Dropped or late on the way. A busy computer can hold frames back for many bursts, so an earlier frame
+                // with this value may still be the one that is used. The test must not hang on it
                 agent.set_sensor(PROXIMITY, 0, 0, &[value.sensor]).unwrap();
-                sent = agent.send();
+                let sent = agent.send();
+                first_sent = first_sent.or(sent);
                 waited = 0;
             }
         }
