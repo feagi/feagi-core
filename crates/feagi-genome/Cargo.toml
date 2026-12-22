@@ -43,7 +43,7 @@ half = { workspace = true, features = ["serde"] }
 serde = { workspace = true, default-features = false, features = ["derive"] }
 base64 = { workspace = true, default-features = false }
 heapless = { workspace = true, default-features = false, features = ["serde"] }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["serde"] }
 rand = {workspace = true}
 serde_json = { workspace = true, optional = true}
 postcard = { workspace = true, features = ["alloc"] }
