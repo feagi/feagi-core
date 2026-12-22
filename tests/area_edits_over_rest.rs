@@ -866,10 +866,10 @@ fn the_health_check_gives_the_real_numbers_and_follows_edits() {
     brain.join().expect("the brain server did not panic");
 }
 
-/// Programs ask for the unit they need each time they start. Asking for one that exists never costs a connection, whatever size is
-/// asked for
+/// Programs ask for the unit they need each time they start, at the size they need. An area of another size is resized and its
+/// connections are made again, unless memories would be forgotten
 #[test]
-fn asking_for_a_unit_that_exists_keeps_its_size_and_every_connection() {
+fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
     let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
     let address = free_address();
@@ -909,18 +909,49 @@ fn asking_for_a_unit_that_exists_keeps_its_size_and_every_connection() {
             let (_, areas) = call(address, "GET", "/v1/connectome/cortical_areas/list/detailed", None);
             (synapses, areas)
         };
-        let before = state();
-        // The last one is as large, but split among two devices
+        // The connection is 4 synapses for each neuron of the unit area
+        let synapses = || state().0["count"].as_u64().unwrap();
+        let unit_area = || {
+            let areas = state().1;
+            areas[id].clone()
+        };
+        let others = synapses() - 160;
+        let name = unit_area()["cortical_name"].clone();
+        // The last one is as large as the first was, but split among two devices
         for (devices, per_device, size) in [(1, [2, 1, 5], [2, 1, 5]), (1, [8, 1, 10], [8, 1, 10]), (2, [2, 1, 10], [4, 1, 10])] {
-            let (status, refused) = ask(devices, per_device);
-            println!("POST {key} of another size {status} {refused}");
-            let wanted = json!({"ExistsWithOtherSize": {"cortical_id": id, "existing": [4, 1, 10], "existing_device_count": 1, "asked": size, "asked_device_count": devices}});
-            assert_eq!((status, refused), (400, wanted));
+            let (status, resized) = ask(devices, per_device);
+            println!("POST {key} of another size {status} {resized}");
+            let wanted = json!({"message": "Created 0 cortical areas, resized 1", "cortical_id": id, "cortical_ids": id, "unit_count": 1, "areas": []});
+            assert_eq!((status, resized), (200, wanted));
+            assert_eq!(synapses() - others, u64::from(size.iter().product::<u32>()) * 4);
+            let area = unit_area();
+            assert_eq!((&area["cortical_dimensions"], &area["dev_count"], &area["cortical_name"]), (&json!(size), &json!(devices), &name), "{area}");
         }
-        let (status, again) = ask(1, [4, 1, 10]);
+        let before = state();
+        let (status, again) = ask(2, [2, 1, 10]);
         println!("POST {key} again {status} {again}");
-        assert_eq!((status, &again["cortical_id"], &again["cortical_ids"], &again["unit_count"], &again["areas"]), (200, &json!(id), &json!(id), &json!(1), &json!([])));
+        assert_eq!(
+            (status, again),
+            (200, json!({"message": "Created 0 cortical areas", "cortical_id": "", "cortical_ids": "", "unit_count": 0, "areas": []})),
+        );
         assert_eq!(state(), before);
+
+        // A unit area a memory area learns from is not resized, as the memories would be forgotten
+        if cortical_type == "IPU" {
+            let memory = json!({"cortical_name": "memory", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [5, 5, 5], "brain_region_id": region, "sub_group_id": "MEMORY"});
+            let (status, memory) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&memory));
+            assert_eq!(status, 200, "{memory}");
+            let rule = json!([{"morphology_id": "episodic_memory", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+            let mapping = json!({"src_cortical_area": id, "dst_cortical_area": memory["cortical_id"], "mapping_string": rule});
+            let (status, mapped) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
+            assert_eq!(status, 200, "{mapped}");
+            let before = state();
+            let (status, refused) = ask(1, [2, 1, 5]);
+            println!("POST {key} with memories {status} {refused}");
+            assert_eq!((status, &refused["ResizeRefused"]["cortical_id"]), (400, &json!(id)));
+            assert!(refused["ResizeRefused"]["reason"]["ResizeForgetsMemories"].is_object(), "{refused}");
+            assert_eq!(state(), before);
+        }
     }
 
     block_on_thread(brain.stop()).expect("the brain server stops");

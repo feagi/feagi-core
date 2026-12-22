@@ -757,14 +757,8 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
     UnitRefused(RequestError),
     #[error("Subunit {subunit} would have more neurons than can be indexed")]
     SubunitTooLarge { subunit: u8 },
-    #[error("Area {cortical_id} of the unit exists already with the size {existing:?} for {existing_device_count:?} devices. The one asked for is {asked:?} for {asked_device_count:?}. Edit the area to resize it")]
-    ExistsWithOtherSize {
-        cortical_id: CorticalIdentifierBase64,
-        existing: [u32; 3],
-        existing_device_count: Option<u16>,
-        asked: [u32; 3],
-        asked_device_count: Option<u16>,
-    },
+    #[error("Area {cortical_id} of the unit exists already and could not be resized: {reason}")]
+    ResizeRefused { cortical_id: CorticalIdentifierBase64, reason: EditCorticalAreaFeagiRequestMessageError },
     #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -1033,7 +1027,7 @@ define_request_message_category! {
         },
         "CorticalArea": {
             path: "cortical_area",
-            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already is never changed. If it has the size asked for, only the missing areas of the unit are created, so asking twice is safe. If not, the request is refused with both sizes",
+            description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already keeps its name, place and settings. If it has another size or device count than asked for, it is resized as by editing it (refused if memory areas would forget), and the missing areas of the unit are created. Asking twice changes nothing the second time",
             alloc_only: true,
             payload: {
                 cortical_id: String, "IPU/OPU type key, e.g. 'isvi' or 'omot'",

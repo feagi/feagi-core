@@ -434,30 +434,34 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
         position_2d: position_2d_if_defined(request.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
     };
     let name = request.cortical_name.as_deref().map(str::trim).filter(|name| !name.is_empty());
-    let UnitAreasMade { all, created } = graph.create_cortical_unit(spawn_request, place, name).await.map_err(|error| match error {
-        CreateCorticalUnitError::Request(error) => Error::UnitRefused(error),
-        CreateCorticalUnitError::AreaTooLarge { area } => Error::SubunitTooLarge { subunit: area },
-        CreateCorticalUnitError::ExistsWithOtherSize { id, existing, existing_channels, asked, asked_channels } => Error::ExistsWithOtherSize {
-            cortical_id: id.to_base_64(),
-            existing,
-            existing_device_count: existing_channels.map(NonZeroU16::get),
-            asked,
-            asked_device_count: asked_channels.map(NonZeroU16::get),
-        },
-        CreateCorticalUnitError::Create(CreateCorticalAreaError::Connectome(GenomeConnectomeEditError::EngineDamaged)) => Error::EngineDamaged,
-        CreateCorticalUnitError::Create(CreateCorticalAreaError::Connectome(error)) => match too_large(&error) {
-            Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
-            None => Error::CreationFailed,
-        },
-        CreateCorticalUnitError::Create(_) => Error::CreationFailed,
-    })?;
+    let made = match graph.create_cortical_unit(spawn_request, place, name).await {
+        Ok(made) => made,
+        Err(CreateCorticalUnitError::Resize { id, error }) => {
+            let reason = match error {
+                ResizeCorticalAreaError::ResizeForgetsMemories(_) => memories_to_forget(graph, &id).await,
+                error => resize_error(error),
+            };
+            return Err(Error::ResizeRefused { cortical_id: id.to_base_64(), reason });
+        }
+        Err(CreateCorticalUnitError::Request(error)) => return Err(Error::UnitRefused(error)),
+        Err(CreateCorticalUnitError::AreaTooLarge { area }) => return Err(Error::SubunitTooLarge { subunit: area }),
+        Err(CreateCorticalUnitError::Create(CreateCorticalAreaError::Connectome(GenomeConnectomeEditError::EngineDamaged))) => return Err(Error::EngineDamaged),
+        Err(CreateCorticalUnitError::Create(CreateCorticalAreaError::Connectome(error))) => {
+            return Err(match too_large(&error) {
+                Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
+                None => Error::CreationFailed,
+            })
+        }
+        Err(CreateCorticalUnitError::Create(_)) => return Err(Error::CreationFailed),
+    };
+    let UnitAreasMade { created, resized } = made;
 
-    let ids: Vec<String> = all.iter().map(|id| id.to_base_64().to_string()).collect();
+    // As the old core answers: the new areas and then the resized ones. An area that was as asked for is not named
+    let ids: Vec<String> = created.iter().chain(&resized).map(|id| id.to_base_64().to_string()).collect();
     Ok(CreateCorticalAreaFeagiRequestMessageResponse {
-        message: match (created.len(), all.len() - created.len()) {
-            (0, _) => "The unit exists already, nothing was changed".to_string(),
-            (new, 0) => format!("Created {new} cortical areas"),
-            (new, before) => format!("Created {new} cortical areas, {before} exist already"),
+        message: match resized.len() {
+            0 => format!("Created {} cortical areas", created.len()),
+            resized => format!("Created {} cortical areas, resized {resized}", created.len()),
         },
         cortical_id: ids.first().cloned().unwrap_or_default(),
         cortical_ids: ids.join(", "),
