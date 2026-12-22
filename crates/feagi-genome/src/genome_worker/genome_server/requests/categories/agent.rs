@@ -33,6 +33,17 @@ define_request_message_category! {
     category_name: "Agent",
     base_path: "v1/agent",
     category_description: "Stimulating the brain by hand",
+    read: {
+        "SharedMem": {
+            path: "shared_mem",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            flatten: true,
+            response: {
+                entries: std::collections::HashMap<String, String>,
+            },
+        },
+    },
     create: {
         "ManualStimulation": {
             path: "manual_stimulation",
@@ -57,6 +68,15 @@ define_request_message_category! {
                 error: Option<String>, "What was not stimulated, and why",
             },
             error: CreateManualStimulationFeagiRequestMessageError,
+        },
+        "Configure": {
+            path: "configure",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+                status: String,
+            },
         },
     },
 }

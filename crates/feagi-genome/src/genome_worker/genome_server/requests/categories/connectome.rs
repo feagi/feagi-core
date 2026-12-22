@@ -198,6 +198,93 @@ define_request_message_category! {
                 connectome: serde_json::Value, "Serialized connectome snapshot",
             },
         },
+        "PropertiesDimensions": {
+            path: "properties/dimensions",
+            description: "Always zero, as in the old interface",
+            alloc_only: true,
+            response: {
+                dimensions: [u32; 3],
+            },
+        },
+        "Paths": {
+            path: "paths",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            response: {
+                paths: Vec<Vec<String>>,
+            },
+        },
+        "Path": {
+            path: "path",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            response: {
+                paths: Vec<Vec<String>>,
+            },
+        },
+        "Validation": {
+            path: "validation",
+            description: "Always valid, as in the old interface",
+            alloc_only: true,
+            response: {
+                valid: bool,
+            },
+        },
+        "Topology": {
+            path: "topology",
+            description: "Always no layers, as in the old interface",
+            alloc_only: true,
+            response: {
+                layers: u64,
+            },
+        },
+        "ConnectivityMatrix": {
+            path: "connectivity_matrix",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            response: {
+                matrix: Vec<Vec<i32>>,
+            },
+        },
+        "CorticalAreasTransforming": {
+            path: "cortical_areas/list/transforming",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            response: {
+                areas: Vec<String>,
+            },
+        },
+        "AreaNeurons": {
+            path: "area_neurons",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            response: {
+                neurons: Vec<u64>,
+            },
+        },
+        "FireQueueArea": {
+            path: "fire_queue/:cortical_area<String>",
+            path_item_descriptions: {
+                cortical_area: "Cortical area ID",
+            },
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            flatten: true,
+            response: {
+                entries: std::collections::HashMap<String, String>,
+            },
+        },
+        "StatsCorticalCumulative": {
+            path: "stats/cortical/cumulative/:cortical_area<String>",
+            path_item_descriptions: {
+                cortical_area: "Cortical area ID",
+            },
+            description: "Always zero, as in the old interface",
+            alloc_only: true,
+            response: {
+                total_fires: u64,
+            },
+        },
     },
     create: {
         "Upload": {
@@ -212,6 +299,62 @@ define_request_message_category! {
             },
             error: {
                 InvalidSnapshot: "The data is not a valid connectome snapshot",
+            },
+        },
+        "BatchNeuronOperations": {
+            path: "batch_neuron_operations",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                processed: u64,
+            },
+        },
+        "BatchSynapseOperations": {
+            path: "batch_synapse_operations",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                processed: u64,
+            },
+        },
+        "Rebuild": {
+            path: "rebuild",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+        },
+        "Clear": {
+            path: "clear",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+        },
+        "Optimize": {
+            path: "optimize",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+        },
+        "NeuronsBatch": {
+            path: "neurons/batch",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                processed: u64,
+            },
+        },
+        "SynapsesBatch": {
+            path: "synapses/batch",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                processed: u64,
             },
         },
     },

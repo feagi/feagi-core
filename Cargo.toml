@@ -140,6 +140,10 @@ required-features = ["legacy-genomes", "runtime_feagi_design_server"]
 name = "burst_numbers_over_rest"
 required-features = ["runtime_feagi_design_server"]
 
+[[test]]
+name = "stubs_over_rest"
+required-features = ["runtime_feagi_design_server"]
+
 
 # ============================================================================
 #                             WORKSPACE CONFIGURATION

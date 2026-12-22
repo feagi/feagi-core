@@ -24,6 +24,11 @@ pub(crate) async fn agent_response<FIQ: FeagiIndexQuantization>(
         .try_process_next(async |request: AgentRequests| match &request {
             AgentRequests::Nothing => AgentResponses::Nothing,
             AgentRequests::CreateManualStimulation(m) => AgentResponses::CreateManualStimulation(stimulate(graph, unit_areas, m)),
+            AgentRequests::ReadSharedMem(_) => AgentResponses::ReadSharedMem(Ok(ReadSharedMemFeagiRequestMessageResponse { entries: Default::default() })),
+            AgentRequests::CreateConfigure(_) => AgentResponses::CreateConfigure(Ok(CreateConfigureFeagiRequestMessageResponse {
+                message: "Agent configuration updated".to_string(),
+                status: "not_yet_implemented".to_string(),
+            })),
         })
         .await
         .is_ok()

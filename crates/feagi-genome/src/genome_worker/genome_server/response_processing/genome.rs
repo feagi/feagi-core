@@ -1,6 +1,7 @@
 //! Requests about the genome as a whole
 
 use crate::basis::cortical_unit::{AreaCoding, Frames, Unit};
+use crate::genome_worker::genome_server::requests::categories::genome::CreateCloneFeagiRequestMessageResponse;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
@@ -17,6 +18,15 @@ pub(crate) async fn genome_response(responder: &FeagiCategoryResponder<GenomeReq
                     .collect();
                 GenomeResponses::ReadCorticalTemplate(Ok(ReadCorticalTemplateFeagiRequestMessageResponse { templates }))
             }
+            GenomeRequests::ReadTimestamp(_) => GenomeResponses::ReadTimestamp(Ok(ReadTimestampFeagiRequestMessageResponse { timestamp: 0 })),
+            GenomeRequests::ReadGenomeNumber(_) => GenomeResponses::ReadGenomeNumber(Ok(ReadGenomeNumberFeagiRequestMessageResponse { genome_number: 0 })),
+            GenomeRequests::CreateTransform(_) => GenomeResponses::CreateTransform(Ok(CreateTransformFeagiRequestMessageResponse { message: "Genome transformation not yet implemented".to_string() })),
+            GenomeRequests::CreateMerge(_) => GenomeResponses::CreateMerge(Ok(CreateMergeFeagiRequestMessageResponse { message: "Genome merging not yet implemented".to_string() })),
+            GenomeRequests::ReadDiff(_) => GenomeResponses::ReadDiff(Ok(ReadDiffFeagiRequestMessageResponse { differences: Vec::new() })),
+            GenomeRequests::CreateExportFormat(_) => GenomeResponses::CreateExportFormat(Ok(CreateExportFormatFeagiRequestMessageResponse { message: "Format export not yet implemented".to_string() })),
+            GenomeRequests::ReadCircuits(_) => GenomeResponses::ReadCircuits(Ok(ReadCircuitsFeagiRequestMessageResponse { circuits: Vec::new() })),
+            GenomeRequests::CreateClone(_) => GenomeResponses::CreateClone(Ok(CreateCloneFeagiRequestMessageResponse { message: "Genome cloning not yet implemented".to_string() })),
+            GenomeRequests::CreateAppendFile(_) => GenomeResponses::CreateAppendFile(Ok(CreateAppendFileFeagiRequestMessageResponse { message: "Not yet implemented".to_string() })),
             _ => GenomeRequestCategory::not_implemented_response(&request),
         })
         .await

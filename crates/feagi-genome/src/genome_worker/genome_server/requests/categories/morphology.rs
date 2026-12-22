@@ -290,6 +290,14 @@ define_request_message_category! {
                 usage: Vec<[CorticalIdentifierBase64; 2]>, "[source area ID, destination area ID] pairs",
             },
         },
+        "Create": {
+            path: "create",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+        },
     },
     edit: {
         "Morphology": {
@@ -320,6 +328,14 @@ define_request_message_category! {
                 new_morphology_id: String,
             },
             error: EditRenameFeagiRequestMessageError,
+        },
+        "Update": {
+            path: "update",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
         },
     },
     delete: {

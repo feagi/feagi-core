@@ -100,16 +100,16 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                     }))
                 }
                 CorticalMappingRequests::CreateBatchUpdate(_) => {
-                    CorticalMappingRequestCategory::not_implemented_response(&request)
+                    CorticalMappingResponses::CreateBatchUpdate(Ok(CreateBatchUpdateFeagiRequestMessageResponse { message: "Batch update not yet implemented".to_string(), updated_count: 0 }))
                 }
                 CorticalMappingRequests::CreateMapping(_) => {
-                    CorticalMappingRequestCategory::not_implemented_response(&request)
+                    CorticalMappingResponses::CreateMapping(Ok(CreateMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
                 }
                 CorticalMappingRequests::EditMappingProperties(m) => {
                     CorticalMappingResponses::EditMappingProperties(edit_mapping_properties(graph, m).await)
                 }
                 CorticalMappingRequests::EditMapping(_) => {
-                    CorticalMappingRequestCategory::not_implemented_response(&request)
+                    CorticalMappingResponses::EditMapping(Ok(EditMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
                 }
                 CorticalMappingRequests::ReadPlasticityFrozen(m) => CorticalMappingResponses::ReadPlasticityFrozen(mapping_frozen(graph, m).await),
                 CorticalMappingRequests::EditPlasticityFrozen(m) => CorticalMappingResponses::EditPlasticityFrozen(set_mapping_frozen(graph, m).await),

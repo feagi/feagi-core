@@ -203,9 +203,6 @@ const JSON_CONTENT_TYPE: &str = "application/json";
 // /// Brain Visualizer reads this body with `String.to_int()`, so the body is a JSON number.
 // const VISUALIZATION_SUPPRESSION_THRESHOLD_JSON: &str = "1";
 
-/// Brain Visualizer reads this body with `String.to_int()`, so the body is a JSON number.
-const PLASTICITY_QUEUE_DEPTH_JSON: &str = "1";
-
 const CONNECTION_INFO_JSON: &str =
     r#"{"websocket":{"enabled":true,"host":"127.0.0.1","endpoints":{"registration":"ws://127.0.0.1:9050","visualization":"ws://127.0.0.1:9050"}}}"#;
 
@@ -263,10 +260,6 @@ fn route_brain_visualizer_startup<R: picoserve::routing::PathRouter>(
             // "/v1/system/cortical_area_visualization_suppression_threshold",
             // get_service(json_file(VISUALIZATION_SUPPRESSION_THRESHOLD_JSON)),
         // )
-        .route(
-            "/v1/neuroplasticity/plasticity_queue_depth",
-            get_service(json_file(PLASTICITY_QUEUE_DEPTH_JSON)),
-        )
         .route("/v1/agent/capabilities/all", get_service(json_file(AGENT_CAPABILITIES_JSON)))
         .route("/v1/cortical_area/classifiers", get_service(json_file(CLASSIFIERS_JSON)))
 }

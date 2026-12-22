@@ -281,9 +281,6 @@ define_request_message_category! {
             path: "batch_update",
             description: "Batch update multiple cortical mappings",
             alloc_only: true,
-            payload: {
-                updates: Vec<HashMap<String, String>>, "One entry per mapping update",
-            },
             response: {
                 message: String,
                 updated_count: u64, "Number of mappings updated",

@@ -68,6 +68,7 @@ type RestGroup = (
 
 /// OpenAPI document of `RestGroup`, written at compile time
 #[cfg(feature = "rest_open_api")]
+#[allow(long_running_const_eval)] // It ends: the work grows with the number of routes only
 const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(RestGroup, ChannelBackend);
 
 /// How many commands can be queued on the brain server worker at once. Only `Stop` is sent
