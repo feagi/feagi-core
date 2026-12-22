@@ -509,6 +509,37 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
+    /// Sets or takes away the leak of an area besides its leak share, in the connectome then the genome, then resumes the
+    /// connectome. The caller has checked the settings. The genome is unchanged on an error
+    pub(crate) async fn set_editable_leak(
+        &mut self,
+        cortical_id: &CorticalIdentifier,
+        leak: Option<LeakRegulationSettings>,
+    ) -> Result<(), SetCorticalPropertiesError<FIQ>> {
+        if self.is_engine_damaged {
+            return Err(GenomeConnectomeEditError::EngineDamaged.into());
+        }
+        let Some((_, context)) = self.cortical_areas.get(cortical_id) else {
+            return Err(SetCorticalPropertiesError::CorticalAreaNotFound(*cortical_id));
+        };
+        let set = ConnectomeReshapeStepLeakRegulationSet { area: context.cortical_area_index, settings: leak };
+        let edit_paused = self.edit_will_pause();
+        let result = match self.request_edit(set.into()).await {
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LeakRegulationSet(_))) => Ok(()),
+            Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            Err(error) => Err(error),
+        };
+        if result.is_ok() {
+            if let Some((area, _)) = self.cortical_areas.get_mut(cortical_id) {
+                area.leak = leak;
+            }
+        }
+        let resumed = self.resume_after_edit(edit_paused).await;
+        result.map_err(GenomeConnectomeEditError::from)?;
+        resumed.map_err(GenomeConnectomeEditError::from)?;
+        Ok(())
+    }
+
     /// Copies everything that can be edited at the cortical level of a cortical area
     pub fn get_editable_cortical_properties(&self, cortical_id: &CorticalIdentifier) -> Option<NMEnum<NMCorticalPropertiesTag>> {
         Some(self.cortical_areas.get(cortical_id)?.0.neurogenesis.copy_editable_cortical_properties())

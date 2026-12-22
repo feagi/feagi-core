@@ -10,6 +10,7 @@ mod learning;
 mod legacy_rule_names;
 mod memory_inspection;
 mod memory_rule;
+mod old_leak;
 pub mod modulator;
 pub mod morphology;
 pub mod region;

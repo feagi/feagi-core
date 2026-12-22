@@ -104,26 +104,7 @@ pub const DEFAULT_SIMULATION_TIMESTEP: f64 = 0.025;
 
 /// Attractivity at which the old core always creates the synapse
 pub const FULL_ATTRACTIVITY: u8 = 100;
-// The self regulating leak of an old area: the words the old core takes, and what it uses for a
-// setting that is not given
-pub const OLD_LEAK_ONE_SIDED: &str = "one_sided";
-pub const OLD_LEAK_UNREGULATED: &str = "unregulated";
-pub const OLD_LEAK_AREA: &str = "area";
-pub const OLD_LEAK_PER_NEURON: &str = "per_neuron";
-pub const OLD_LEAK_PROPORTIONAL: &str = "proportional";
-pub const OLD_LEAK_COUNTER: &str = "counter";
-pub const OLD_LEAK_COEFFICIENT: &str = "coefficient";
-pub const OLD_LEAK_CURRENT: &str = "current";
-pub const OLD_LEAK_TARGET_RATE: f32 = 0.1;
-pub const OLD_LEAK_RATE_TAU: f32 = 50.0;
-pub const OLD_LEAK_GAIN: f32 = 0.2;
-pub const OLD_LEAK_MIN: f32 = 0.02;
-pub const OLD_LEAK_MAX: f32 = 0.5;
-pub const OLD_LEAK_UPDATE_EVERY: u32 = 1;
-pub const OLD_LEAK_ARM_BURSTS: u32 = 500;
-pub const OLD_LEAK_MIN_TARGET_RATE: f32 = 0.001;
-pub const OLD_LEAK_LEVELS: u32 = 2;
-pub const OLD_LEAK_COUNTER_TIMEOUT: u32 = 1;
+pub use feagi_genome::basis::old_leak::{OLD_LEAK_ONE_SIDED, OLD_LEAK_UNREGULATED, OLD_LEAK_AREA, OLD_LEAK_PER_NEURON, OLD_LEAK_PROPORTIONAL, OLD_LEAK_COUNTER, OLD_LEAK_COEFFICIENT, OLD_LEAK_CURRENT, OLD_LEAK_TARGET_RATE, OLD_LEAK_RATE_TAU, OLD_LEAK_GAIN, OLD_LEAK_MIN, OLD_LEAK_MAX, OLD_LEAK_UPDATE_EVERY, OLD_LEAK_ARM_BURSTS, OLD_LEAK_MIN_TARGET_RATE, OLD_LEAK_LEVELS, OLD_LEAK_COUNTER_TIMEOUT};
 
 //endregion
 

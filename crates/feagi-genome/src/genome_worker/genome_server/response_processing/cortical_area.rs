@@ -9,12 +9,14 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fir
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
-use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
+use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole};
 use crate::data::genomes::designer::{
     free_position, voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, CreateMemoryInputError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
+use super::old_leak::changed_homeostat;
 use crate::genome_worker::genome_server::requests::unit_codes;
+use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationSettings};
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
@@ -836,6 +838,8 @@ async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
         return Err(EditCorticalAreaFeagiRequestMessageError::DensityNotSupported);
     }
     check_requested_size(graph, cortical_id, changes).await?;
+    requested_leak(graph, cortical_id, changes)?;
+    requested_hold(graph, cortical_id, changes)?;
     if let Some(modulators) = requested_modulators(graph, changes)? {
         graph.check_area_modulators(cortical_id, &modulators).map_err(modulators_error)?;
     }
@@ -976,7 +980,12 @@ const MEMORY_AREA_KEYS: [&str; 6] =
     ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold", "temporal_depth", "memory_neuron_cap", "ltm_eviction"];
 
 /// The neural parameters of [`CorticalAreaChanges`] that a memory area doesn't have
-const KEYS_NOT_OF_MEMORY_AREAS: [&str; 7] = [
+const KEYS_NOT_OF_MEMORY_AREAS: [&str; 12] = [
+    "firing_threshold_increment_x",
+    "firing_threshold_increment_y",
+    "firing_threshold_increment_z",
+    "neuron_constant_leak",
+    "rate_modulated_leak",
     "neuron_fire_threshold_increment",
     "neuron_leak_coefficient",
     "neuron_leak_variability",
@@ -996,17 +1005,35 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
     let foreign: &[&str] = if memory_properties(graph, cortical_id).is_some() { &KEYS_NOT_OF_MEMORY_AREAS } else { &MEMORY_AREA_KEYS };
+    let is_sensor = graph
+        .get_cortical_area(cortical_id)
+        .and_then(|(area, _)| area.get_unit_area())
+        .is_some_and(|unit_area| matches!(unit_area.role(), UnitAreaRole::Sensor { .. }));
+    let not_sensor = changes.sensory_hold_last_frame.is_some() && !is_sensor;
+    let unknown_of_leak: Vec<String> = changes
+        .rate_modulated_leak
+        .iter()
+        .flatten()
+        .flat_map(|block| &block.others)
+        .filter(|(_, value)| !value.is_null())
+        .map(|(key, _)| format!("rate_modulated_leak.{key}"))
+        .collect();
     let changes = serde_json::to_value(changes).map_err(|_| Error::InvalidInput)?;
-    let mut asked: Vec<(&String, &serde_json::Value)> = others.collect();
+    // Which agent asks changes nothing: an area in use doesn't move, whoever asks
+    let mut asked: Vec<(&String, &serde_json::Value)> = others.filter(|(key, _)| key.as_str() != "requester_agent_id").collect();
     asked.extend(changes.as_object().into_iter().flatten().filter(|(key, _)| foreign.contains(&key.as_str())));
     asked.retain(|(_, value)| !value.is_null());
-    if asked.is_empty() {
+    if asked.is_empty() && !not_sensor && unknown_of_leak.is_empty() {
         return Ok(());
     }
     let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
     let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
     asked.retain(|(key, value)| !area.get(key.as_str()).is_some_and(|now| is_same_value(now, value)));
     let mut names: Vec<&str> = asked.iter().map(|(key, _)| key.as_str()).collect();
+    if not_sensor {
+        names.push("sensory_hold_last_frame");
+    }
+    names.extend(unknown_of_leak.iter().map(String::as_str));
     if names.is_empty() {
         return Ok(());
     }
@@ -1216,12 +1243,19 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
             .await
             .map_err(resize_error)?;
     }
+    if let Some(leak) = requested_leak(graph, cortical_id, changes)? {
+        graph.set_editable_leak(cortical_id, leak).await.map_err(|_| Error::ConnectomeEditFailed)?;
+    }
+    let hold = requested_hold(graph, cortical_id, changes)?;
     if let Some(modulators) = requested_modulators(graph, changes)? {
         graph.set_area_modulators(cortical_id, modulators).await.map_err(modulators_error)?;
     }
 
     // Only the genome knows of these
     let (area, _) = graph.cortical_areas.get_mut(cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    if let Some(unit_area) = hold {
+        area.unit_area = Some(unit_area);
+    }
     if let Some(name) = &changes.cortical_name {
         area.metadata.name = name.clone();
     }
@@ -1314,6 +1348,9 @@ fn has_neural_changes(changes: &CorticalAreaChanges) -> bool {
         || changes.neuron_degeneracy_coefficient.is_some()
         || changes.neuron_psp_uniform_distribution.is_some()
         || changes.neuron_mp_driven_psp.is_some()
+        || changes.firing_threshold_increment_x.is_some()
+        || changes.firing_threshold_increment_y.is_some()
+        || changes.firing_threshold_increment_z.is_some()
 }
 
 /// If anything given is a setting only memory areas have
@@ -1454,7 +1491,63 @@ fn apply_neural_changes(
         set(&mut variance.firing_threshold_increment_y, Some(y))?;
         set(&mut variance.firing_threshold_increment_z, Some(z))?;
     }
+    set(&mut variance.firing_threshold_increment_x, changes.firing_threshold_increment_x)?;
+    set(&mut variance.firing_threshold_increment_y, changes.firing_threshold_increment_y)?;
+    set(&mut variance.firing_threshold_increment_z, changes.firing_threshold_increment_z)?;
     Some(())
+}
+
+/// The leak of an area besides its leak share once `changes` are applied. None if they leave it as it is. Checked against the leak
+/// share the area will have
+fn requested_leak<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<Option<Option<LeakRegulationSettings>>, EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    if changes.neuron_constant_leak.is_none() && changes.rate_modulated_leak.is_none() {
+        return Ok(None);
+    }
+    let (area, _) = graph.get_cortical_area(cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    let properties = legacy_properties(graph, cortical_id).ok_or(Error::UnsupportedNeuronModel)?;
+    let leak_share = changes.neuron_leak_coefficient.map_or(properties.cortical_properties.leak_coefficient.quant_to_f64() as f32, |share| share as f32);
+    let now = area.get_leak();
+    let constant_leak = changes.neuron_constant_leak.map_or(now.map_or(0.0, |now| now.constant_leak), |leak| leak as f32);
+    let homeostat_now = now.and_then(|now| now.homeostat);
+    let homeostat = match &changes.rate_modulated_leak {
+        None => homeostat_now,
+        Some(None) => None,
+        Some(Some(change)) => changed_homeostat(change, homeostat_now).ok_or(Error::InvalidInput)?,
+    };
+    homeostat
+        .map(|homeostat| LeakHomeostat::new(&homeostat, leak_share))
+        .transpose()
+        .and_then(|homeostat| LeakRegulation::new(leak_share, constant_leak, homeostat))
+        .map_err(|_| Error::InvalidInput)?;
+    let wanted = (homeostat.is_some() || constant_leak != 0.0).then_some(LeakRegulationSettings { constant_leak, homeostat });
+    Ok((wanted != now).then_some(wanted))
+}
+
+/// The unit area with the asked hold of the last frame. None if nothing changes
+fn requested_hold<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<Option<UnitArea>, EditCorticalAreaFeagiRequestMessageError> {
+    use EditCorticalAreaFeagiRequestMessageError as Error;
+    let Some(hold_last_frame) = changes.sensory_hold_last_frame else { return Ok(None) };
+    let Some(current) = graph.get_cortical_area(cortical_id).and_then(|(area, _)| area.get_unit_area()) else { return Ok(None) };
+    let UnitAreaRole::Sensor { unit, hold_last_frame: now } = current.role() else { return Ok(None) };
+    if now == hold_last_frame {
+        return Ok(None);
+    }
+    // Whatever uses the area read this when it connected
+    if graph.is_used_by_agent(cortical_id) {
+        return Err(Error::AreaUsedByAgent);
+    }
+    UnitArea::new(UnitAreaRole::Sensor { unit, hold_last_frame }, current.area(), current.group(), current.channels(), current.coding())
+        .map(Some)
+        .map_err(|_| Error::InvalidInput)
 }
 
 /// The neural parameters of an area. None if it isn't of the Feagi Legacy (32 bit) neuron model
@@ -1612,6 +1705,10 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         dev_count: unit_area.and_then(|unit_area| unit_area.channels()).map(|channels| u32::from(channels.get())),
         cortical_dimensions_per_device: dimensions_per_channel(area),
         visualization_voxel_granularity: None,
+        sensory_hold_last_frame: unit_area.and_then(|unit_area| match unit_area.role() {
+            UnitAreaRole::Sensor { hold_last_frame, .. } => Some(hold_last_frame),
+            UnitAreaRole::Motor { .. } => None,
+        }),
     })
 }
 
