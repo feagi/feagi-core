@@ -50,6 +50,8 @@ fn create_at(requesters: &mut Requesters, brain_region_id: String, cortical_dime
         cortical_sub_group: None,
         sub_group_id: None,
         cortical_group: Some("CUSTOM".to_string()),
+        psp_uniform_distribution: None,
+        neuron_psp_uniform_distribution: None,
     });
     let CorticalAreaResponses::CreateCustomCorticalArea(result) = block_on_thread(requesters.cortical_area.make_request(request)).unwrap() else {
         panic!("wrong response")

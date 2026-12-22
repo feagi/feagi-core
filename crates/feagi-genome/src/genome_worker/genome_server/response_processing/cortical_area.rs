@@ -412,10 +412,7 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     };
     let metadata = GenomeObjectMetadata::new(request.cortical_name.clone(), String::new());
 
-    let created = if request.sub_group_id.as_deref() == Some(MEMORY_SUB_GROUP) {
-        if request.cortical_dimensions != [1, 1, 1] {
-            return Err(Error::MemoryAreaHasNoDimensions);
-        }
+    let created = if request.sub_group_id.as_deref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP)) {
         let spawning_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(());
         graph.create_cortical_area(metadata, positioning, parent_region, spawning_request).await
     } else {
@@ -433,12 +430,35 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
             },
             CreateCorticalAreaError::InvalidCorticalID(_) | CreateCorticalAreaError::CollidingCorticalID(_) | CreateCorticalAreaError::DriverWithoutModulator(_) => Error::CreationFailed,
         })?;
+    set_psp_of_new_area(graph, &cortical_id, request.psp_uniform_distribution.or(request.neuron_psp_uniform_distribution))
+        .await
+        .map_err(|error| match error {
+            EditCorticalAreaFeagiRequestMessageError::EngineDamaged => Error::EngineDamaged,
+            _ => Error::CreationFailed,
+        })?;
 
     Ok(CreateCustomCorticalAreaFeagiRequestMessageResponse {
         message: "Custom cortical area created successfully".to_string(),
         cortical_id: cortical_id.to_base_64(),
         cortical_name: request.cortical_name.clone(),
     })
+}
+
+/// Gives an area just made the PSP distribution asked for, if one was and it has another. The area stays if that fails
+async fn set_psp_of_new_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    is_uniform: Option<bool>,
+) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
+    let Some(is_uniform) = is_uniform else { return Ok(()) };
+    if cortical_area_info(graph, cortical_id).is_some_and(|area| area.neuron_psp_uniform_distribution == is_uniform) {
+        return Ok(());
+    }
+    let changes = CorticalAreaChanges { neuron_psp_uniform_distribution: Some(is_uniform), ..Default::default() };
+    if let Some(properties) = edited_neural_properties(graph, cortical_id, &changes)? {
+        graph.set_editable_cortical_properties(cortical_id, properties, ResizeMemories::Refuse).await.map_err(properties_error)?;
+    }
+    Ok(())
 }
 
 /// Makes a second area like a custom one, in the same region
@@ -515,6 +535,13 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
     };
     let UnitAreasMade { created, resized, for_memories } = made;
     let (forgotten_memories, resized_twins) = forgotten_and_twins(&for_memories);
+    let is_uniform = request.psp_uniform_distribution.or(request.neuron_psp_uniform_distribution);
+    for id in &created {
+        set_psp_of_new_area(graph, id, is_uniform).await.map_err(|error| match error {
+            EditCorticalAreaFeagiRequestMessageError::EngineDamaged => Error::EngineDamaged,
+            _ => Error::CreationFailed,
+        })?;
+    }
 
     // As the old core answers: the new areas and then the resized ones. An area that was as asked for is not named
     let ids: Vec<String> = created.iter().chain(&resized).map(|id| id.to_base_64().to_string()).collect();
@@ -542,7 +569,7 @@ fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Corti
         _ => return Err(Error::InvalidCorticalType),
     }
     .ok_or(Error::UnknownUnit)?;
-    let channels = channel_count(request.device_count).ok_or(Error::InvalidDeviceCount)?;
+    let channels = channel_count(request.device_count.0).ok_or(Error::InvalidDeviceCount)?;
     if request.neurons_per_voxel.is_some_and(|density| density != 1) {
         return Err(Error::DensityNotSupported);
     }
@@ -568,7 +595,7 @@ fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Corti
 
 /// The frames and placement of a unit that give its areas the codings of these numbers. An area without a number is fine if the others say
 /// what its coding is
-fn requested_coding(unit: Unit, numbers: &HashMap<u8, u16>) -> Result<(Frames, Placement), CreateCorticalAreaFeagiRequestMessageError> {
+fn requested_coding(unit: Unit, numbers: &HashMap<u8, WrittenNumber>) -> Result<(Frames, Placement), CreateCorticalAreaFeagiRequestMessageError> {
     use CreateCorticalAreaFeagiRequestMessageError as Error;
 
     let areas = unit.definition().areas;
@@ -576,14 +603,14 @@ fn requested_coding(unit: Unit, numbers: &HashMap<u8, u16>) -> Result<(Frames, P
         if usize::from(subunit) >= areas.len() {
             return Err(Error::NoSuchSubunit { subunit });
         }
-        if !unit_codes::codings_of_area(unit, usize::from(subunit)).iter().any(|&coding| unit_codes::coding_number(coding) == config) {
-            return Err(Error::DataTypeConfigNotSupported { subunit, config });
+        if !unit_codes::codings_of_area(unit, usize::from(subunit)).iter().any(|&coding| u32::from(unit_codes::coding_number(coding)) == config.0) {
+            return Err(Error::DataTypeConfigNotSupported { subunit, config: u16::try_from(config.0).unwrap_or(u16::MAX) });
         }
     }
     let codings = |(frames, placement): (Frames, Placement)| areas.iter().map(move |area| area.coding.resolve(frames, placement));
     let mut fitting = choices_of_unit(unit).filter(|&choice| {
         codings(choice).enumerate().all(|(area, coding)| match numbers.get(&(area as u8)) {
-            Some(&config) => unit_codes::coding_number(coding) == config,
+            Some(&config) => u32::from(unit_codes::coding_number(coding)) == config.0,
             None => true,
         })
     });

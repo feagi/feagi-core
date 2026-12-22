@@ -20,6 +20,8 @@ fn create(brain: &mut RealBrain, layout: &Layout, width: u32, at: [i32; 3]) -> S
         cortical_sub_group: None,
         sub_group_id: None,
         cortical_group: None,
+        psp_uniform_distribution: None,
+        neuron_psp_uniform_distribution: None,
     });
     let CorticalAreaResponses::CreateCustomCorticalArea(result) = block_on_thread(brain.requesters.cortical_area.make_request(request)).unwrap()
     else {

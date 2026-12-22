@@ -307,6 +307,38 @@ fn read_whole_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Resul
     value.map(|value| whole_number(value).ok_or_else(|| serde::de::Error::custom("not a whole number of 32 bits"))).transpose()
 }
 
+/// A [`whole_number`] that may also be written as text, both of which the old interface took. Bridges the two forms of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "NumberForm", into = "u32")]
+pub struct WrittenNumber(pub u32);
+
+/// How a [`WrittenNumber`] is written
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum NumberForm {
+    Number(f64),
+    Text(String),
+}
+
+impl TryFrom<NumberForm> for WrittenNumber {
+    type Error = &'static str;
+
+    fn try_from(form: NumberForm) -> Result<Self, Self::Error> {
+        match form {
+            NumberForm::Number(number) => whole_number(number),
+            NumberForm::Text(text) => text.parse().ok(),
+        }
+        .map(Self)
+        .ok_or("not a whole number of 32 bits")
+    }
+}
+
+impl From<WrittenNumber> for u32 {
+    fn from(number: WrittenNumber) -> Self {
+        number.0
+    }
+}
+
 /// Dimensions, as `[x, y, z]` or as `{"x", "y", "z"}`. Whatever else is given, such as a fraction or a negative number, is kept as
 /// `Invalid`, so that the request is refused as invalid input and not as unreadable. Bridges the two forms of the old interface
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -597,8 +629,6 @@ pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
     RegionNotFound,
     #[error("Custom cortical areas can't be placed in the root brain region")]
     RegionNotAllowed,
-    #[error("The dimensions of a memory area have to be 1 x 1 x 1")]
-    MemoryAreaHasNoDimensions,
     #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -1341,17 +1371,19 @@ define_request_message_category! {
             payload: {
                 cortical_id: String, "IPU/OPU type key, e.g. 'isvi' or 'omot'",
                 cortical_type: String, "'IPU' or 'OPU'",
-                device_count: u32, "Number of devices; scales X of each sub-unit",
+                device_count: WrittenNumber, "Number of devices; scales X of each sub-unit. A number or text",
                 coordinates_3d: [i32; 3], "Base 3D position of the unit",
                 coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Nulls (which the Brain Visualizer sends if undefined) are as if not given, placing it at [0, 0]",
                 cortical_name: Option<String>, "Name of every area created. The default names if not given or empty",
-                data_type_configs_by_subunit: HashMap<u8, u16>, "Data type config per sub-unit index, as `config_value` in genome/cortical_template. One may be left out if those of the others say what it is",
+                data_type_configs_by_subunit: HashMap<u8, WrittenNumber>, "Data type config per sub-unit index, as `config_value` in genome/cortical_template, a number or text. One may be left out if those of the others say what it is",
                 group_id: Option<u16>, "Unit/group index, default 0",
                 unit_id: Option<u16>, "Overrides group_id when set",
                 neurons_per_voxel: Option<u32>, "Only 1 is supported, the default",
                 per_device_dimensions: Option<[u32; 3]>, "Per-device dimensions [x, y, z] of every sub-unit",
                 per_device_dimensions_by_subunit: Option<HashMap<u8, [u32; 3]>>, "Per-device dimensions [x, y, z] per sub-unit index, over `per_device_dimensions`",
                 forget_memories: Option<bool>, "Whether memory areas may forget all their memories for the areas that are resized, as in an edit",
+                psp_uniform_distribution: Option<bool>, "Whether each neuron of the new areas gives all its targets the same potential, instead of sharing it between them. The default of the kind of area if not given",
+                neuron_psp_uniform_distribution: Option<bool>, "The same as `psp_uniform_distribution`, which goes first if both are given",
             },
             response: {
                 message: String,
@@ -1375,8 +1407,10 @@ define_request_message_category! {
                 coordinates_2d: Option<[Option<i32>; 2]>, "Position [x, y] in the circuit builder. Nulls (which the Brain Visualizer sends if undefined) are as if not given, placing it at [0, 0]",
                 brain_region_id: String, "Brain region the area belongs to (required)",
                 cortical_sub_group: Option<String>, "Optional sub group name",
-                sub_group_id: Option<String>, "'MEMORY' for a memory area, whose dimensions have to be [1, 1, 1]",
+                sub_group_id: Option<String>, "'MEMORY', in any case of letters, for a memory area, which has no size, so any dimensions are taken and ignored",
                 cortical_group: Option<String>, "Sent by the Brain Visualizer (e.g. 'CUSTOM'), unused",
+                psp_uniform_distribution: Option<bool>, "Whether each neuron of the new areas gives all its targets the same potential, instead of sharing it between them. The default of the kind of area if not given",
+                neuron_psp_uniform_distribution: Option<bool>, "The same as `psp_uniform_distribution`, which goes first if both are given",
             },
             response: {
                 message: String,

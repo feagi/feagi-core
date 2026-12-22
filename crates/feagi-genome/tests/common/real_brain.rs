@@ -467,6 +467,8 @@ impl RealBrain {
             cortical_sub_group: None,
             sub_group_id: sub_group.map(str::to_string),
             cortical_group: Some("CUSTOM".to_string()),
+            psp_uniform_distribution: None,
+            neuron_psp_uniform_distribution: None,
         });
         let CorticalAreaResponses::CreateCustomCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)
@@ -662,17 +664,19 @@ pub fn unit_message(key: &str, cortical_type: &str, channels: u32, codings: &[(u
     CreateCorticalAreaFeagiRequestMessage {
         cortical_id: key.to_string(),
         cortical_type: cortical_type.to_string(),
-        device_count: channels,
+        device_count: WrittenNumber(channels),
         coordinates_3d: [10, 20, 30],
         coordinates_2d: None,
         cortical_name: None,
-        data_type_configs_by_subunit: codings.iter().copied().collect(),
+        data_type_configs_by_subunit: codings.iter().map(|&(area, coding)| (area, WrittenNumber(u32::from(coding)))).collect(),
         group_id: None,
         unit_id: None,
         neurons_per_voxel: None,
         per_device_dimensions: None,
         per_device_dimensions_by_subunit: None,
         forget_memories: None,
+        psp_uniform_distribution: None,
+        neuron_psp_uniform_distribution: None,
     }
 }
 

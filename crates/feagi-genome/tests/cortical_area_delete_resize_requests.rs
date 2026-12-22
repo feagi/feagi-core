@@ -123,7 +123,6 @@ fn every_refused_call_changes_nothing_and_leaves_the_engine_bursting() {
         ("several neurons per voxel", named(brain.edit(&ids[0], json!({"cortical_dimensions": [3, 3, 3], "neurons_per_voxel": 2}))), json!("DensityNotSupported")),
         ("a neural value out of range with a resize", named(brain.edit(&ids[0], json!({"cortical_dimensions": [3, 3, 3], "neuron_fire_threshold": 1.0e300}))), json!("InvalidInput")),
         ("too large", named(brain.edit(&ids[0], json!({"cortical_dimensions": [2000, 2000, 1000]}))), json!("TooManySynapses")),
-        ("create a large memory area", named(brain.create(&layout.region, [2, 1, 1], Some("MEMORY"))), json!("MemoryAreaHasNoDimensions")),
         ("create in the root", named(brain.create(&layout.root, [1, 1, 1], None)), json!("RegionNotAllowed")),
         ("create nothing", named(brain.create(&layout.region, [0, 1, 1], None)), json!("InvalidInput")),
     ];
