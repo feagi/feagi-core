@@ -659,11 +659,11 @@ pub enum CreateCloneFeagiRequestMessageError {
     NotImplemented,
     #[error("No cortical area has the source ID")]
     CorticalAreaNotFound,
-    #[error("Only custom cortical areas can be cloned")]
+    #[error("Only custom and memory cortical areas can be cloned")]
     NotCustomArea,
     #[error("parent_region_id is not the region of the source area, where the clone goes")]
     RegionMismatch,
-    #[error("The connection of the source area to a memory area can't be cloned. Clone it without its mappings")]
+    #[error("A memory area's twin can't be cloned with its mappings. Clone it without them")]
     MemoryInputNotCloneable,
     #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },

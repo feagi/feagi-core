@@ -11,7 +11,7 @@ use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_ARE
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea};
 use crate::data::genomes::designer::{
-    free_position, voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
+    free_position, voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, CreateMemoryInputError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -461,7 +461,7 @@ async fn set_psp_of_new_area<FIQ: FeagiIndexQuantization>(
     Ok(())
 }
 
-/// Makes a second area like a custom one, in the same region
+/// Makes a second area like a custom or memory one, in the same region
 async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &CreateCloneFeagiRequestMessage,
@@ -495,6 +495,10 @@ async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
         CloneCorticalAreaError::EngineDamaged => Error::EngineDamaged,
         CloneCorticalAreaError::MappingsRefused(ReplaceMappingError::AddRefused(error)) => refused(&error, Error::MappingsRefused),
         CloneCorticalAreaError::MappingsRefused(_) => Error::MappingsRefused,
+        CloneCorticalAreaError::MemoryInputRefused(CreateMemoryInputError::InputRefused(error) | CreateMemoryInputError::Connectome(error)) => {
+            refused(&error, Error::MappingsRefused)
+        }
+        CloneCorticalAreaError::MemoryInputRefused(_) => Error::MappingsRefused,
         CloneCorticalAreaError::AreaRefused(error) | CloneCorticalAreaError::Connectome(error) => refused(&error, Error::CreationFailed),
         CloneCorticalAreaError::InvalidCorticalID(_) | CloneCorticalAreaError::CollidingCorticalID(_) => Error::CreationFailed,
     })?;

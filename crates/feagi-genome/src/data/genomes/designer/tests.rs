@@ -1413,20 +1413,39 @@ fn a_clone_has_the_leak_of_its_source() {
 }
 
 #[test]
-fn areas_of_a_memory_are_refused_and_a_source_of_one_is_cloned_only_without_its_mappings() {
+fn a_twin_is_cloned_only_without_its_mappings() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
     let before = dump(&brain.designer);
     brain.steps_sent();
-    assert!(matches!(brain.clone_area(ids.memory, true), Err(CloneCorticalAreaError::NotCustomArea(_))));
-    assert!(matches!(brain.clone_area(ids.memory, false), Err(CloneCorticalAreaError::NotCustomArea(_))));
-    for connected in [ids.a, ids.twin] {
-        assert!(matches!(brain.clone_area(connected, true), Err(CloneCorticalAreaError::MemoryInputNotCloneable(_))));
-    }
+    assert!(matches!(brain.clone_area(ids.twin, true), Err(CloneCorticalAreaError::MemoryInputNotCloneable(_))));
     assert_eq!((brain.steps_sent(), dump(&brain.designer)), (0, before));
-    let clone = brain.clone_area(ids.a, false).unwrap();
+    let clone = brain.clone_area(ids.twin, false).unwrap();
     assert!(brain.designer.mappings_voxel_to_voxel.keys().all(|pair| pair.source != clone && pair.destination != clone));
     brain.check_counts();
+    brain.stop();
+}
+
+/// The playback of an input is refused: of the source S, whose copy needs a twin, and of the memory area, whose copy needs one for S
+#[test]
+fn a_clone_with_a_memory_connection_the_engine_refuses_is_taken_away_again() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let feeds_memory = |brain: &TestBrain| {
+        brain.designer.memory_inputs.iter().find(|(_, input)| input.twin.is_some()).map(|(id, _)| id.source).unwrap()
+    };
+    for source in [feeds_memory(&brain), ids.memory] {
+        let (counts, shape, connections) = (brain.engine_counts(), brain.engine_shape(), brain.connections());
+        let areas: HashSet<CorticalIdentifier> = brain.designer.cortical_areas.keys().copied().collect();
+        brain.fates.send(Fate::RefuseReplayAdd).unwrap();
+        brain.let_the_loop_send_its_own_edit();
+        let error = brain.clone_area(source, true).unwrap_err();
+        assert!(matches!(error, CloneCorticalAreaError::MemoryInputRefused(CreateMemoryInputError::InputRefused(_))), "{error:?}");
+        assert_eq!(brain.designer.cortical_areas.keys().copied().collect::<HashSet<_>>(), areas);
+        assert_eq!((brain.engine_counts(), brain.engine_shape(), brain.connections()), (counts, shape, connections));
+        brain.check_counts();
+        brain.check_visualization();
+    }
     brain.stop();
 }
 

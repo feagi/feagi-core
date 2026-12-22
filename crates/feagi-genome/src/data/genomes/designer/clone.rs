@@ -1,12 +1,18 @@
 //! Copying a cortical area of the genome, with its mappings
 
-use super::{GenomeConnectomeEditError, GenomeDesigner, ReplaceMappingError};
+use super::mapping_edit::PreparedRules;
+use super::{CreateMemoryInputError, GenomeConnectomeEditError, GenomeDesigner, ReplaceMappingError};
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Why an area could not be copied. After each except `Connectome` the genome is as it was
@@ -15,10 +21,10 @@ pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     /// The others are of a kind of which there can't be a second one, or are held together with other areas
-    #[error("Cortical area {0} is not a custom area")]
+    #[error("Cortical area {0} is not a custom or memory area")]
     NotCustomArea(CorticalIdentifier),
-    /// A copy of the input would need a twin of its own, which is not made here
-    #[error("Cortical area {0} is connected to a memory area, and that connection can't be copied")]
+    /// A twin is written by its memory area only
+    #[error("Cortical area {0} plays back a memory, and that connection can't be copied")]
     MemoryInputNotCloneable(CorticalIdentifier),
     #[error(transparent)]
     InvalidCorticalID(#[from] CorticalIdentifierParseError),
@@ -30,15 +36,19 @@ pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
     AreaRefused(GenomeConnectomeEditError<FIQ>),
     #[error("The mappings can't be copied: {0}")]
     MappingsRefused(ReplaceMappingError<FIQ>),
+    #[error("The memory connections can't be copied: {0}")]
+    MemoryInputRefused(CreateMemoryInputError<FIQ>),
     #[error(transparent)]
     Connectome(#[from] GenomeConnectomeEditError<FIQ>),
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Makes a second custom area with the size, the neuron settings, the leak and the modulators of another one, in the same region. With its
-    /// mappings, the copy is connected as the other one is, by the same modulators too, so that no copy of a gated mapping is open. What those
-    /// mappings learned is not copied, and no modulator watches the copy. Everything known is checked first, and the copy
-    /// goes again if the connectome refuses its mappings. The connectome is paused once for all of it
+    /// Makes a second custom or memory area with the size, the neuron settings, the leak and the modulators of another one, in the same
+    /// region. With its mappings, the copy is connected as the other one is, by the same modulators too, so that no copy of a gated mapping
+    /// is open. Memory inputs are copied with twins of their own, and learned mappings with their rules. What mappings and memories learned
+    /// is not copied, and no modulator watches the copy. No memory area forgets anything: one that gets the copy as another input keeps its
+    /// memories, though it does not recognize them in bursts in which the copy fires too. Everything known is checked first, and the copy
+    /// goes again if the connectome refuses its connections. The connectome is paused once for all of it
     pub(crate) async fn clone_cortical_area(
         &mut self,
         source: CorticalIdentifier,
@@ -51,18 +61,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(Error::EngineDamaged);
         }
         let (area, _) = self.cortical_areas.get(&source).ok_or(Error::CorticalAreaNotFound(source))?;
-        if !CSTProcessingInterconnect::owns_cortical_identifier(&source) {
+        let is_memory = CSTProcessingMemory::owns_cortical_identifier(&source);
+        if !is_memory && !CSTProcessingInterconnect::owns_cortical_identifier(&source) {
             return Err(Error::NotCustomArea(source));
         }
-        if with_mappings
-            && self
-                .memory_inputs
-                .iter()
-                .any(|(id, input)| id.source == source || input.twin == Some(source))
-        {
+        if with_mappings && self.memory_inputs.values().any(|input| input.twin == Some(source)) {
             return Err(Error::MemoryInputNotCloneable(source));
         }
-        let copy_id = CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?;
+        let copy_id = match is_memory {
+            true => CSTProcessingMemory::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
+            false => CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
+        };
         if self.contains_cortical_area_id(&copy_id) {
             return Err(Error::CollidingCorticalID(copy_id));
         }
@@ -76,7 +85,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             area.modulators.clone(),
         );
         let has_modulators = !copy.modulators.is_empty();
-        self.check_lists_fit(usize::from(has_modulators))?;
+        let (inputs, learned) = match with_mappings {
+            true => (self.memory_inputs_of_copy(source, copy_id)?, self.learned_mappings_of_copy(source, copy_id)),
+            false => (Vec::new(), Vec::new()),
+        };
+        let learned_lists = learned.iter().filter(|(_, mapping)| !mapping.modulators.is_empty()).count();
+        self.check_lists_fit(usize::from(has_modulators) + learned_lists)?;
         let mappings = match with_mappings {
             true => self.prepare_mappings_of_copy(source, copy_id).map_err(Error::MappingsRefused)?,
             false => Vec::new(),
@@ -85,26 +99,99 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let edit_paused = self.edit_will_pause();
         let result = match self.insert_cortical_area(copy_id, copy).await {
             Err(error) => Err(Error::AreaRefused(error)),
-            Ok(()) if mappings.is_empty() => Ok(()),
-            Ok(()) => match self.rebuild_mappings(mappings).await {
-                Ok(resumed) => resumed.map_err(Error::Connectome),
+            Ok(()) => match self.connect_copy(mappings, inputs, learned).await {
+                Ok(()) => Ok(()),
                 Err(error) => match self.is_engine_damaged {
                     true => Err(Error::EngineDamaged),
-                    false => self
-                        .delete_one_cortical_area(&copy_id)
-                        .await
-                        .map_err(Error::Connectome)
-                        .and(Err(Error::MappingsRefused(error))),
+                    false => self.take_copy_away(copy_id).await.and(Err(error)),
                 },
             },
         };
         let result = match result {
-            Ok(()) if has_modulators => self.restore_modulators().await.map_err(Error::Connectome),
+            Ok(()) if has_modulators || learned_lists > 0 => self.restore_modulators().await.map_err(Error::Connectome),
             other => other,
         };
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;
         resumed?;
         Ok(copy_id)
+    }
+
+    /// The memory inputs of the copy, from those the area is the source or the memory area of. A memory area that would need one twin
+    /// too many is refused here
+    fn memory_inputs_of_copy(
+        &self,
+        area: CorticalIdentifier,
+        copy: CorticalIdentifier,
+    ) -> Result<Vec<CorticalMappingMemoryInputIdentifier>, CloneCorticalAreaError<FIQ>> {
+        let mut inputs = Vec::new();
+        for (id, input) in &self.memory_inputs {
+            if id.memory == area {
+                inputs.push(CorticalMappingMemoryInputIdentifier { source: id.source, memory: copy });
+            }
+            if id.source == area {
+                let twins = self.memory_inputs.iter().filter(|(other, input)| other.memory == id.memory && input.twin.is_some()).count();
+                if input.twin.is_some() && twins >= MOST_REPLAY_TWINS {
+                    return Err(CloneCorticalAreaError::MemoryInputRefused(CreateMemoryInputError::TooManyTwins(id.memory)));
+                }
+                inputs.push(CorticalMappingMemoryInputIdentifier { source: copy, memory: id.memory });
+            }
+        }
+        inputs.sort_by_key(|id| (id.source.to_bytes(), id.memory.to_bytes()));
+        Ok(inputs)
+    }
+
+    /// Every learned mapping from or to the area, for the copy. One of the area to itself becomes one of the copy to itself
+    fn learned_mappings_of_copy(
+        &self,
+        area: CorticalIdentifier,
+        copy: CorticalIdentifier,
+    ) -> Vec<(CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping)> {
+        let instead = |id: CorticalIdentifier| if id == area { copy } else { id };
+        let mut learned: Vec<_> = self
+            .learned_mappings
+            .iter()
+            .filter(|(pair, _)| pair.source == area || pair.destination == area)
+            .map(|(pair, mapping)| {
+                let of_copy = CorticalMappingLearnedMappingIdentifier { source: instead(pair.source), destination: instead(pair.destination) };
+                (of_copy, mapping.clone())
+            })
+            .collect();
+        learned.sort_by_key(|(pair, _)| (pair.source.to_bytes(), pair.destination.to_bytes()));
+        learned
+    }
+
+    /// Makes the connections of a copy that is in the genome: mappings, then memory inputs, then learned mappings
+    async fn connect_copy(
+        &mut self,
+        mappings: Vec<(CorticalMappingVoxelToVoxelIdentifier, PreparedRules<FIQ>)>,
+        inputs: Vec<CorticalMappingMemoryInputIdentifier>,
+        learned: Vec<(CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping)>,
+    ) -> Result<(), CloneCorticalAreaError<FIQ>> {
+        use CloneCorticalAreaError as Error;
+        if !mappings.is_empty() {
+            self.rebuild_mappings(mappings).await.map_err(Error::MappingsRefused)?.map_err(Error::Connectome)?;
+        }
+        for id in inputs {
+            self.create_memory_input(id.source, id.memory).await.map_err(Error::MemoryInputRefused)?;
+        }
+        for (pair, mapping) in learned {
+            self.insert_learned_mapping(pair, mapping).await?;
+        }
+        Ok(())
+    }
+
+    /// Removes a copy that could not be connected. Its memory inputs go first, as that takes their twins too
+    async fn take_copy_away(&mut self, copy: CorticalIdentifier) -> Result<(), CloneCorticalAreaError<FIQ>> {
+        let inputs: Vec<CorticalMappingMemoryInputIdentifier> =
+            self.memory_inputs.keys().filter(|id| id.source == copy || id.memory == copy).copied().collect();
+        for id in inputs {
+            if self.remove_memory_input(id).await.is_err() {
+                // The twin would stay without an owner
+                self.is_engine_damaged = true;
+                return Err(CloneCorticalAreaError::EngineDamaged);
+            }
+        }
+        Ok(self.delete_one_cortical_area(&copy).await?)
     }
 }
