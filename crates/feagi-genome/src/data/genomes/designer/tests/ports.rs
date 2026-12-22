@@ -257,11 +257,17 @@ fn the_type_of_a_port_follows_the_sensors_it_is_rewired_to() {
     let (genome, ids) = port_genome(Vec::new());
     let mut brain = TestBrain::new(genome);
     brain.delete_mapping(ids.second_sensor, ids.a).unwrap();
-    assert_eq!(ports(&brain, ids.inner).signal(&ids.a), Some(&PortSignal::of_coding(percentage(Frames::Absolute))));
+    assert_eq!(
+        ports(&brain, ids.inner).signal(&ids.a),
+        Some(&PortSignal::of_coding(percentage(Frames::Absolute)))
+    );
     brain.delete_mapping(ids.first_sensor, ids.a).unwrap();
     // The root holds the sensors, and Inner has its port already
     remap(&mut brain, ids.second_sensor, ids.a);
-    assert_eq!(ports(&brain, ids.inner).signal(&ids.a), Some(&PortSignal::of_coding(percentage(Frames::Incremental))));
+    assert_eq!(
+        ports(&brain, ids.inner).signal(&ids.a),
+        Some(&PortSignal::of_coding(percentage(Frames::Incremental)))
+    );
     brain.stop();
 }
 

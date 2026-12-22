@@ -171,12 +171,22 @@ impl Board {
             let (from_chain, to_chain) = (self.chain_up(from.region), self.chain_up(to.region));
             for region in from_chain.iter().take_while(|region| !to_chain.contains(region)) {
                 if !ports.get(region).is_some_and(|ports| ports.1.contains(&source)) {
-                    found.push(CrossingViolation { source, destination, region: *region, side: PortSide::Output });
+                    found.push(CrossingViolation {
+                        source,
+                        destination,
+                        region: *region,
+                        side: PortSide::Output,
+                    });
                 }
             }
             for region in to_chain.iter().take_while(|region| !from_chain.contains(region)) {
                 if !ports.get(region).is_some_and(|ports| ports.0.contains(&destination)) {
-                    found.push(CrossingViolation { source, destination, region: *region, side: PortSide::Input });
+                    found.push(CrossingViolation {
+                        source,
+                        destination,
+                        region: *region,
+                        side: PortSide::Input,
+                    });
                 }
             }
         }
@@ -295,7 +305,9 @@ impl Board {
             if !moved.contains(&area) {
                 continue;
             }
-            let Some(own) = self.areas.get(&area).map(|area| area.region) else { continue };
+            let Some(own) = self.areas.get(&area).map(|area| area.region) else {
+                continue;
+            };
             // From the area's own region upward, so a region lists a port before the one above exports it
             for id in self.chain_up(own) {
                 let (name, region_name) = (self.area_label(&area), self.region_label(&id));
@@ -329,7 +341,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .filter(|(_, (mapping, _))| !mapping.get_mappings().is_empty())
             .map(|(id, _)| (id.source, id.destination))
             .chain(self.memory_inputs.keys().map(|id| (id.source, id.memory)))
-            .chain(self.memory_inputs.iter().filter_map(|(id, input)| input.twin.map(|twin| (id.memory, twin))))
+            .chain(
+                self.memory_inputs
+                    .iter()
+                    .filter_map(|(id, input)| input.twin.map(|twin| (id.memory, twin))),
+            )
             .chain(self.learned_mappings.keys().map(|id| (id.source, id.destination)))
             .collect()
     }
@@ -354,18 +370,31 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
         let root = &self.root_brain_region.0;
         let regions = core::iter::once((root.hierarchy.root_id, board_region(None, &root.metadata.name, &root.ports)))
-            .chain(
-                self.inner_brain_regions
-                    .iter()
-                    .map(|(id, (region, _))| (*id, board_region(Some(region.hierarchy.parent_region), &region.metadata.name, &region.ports))),
-            )
+            .chain(self.inner_brain_regions.iter().map(|(id, (region, _))| {
+                (
+                    *id,
+                    board_region(Some(region.hierarchy.parent_region), &region.metadata.name, &region.ports),
+                )
+            }))
             .collect();
         let areas = self
             .cortical_areas
             .iter()
-            .map(|(id, (area, _))| (*id, BoardArea { region: area.parent_region, name: area.metadata.name.clone() }))
+            .map(|(id, (area, _))| {
+                (
+                    *id,
+                    BoardArea {
+                        region: area.parent_region,
+                        name: area.metadata.name.clone(),
+                    },
+                )
+            })
             .collect();
-        Board { regions, areas, wires: self.judged_connections() }
+        Board {
+            regions,
+            areas,
+            wires: self.judged_connections(),
+        }
     }
 
     /// Every violation the genome has now. Loaded genomes may have some, which stay editable

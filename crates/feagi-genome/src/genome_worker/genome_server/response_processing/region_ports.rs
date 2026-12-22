@@ -157,7 +157,12 @@ fn stated_signal(entry: &PortEntryBody, form: EntryForm) -> Result<Option<PortSi
     let signed = match &entry.signed {
         None => None,
         Some(PortWord::Flag(flag)) => Some(*flag),
-        Some(other) => return Err(error_words(format_args!("port_encoding signed {} must be true, false or null", shown(other)))),
+        Some(other) => {
+            return Err(error_words(format_args!(
+                "port_encoding signed {} must be true, false or null",
+                shown(other)
+            )))
+        }
     };
     let kind = word_of(entry.kind.as_ref(), "kind", &PORT_KINDS.map(PortKind::word))?;
     let frame = word_of::<Frames>(entry.frame.as_ref(), "frame", &["Absolute", "Incremental"])?;
@@ -183,7 +188,11 @@ fn word_of<'de, T: Deserialize<'de>>(value: Option<&'de PortWord>, field: &str, 
             }
         }
     }
-    Err(error_words(format_args!("port_encoding {field} {} is not one of: {}", shown(value), allowed.join(", "))))
+    Err(error_words(format_args!(
+        "port_encoding {field} {} is not one of: {}",
+        shown(value),
+        allowed.join(", ")
+    )))
 }
 
 /// The value as it was written

@@ -7,7 +7,10 @@ pub type ErrorWords = heapless::String<2048>;
 
 /// Writes `words` as [`ErrorWords`]. What doesn't fit is cut at a whole character, and the cut words end with "…"
 pub fn error_words(words: impl Display) -> ErrorWords {
-    let mut cut = Cut { words: ErrorWords::new(), full: false };
+    let mut cut = Cut {
+        words: ErrorWords::new(),
+        full: false,
+    };
     // Writing into `Cut` can't fail, and what a `Display` that fails wrote until then is kept
     let _ = write!(cut, "{words}");
     if cut.full {

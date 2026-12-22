@@ -1,8 +1,8 @@
 //! Editing memory areas while the brain runs
 
 use super::mapping_edit::DeleteMappingError;
-use super::BoardRuleError;
 use super::modulators::LeftOut;
+use super::BoardRuleError;
 use super::*;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;

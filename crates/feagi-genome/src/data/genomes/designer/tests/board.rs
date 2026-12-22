@@ -6,7 +6,13 @@ use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull as Sa
 
 const REFUSAL: &str = "Rejected: it would add mappings that cross a brain region edge without going through its ports: ";
 
-const STATED: PortSignal = PortSignal { kind: Some(PortKind::Boolean), signed: None, frame: None, positioning: None, source: PortSignalSource::Author };
+const STATED: PortSignal = PortSignal {
+    kind: Some(PortKind::Boolean),
+    signed: None,
+    frame: None,
+    positioning: None,
+    source: PortSignalSource::Author,
+};
 
 /// Power in the root. R1 holds A and B, R2 holds C and a memory area. L1 holds P and L2, which holds L3, which holds G
 struct BoardIds {
@@ -26,19 +32,38 @@ struct BoardIds {
 
 fn board_genome(wires: &[(char, char)], ports: &[(char, &str, &str)]) -> (GenomeStorageLite<F>, BoardIds) {
     let named = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
-    let mut builder = GenomeBuilder::<F>::init_void(named("Board"), TargetFrequency::new_from_frequency(1000.0).unwrap(), BrainRegionIDBuilder::default());
+    let mut builder = GenomeBuilder::<F>::init_void(
+        named("Board"),
+        TargetFrequency::new_from_frequency(1000.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
     let root = *builder.get_root_region_id();
-    let mut region = |name: &str, parent| builder.add_brain_region(named(name), Default::default(), parent, BrainRegionIDBuilder::default()).unwrap();
+    let mut region = |name: &str, parent| {
+        builder
+            .add_brain_region(named(name), Default::default(), parent, BrainRegionIDBuilder::default())
+            .unwrap()
+    };
     let (r1, r2) = (region("R1", root), region("R2", root));
     let l1 = region("L1", root);
     let l2 = region("L2", l1);
     let l3 = region("L3", l2);
     let power = builder
-        .add_cortical_area_with_spawning_request(named("Power"), Default::default(), root, CSTFoundationPower::new_default_spawning_request_for::<F, NMExclusivePowerQuantFloat32>(()))
+        .add_cortical_area_with_spawning_request(
+            named("Power"),
+            Default::default(),
+            root,
+            CSTFoundationPower::new_default_spawning_request_for::<F, NMExclusivePowerQuantFloat32>(()),
+        )
         .unwrap();
     let mut add = |name: &str, number: u8, region| {
         builder
-            .add_cortical_area_with_neurogenesis_and_specific_id(named(name), Default::default(), region, id::<CSTProcessingInterconnect>(number), interconnect([2, 2, 1]))
+            .add_cortical_area_with_neurogenesis_and_specific_id(
+                named(name),
+                Default::default(),
+                region,
+                id::<CSTProcessingInterconnect>(number),
+                interconnect([2, 2, 1]),
+            )
             .unwrap()
     };
     let (a, b, c, _p, g) = (add("A", 1, r1), add("B", 2, r1), add("C", 3, r2), add("P", 4, l1), add("G", 5, l3));
@@ -62,10 +87,19 @@ fn board_genome(wires: &[(char, char)], ports: &[(char, &str, &str)]) -> (Genome
         match from {
             'w' => {
                 let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<F>::default_neuron_layout();
-                let mapper = ConnectivityRuleMapperAllToAll::init_generator(power_layout, layout([2, 2, 1]), ()).unwrap().into_enum();
+                let mapper = ConnectivityRuleMapperAllToAll::init_generator(power_layout, layout([2, 2, 1]), ())
+                    .unwrap()
+                    .into_enum();
                 let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
                 builder
-                    .add_cortical_mapping_entry_voxel_to_voxel(power, area(to), ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
+                    .add_cortical_mapping_entry_voxel_to_voxel(
+                        power,
+                        area(to),
+                        ConnectivityRuleIdentifier::AllToAll,
+                        SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
+                        None,
+                        SynapticDelay::SHORTEST,
+                    )
                     .unwrap();
             }
             _ => {
@@ -80,9 +114,27 @@ fn board_genome(wires: &[(char, char)], ports: &[(char, &str, &str)]) -> (Genome
             _ => l3,
         };
         let list = |letters: &str| letters.chars().map(area).collect();
-        builder.set_region_ports(region, RegionPorts::new(list(inputs), list(outputs), Vec::new())).unwrap();
+        builder
+            .set_region_ports(region, RegionPorts::new(list(inputs), list(outputs), Vec::new()))
+            .unwrap();
     }
-    (builder.export_as_storage_genome_lite(), BoardIds { root, r1, r2, l1, l2, l3, power, a, b, c, g, memory })
+    (
+        builder.export_as_storage_genome_lite(),
+        BoardIds {
+            root,
+            r1,
+            r2,
+            l1,
+            l2,
+            l3,
+            power,
+            a,
+            b,
+            c,
+            g,
+            memory,
+        },
+    )
 }
 
 fn start(wires: &[(char, char)], ports: &[(char, &str, &str)]) -> (TestBrain, BoardIds) {
@@ -98,13 +150,25 @@ fn saved(brain: &TestBrain) -> Vec<u8> {
     let genome: GenomeStorageLite<F> = GenomeStorage {
         target_frequency: designer.get_target_frequency(),
         root_brain_region: designer.root_brain_region.0.clone(),
-        inner_brain_regions: designer.inner_brain_regions.iter().map(|(id, (region, _))| (*id, region.clone())).collect(),
+        inner_brain_regions: designer
+            .inner_brain_regions
+            .iter()
+            .map(|(id, (region, _))| (*id, region.clone()))
+            .collect(),
         cortical_areas: designer
             .cortical_areas
             .iter()
             .map(|(id, (area, _))| {
                 let neurogenesis = area.neurogenesis.copy_neurogenesis_as_generator();
-                let copy = CorticalAreaContainer::new(area.metadata.clone(), area.positioning, area.parent_region, neurogenesis, area.unit_area, area.leak, area.modulators.clone());
+                let copy = CorticalAreaContainer::new(
+                    area.metadata.clone(),
+                    area.positioning,
+                    area.parent_region,
+                    neurogenesis,
+                    area.unit_area,
+                    area.leak,
+                    area.modulators.clone(),
+                );
                 (*id, copy)
             })
             .collect(),
@@ -121,7 +185,10 @@ fn saved(brain: &TestBrain) -> Vec<u8> {
                             panic!("these brains have no mapping that learns");
                         };
                         let data = SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator.copy_as_generator()));
-                        (*entry_id, CorticalMappingEntryContainer::new(entry.connectivity_rule_id(), data, entry.delay(), entry.modulators().to_vec()))
+                        (
+                            *entry_id,
+                            CorticalMappingEntryContainer::new(entry.connectivity_rule_id(), data, entry.delay(), entry.modulators().to_vec()),
+                        )
                     })
                     .collect();
                 (*id, CorticalMappingVoxelToVoxelContainer::new(entries))
@@ -146,12 +213,30 @@ fn refusal(brain: &mut TestBrain, from: CorticalIdentifier, to: CorticalIdentifi
     }
 }
 
-fn edit(brain: &mut TestBrain, region: BrainRegionID, inputs: Option<Vec<CorticalIdentifier>>, outputs: Option<Vec<CorticalIdentifier>>) -> Result<(), EditRegionPortsError> {
-    brain.designer.edit_region_ports(&region, RegionPortsEdit { inputs, outputs, signals: Vec::new() })
+fn edit(
+    brain: &mut TestBrain,
+    region: BrainRegionID,
+    inputs: Option<Vec<CorticalIdentifier>>,
+    outputs: Option<Vec<CorticalIdentifier>>,
+) -> Result<(), EditRegionPortsError> {
+    brain.designer.edit_region_ports(
+        &region,
+        RegionPortsEdit {
+            inputs,
+            outputs,
+            signals: Vec::new(),
+        },
+    )
 }
 
 fn state(brain: &mut TestBrain, region: BrainRegionID, area: CorticalIdentifier, signal: Option<PortSignal>) -> Result<(), EditRegionPortsError> {
-    brain.designer.edit_region_ports(&region, RegionPortsEdit { signals: vec![(area, signal)], ..Default::default() })
+    brain.designer.edit_region_ports(
+        &region,
+        RegionPortsEdit {
+            signals: vec![(area, signal)],
+            ..Default::default()
+        },
+    )
 }
 
 fn view(brain: &TestBrain, region: BrainRegionID) -> RegionPortView {
@@ -159,7 +244,10 @@ fn view(brain: &TestBrain, region: BrainRegionID) -> RegionPortView {
 }
 
 fn move_to(brain: &mut TestBrain, area: CorticalIdentifier, parent: BrainRegionID) -> Result<MoveReport, EditBrainRegionError> {
-    let relocation = MemberRelocation { parent: Some(parent), ..Default::default() };
+    let relocation = MemberRelocation {
+        parent: Some(parent),
+        ..Default::default()
+    };
     brain.designer.relocate_members(&HashMap::from([(RegionMember::Area(area), relocation)]))
 }
 
@@ -167,7 +255,10 @@ fn move_to(brain: &mut TestBrain, area: CorticalIdentifier, parent: BrainRegionI
 fn a_mapping_from_the_root_is_refused_until_its_end_is_a_port_and_the_refusal_changes_nothing() {
     let (mut brain, ids) = start(&[], &[]);
     let before = saved(&brain);
-    assert_eq!(refusal(&mut brain, ids.power, ids.a), format!("{REFUSAL}Power -> A: destination is not an input port of brain region R1"));
+    assert_eq!(
+        refusal(&mut brain, ids.power, ids.a),
+        format!("{REFUSAL}Power -> A: destination is not an input port of brain region R1")
+    );
     assert_eq!(saved(&brain), before);
     assert_eq!(brain.steps_sent(), 0);
     edit(&mut brain, ids.r1, Some(vec![ids.a]), None).unwrap();
@@ -177,7 +268,10 @@ fn a_mapping_from_the_root_is_refused_until_its_end_is_a_port_and_the_refusal_ch
     assert_eq!((of_r1.inputs, of_r1.designated_inputs), (vec![ids.a], vec![ids.a]));
     // The mapping needs the port now
     let before = saved(&brain);
-    assert!(matches!(edit(&mut brain, ids.r1, Some(Vec::new()), None), Err(EditRegionPortsError::BoardRule(_))));
+    assert!(matches!(
+        edit(&mut brain, ids.r1, Some(Vec::new()), None),
+        Err(EditRegionPortsError::BoardRule(_))
+    ));
     assert_eq!(saved(&brain), before);
     brain.stop();
 }
@@ -219,21 +313,33 @@ fn a_port_three_regions_deep_is_exported_by_each_region_above_it() {
     let (mut brain, ids) = start(&[], &[]);
     edit(&mut brain, ids.r2, Some(vec![ids.c]), None).unwrap();
     let line = |region: &str| format!("G -> C: source is not an output port of brain region {region}");
-    assert_eq!(refusal(&mut brain, ids.g, ids.c), format!("{REFUSAL}{}; {}; {}", line("L3"), line("L2"), line("L1")));
+    assert_eq!(
+        refusal(&mut brain, ids.g, ids.c),
+        format!("{REFUSAL}{}; {}; {}", line("L3"), line("L2"), line("L1"))
+    );
     // A region can't export what its child has not
     let error = edit(&mut brain, ids.l2, None, Some(vec![ids.g])).unwrap_err();
-    assert_eq!(error.to_string(), "Designated area G is neither in brain region L2 nor an output port of one of its direct child regions");
+    assert_eq!(
+        error.to_string(),
+        "Designated area G is neither in brain region L2 nor an output port of one of its direct child regions"
+    );
     for region in [ids.l3, ids.l2, ids.l1] {
         edit(&mut brain, region, None, Some(vec![ids.g])).unwrap();
     }
     map(&mut brain, ids.g, ids.c, 1.0).unwrap();
     let error = state(&mut brain, ids.l2, ids.g, Some(STATED)).unwrap_err();
-    assert_eq!(error.to_string(), "Cannot set port_encoding for area G: it is an exported port of brain region L2; set it on the child region that owns it");
+    assert_eq!(
+        error.to_string(),
+        "Cannot set port_encoding for area G: it is an exported port of brain region L2; set it on the child region that owns it"
+    );
     state(&mut brain, ids.l3, ids.g, Some(STATED)).unwrap();
     assert_eq!(view(&brain, ids.l1).signals, vec![(ids.g, STATED)]);
     assert!(brain.designer.inner_brain_regions[&ids.l1].0.get_ports().signals().is_empty());
     // Taking the port away below takes the exports with it, which the mapping needs
-    assert!(matches!(edit(&mut brain, ids.l3, None, Some(Vec::new())), Err(EditRegionPortsError::BoardRule(_))));
+    assert!(matches!(
+        edit(&mut brain, ids.l3, None, Some(Vec::new())),
+        Err(EditRegionPortsError::BoardRule(_))
+    ));
     brain.delete_mapping(ids.g, ids.c).unwrap();
     edit(&mut brain, ids.l3, None, Some(Vec::new())).unwrap();
     for region in [ids.l3, ids.l2, ids.l1] {
@@ -247,7 +353,10 @@ fn a_port_three_regions_deep_is_exported_by_each_region_above_it() {
 fn a_memory_input_across_an_edge_is_refused_and_a_moved_replay_twin_needs_ports() {
     let (mut brain, ids) = start(&[], &[]);
     let before = saved(&brain);
-    assert!(matches!(brain.create_memory_input(ids.a, ids.memory), Err(CreateMemoryInputError::BoardRule(_))));
+    assert!(matches!(
+        brain.create_memory_input(ids.a, ids.memory),
+        Err(CreateMemoryInputError::BoardRule(_))
+    ));
     assert_eq!(saved(&brain), before);
     assert_eq!(brain.steps_sent(), 0);
     edit(&mut brain, ids.r1, None, Some(vec![ids.a])).unwrap();
@@ -260,12 +369,22 @@ fn a_memory_input_across_an_edge_is_refused_and_a_moved_replay_twin_needs_ports(
     assert!(move_to(&mut brain, twin, ids.r2).unwrap().violations.is_empty());
     // Moving it away is judged: it is marked, but the memory area, which stays, has to be a port
     let before = saved(&brain);
-    let Err(EditBrainRegionError::BoardRule(refused)) = move_to(&mut brain, twin, ids.r1) else { panic!("not refused") };
-    assert_eq!(refused.to_string(), format!("{REFUSAL}Memory -> {name}: source is not an output port of brain region R2"));
+    let Err(EditBrainRegionError::BoardRule(refused)) = move_to(&mut brain, twin, ids.r1) else {
+        panic!("not refused")
+    };
+    assert_eq!(
+        refused.to_string(),
+        format!("{REFUSAL}Memory -> {name}: source is not an output port of brain region R2")
+    );
     assert_eq!(saved(&brain), before);
     edit(&mut brain, ids.r2, None, Some(vec![ids.memory])).unwrap();
     let report = move_to(&mut brain, twin, ids.r1).unwrap();
-    assert_eq!(report.notices, [format!("{name} was designated as an input port of R1 because its mappings cross that region's edge")]);
+    assert_eq!(
+        report.notices,
+        [format!(
+            "{name} was designated as an input port of R1 because its mappings cross that region's edge"
+        )]
+    );
     assert!(report.violations.is_empty(), "{report:?}");
     assert_eq!(view(&brain, ids.r1).designated_inputs, vec![twin]);
     assert_eq!(view(&brain, ids.r1).inputs, vec![twin]);
@@ -276,7 +395,15 @@ fn a_memory_input_across_an_edge_is_refused_and_a_moved_replay_twin_needs_ports(
 #[test]
 fn a_learned_mapping_across_an_edge_needs_ports() {
     let (mut brain, ids) = start(&[], &[]);
-    let set = |brain: &mut TestBrain| block_on_thread(brain.designer.set_learned_mapping(ids.memory, ids.a, associative(3, PlasticityMode::CoFiring), SynapticDelay::SHORTEST, Vec::new()));
+    let set = |brain: &mut TestBrain| {
+        block_on_thread(brain.designer.set_learned_mapping(
+            ids.memory,
+            ids.a,
+            associative(3, PlasticityMode::CoFiring),
+            SynapticDelay::SHORTEST,
+            Vec::new(),
+        ))
+    };
     let before = saved(&brain);
     assert!(matches!(set(&mut brain), Err(SetLearnedMappingError::BoardRule(_))));
     assert_eq!(saved(&brain), before);
@@ -291,12 +418,20 @@ fn a_learned_mapping_across_an_edge_needs_ports() {
 fn a_move_marks_the_moved_area_and_is_refused_if_another_would_need_a_mark() {
     let (mut brain, ids) = start(&[('a', 'b')], &[]);
     let before = saved(&brain);
-    let Err(EditBrainRegionError::BoardRule(refused)) = move_to(&mut brain, ids.b, ids.r2) else { panic!("not refused") };
-    assert_eq!(refused.to_string(), format!("{REFUSAL}A -> B: source is not an output port of brain region R1"));
+    let Err(EditBrainRegionError::BoardRule(refused)) = move_to(&mut brain, ids.b, ids.r2) else {
+        panic!("not refused")
+    };
+    assert_eq!(
+        refused.to_string(),
+        format!("{REFUSAL}A -> B: source is not an output port of brain region R1")
+    );
     assert_eq!(saved(&brain), before);
     edit(&mut brain, ids.r1, None, Some(vec![ids.a])).unwrap();
     let report = move_to(&mut brain, ids.b, ids.r2).unwrap();
-    assert_eq!(report.notices, ["B was designated as an input port of R2 because its mappings cross that region's edge"]);
+    assert_eq!(
+        report.notices,
+        ["B was designated as an input port of R2 because its mappings cross that region's edge"]
+    );
     assert!(report.violations.is_empty());
     assert_eq!(view(&brain, ids.r2).designated_inputs, vec![ids.b]);
 
@@ -340,11 +475,21 @@ fn a_new_region_and_a_deleted_one_mark_the_members_that_move() {
     let (mut brain, ids) = start(&[('a', 'b'), ('b', 'a')], &[]);
     let wrap = BrainRegionID::new_now();
     let make = |brain: &mut TestBrain, parent, members: &[RegionMember]| {
-        brain.designer.create_brain_region(wrap, GenomeObjectMetadata::new("Wrap".to_string(), String::new()), Default::default(), parent, members, Default::default())
+        brain.designer.create_brain_region(
+            wrap,
+            GenomeObjectMetadata::new("Wrap".to_string(), String::new()),
+            Default::default(),
+            parent,
+            members,
+            Default::default(),
+        )
     };
     // Under R2, B would be connected to from outside of R1 without having moved
     let before = saved(&brain);
-    assert!(matches!(make(&mut brain, ids.r2, &[RegionMember::Area(ids.a)]), Err(EditBrainRegionError::BoardRule(_))));
+    assert!(matches!(
+        make(&mut brain, ids.r2, &[RegionMember::Area(ids.a)]),
+        Err(EditBrainRegionError::BoardRule(_))
+    ));
     assert_eq!(saved(&brain), before);
 
     let report = make(&mut brain, ids.r1, &[RegionMember::Area(ids.a)]).unwrap();
@@ -358,7 +503,10 @@ fn a_new_region_and_a_deleted_one_mark_the_members_that_move() {
     let report = brain.designer.delete_brain_region(&wrap).unwrap();
     assert_eq!(
         report.notices,
-        ["A was an input port of Wrap and was removed from its ports", "A was an output port of Wrap and was removed from its ports"]
+        [
+            "A was an input port of Wrap and was removed from its ports",
+            "A was an output port of Wrap and was removed from its ports"
+        ]
     );
     assert!(report.violations.is_empty());
     assert!(view(&brain, ids.r1).designated_inputs.is_empty());
@@ -383,8 +531,13 @@ fn a_new_region_and_a_deleted_one_mark_the_members_that_move() {
 fn a_clone_that_would_cross_an_edge_is_refused_before_the_copy_is_made() {
     let (mut brain, ids) = start(&[('w', 'a')], &[('1', "a", "")]);
     let before = saved(&brain);
-    let Err(CloneCorticalAreaError::BoardRule(refused)) = brain.clone_area(ids.a, true) else { panic!("not refused") };
-    assert_eq!(refused.to_string(), format!("{REFUSAL}Power -> Clone: destination is not an input port of brain region R1"));
+    let Err(CloneCorticalAreaError::BoardRule(refused)) = brain.clone_area(ids.a, true) else {
+        panic!("not refused")
+    };
+    assert_eq!(
+        refused.to_string(),
+        format!("{REFUSAL}Power -> Clone: destination is not an input port of brain region R1")
+    );
     assert_eq!(saved(&brain), before);
     assert_eq!(brain.steps_sent(), 0);
     brain.clone_area(ids.a, false).unwrap();
@@ -396,13 +549,32 @@ fn a_port_edit_is_whole_or_nothing_and_states_types_of_member_ports_only() {
     let (mut brain, ids) = start(&[], &[]);
     let before = saved(&brain);
     let error = edit(&mut brain, ids.r1, Some(vec![ids.a]), Some(vec![ids.c])).unwrap_err();
-    assert_eq!(error.to_string(), "Designated area C is neither in brain region R1 nor an output port of one of its direct child regions");
+    assert_eq!(
+        error.to_string(),
+        "Designated area C is neither in brain region R1 nor an output port of one of its direct child regions"
+    );
     let error = state(&mut brain, ids.r1, ids.b, Some(STATED)).unwrap_err();
-    assert_eq!(error.to_string(), "Cannot set port_encoding for area B: it is not a designated input or output of brain region R1");
+    assert_eq!(
+        error.to_string(),
+        "Cannot set port_encoding for area B: it is not a designated input or output of brain region R1"
+    );
     assert_eq!(saved(&brain), before);
     // A list and a type of what it lists may come together, and whatever source the type names it is stated
-    let signal = PortSignal { source: PortSignalSource::Wiring, ..STATED };
-    brain.designer.edit_region_ports(&ids.r1, RegionPortsEdit { inputs: Some(vec![ids.a]), outputs: None, signals: vec![(ids.a, Some(signal))] }).unwrap();
+    let signal = PortSignal {
+        source: PortSignalSource::Wiring,
+        ..STATED
+    };
+    brain
+        .designer
+        .edit_region_ports(
+            &ids.r1,
+            RegionPortsEdit {
+                inputs: Some(vec![ids.a]),
+                outputs: None,
+                signals: vec![(ids.a, Some(signal))],
+            },
+        )
+        .unwrap();
     edit(&mut brain, ids.r1, None, Some(vec![ids.b])).unwrap();
     state(&mut brain, ids.r1, ids.b, Some(STATED)).unwrap();
     assert_eq!(view(&brain, ids.r1).signals, vec![(ids.a, STATED), (ids.b, STATED)]);
@@ -428,7 +600,8 @@ fn a_refusal_names_eight_violations_and_counts_the_rest() {
 fn a_refusal_names_eight_entries_of_usual_length() {
     let brain = TestBrain::new(board_genome(&[('g', 'a')], &[]).0);
     let mut violation = brain.designer.crossing_violations().remove(0);
-    violation.message = "servo_encoder_position_FL_hip-0 -> Stretch: destination is not an input port of brain region Stretch Reflex Stance".to_string();
+    violation.message =
+        "servo_encoder_position_FL_hip-0 -> Stretch: destination is not an input port of brain region Stretch Reflex Stance".to_string();
     let entry = violation.message.clone();
     let text = BoardRuleError::new(&vec![violation; 10]).0;
     assert!(text.ends_with(&format!("{entry}; ... and 2 more")), "{text}");
@@ -447,6 +620,10 @@ fn a_refusal_of_long_names_lists_fewer_whole_entries_and_counts_the_others() {
     let named = text.matches(entry.as_str()).count();
     assert!((1..8).contains(&named), "{named}");
     assert!(text.ends_with(&format!("{entry}; ... and {} more", 10 - named)), "{text}");
-    assert!(text.len() <= text.capacity() && text.len() + entry.len() + 2 > text.capacity(), "{}", text.len());
+    assert!(
+        text.len() <= text.capacity() && text.len() + entry.len() + 2 > text.capacity(),
+        "{}",
+        text.len()
+    );
     brain.stop();
 }

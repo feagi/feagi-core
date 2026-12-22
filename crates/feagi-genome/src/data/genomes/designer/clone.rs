@@ -91,7 +91,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if self.contains_cortical_area_id(&copy_id) {
             return Err(Error::CollidingCorticalID(copy_id));
         }
-        let board_copy = BoardArea { region: area.parent_region, name: metadata.name.clone() };
+        let board_copy = BoardArea {
+            region: area.parent_region,
+            name: metadata.name.clone(),
+        };
         let mut copy = CorticalAreaContainer::new(
             metadata,
             positioning,

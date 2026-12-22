@@ -103,8 +103,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         let mut board = self.board();
         let asked = RegionPorts::new(ports.inputs.unwrap_or_default(), ports.outputs.unwrap_or_default(), Vec::new());
-        let new_region =
-            BoardRegion { parent: Some(parent), name: metadata.name.clone(), inputs: asked.inputs().to_vec(), outputs: asked.outputs().to_vec() };
+        let new_region = BoardRegion {
+            parent: Some(parent),
+            name: metadata.name.clone(),
+            inputs: asked.inputs().to_vec(),
+            outputs: asked.outputs().to_vec(),
+        };
         board.regions.insert(id, new_region);
         let moves: Vec<(RegionMember, BrainRegionID)> = members.iter().map(|member| (*member, id)).collect();
         let notices = board.move_members(&moves)?;
@@ -121,7 +125,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let Some(ports) = self.region_ports_mut(id) else { return };
             match signal {
                 Some(signal) if is_member && (ports.inputs().contains(&area) || ports.outputs().contains(&area)) => {
-                    ports.set_signal(area, PortSignal { source: PortSignalSource::Author, ..signal });
+                    ports.set_signal(
+                        area,
+                        PortSignal {
+                            source: PortSignalSource::Author,
+                            ..signal
+                        },
+                    );
                 }
                 Some(_) => {}
                 None => {
@@ -169,8 +179,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         }
 
-        let mut moves: Vec<(RegionMember, BrainRegionID)> =
-            relocations.iter().filter_map(|(member, relocation)| Some((*member, relocation.parent?))).collect();
+        let mut moves: Vec<(RegionMember, BrainRegionID)> = relocations
+            .iter()
+            .filter_map(|(member, relocation)| Some((*member, relocation.parent?)))
+            .collect();
         // So that the same request gives the same notices
         moves.sort_by_key(|(member, _)| member_order(member));
         let mut board = self.board();
@@ -227,7 +239,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     fn move_report(&self, notices: Vec<String>) -> MoveReport {
-        MoveReport { notices, violations: self.crossing_violations() }
+        MoveReport {
+            notices,
+            violations: self.crossing_violations(),
+        }
     }
 
     /// Moves members as was tried on the board, and gives the regions the lists of ports that came of it

@@ -137,7 +137,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         stored.set_lists(merged.inputs().to_vec(), merged.outputs().to_vec());
         for (area, signal) in edit.signals {
             match signal {
-                Some(signal) => stored.set_signal(area, PortSignal { source: PortSignalSource::Author, ..signal }),
+                Some(signal) => stored.set_signal(
+                    area,
+                    PortSignal {
+                        source: PortSignalSource::Author,
+                        ..signal
+                    },
+                ),
                 None => {
                     if stored.signal(&area).is_some_and(|signal| signal.source == PortSignalSource::Author) {
                         stored.take_signal(&area);

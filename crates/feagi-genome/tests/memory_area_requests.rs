@@ -666,14 +666,17 @@ fn a_unit_is_only_resized_by_creating_it_again_once_the_caller_lets_the_memories
                     Default::default(),
                     layout.region,
                     id::<CSTProcessingMemory>(number, 1),
-                    CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(()).export_internal_neurogenesis(),
+                    CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(())
+                        .export_internal_neurogenesis(),
                 )
                 .unwrap()
         })
         .collect();
     let areas: Vec<CorticalIdentifier> = layout.areas.iter().map(|(area, _)| *area).collect();
     let inputs = areas.iter().chain(&in_file).copied().collect();
-    builder.set_region_ports(layout.region, RegionPorts::new(inputs, areas, Vec::new())).unwrap();
+    builder
+        .set_region_ports(layout.region, RegionPorts::new(inputs, areas, Vec::new()))
+        .unwrap();
     let mut brain = RealBrain::start(GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()));
     // Area 1 of the unit has incremental frames
     let servo = |channels| unit_message("opse", "OPU", channels, &[(0, 1), (1, 1 | 1 << 8), (2, 1)]);
