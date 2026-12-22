@@ -2,7 +2,7 @@ use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
-    ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
+    ReadBeaconSubscribersFeagiRequestMessageResponse, ReadCorticalAreaTypesFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
 };
 use crate::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, AgentQuestionRequesters, PeripheralWorker, PeripheralWorkerStartError};
 use core::ops::ControlFlow;
@@ -286,6 +286,14 @@ fn system_response(request: &SystemRequests, health: &mut HealthReporter) -> Sys
         SystemRequests::ReadVersions(_) => SystemResponses::ReadVersions(Ok(ReadVersionsFeagiRequestMessageResponse {
             versions: HashMap::from([("feagi".to_string(), FEAGI_VERSION.to_string())]),
         })),
+        // The old interface's fixed list
+        SystemRequests::ReadCorticalAreaTypes(_) => SystemResponses::ReadCorticalAreaTypes(Ok(ReadCorticalAreaTypesFeagiRequestMessageResponse {
+            types: ["Sensory", "Motor", "Custom", "Memory", "Core"].map(String::from).to_vec(),
+        })),
+        // Nothing can subscribe to the beacon, so there are none, as the old interface also answered
+        SystemRequests::ReadBeaconSubscribers(_) => {
+            SystemResponses::ReadBeaconSubscribers(Ok(ReadBeaconSubscribersFeagiRequestMessageResponse { subscribers: Vec::new() }))
+        }
         _ => SystemRequestCategory::not_implemented_response(request),
     }
 }

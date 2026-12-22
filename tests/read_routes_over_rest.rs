@@ -87,4 +87,7 @@ fn lists_and_counts_are_read_as_before() {
 
     let names = get("/v1/morphology/list");
     assert!(names.as_array().unwrap().contains(&json!("Projector")), "{names}");
+
+    assert_eq!(get("/v1/system/cortical_area_types"), json!(["Sensory", "Motor", "Custom", "Memory", "Core"]));
+    assert_eq!(get("/v1/system/beacon/subscribers"), json!([]));
 }
