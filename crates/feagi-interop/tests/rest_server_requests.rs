@@ -15,15 +15,21 @@ use common::{start_coffee_shop, ShopGroup};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
+use feagi_interop::transport::rest::server::server_basis::{RestServerWorkerBuilder, HTTP_BUFFER_LEN};
 use feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
 
 /// Fixed so the test can connect to it. Unlikely to be in use
 const LISTEN_ADDRESS: &str = "127.0.0.1:18731";
+/// That of the server given a longest body
+const LONG_BODY_ADDRESS: &str = "127.0.0.1:18732";
 
 /// Sends one HTTP request and returns the status code and body of the response
 fn http(method: &str, path: &str, body: Option<&str>) -> (u16, String) {
-    let mut stream = TcpStream::connect(LISTEN_ADDRESS).expect("server accepts connections");
+    http_to(LISTEN_ADDRESS, method, path, body)
+}
+
+fn http_to(address: &str, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).expect("server accepts connections");
     let body = body.unwrap_or("");
     write!(
         stream,
@@ -132,11 +138,43 @@ fn rest_server_sends_requests_through_category_channels() {
     assert_eq!(http("POST", "/shops/downtown/orders", Some(r#"{"drink":"tea"}"#)).0, 400);
     assert_eq!(http("POST", "/shops/downtown/orders", None).0, 400);
 
+    // With no longest body given, one that does not fit the request buffer is refused
+    let long = format!(r#"{{"{}":5}}"#, "a".repeat(HTTP_BUFFER_LEN));
+    assert_eq!(http("PUT", "/shops/downtown/stock", Some(&long)).0, 400);
+
     #[cfg(feature = "open_api_endpoint")]
     check_open_api_document();
 
     block_on_thread(server.stop()).expect("REST server acknowledges stopping");
     server.join().expect("REST server worker did not panic");
     // The server held the last requesters, so the responder stops once it is gone
+    responder_thread.join().unwrap();
+}
+
+/// A body longer than the request buffer is taken up to the longest the server was given, and without
+/// one only if it fits the buffer
+#[test]
+fn rest_server_takes_long_bodies_up_to_the_longest_given() {
+    let (group, configurables, responder_thread) = start_coffee_shop("downtown");
+    let mut builder = StdRestServerBuilder::<ShopGroup>::new(LONG_BODY_ADDRESS.parse().unwrap());
+    let longest = 3 * HTTP_BUFFER_LEN;
+    builder.max_body_len = Some(longest);
+    let (mut server, ()) = builder.build_worker(&FeagiStdThreadSpawner, (group, configurables)).expect("REST server starts");
+
+    // What is stocked is echoed, so the whole body has to have arrived
+    let stock_of_length = |length: usize| {
+        let name = "a".repeat(length - r#"{"":5}"#.len());
+        format!(r#"{{"{name}":5}}"#)
+    };
+    let put = |body: &str| http_to(LONG_BODY_ADDRESS, "PUT", "/shops/downtown/stock", Some(body));
+    for length in [100, HTTP_BUFFER_LEN - 40, HTTP_BUFFER_LEN + 1, longest] {
+        let body = stock_of_length(length);
+        assert_eq!(put(&body), (200, body.clone()), "{length}");
+    }
+    assert_eq!(put(&stock_of_length(longest + 1)), (413, "Payload Too Large".into()));
+    // And the server goes on
+    assert_eq!(put(r#"{"mocha":5}"#), (200, r#"{"mocha":5}"#.into()));
+    block_on_thread(server.stop()).expect("REST server acknowledges stopping");
+    server.join().expect("REST server worker did not panic");
     responder_thread.join().unwrap();
 }

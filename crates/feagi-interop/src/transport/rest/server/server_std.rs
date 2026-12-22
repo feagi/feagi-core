@@ -52,6 +52,9 @@ pub struct StdRestServerBuilder<Group> {
     /// acted on. Requests with no `Origin` header (programs) are not affected. Defaults to
     /// this computer only
     pub web_page_access: WebPageAccess,
+    /// The longest request body taken, in bytes. A longer one is answered with 413. With none, a
+    /// body has to fit the request buffer (`HTTP_BUFFER_LEN`) beside the request line and headers
+    pub max_body_len: Option<usize>,
     /// The OpenAPI document served at `OPEN_API_JSON_PATH`, built at compile time with
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
@@ -65,6 +68,7 @@ impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> fo
             socket_address,
             accept_poll_interval: DEFAULT_ACCEPT_POLL_INTERVAL,
             web_page_access: WebPageAccess::default(),
+            max_body_len: None,
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
             _group: PhantomData,
@@ -101,11 +105,13 @@ where
         let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
         let accept_poll_interval = self.accept_poll_interval;
         let web_page_access = self.web_page_access;
+        let max_body_len = self.max_body_len;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
             let router = build_router_with_routes(
                 routes,
+                max_body_len,
                 #[cfg(feature = "open_api_endpoint")]
                 open_api_json,
             );

@@ -87,6 +87,9 @@ const INITIAL_BURST_FREQUENCY_HZ: f64 = 20.0;
 /// How often the neural processor sends visualization at launch
 const INITIAL_VISUALIZATION_FREQUENCY_HZ: f64 = 20.0;
 
+/// The longest REST request body taken. The old core's server took as much
+const REST_MAX_BODY_LEN: usize = 2 * 1024 * 1024;
+
 //region Builder
 
 /// Launches the genome manager, a neural processor running a CPU burst engine, a REST server
@@ -164,6 +167,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         #[allow(unused_mut)]
         let mut rest_server_builder = StdRestServerBuilder::<RestGroup>::new(self.rest_server_socket);
         rest_server_builder.web_page_access = self.rest_web_page_access;
+        rest_server_builder.max_body_len = Some(REST_MAX_BODY_LEN);
         #[cfg(feature = "rest_open_api")]
         {
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);

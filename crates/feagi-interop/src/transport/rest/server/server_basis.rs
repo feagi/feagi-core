@@ -7,7 +7,8 @@ use routing::{FeagiRestGroupRouter, RestCategoryRoutes};
 /// The routes serving every category of `Group`, paired with their configurables
 pub type GroupRestRoutes<Group, Channels> = <Group as FeagiRequestCategoryGroup<Channels>>::NestedCategories;
 
-/// Request read buffer. Response bodies are written from their static slices.
+/// Request read buffer, for the request line, the headers and a body that fits beside them. With an
+/// allocator a server can be told to take longer bodies. Response bodies are written from their static slices.
 pub const HTTP_BUFFER_LEN: usize = 2048; // TODO this needs to be not const, different devices may want different buffers
 
 /// Builds a REST server worker. Implemented once per backend (std threads, embassy), each also
@@ -25,9 +26,10 @@ pub trait RestServerWorkerBuilder<Channels: FeagiRequestResponseChannelBackend>:
 /// path is answered with 404
 pub(crate) fn build_router_with_routes<Routes: RestCategoryRoutes>(
     routes: Routes,
+    max_body_len: Option<usize>,
     #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
-    let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(routes));
+    let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(routes, max_body_len));
 
     // OpenAPI / Swagger
     #[cfg(feature = "open_api_endpoint")]
@@ -149,11 +151,14 @@ pub mod routing {
     /// The `PathRouterService` serving every message of every category of a group
     pub struct FeagiRestGroupRouter<Routes> {
         routes: Routes,
+        max_body_len: Option<usize>,
     }
 
     impl<Routes: RestCategoryRoutes> FeagiRestGroupRouter<Routes> {
-        pub fn new(routes: Routes) -> Self {
-            FeagiRestGroupRouter { routes }
+        /// `max_body_len` is the longest body that is taken, in bytes. With none, a body has to fit the
+        /// request buffer, as it always has to without an allocator
+        pub fn new(routes: Routes, max_body_len: Option<usize>) -> Self {
+            FeagiRestGroupRouter { routes, max_body_len }
         }
     }
 
@@ -179,7 +184,7 @@ pub mod routing {
             let segments: heapless::Vec<&str, MAX_PATH_SEGMENTS> = decoded_segments.iter().map(|segment| segment.as_str()).collect();
 
             let method = message_method(request.parts.method());
-            match self.routes.try_handle(&segments, method, request, response_writer).await {
+            match self.routes.try_handle(&segments, method, self.max_body_len, request, response_writer).await {
                 RouteOutcome::Handled(result) => result,
                 // Only on a miss: was it the method, or the path
                 RouteOutcome::NotHandled { request, response_writer } if self.routes.any_path_matches(&segments) => {
@@ -205,6 +210,7 @@ pub mod routing {
             &self,
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
+            max_body_len: Option<usize>,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W>;
@@ -218,6 +224,7 @@ pub mod routing {
             &self,
             _segments: &[&str],
             _method: Option<FeagiMessageEnum>,
+            _max_body_len: Option<usize>,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W> {
@@ -240,16 +247,17 @@ pub mod routing {
             &self,
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
+            max_body_len: Option<usize>,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W> {
             let path_match = method.and_then(|method| Category::match_message_path(self.head.configurables, method, segments));
             match (path_match, method) {
                 (Some(path_match), Some(method)) => {
-                    RouteOutcome::Handled(respond_to_message::<Category, Channels, R, W>(&self.head.requester, path_match, method, request, response_writer).await)
+                    RouteOutcome::Handled(respond_to_message::<Category, Channels, R, W>(&self.head.requester, path_match, method, max_body_len, request, response_writer).await)
                 }
                 // Categories may share a base path, so the rest are still tried
-                _ => self.tail.try_handle(segments, method, request, response_writer).await,
+                _ => self.tail.try_handle(segments, method, max_body_len, request, response_writer).await,
             }
         }
 
@@ -268,6 +276,7 @@ pub mod routing {
         requester: &FeagiCategoryRequester<Category, Channels>,
         path_match: Category::PathMatch,
         method: FeagiMessageEnum,
+        max_body_len: Option<usize>,
         mut request: Request<'_, R>,
         response_writer: W,
     ) -> Result<ResponseSent, W::Error>
@@ -278,6 +287,17 @@ pub mod routing {
         R: Read,
         W: ResponseWriter<Error = R::Error>,
     {
+        // Refused before anything is read. Without an allocator the buffer is the limit, so this is not used
+        #[cfg(feature = "alloc")]
+        if max_body_len.is_some_and(|most| request.body_connection.content_length() > most) {
+            return write_status(request, response_writer, StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large").await;
+        }
+        #[cfg(not(feature = "alloc"))]
+        let _ = max_body_len;
+        // A body too long for the request buffer is read into this
+        #[cfg(feature = "alloc")]
+        let mut long_body = alloc::vec::Vec::new();
+
         // Read messages take their payload from the URL query, and so do Delete messages that sent no
         // body (the old interface's DELETE calls name their fields in the query). All others take a json body,
         // and with it what the query has: the old interface's modulator calls name the modulator there
@@ -288,13 +308,20 @@ pub mod routing {
         } else if request.body_connection.content_length() == 0 {
             Category::decode_request(path_match, RestPayload::Empty)
         } else {
-            match request.body_connection.body().read_all().await {
-                Ok(body) => {
-                    let query = request.parts.query().unwrap_or_default();
-                    Category::decode_request(path_match, RestPayload::Json { body, query })
-                }
-                Err(_) => None,
-            }
+            let body = request.body_connection.body();
+            #[cfg(feature = "alloc")]
+            let read = if max_body_len.is_some() && !body.entire_body_fits_into_buffer() {
+                long_body.resize(body.content_length(), 0);
+                body.reader().read_exact(&mut long_body).await.ok().map(|()| long_body.as_slice())
+            } else {
+                body.read_all().await.ok().map(|body| &*body)
+            };
+            #[cfg(not(feature = "alloc"))]
+            let read = body.read_all().await.ok().map(|body| &*body);
+            read.and_then(|body| {
+                let query = request.parts.query().unwrap_or_default();
+                Category::decode_request(path_match, RestPayload::Json { body, query })
+            })
         };
         let Some(category_request) = category_request else {
             return write_status(request, response_writer, StatusCode::BAD_REQUEST, "Request payload could not be parsed").await;
