@@ -82,9 +82,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::CreateBatchOperations(_) => {
                     CorticalAreaResponses::CreateBatchOperations(Ok(CreateBatchOperationsFeagiRequestMessageResponse { processed: 0 }))
                 }
-                CorticalAreaRequests::CreateReposition(_) => {
-                    CorticalAreaResponses::CreateReposition(Ok(CreateRepositionFeagiRequestMessageResponse { message: not_yet_implemented() }))
-                }
                 CorticalAreaRequests::DeleteBulkDelete(_) => {
                     CorticalAreaResponses::DeleteBulkDelete(Ok(DeleteBulkDeleteFeagiRequestMessageResponse { deleted_count: 0 }))
                 }
@@ -360,7 +357,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::EditLearningFrozen(m) => CorticalAreaResponses::EditLearningFrozen(set_area_frozen(graph, m).await),
                 CorticalAreaRequests::EditCoord2d(_) => CorticalAreaResponses::EditCoord2d(Err(LegacyStubError::NotYetImplemented)),
                 CorticalAreaRequests::EditSuppressCorticalVisibility(_) => CorticalAreaResponses::EditSuppressCorticalVisibility(Err(LegacyStubError::NotYetImplemented)),
-                CorticalAreaRequests::EditCoord3d(_) => CorticalAreaResponses::EditCoord3d(Ok(EditCoord3dFeagiRequestMessageResponse { message: not_yet_implemented() })),
                 CorticalAreaRequests::DeleteCorticalArea(m) => {
                     CorticalAreaResponses::DeleteCorticalArea(delete_one_cortical_area(graph, &m.cortical_id).await)
                 }
@@ -370,11 +366,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
-}
-
-/// What the old interface answered to calls it took but did nothing for
-fn not_yet_implemented() -> String {
-    "Not yet implemented".to_string()
 }
 
 /// What the old interface calls memory areas when one is created

@@ -174,8 +174,6 @@ fn calls_that_did_nothing_answer_as_before() {
         ("POST", "/v1/cortical_area/mapping_restrictions", Some(json!({"a": "b"})), json!({})),
         ("POST", "/v1/cortical_area/mapping_restrictions_between_areas", Some(json!({})), json!({})),
         ("POST", "/v1/cortical_area/cortical_type_options", None, json!(["Sensory", "Motor", "Custom", "Memory"])),
-        ("POST", "/v1/cortical_area/reposition", Some(json!({})), done("Not yet implemented")),
-        ("PUT", "/v1/cortical_area/coord_3d", Some(json!({})), done("Not yet implemented")),
         (
             "POST",
             "/v1/agent/configure",
@@ -186,7 +184,7 @@ fn calls_that_did_nothing_answer_as_before() {
     for (method, path, body, reply) in calls {
         assert_eq!(call(address, method, path, body.as_ref()), (200, reply), "{method} {path}");
     }
-    for (method, path) in [("POST", "/v1/cortical_area/resize"), ("PUT", "/v1/cortical_area/coordinates_3d")] {
+    for (method, path) in [("POST", "/v1/cortical_area/resize"), ("PUT", "/v1/cortical_area/coordinates_3d"), ("POST", "/v1/cortical_area/reposition"), ("PUT", "/v1/cortical_area/coord_3d")] {
         assert_eq!(call(address, method, path, Some(&json!({}))).0, 404, "{method} {path}");
     }
 

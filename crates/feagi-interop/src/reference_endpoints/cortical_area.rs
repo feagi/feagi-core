@@ -645,14 +645,6 @@ define_request_message_category! {
                 NotImplemented: "This endpoint is not implemented",
             },
         },
-        "Coord3d": {
-            path: "coord_3d",
-            description: "Update the 3D coordinates of a cortical area, alternative endpoint (not yet implemented)",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     delete: {
         "CorticalArea": {
@@ -710,7 +702,6 @@ define_request_message_category! {
 // - POST mapping_restrictions_between_areas: always returned an empty map; old untyped ignored body omitted.
 // - PUT coord_2d: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
 // - PUT suppress_cortical_visibility: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
-// - PUT coord_3d: stub, returned {message: "Not yet implemented"}; untyped ignored body omitted.
 // - POST batch_operations: stub, always returned processed = 0; bare array body wrapped as `operations`, items untyped.
 // - DELETE bulk_delete: stub, always returned deleted_count = 0; bare ID array body wrapped as `cortical_ids`.
 // - Errors other than the listed ones were generic internal errors in the old code.

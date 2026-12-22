@@ -1424,14 +1424,6 @@ define_request_message_category! {
                 processed: u32,
             },
         },
-        "Reposition": {
-            path: "reposition",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
         "MappingRestrictions": {
             path: "mapping_restrictions",
             description: "Always empty, as in the old interface",
@@ -1695,14 +1687,6 @@ define_request_message_category! {
             description: "Hide or show cortical areas in visualizations (not yet implemented)",
             error: LegacyStubError,
         },
-        "Coord3d": {
-            path: "coord_3d",
-            description: "Update the 3D coordinates of a cortical area, alternative endpoint (not yet implemented)",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     delete: {
         "BulkDelete": {
@@ -1765,8 +1749,6 @@ define_request_message_category! {
 // - POST mapping_restrictions_between_areas: always returned an empty map; old untyped ignored body omitted.
 // - PUT coord_2d: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
 // - PUT suppress_cortical_visibility: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
-// - PUT coord_3d: stub, returned {message: "Not yet implemented"}; untyped ignored body omitted.
-// - POST reposition: stub, returned {message: "Not yet implemented"}; untyped ignored body omitted.
 // - POST batch_operations: stub, always returned processed = 0; bare array body wrapped as `operations`, items untyped.
 // - DELETE bulk_delete: stub, always returned deleted_count = 0; bare ID array body wrapped as `cortical_ids`.
 // - Errors other than the listed ones were generic internal errors in the old code.
