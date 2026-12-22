@@ -59,6 +59,8 @@ pub struct BurstReport {
     pub newest_sensor_frame: Option<u32>,
     /// A sensor frame the brain refused since the last report
     pub refused: Option<(u32, FrameError)>,
+    /// The Death area fired in this burst. Only for an agent with a motor
+    pub is_dead: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,6 +274,9 @@ pub struct FeagiAgent {
     link: Link,
     last_sequence: u32,
     frame_buffer: Vec<u8>,
+    motor_rate_hz: Option<f32>,
+    /// The number of the Death area in the frames of this registration
+    death_number: Option<u16>,
 }
 
 #[allow(clippy::large_enum_variant)] // There is one per agent
@@ -322,6 +327,8 @@ impl FeagiAgent {
             },
             last_sequence: 0,
             frame_buffer: vec![0; max_bytes],
+            motor_rate_hz: None,
+            death_number: None,
         })
     }
 
@@ -343,6 +350,12 @@ impl FeagiAgent {
         {
             *next_attempt = Some(Instant::now());
         }
+    }
+
+    /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
+    /// refuses more than its burst rate
+    pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
+        self.motor_rate_hz = motor_rate_hz;
     }
 
     //region Sensors
@@ -505,16 +518,20 @@ impl FeagiAgent {
         };
 
         let units = &mut self.units;
+        let death_number = self.death_number;
         let read = connection.read_next(|header, areas| {
+            let mut is_dead = false;
             if header.state == BrainState::Running {
                 units.iter_mut().for_each(|unit| unit.read_burst(areas.clone()));
+                // Areas that didn't fire are not in a frame
+                is_dead = areas.clone().any(|area| Some(area.number) == death_number);
             }
-            header
+            (header, is_dead)
         });
         match read {
-            Ok(Some(header)) => {
+            Ok(Some((header, is_dead))) => {
                 *last_frame = now;
-                *silent_after = silence_of(&header);
+                *silent_after = silence_of(&header, self.motor_rate_hz);
                 match header.state {
                     BrainState::Running => {
                         *told = Told::Running;
@@ -522,6 +539,7 @@ impl FeagiAgent {
                             burst: header.burst,
                             newest_sensor_frame: header.newest_sensor_frame,
                             refused: header.refused,
+                            is_dead,
                         }))
                     }
                     BrainState::Replaced => Some(self.lose(LostReason::Replaced)),
@@ -555,7 +573,13 @@ impl FeagiAgent {
         if !matches!(self.link, Link::Down { next_attempt: Some(at) } if now >= at) {
             return None;
         }
-        match Connection::open(self.zenoh_config.clone(), &self.agent_id, &self.requests, &StimulatedAreas::new()) {
+        match Connection::open_with_motor_rate(
+            self.zenoh_config.clone(),
+            &self.agent_id,
+            &self.requests,
+            &StimulatedAreas::new(),
+            self.motor_rate_hz,
+        ) {
             Ok(connection) => {
                 self.take_over(connection.registration().clone());
                 self.link = Link::Up {
@@ -576,6 +600,7 @@ impl FeagiAgent {
     }
 
     fn take_over(&mut self, registration: AcceptedRegistration) {
+        self.death_number = registration.number_of_death_signal();
         for (number, area) in registration.areas.iter().enumerate() {
             if let Some(unit) = self.units.get_mut(usize::from(area.unit)) {
                 unit.set_area_number(area.area, number as u16);
@@ -600,6 +625,10 @@ impl FeagiAgent {
     }
 }
 
-fn silence_of(header: &BrainHeader) -> Duration {
-    (Duration::from_micros(u64::from(header.microseconds_between_bursts)) * SILENT_AFTER_BURSTS).max(MIN_SILENCE)
+fn silence_of(header: &BrainHeader, motor_rate_hz: Option<f32>) -> Duration {
+    let between_bursts = Duration::from_micros(u64::from(header.microseconds_between_bursts));
+    // With a lower rate, frames are further apart than bursts
+    let between_frames = motor_rate_hz.and_then(|rate| Duration::try_from_secs_f32(rate.recip()).ok());
+    let between = between_frames.map_or(between_bursts, |between| between.max(between_bursts));
+    between.saturating_mul(SILENT_AFTER_BURSTS).max(MIN_SILENCE)
 }

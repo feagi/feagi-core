@@ -151,6 +151,8 @@ fn an_agent_registers_again_when_the_areas_changed() {
         kind,
         areas: Vec::new(),
         stimulated_areas: Vec::new(),
+        death_signal: None,
+        bursts_per_second: 1000.0,
         refused: None,
         size_conflicts: Vec::new(),
         stimuli: Stimuli::default(),

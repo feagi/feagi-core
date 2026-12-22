@@ -10,6 +10,8 @@ mod agent_questions;
 mod area_kinds;
 #[path = "live_data/area_locks.rs"]
 mod area_locks;
+#[path = "live_data/death_and_rate.rs"]
+mod death_and_rate;
 #[path = "live_data/genome.rs"]
 mod genome;
 #[path = "live_data/manual_stimulation.rs"]

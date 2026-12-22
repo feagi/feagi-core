@@ -1,8 +1,11 @@
 //! Finds the cortical areas of sensor and motor units, and areas to stimulate, for whatever connects bodies to the brain. Not a request
 //! category, as the answer is only of use next to the burst engine
 
+use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, Unit, UnitArea};
+use crate::basis::cortical_area::foundation::signal::CoreSignal;
+use crate::basis::cortical_area::foundation::CorticalIdentifierFoundation;
+use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, Unit, UnitArea, UnitAreaRole};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::genomes::designer::GenomeDesigner;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
@@ -73,6 +76,10 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     pub areas: Vec<FoundUnitArea<FIQ>>,
     /// In the order of the question. Empty if `refused`
     pub stimulated_areas: Vec<FoundStimulatedArea<FIQ>>,
+    /// The Death area of the genome, if it has one and the units have a motor. None if `refused`
+    pub death_signal: Option<FoundStimulatedArea<FIQ>>,
+    /// Bursts per second the genome asks for. Only for `Find`
+    pub bursts_per_second: f64,
     /// Why not all areas could be found, if so
     pub refused: Option<UnitAreasError>,
     /// Every area of the units that has another size or number of channels, in the order of `areas`. Only if `refused` is
@@ -185,6 +192,8 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             kind: UnitAreasAnswerKind::Find,
             areas: Vec::new(),
             stimulated_areas: Vec::new(),
+            death_signal: None,
+            bursts_per_second: 0.0,
             refused: None,
             size_conflicts: Vec::new(),
             stimuli: Stimuli::default(),
@@ -195,6 +204,8 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.kind = UnitAreasAnswerKind::Find;
         self.areas.clear();
         self.stimulated_areas.clear();
+        self.death_signal = None;
+        self.bursts_per_second = 0.0;
         self.refused = None;
         self.size_conflicts.clear();
         self.stimuli.areas.clear();
@@ -244,9 +255,17 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         let found = find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
             .and_then(|(areas, ids)| Ok((areas, ids, find_stimulated_areas(genome, &question.stimulated_areas)?)));
         answer.number = question.number;
+        answer.bursts_per_second = genome.get_target_frequency().tick_frequency();
         match found {
             Ok((areas, mut ids, (stimulated_areas, stimulated_ids))) => {
                 ids.extend(stimulated_ids);
+                // Whoever reads a motor is told when the brain dies
+                if areas.iter().any(|area| matches!(area.unit_area.role(), UnitAreaRole::Motor { .. })) {
+                    if let Some((id, area)) = find_death_signal(genome) {
+                        ids.push(id);
+                        answer.death_signal = Some(area);
+                    }
+                }
                 // Noted before the answer is sent, and by the same loop that deletes, so nothing can delete them in between
                 genome.note_areas_used_by_agent(question.number, ids);
                 answer.areas = areas;
@@ -358,6 +377,13 @@ fn find_stimulated_areas<FIQ: FeagiIndexQuantization>(
         found.push(area);
     }
     Ok((found, ids))
+}
+
+/// None if the genome has no Death area
+fn find_death_signal<FIQ: FeagiIndexQuantization>(genome: &GenomeDesigner<FIQ>) -> Option<(CorticalIdentifier, FoundStimulatedArea<FIQ>)> {
+    let inner = CorticalIdentifierInner::try_new_from_bytes(CoreSignal::Death.inner_bytes()).ok()?;
+    let id = CorticalIdentifier::Foundation(CorticalIdentifierFoundation::Signal(inner));
+    Some((id, find_stimulated_area(genome, &id).ok()?))
 }
 
 pub(crate) fn find_stimulated_area<FIQ: FeagiIndexQuantization>(

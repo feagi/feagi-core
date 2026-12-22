@@ -246,6 +246,8 @@ fn stimulating_agent(stand: &Stand, name: String) -> Connection {
             engine_index: EngineCorticalIndex::quant_from_usize_unchecked(0),
             layout: stimulated_layout(1),
         }],
+        death_signal: None,
+        bursts_per_second: 1000.0,
         refused: None,
         size_conflicts: Vec::new(),
         stimuli: Stimuli::default(),

@@ -327,6 +327,7 @@ fn the_largest_registration_fits_and_is_read_back() {
         session: NonZeroU32::MAX,
         areas: heapless::Vec::from_slice(&[area; MAX_AREAS_OF_AGENT]).unwrap(),
         stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),
+        has_death_signal: true,
     };
     let first = MAX_AREAS_OF_AGENT as u16;
     assert_eq!(accepted.number_of_stimulated_area(0), Some(first));

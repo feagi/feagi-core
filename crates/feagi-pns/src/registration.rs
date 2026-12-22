@@ -83,6 +83,9 @@ pub struct AgentRegistrationRequest {
     /// Areas of any kind that the agent wants to give extra charge now and then, like a reward. What several agents give
     /// the same area adds up
     pub stimulated_areas: StimulatedAreas,
+    /// How many brain frames per second the agent wants, at most the burst rate. None for one after every burst. What fired
+    /// in the bursts without a frame is not sent
+    pub motor_rate_hz: Option<f32>,
 }
 
 impl AgentRegistrationRequest {
@@ -98,6 +101,7 @@ impl AgentRegistrationRequest {
             agent_node_id,
             units,
             stimulated_areas,
+            motor_rate_hz: None,
         }
     }
 
@@ -114,6 +118,10 @@ impl AgentRegistrationRequest {
         let (request, rest) = postcard::take_from_bytes::<Self>(bytes).map_err(|_| RegistrationRefusal::Unreadable)?;
         if !rest.is_empty() {
             return Err(RegistrationRefusal::Unreadable);
+        }
+        // How fast is too fast only the brain knows
+        if request.motor_rate_hz.is_some_and(|rate| !(rate.is_finite() && rate > 0.0)) {
+            return Err(RegistrationRefusal::MotorRateRefused);
         }
         match check_units(&request.units) {
             Ok(_) => Ok(request),
@@ -185,9 +193,17 @@ pub struct AcceptedRegistration {
     pub areas: heapless::Vec<RegisteredArea, MAX_AREAS_OF_AGENT>,
     /// The sizes of the stimulated areas, in the order of the request. In the frames their numbers go on after `areas`
     pub stimulated_areas: heapless::Vec<[u32; 3], MAX_STIMULATED_AREAS_OF_AGENT>,
+    /// If brain frames say when the Death area fires. So for an agent with a motor, if the brain has that area
+    pub has_death_signal: bool,
 }
 
 impl AcceptedRegistration {
+    /// The number in the frames of the Death area, if the agent is told about it. It comes after the stimulated areas
+    pub fn number_of_death_signal(&self) -> Option<u16> {
+        let number = || u16::try_from(self.areas.len() + self.stimulated_areas.len()).ok();
+        self.has_death_signal.then(number).flatten()
+    }
+
     /// The number in the frames of a stimulated area, by its place in the request
     pub fn number_of_stimulated_area(&self, place: usize) -> Option<u16> {
         let is_there = place < self.stimulated_areas.len();
@@ -246,6 +262,8 @@ pub enum RegistrationRefusal {
     NoUnits,
     #[error("The brain is not ready yet")]
     BrainNotReady,
+    #[error("The motor rate must be above zero and at most the burst rate")]
+    MotorRateRefused,
     #[error("The brain has no room for another agent")]
     TooManyAgents,
     #[error("The units have too many areas")]

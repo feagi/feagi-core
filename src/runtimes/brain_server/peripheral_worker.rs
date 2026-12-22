@@ -101,6 +101,28 @@ impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
     }
 }
 
+/// Spreads the brain frames of an agent that wants fewer than one per burst
+struct MotorGate {
+    session: NonZeroU32,
+    /// Frames per second
+    rate_hz: f64,
+    /// A frame is due at 1. The first one is due at once
+    credit: f64,
+}
+
+impl MotorGate {
+    /// To be called once for every burst. Keeps the exact rate on average
+    fn is_due(&mut self, time_between_bursts: Duration) -> bool {
+        const ROUNDING: f64 = 1e-6;
+        let is_due = self.credit >= 1.0 - ROUNDING;
+        if is_due {
+            self.credit = (self.credit - 1.0).max(0.0);
+        }
+        self.credit += (self.rate_hz * time_between_bursts.as_secs_f64()).min(1.0);
+        is_due
+    }
+}
+
 /// A registration that waits for the genome manager
 struct WaitingRegistration {
     /// Of the registration, if it comes to one. The genome manager notes its areas under this number too
@@ -140,6 +162,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
 
     agents: AgentRegistry<AreaLink<FIQ>>,
     waiting_registrations: Vec<WaitingRegistration>,
+    /// Of the agents with a motor rate
+    motor_gates: Vec<MotorGate>,
     /// The sessions of registrations that ended, or never began, whose areas the genome manager still has to release
     ended_sessions: Vec<NonZeroU32>,
 
@@ -190,6 +214,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         questions,
         agents: AgentRegistry::default(),
         waiting_registrations: Vec::new(),
+        motor_gates: Vec::new(),
         ended_sessions: Vec::new(),
         waiting_input: WaitingInput::default(),
         waiting_frames: Vec::new(),
@@ -292,6 +317,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     fn forget(&mut self, removed: &[RegisteredAgent<AreaLink<FIQ>>]) {
         self.ended_sessions.extend(removed.iter().map(|agent| agent.session()));
         self.outputs_changed = true;
+        let ended = &self.ended_sessions;
+        self.motor_gates.retain(|gate| !ended.contains(&gate.session));
         // The area may be gone when this would be passed on
         let agents = self.agents.agents();
         self.waiting_input.keep_sensors(|sensor| {
@@ -444,12 +471,20 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let UnitAreasAnswer {
             areas: found,
             stimulated_areas: stimulated,
+            death_signal,
+            bursts_per_second,
             ..
         } = answer;
+        // A burst rate is not exact as a float
+        let is_too_fast = request
+            .motor_rate_hz
+            .is_some_and(|rate| f64::from(rate) > bursts_per_second * (1.0 + 1e-6));
         // The size of a stimulated area is only known now
         let sizes = found.iter().map(|area| area.size).chain(stimulated.iter().map(|area| area.size));
         let voxels = sizes.map(|size| size.iter().map(|side| u64::from(*side)).product::<u64>());
-        let refusal = if voxels.sum::<u64>() > MAX_VOXELS_OF_AGENT {
+        let refusal = if is_too_fast {
+            Some(RegistrationRefusal::MotorRateRefused)
+        } else if voxels.sum::<u64>() > MAX_VOXELS_OF_AGENT {
             Some(RegistrationRefusal::TooManyVoxels)
         } else {
             self.find_sensor_in_use(&request, &found)
@@ -468,6 +503,12 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             .collect::<heapless::Vec<_, _>>();
         let stimulated_areas = stimulated.iter().map(|area| area.size).collect::<heapless::Vec<_, _>>();
         let stimulated_links = stimulated.into_iter().map(stimulated_link);
+        // Framed like a motor area. Its number comes after all others
+        let has_death_signal = death_signal.is_some();
+        let death_link = death_signal.map(|area| AgentArea {
+            direction: AreaDirection::Motor,
+            ..stimulated_link(area)
+        });
         let links = found
             .into_iter()
             .map(|area| AgentArea {
@@ -484,6 +525,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 },
             })
             .chain(stimulated_links)
+            .chain(death_link)
             .collect();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
             self.ended_sessions.push(session);
@@ -493,10 +535,18 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.send_last_frame(agent, BrainState::Replaced);
         }
         self.forget(&replaced);
+        if let Some(rate) = request.motor_rate_hz {
+            self.motor_gates.push(MotorGate {
+                session,
+                rate_hz: rate.into(),
+                credit: 1.0,
+            });
+        }
         Ok(AcceptedRegistration {
             session,
             areas,
             stimulated_areas,
+            has_death_signal,
         })
     }
 
@@ -632,6 +682,13 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     BurstLoopState::Running => BrainState::Running,
                     BurstLoopState::Paused => BrainState::Paused,
                 };
+                // Only bursts are skipped. That the brain paused is always said
+                if state == BrainState::Running {
+                    let gate = self.motor_gates.iter_mut().find(|gate| gate.session == agent.session());
+                    if gate.is_some_and(|gate| !gate.is_due(output.time_between_bursts)) {
+                        continue;
+                    }
+                }
                 let header = BrainHeader {
                     state,
                     session: agent.session().get(),
