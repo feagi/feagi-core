@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::basis::cortical_unit::{CreationFailure, CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+use crate::genome_worker::genome_server::unit_areas::{create_unit_areas_channels, RestRefusal, RestRegistrationLimits};
 
 /// Two units of one area each, so the first area fits and the second can be refused
 fn units() -> [CorticalUnitSpawnRequest; 2] {
@@ -56,5 +57,25 @@ fn an_area_that_cannot_be_taken_away_again_leaves_the_engine_damaged_and_says_so
     assert_eq!(make(&mut brain), Err(damaged));
     assert!(brain.designer.is_engine_damaged());
     assert!(matches!(make(&mut brain), Err(NotMade::Failed { reason: CreationFailure::EngineDamaged, .. })));
+    brain.stop();
+}
+
+/// Over REST, the registration is passed on after the areas are made, so there has to be room before anything is made
+#[test]
+fn a_rest_registration_that_cannot_be_passed_on_makes_nothing() {
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let (_requester, mut responder) = create_unit_areas_channels::<F>();
+    responder.allow_rest_registrations(RestRegistrationLimits {
+        creates_missing_areas: true,
+        max_areas: 8,
+        max_voxels: 100_000,
+    });
+    while responder.stimulate(Default::default()) {}
+    let before = contents(&brain);
+
+    let refused = block_on_thread(responder.register_by_rest(&mut brain.designer, "agent", &units(), None, None));
+    assert!(matches!(refused, Err(RestRefusal::Busy)), "{refused:?}");
+    assert_eq!(contents(&brain), before);
     brain.stop();
 }

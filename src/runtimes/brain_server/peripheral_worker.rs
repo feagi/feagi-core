@@ -34,7 +34,7 @@ use feagi_basis::feagi_info;
 use feagi_basis::observability::component;
 use feagi_genome::basis::cortical_unit::{AreaCoding, Unit, UnitArea, UnitAreaRole};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, CreationLimits,
+    is_above_burst_rate, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, CreationLimits,
     UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -331,6 +331,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
                 RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
                     units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()).unwrap_or_default(),
+                    as_sent: stored.find(&asked.agent_id).and_then(|agent| agent.as_sent.clone()),
                     agent_id: asked.agent_id.clone(),
                 }))
             }
@@ -456,6 +457,20 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 self.end_all_registrations();
                 continue;
             }
+            if answer.kind == UnitAreasAnswerKind::Registered {
+                if let Some((id, units, as_sent)) = &answer.registered {
+                    let kept = StoredAgent {
+                        key: AgentKey::of(id.clone()),
+                        // It gave no name
+                        name: String::new(),
+                        units: units.clone(),
+                        as_sent: as_sent.clone(),
+                    };
+                    let agents = self.agents.agents();
+                    self.stored_agents.keep(kept, |key| agents.iter().any(|agent| key_of(agent) == *key));
+                }
+                continue;
+            }
             if answer.kind == UnitAreasAnswerKind::Stimulate {
                 self.stimulate_by_hand(&answer.stimuli);
                 continue;
@@ -545,10 +560,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             created: made_places,
             ..
         } = answer;
-        // A burst rate is not exact as a float
-        let is_too_fast = request
-            .motor_rate_hz
-            .is_some_and(|rate| f64::from(rate) > bursts_per_second * (1.0 + 1e-6));
+        let is_too_fast = request.motor_rate_hz.is_some_and(|rate| is_above_burst_rate(rate, bursts_per_second));
         // The size of a stimulated area is only known now
         let sizes = found.iter().map(|area| area.size).chain(stimulated.iter().map(|area| area.size));
         let voxels = sizes.map(|size| size.iter().map(|side| u64::from(*side)).product::<u64>());
@@ -601,6 +613,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             key: AgentKey::new(&request.agent_id, request.agent_node_id),
             name: request.agent_id.as_str().to_owned(),
             units: request.units.to_vec(),
+            as_sent: None,
         };
         let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
@@ -868,6 +881,7 @@ fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessag
         agent_name: agent.name.clone(),
         capabilities,
         units: (asked.include_device_registrations == Some(true)).then(|| agent.units.clone()),
+        as_sent: agent.as_sent.clone().filter(|_| asked.include_device_registrations == Some(true)),
     })
 }
 

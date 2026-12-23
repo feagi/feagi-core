@@ -1,7 +1,11 @@
 //! An agent that registers gets the areas the genome lacks, all of them or none
 
 use super::*;
+use feagi_core::runtimes::brain_server::old_formats::registration::LegacyRegistration;
 use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::TcpStream;
 
 struct Brain {
     zenoh: SocketAddr,
@@ -78,4 +82,146 @@ fn many_areas_are_made_within_the_wait_of_an_agent() {
     assert_eq!(many.registration().created.len(), 32);
     many.close();
     stop_brain(brain.worker);
+}
+
+fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+    let mut stream = TcpStream::connect(address).expect("the server accepts connections");
+    let body = body.map(Value::to_string).unwrap_or_default();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("a status line");
+    let text = response.split_once("\r\n\r\n").map_or("", |(_, body)| body.trim());
+    (status, serde_json::from_str(text).unwrap_or_else(|_| json!(text)))
+}
+
+/// Registrations as the old core took them, with one sensor of each given kind, group and number of voxels
+fn old_devices(sensors: &[(&str, u16, u32)]) -> Value {
+    let mut inputs = serde_json::Map::new();
+    for (kind, group, voxels) in sensors {
+        let channel = json!({"friendly_name": null, "device_properties": {}, "channel_index_override": null, "pipeline_stages": []});
+        let unit = json!({
+            "friendly_name": null,
+            "cortical_unit_index": group,
+            "io_configuration_flags": {"frame_change_handling": "Absolute", "percentage_neuron_positioning": "Linear"},
+            "device_grouping": [channel],
+        });
+        inputs.insert((*kind).to_string(), json!([[unit, {"Percentage": [{"value": voxels}, "Linear", false, "D1"]}]]));
+    }
+    json!({"input_units_and_encoder_properties": inputs, "output_units_and_decoder_properties": {}, "feedbacks": {}})
+}
+
+/// The devices as the brain writes them, which also says what was left to the defaults
+fn as_written(devices: &Value) -> LegacyRegistration {
+    let registration: LegacyRegistration = serde_json::from_value(devices.clone()).unwrap();
+    let import = registration.units();
+    assert!(import.refused.is_empty(), "{:?}", import.refused);
+    let units: Vec<CorticalUnitSpawnRequest> = import.units.into_iter().map(|unit| unit.request).collect();
+    LegacyRegistration::from_requests(&units).registration
+}
+
+fn area_count(address: SocketAddr) -> usize {
+    let (status, body) = call(address, "GET", "/v1/cortical_area/cortical_area/geometry", None);
+    assert_eq!(status, 200, "{body}");
+    body.as_object().unwrap().len()
+}
+
+/// What is kept is passed to the thread that answers the reads, so it shows shortly after the reply
+fn assert_kept(address: SocketAddr, agent: &str, devices: &Value) {
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", &format!("/v1/agent/{agent}/device_registrations"), None);
+        if status == 200 && as_written(&body["device_registrations"]) == as_written(devices) {
+            return;
+        }
+        assert!(start.elapsed() < LIMIT, "{status} {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Both reads give the registration as it was sent
+fn assert_read_back(address: SocketAddr, agent: &str, devices: &Value) {
+    let start = Instant::now();
+    loop {
+        let (_, one) = call(address, "GET", &format!("/v1/agent/{agent}/device_registrations"), None);
+        let (_, all) = call(address, "GET", "/v1/agent/capabilities/all?include_device_registrations=true", None);
+        if one["device_registrations"] == *devices && all[agent]["device_registrations"] == *devices {
+            return;
+        }
+        assert!(start.elapsed() < LIMIT, "{one} {all}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn old_registrations_over_rest_make_areas_and_are_kept() {
+    let (zenoh, rest) = (free_address(), free_address());
+    let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
+    let start = Instant::now();
+    while call(rest, "GET", "/v1/burst_engine/status", None).1["active"] != json!(true) {
+        assert!(start.elapsed() < LIMIT, "the engine never answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = area_count(rest);
+
+    let first = old_devices(&[("Infrared", 3, 10)]);
+    let body = json!({"agent_id": "rest-agent", "capabilities": {"device_registrations": first, "motor": {"rate_hz": 10.0}}});
+    let (status, reply) = call(rest, "POST", "/v1/agent/register", Some(&body));
+    assert_eq!((status, &reply["success"]), (200, &json!(true)), "{reply}");
+    let made = reply["created"].as_array().unwrap().len();
+    assert!(made > 0, "{reply}");
+    assert_eq!(area_count(rest), before + made);
+    assert_kept(rest, "rest-agent", &first);
+
+    let second = old_devices(&[("Infrared", 4, 10)]);
+    let body = json!({"device_registrations": second});
+    let (status, reply) = call(rest, "POST", "/v1/agent/rest-agent/device_registrations", Some(&body));
+    assert_eq!((status, &reply["success"]), (200, &json!(true)), "{reply}");
+    let made_again = reply["created"].as_array().unwrap().len();
+    assert!(made_again > 0, "{reply}");
+    assert_eq!(area_count(rest), before + made + made_again);
+    assert_kept(rest, "rest-agent", &second);
+
+    // What the units can't hold comes back too, also after being edited and saved again. As a window saves it, for an
+    // agent that is connected, which capabilities/all lists
+    let wired = connection(zenoh, "wired", &[proximity()]).unwrap();
+    let mut named = second.clone();
+    let unit = &mut named["input_units_and_encoder_properties"]["Infrared"][0];
+    unit[0]["friendly_name"] = json!("Range");
+    unit[0]["device_grouping"][0]["friendly_name"] = json!("Left");
+    unit[0]["device_grouping"][0]["device_properties"] = json!({"mount": {"String": "front"}});
+    unit[0]["device_grouping"][0]["pipeline_stages"] = json!([{"LinearScaling": {"factor": 2.0}}]);
+    named["a_key_nobody_knows"] = json!({"b": 1, "a": [2.5, null]});
+    let unit = &mut named["input_units_and_encoder_properties"]["Infrared"][0][0];
+    unit["unit_key_nobody_knows"] = json!(true);
+    unit["io_configuration_flags"]["flag_key_nobody_knows"] = json!(7);
+    unit["device_grouping"][0]["channel_key_nobody_knows"] = json!("kept");
+    unit["device_grouping"][0]["device_properties"]["bundle_id"] = json!("hand");
+    for edit in ["Left", "Right"] {
+        named["input_units_and_encoder_properties"]["Infrared"][0][0]["device_grouping"][0]["friendly_name"] = json!(edit);
+        let (status, reply) = call(rest, "POST", "/v1/agent/wired/device_registrations", Some(&json!({"device_registrations": named})));
+        assert_eq!(status, 200, "{reply}");
+        assert_read_back(rest, "wired", &named);
+        // What the window sends is what it read
+        let (_, read) = call(rest, "GET", "/v1/agent/wired/device_registrations", None);
+        named = read["device_registrations"].clone();
+    }
+    wired.close();
+    // The other agent's is as it was
+    assert_kept(rest, "rest-agent", &second);
+
+    // The first sensor has another size than its area, and the second one has no area
+    let wrong = old_devices(&[("Infrared", 3, 20), ("Shock", 1, 10)]);
+    let body = json!({"device_registrations": wrong});
+    let (status, reply) = call(rest, "POST", "/v1/agent/rest-agent/device_registrations", Some(&body));
+    assert_eq!(status, 409, "{reply}");
+    assert!(!reply["error_data"].as_array().unwrap().is_empty(), "{reply}");
+    assert_eq!(area_count(rest), before + made + made_again);
+    assert_kept(rest, "rest-agent", &second);
+    stop_brain(worker);
 }

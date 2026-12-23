@@ -14,6 +14,8 @@ pub struct AgentSummary {
     pub capabilities: BTreeMap<String, bool>,
     /// What it registered, if that was asked for
     pub units: Option<Vec<CorticalUnitSpawnRequest>>,
+    /// The registration the program sent, if that was asked for and is kept
+    pub as_sent: Option<String>,
 }
 
 /// What one agent has sent since it registered
@@ -63,6 +65,7 @@ define_request_message_category! {
             response: {
                 units: Vec<CorticalUnitSpawnRequest>, "Empty for an unknown agent",
                 agent_id: String, "The agent that was asked about",
+                as_sent: Option<String>, "The registration the program sent, if it is kept",
             },
         },
     },

@@ -77,6 +77,8 @@ pub enum UnitAreasAnswerKind {
     Find,
     /// Not an answer to a question. All areas found before may be gone or be others, so they must not be used any more
     AreasChanged,
+    /// Not an answer to a question. An agent registered over REST, and `registered` says as what
+    Registered,
     /// Not an answer to a question. `stimuli` go to the burst loop once. In this channel, so that they can't overtake
     /// `AreasChanged`, or it them
     Stimulate,
@@ -103,6 +105,8 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     pub created: Vec<(u8, CorticalIdentifier)>,
     /// Only for `Stimulate`
     pub stimuli: Stimuli<FIQ>,
+    /// Only for `Registered`. The agent's ID, its units, and the registration the program sent
+    pub registered: Option<(String, Vec<CorticalUnitSpawnRequest>, Option<String>)>,
 }
 
 /// An area of a unit that does not fit what the genome has
@@ -199,6 +203,39 @@ pub enum UnitAreasError {
     SensorInUse { unit: u8, area: u8, agent: u32 },
 }
 
+impl From<NotMade> for UnitAreasError {
+    fn from(not_made: NotMade) -> Self {
+        match not_made {
+            NotMade::NotSupportedYet { unit, area } => Self::NotSupportedYet { unit, area },
+            NotMade::Failed { unit, area, reason } => Self::NotCreated { unit, area, reason },
+        }
+    }
+}
+
+/// The longest ID of an agent that registers over REST
+const MAX_AGENT_ID_BYTES: usize = 128;
+
+/// Why a registration over REST is refused
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RestRefusal {
+    #[error("This brain takes no registrations over REST")]
+    NotAllowed,
+    #[error("The agent ID must have 1 to 128 bytes")]
+    AgentId,
+    #[error("The units have more areas or voxels than one agent may have")]
+    TooMuch,
+    #[error("The motor rate is above the burst rate")]
+    MotorRate { rate_hz: f32, bursts_per_second: f64 },
+    #[error("Areas have another size or number of channels in the genome")]
+    SizeDiffers(Vec<SizeConflict>),
+    #[error("The brain is too busy")]
+    Busy,
+    #[error("The areas were made, but the registration could not be kept")]
+    NotKept,
+    #[error(transparent)]
+    Areas(#[from] UnitAreasError),
+}
+
 impl Recyclable for UnitAreasQuestion {
     fn new_for_recycler() -> Self {
         Self::default()
@@ -224,6 +261,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             size_conflicts: Vec::new(),
             created: Vec::new(),
             stimuli: Stimuli::default(),
+            registered: None,
         }
     }
 
@@ -238,6 +276,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.created.clear();
         self.stimuli.areas.clear();
         self.stimuli.signals.clear();
+        self.registered = None;
     }
 }
 
@@ -258,6 +297,23 @@ pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     sensors: HashMap<u32, Vec<CorticalIdentifier>>,
     /// What was last refused for memory, and the genome it was refused for. Agents ask again several times a second
     refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, u64, UnitAreasError)>,
+    /// None: nothing can be registered over REST
+    rest_limits: Option<RestRegistrationLimits>,
+}
+
+/// What registering over REST may do
+#[derive(Debug, Clone, Copy)]
+pub struct RestRegistrationLimits {
+    /// Whether areas the genome doesn't have are made
+    pub creates_missing_areas: bool,
+    pub max_areas: u64,
+    pub max_voxels: u64,
+}
+
+/// Whether motor values are asked for more often than there are bursts
+pub fn is_above_burst_rate(rate_hz: f32, bursts_per_second: f64) -> bool {
+    // A burst rate is not exact as a float
+    f64::from(rate_hz) > bursts_per_second * (1.0 + 1e-6)
 }
 
 pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRequester<FIQ>, UnitAreasResponder<FIQ>) {
@@ -273,11 +329,67 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
             answers,
             sensors: HashMap::new(),
             refused_for_memory: None,
+            rest_limits: None,
         },
     )
 }
 
 impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
+    pub fn allow_rest_registrations(&mut self, limits: RestRegistrationLimits) {
+        self.rest_limits = Some(limits);
+    }
+
+    /// Makes what the units lack and passes the registration on to be kept. Gives the areas made. Claims no area, as no
+    /// agent is connected by this
+    pub(crate) async fn register_by_rest(
+        &mut self,
+        genome: &mut GenomeDesigner<FIQ>,
+        agent_id: &str,
+        units: &[CorticalUnitSpawnRequest],
+        motor_rate_hz: Option<f32>,
+        as_sent: Option<String>,
+    ) -> Result<Vec<CorticalIdentifier>, RestRefusal> {
+        let limits = self.rest_limits.ok_or(RestRefusal::NotAllowed)?;
+        if agent_id.is_empty() || agent_id.len() > MAX_AGENT_ID_BYTES {
+            return Err(RestRefusal::AgentId);
+        }
+        let (mut number_areas, mut number_voxels) = (0u64, 0u64);
+        for (unit, request) in units.iter().enumerate() {
+            let checked = request.check().map_err(|_| UnitAreasError::UnitRefused { unit: unit as u8 })?;
+            for area in checked.areas(0) {
+                number_areas += 1;
+                number_voxels = number_voxels.saturating_add(area.size().iter().map(|side| u64::from(*side)).product());
+            }
+        }
+        if number_areas > limits.max_areas || number_voxels > limits.max_voxels {
+            return Err(RestRefusal::TooMuch);
+        }
+        let bursts_per_second = genome.get_target_frequency().tick_frequency();
+        if let Some(rate_hz) = motor_rate_hz.filter(|rate| is_above_burst_rate(*rate, bursts_per_second)) {
+            return Err(RestRefusal::MotorRate { rate_hz, bursts_per_second });
+        }
+        // Before anything is made. The room stays, as nothing else sends on this channel while this borrows it
+        if self.answers.remaining() == 0 {
+            return Err(RestRefusal::Busy);
+        }
+        let mut conflicts = Vec::new();
+        let mut made = Vec::new();
+        match find_unit_areas(genome, units, &mut conflicts) {
+            Ok(_) => {}
+            Err(UnitAreasError::SizeDiffers) => return Err(RestRefusal::SizeDiffers(conflicts)),
+            Err(UnitAreasError::AreaMissing { .. }) if limits.creates_missing_areas => {
+                made = genome.create_missing_unit_areas(units, is_supported).await.map_err(UnitAreasError::from)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let mut answer = UnitAreasAnswer::new_for_recycler();
+        answer.kind = UnitAreasAnswerKind::Registered;
+        answer.registered = Some((agent_id.to_owned(), units.to_vec(), as_sent));
+        // There is room, so this only fails when the brain is shutting down
+        self.answers.try_send(answer).map_err(|_| if made.is_empty() { RestRefusal::Busy } else { RestRefusal::NotKept })?;
+        Ok(made)
+    }
+
     /// Answers the next question, if there is one. Returns whether one was answered
     pub(crate) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
         let Ok(mut received) = self.questions.try_recv_ref() else { return false };
@@ -347,8 +459,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             return Err(UnitAreasError::TooManyVoxels);
         }
         let bursts_per_second = genome.get_target_frequency().tick_frequency();
-        // A burst rate is not exact as a float
-        if limits.motor_rate_hz.is_some_and(|rate| f64::from(rate) > bursts_per_second * (1.0 + 1e-6)) {
+        if limits.motor_rate_hz.is_some_and(|rate| is_above_burst_rate(rate, bursts_per_second)) {
             return Err(UnitAreasError::MotorRateRefused);
         }
         for (unit, request) in question.units.iter().enumerate() {
@@ -378,10 +489,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             }
         }
         genome.create_missing_unit_areas(&question.units, is_supported).await.map_err(|not_made| {
-            let error = match not_made {
-                NotMade::NotSupportedYet { unit, area } => UnitAreasError::NotSupportedYet { unit, area },
-                NotMade::Failed { unit, area, reason } => UnitAreasError::NotCreated { unit, area, reason },
-            };
+            let error = UnitAreasError::from(not_made);
             if matches!(error, UnitAreasError::NotCreated { reason: CreationFailure::NotEnoughMemory { .. }, .. }) {
                 self.refused_for_memory = Some((question.units.clone(), genome.structure_version(), error));
             }

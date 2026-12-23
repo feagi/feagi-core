@@ -24,10 +24,11 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::create_neuron_io
 use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
+use feagi_pns::registration::{MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
-use feagi_genome::genome_worker::genome_server::unit_areas::create_unit_areas_channels;
+use feagi_genome::genome_worker::genome_server::unit_areas::{create_unit_areas_channels, RestRegistrationLimits};
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
@@ -90,7 +91,7 @@ const INITIAL_BURST_FREQUENCY_HZ: f64 = 20.0;
 const INITIAL_VISUALIZATION_FREQUENCY_HZ: f64 = 20.0;
 
 /// The longest REST request body taken. The old core's server took as much
-const REST_MAX_BODY_LEN: usize = 2 * 1024 * 1024;
+pub(super) const REST_MAX_BODY_LEN: usize = 2 * 1024 * 1024;
 
 //region Builder
 
@@ -143,7 +144,12 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // The genome manager makes the request channels of its categories, and keeps the responders
-        let (unit_areas_requester, unit_areas_responder) = create_unit_areas_channels();
+        let (unit_areas_requester, mut unit_areas_responder) = create_unit_areas_channels();
+        unit_areas_responder.allow_rest_registrations(RestRegistrationLimits {
+            creates_missing_areas: self.auto_create_missing_cortical_areas,
+            max_areas: MAX_AREAS_OF_AGENT as u64,
+            max_voxels: MAX_VOXELS_OF_AGENT,
+        });
         let (brain_summary_requester, brain_summary_responder) = create_brain_summary_channels();
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
             .with_unit_areas(unit_areas_responder)

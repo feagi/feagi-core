@@ -1,7 +1,8 @@
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::unit_areas::{find_stimulated_area, FoundStimulatedArea, NotStimulated, Stimuli, UnitAreasResponder};
+use crate::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::genome_worker::genome_server::unit_areas::{find_stimulated_area, FoundStimulatedArea, NotStimulated, RestRefusal, Stimuli, UnitAreasResponder};
 use core::fmt::Write;
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -17,13 +18,31 @@ const CANDIDATE: &str = "candidate";
 
 pub(crate) async fn agent_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<AgentRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph: &GenomeDesigner<FIQ>,
-    unit_areas: Option<&UnitAreasResponder<FIQ>>,
+    graph: &mut GenomeDesigner<FIQ>,
+    mut unit_areas: Option<&mut UnitAreasResponder<FIQ>>,
 ) -> bool {
     responder
         .try_process_next(async |request: AgentRequests| match &request {
             AgentRequests::Nothing => AgentResponses::Nothing,
-            AgentRequests::CreateManualStimulation(m) => AgentResponses::CreateManualStimulation(stimulate(graph, unit_areas, m)),
+            AgentRequests::CreateManualStimulation(m) => AgentResponses::CreateManualStimulation(stimulate(graph, unit_areas.as_deref(), m)),
+            AgentRequests::CreateRegister(m) => {
+                let registered = register(graph, unit_areas.as_deref_mut(), &m.agent_id, &m.units, m.motor_rate_hz, &m.as_sent).await;
+                AgentResponses::CreateRegister(registered.map(|created| CreateRegisterFeagiRequestMessageResponse {
+                    status: "success".to_string(),
+                    message: format!("Agent '{}' registered", m.agent_id),
+                    success: true,
+                    created,
+                }))
+            }
+            AgentRequests::CreateDeviceRegistrations(m) => {
+                let registered = register(graph, unit_areas.as_deref_mut(), &m.agent_id, &m.units, None, &m.as_sent).await;
+                AgentResponses::CreateDeviceRegistrations(registered.map(|created| CreateDeviceRegistrationsFeagiRequestMessageResponse {
+                    success: true,
+                    message: format!("Device registrations imported successfully for agent '{}'", m.agent_id),
+                    agent_id: m.agent_id.clone(),
+                    created,
+                }))
+            }
             AgentRequests::ReadSharedMem(_) => {
                 AgentResponses::ReadSharedMem(Ok(ReadSharedMemFeagiRequestMessageResponse { entries: Default::default() }))
             }
@@ -34,6 +53,44 @@ pub(crate) async fn agent_response<FIQ: FeagiIndexQuantization>(
         })
         .await
         .is_ok()
+}
+
+async fn register<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    unit_areas: Option<&mut UnitAreasResponder<FIQ>>,
+    agent_id: &str,
+    units: &[CorticalUnitSpawnRequest],
+    motor_rate_hz: Option<f32>,
+    as_sent: &Option<String>,
+) -> Result<Vec<CreatedArea>, RegisterAgentError> {
+    let unit_areas = unit_areas.ok_or_else(|| RegisterAgentError::Refused(RestRefusal::NotAllowed.to_string()))?;
+    let made = unit_areas
+        .register_by_rest(graph, agent_id, units, motor_rate_hz, as_sent.clone())
+        .await
+        .map_err(|refusal| match refusal {
+            RestRefusal::SizeDiffers(conflicts) => RegisterAgentError::SizeDiffers(
+                conflicts
+                    .into_iter()
+                    .map(|conflict| RegistrationSizeConflict {
+                        cortical_id: conflict.cortical_id.to_base_64().as_str().to_owned(),
+                        name: conflict.name,
+                        asked: conflict.asked,
+                        found: conflict.found,
+                    })
+                    .collect(),
+            ),
+            RestRefusal::MotorRate { rate_hz, bursts_per_second } => RegisterAgentError::MotorRateRefused { rate_hz, bursts_per_second },
+            RestRefusal::Busy => RegisterAgentError::Busy,
+            other => RegisterAgentError::Refused(other.to_string()),
+        })?;
+    let areas = made.iter().filter_map(|id| {
+        let (container, _) = graph.get_cortical_areas().get(id)?;
+        Some(CreatedArea {
+            cortical_id: id.to_base_64().as_str().to_owned(),
+            name: container.metadata.name.clone(),
+        })
+    });
+    Ok(areas.collect())
 }
 
 /// Finds the neurons and hands them over at once, so no edit of the genome can come in between

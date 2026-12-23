@@ -1,6 +1,12 @@
 //! The other forms of a body that the old interface took. A body not in the old form is read as the message says
 
+use super::registration::LegacyRegistration;
 use super::{as_sent, replies, OldCalls};
+use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+    AgentPathMatch, AgentRequestCategory, AgentRequests, AgentResponses, CreateDeviceRegistrationsFeagiRequestMessage, CreateRegisterFeagiRequestMessage,
+    RegisterAgentError,
+};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaIdList, CorticalAreaPathMatch, CorticalAreaRequestCategory, CorticalAreaRequests, CorticalAreaResponses,
@@ -82,5 +88,68 @@ impl OldCalls for MorphologyRequestCategory {
 
     fn write(response: MorphologyResponses) -> RestReply<MorphologyResponses> {
         replies::morphology(response)
+    }
+}
+
+/// A registration as the old interface took it, on the two paths that had one
+#[derive(Deserialize)]
+struct OldRegister {
+    agent_id: String,
+    capabilities: OldCapabilities,
+}
+
+#[derive(Deserialize)]
+struct OldCapabilities {
+    device_registrations: Option<LegacyRegistration>,
+    motor: Option<OldRate>,
+}
+
+#[derive(Deserialize)]
+struct OldRate {
+    rate_hz: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct OldImport {
+    device_registrations: LegacyRegistration,
+}
+
+/// The registration as a text, to give back when it is read
+fn kept(registration: &LegacyRegistration) -> Option<String> {
+    serde_json::to_string(registration).ok()
+}
+
+/// The units of an old registration, or why not all of it can be taken
+fn units_of(registration: &LegacyRegistration) -> Result<Vec<CorticalUnitSpawnRequest>, RegisterAgentError> {
+    let import = registration.units();
+    if let Some(refused) = import.refused.first() {
+        let (key, reason) = (&refused.key, &refused.reason);
+        return Err(RegisterAgentError::Refused(format!("{key}: {reason}")));
+    }
+    Ok(import.units.into_iter().map(|unit| unit.request).collect())
+}
+
+impl OldCalls for AgentRequestCategory {
+    fn read(call: AgentPathMatch, sent: SentRequest<'_>) -> Result<AgentRequests, ReadError<AgentResponses>> {
+        match &call {
+            AgentPathMatch::CreateRegister(_) => {
+                if let Some(old) = sent.body_as::<OldRegister>() {
+                    let as_sent = old.capabilities.device_registrations.as_ref().and_then(kept);
+                    let units = old.capabilities.device_registrations.as_ref().map_or_else(|| Ok(Vec::new()), units_of);
+                    let units = units.map_err(|error| ReadError::Refused(AgentResponses::CreateRegister(Err(error))))?;
+                    let rate = old.capabilities.motor.and_then(|motor| motor.rate_hz);
+                    return Ok(CreateRegisterFeagiRequestMessage::new(old.agent_id, units, rate, as_sent).into());
+                }
+            }
+            AgentPathMatch::CreateDeviceRegistrations(path) => {
+                if let Some(old) = sent.body_as::<OldImport>() {
+                    let units = units_of(&old.device_registrations)
+                        .map_err(|error| ReadError::Refused(AgentResponses::CreateDeviceRegistrations(Err(error))))?;
+                    return Ok(CreateDeviceRegistrationsFeagiRequestMessage::new(path.agent_id.clone(), units, kept(&old.device_registrations)).into());
+                }
+            }
+            _ => {}
+        }
+        as_sent::<Self>(call, sent)
     }
 }
