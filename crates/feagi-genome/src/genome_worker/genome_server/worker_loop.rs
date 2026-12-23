@@ -93,6 +93,8 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     files: GenomeFiles,
     /// How many brains have run
     genome_num: i32,
+    /// Why there is no brain: a load failed, or it was reset
+    without_brain: Option<GenomeState>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
@@ -116,7 +118,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
         let gate = self.state;
         let genome_state = match gate {
             GateState::Checking | GateState::Replacing => GenomeState::Loading,
-            GateState::NoBrain => GenomeState::Error,
+            GateState::NoBrain => self.without_brain.unwrap_or(GenomeState::Error),
             GateState::Running if self.files.is_saving() => GenomeState::Saving,
             GateState::Running => GenomeState::Loaded,
         };
@@ -209,7 +211,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                 }
             }
             LoadStage::Building => match load.loader.messages.try_recv() {
-                Ok(LoaderMessage::Built(Ok((designer, loaded)))) => return self.put_in_place(load, designer, loaded).await,
+                Ok(LoaderMessage::Built(Ok(Some((designer, loaded))))) => return self.put_in_place(load, designer, loaded).await,
+                Ok(LoaderMessage::Built(Ok(None))) => return self.leave_empty(load),
                 Ok(LoaderMessage::Built(Err(error))) => return self.fail(load, error),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     self.load = Some(load);
@@ -244,6 +247,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             return self.fail(load, GenomeLoadError::BuildFailed { part: "start" });
         }
         self.genome_num = self.genome_num.saturating_add(1);
+        self.without_brain = None;
         self.brain = Some(Brain { designer, burst_metrics, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
         self.files.set_file_name(load.file_name.unwrap_or_default());
         self.set_state(GateState::Running);
@@ -253,10 +257,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
         true
     }
 
+    /// The brain was dropped, as asked
+    fn leave_empty(&mut self, load: Load<FIQ>) -> bool {
+        self.without_brain = Some(GenomeState::Missing);
+        self.files.set_file_name(String::new());
+        self.set_state(GateState::NoBrain);
+        if let Some(reply) = load.reply {
+            reply.send(GenomeFileAnswer::Reset);
+        }
+        true
+    }
+
     /// The load failed after the old brain was stopped, so there is none
     fn fail(&mut self, load: Load<FIQ>, error: GenomeLoadError) -> bool {
         feagi_error!(component::GENOME, "A genome could not be loaded, so there is no brain. {error:?}");
         self.brain = None;
+        self.without_brain = Some(GenomeState::Error);
         self.set_state(GateState::NoBrain);
         if let Some(reply) = load.reply {
             reply.send(GenomeFileAnswer::NotLoaded(error));
@@ -300,6 +316,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         gate,
         files: GenomeFiles::new(genome_files),
         genome_num: 0,
+        without_brain: None,
     };
     manager.set_state(GateState::Replacing);
     manager.start_load(LoaderInput::Genome(initial_genome), None, None);
@@ -323,6 +340,10 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         match manager.files.answer_next(designer) {
             Asked::Nothing => {}
             Asked::Answered => busy = true,
+            Asked::Reset { reply } => {
+                busy = true;
+                manager.start_load(LoaderInput::Nothing, Some(reply), None);
+            }
             Asked::Load { source, file_name, reply } => {
                 busy = true;
                 manager.start_load(LoaderInput::Source(source), Some(reply), file_name);
@@ -411,6 +432,7 @@ mod tests {
             gate: None,
             files: GenomeFiles::new(None),
             genome_num: 0,
+            without_brain: None,
         };
         assert!(tell.send(LoaderMessage::Checked(Err(GenomeLoadError::FileTooLarge))).is_ok());
 

@@ -128,7 +128,7 @@ impl GenomeGate {
 
 /// A genome that passed the checks
 struct Checked<FIQ: FeagiIndexQuantization> {
-    genome: GenomeStorageLiteOrFull<FIQ>,
+    genome: Option<GenomeStorageLiteOrFull<FIQ>>,
     loaded: GenomeLoaded,
 }
 
@@ -138,8 +138,8 @@ struct Checked<FIQ: FeagiIndexQuantization> {
 pub(crate) enum LoaderMessage<FIQ: FeagiIndexQuantization> {
     /// The checks are done. Ends the loader if it is an error
     Checked(Result<(), GenomeLoadError>),
-    /// The brain is built, or there is none
-    Built(Result<(GenomeDesigner<FIQ>, GenomeLoaded), GenomeLoadError>),
+    /// The brain is built, or there is none. `None` if there was no genome to build
+    Built(Result<Option<(GenomeDesigner<FIQ>, GenomeLoaded)>, GenomeLoadError>),
 }
 
 /// The genome manager's side of a loader thread
@@ -156,6 +156,8 @@ pub(crate) enum LoaderInput<FIQ: FeagiIndexQuantization> {
     Source(GenomeSource),
     /// A genome that is read already, as at the start
     Genome(GenomeStorageLiteOrFull<FIQ>),
+    /// No genome: the brain is dropped and none is built
+    Nothing,
 }
 
 /// Starts a thread that checks the genome, waits for the genome manager's go, and builds the brain in the engine. It is never
@@ -177,7 +179,7 @@ pub(crate) fn start_loader<FIQ: FeagiIndexQuantization>(
         if wait_for_go.recv().is_err() {
             return;
         }
-        let built = block_on_thread(build(genome, connectome, may_not_clear)).map(|designer| (designer, loaded));
+        let built = block_on_thread(build(genome, connectome, may_not_clear)).map(|designer| designer.map(|designer| (designer, loaded)));
         let _ = tell.send(LoaderMessage::Built(built));
     })?;
     Ok(Loader { messages, go })
@@ -186,6 +188,12 @@ pub(crate) fn start_loader<FIQ: FeagiIndexQuantization>(
 fn check<FIQ: FeagiIndexQuantization>(input: LoaderInput<FIQ>, built_ins: &BuiltInGenomes) -> Result<Checked<FIQ>, GenomeLoadError> {
     let built_in = |genome: Option<&'static [u8]>| read_file(genome.ok_or(GenomeLoadError::BuiltInGenomeMissing)?);
     let genome = match input {
+        LoaderInput::Nothing => {
+            return Ok(Checked {
+                genome: None,
+                loaded: GenomeLoaded::default(),
+            })
+        }
         LoaderInput::Genome(genome) => genome,
         LoaderInput::Source(GenomeSource::Barebones) => built_in(built_ins.barebones)?,
         LoaderInput::Source(GenomeSource::Essential) => built_in(built_ins.essential)?,
@@ -208,7 +216,10 @@ fn check<FIQ: FeagiIndexQuantization>(input: LoaderInput<FIQ>, built_ins: &Built
         cortical_areas: count(cortical_areas)?,
         brain_regions: count(brain_regions)?,
     };
-    Ok(Checked { genome, loaded })
+    Ok(Checked {
+        genome: Some(genome),
+        loaded,
+    })
 }
 
 fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageLiteOrFull<FIQ>, GenomeLoadError> {
@@ -225,10 +236,10 @@ fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageL
 }
 
 async fn build<FIQ: FeagiIndexQuantization>(
-    genome: GenomeStorageLiteOrFull<FIQ>,
+    genome: Option<GenomeStorageLiteOrFull<FIQ>>,
     mut connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     may_not_clear: bool,
-) -> Result<GenomeDesigner<FIQ>, GenomeLoadError> {
+) -> Result<Option<GenomeDesigner<FIQ>>, GenomeLoadError> {
     match connectome.make_request(NeuralProcessingUnitRequest::Clear).await {
         Ok(NeuralProcessingUnitResultant::Cleared) => {}
         Ok(NeuralProcessingUnitResultant::CannotClear) if may_not_clear => {}
@@ -241,8 +252,9 @@ async fn build<FIQ: FeagiIndexQuantization>(
         }
         _ => return Err(GenomeLoadError::EngineGone),
     }
+    let Some(genome) = genome else { return Ok(None) };
     match GenomeDesigner::new_from_lite_or_full(genome, connectome.clone()).await {
-        Ok(designer) => Ok(designer),
+        Ok(designer) => Ok(Some(designer)),
         Err(error) => {
             feagi_error!(component::GENOME, "The brain could not be built. {error}");
             // No half built brain is left

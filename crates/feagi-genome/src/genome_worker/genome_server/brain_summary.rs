@@ -30,6 +30,8 @@ pub enum GenomeState {
     Saving,
     /// A load failed after the old brain was stopped, and there is no brain
     Error,
+    /// The brain was reset, and there is none
+    Missing,
 }
 
 /// What the engine does, as far as the genome manager was told

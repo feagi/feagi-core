@@ -21,6 +21,7 @@ fn state_name(state: GenomeState) -> &'static str {
         GenomeState::Loaded => "loaded",
         GenomeState::Saving => "saving",
         GenomeState::Error => "error",
+        GenomeState::Missing => "missing",
     }
 }
 

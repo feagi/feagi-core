@@ -22,6 +22,8 @@ pub enum GenomeFileRequest {
         /// What the sender calls the file
         file_name: Option<String>,
     },
+    /// Drops the brain, so that there is none
+    Reset,
     /// The running genome as a genome file
     Give,
     /// Writes the running genome to FEAGI's disk
@@ -36,9 +38,13 @@ pub enum GenomeFileRequest {
 
 pub enum GenomeFileAnswer {
     Loaded(GenomeLoaded),
+    /// There is no brain now
+    Reset,
     NotLoaded(GenomeLoadError),
     File(Vec<u8>),
-    Saved { file_path: String },
+    Saved {
+        file_path: String,
+    },
     Failed(GenomeFileError),
 }
 

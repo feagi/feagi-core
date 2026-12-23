@@ -29,6 +29,9 @@ pub(crate) enum Asked {
         file_name: Option<String>,
         reply: GenomeFileReply,
     },
+    Reset {
+        reply: GenomeFileReply,
+    },
 }
 
 impl GenomeFiles {
@@ -70,6 +73,7 @@ impl GenomeFiles {
         let (request, reply) = question.into_parts();
         let (request, designer) = match (request, designer) {
             (GenomeFileRequest::Load { source, file_name }, _) => return Asked::Load { source, file_name, reply },
+            (GenomeFileRequest::Reset, _) => return Asked::Reset { reply },
             (request, Ok(designer)) => (request, designer),
             (_, Err(error)) => {
                 reply.send(GenomeFileAnswer::Failed(error));
@@ -78,7 +82,7 @@ impl GenomeFiles {
         };
         match request {
             // Handled above
-            GenomeFileRequest::Load { .. } => {}
+            GenomeFileRequest::Load { .. } | GenomeFileRequest::Reset => {}
             GenomeFileRequest::Give => {
                 let genome = designer.to_storage();
                 spawn("feagi-genome-download", move || {

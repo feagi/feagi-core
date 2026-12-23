@@ -24,6 +24,7 @@ const GENOME_MANAGER_PATHS: [&str; 7] = [
 ];
 const REGION_PATH: &str = "/v1/region";
 const UPLOAD_PATH: &str = "/v1/genome/upload";
+const RESET_PATH: &str = "/v1/genome/reset";
 /// The type of a new genome file
 const GENOME_CONTENT_TYPE: &str = "application/vnd.feagi.genome";
 const JSON_CONTENT_TYPE: &str = "application/json";
@@ -73,6 +74,12 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
             },
             FileRoute {
                 method: "POST",
+                path: RESET_PATH,
+                body: FileBody::Ignored,
+                handle: reset,
+            },
+            FileRoute {
+                method: "POST",
                 path: "/v1/genome/upload",
                 body: genome,
                 handle: upload,
@@ -101,13 +108,13 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
     }
 }
 
-/// Refuses what the state of the genome doesn't allow. Uploads always pass, as the genome manager answers them in every state
+/// Refuses what the state of the genome doesn't allow. Uploads and reset always pass, as the genome manager answers them in every state
 fn refuse_by_state(routes: &GenomeRoutes, method: &str, path: &str) -> Option<FileResponse> {
     let is_of = |root: &str| {
         path.strip_prefix(root)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
     };
-    if is_of(UPLOAD_PATH) || !GENOME_MANAGER_PATHS.iter().copied().chain([REGION_PATH]).any(is_of) {
+    if is_of(UPLOAD_PATH) || is_of(RESET_PATH) || !GENOME_MANAGER_PATHS.iter().copied().chain([REGION_PATH]).any(is_of) {
         return None;
     }
     match routes.gate.look() {
@@ -144,6 +151,20 @@ fn upload(routes: &GenomeRoutes, query: &str, body: Vec<u8>) -> FileResponse {
     )
 }
 
+fn reset(routes: &GenomeRoutes, _query: &str, _body: Vec<u8>) -> FileResponse {
+    match routes.genome_files.ask(GenomeFileRequest::Reset) {
+        GenomeFileAnswer::Reset => json(
+            200,
+            &ResetReply {
+                message: "Genome reset complete. Connectome cleared. Load a new genome to continue.",
+            },
+        ),
+        GenomeFileAnswer::NotLoaded(error) => load_failure(error),
+        GenomeFileAnswer::Failed(error) => failure(error),
+        GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::File(_) | GenomeFileAnswer::Saved { .. } => failure(GenomeFileError::EngineGone),
+    }
+}
+
 fn barebones(routes: &GenomeRoutes, query: &str, _body: Vec<u8>) -> FileResponse {
     load_built_in(routes, query, GenomeSource::Barebones, "barebones")
 }
@@ -175,7 +196,7 @@ fn load(routes: &GenomeRoutes, source: GenomeSource, query: &str) -> Result<Geno
         GenomeFileAnswer::Loaded(loaded) => Ok(loaded),
         GenomeFileAnswer::NotLoaded(error) => Err(load_failure(error)),
         GenomeFileAnswer::Failed(error) => Err(failure(error)),
-        GenomeFileAnswer::File(_) | GenomeFileAnswer::Saved { .. } => Err(failure(GenomeFileError::EngineGone)),
+        GenomeFileAnswer::Reset | GenomeFileAnswer::File(_) | GenomeFileAnswer::Saved { .. } => Err(failure(GenomeFileError::EngineGone)),
     }
 }
 
@@ -189,6 +210,11 @@ struct UploadReply {
     conversion: Option<ConversionSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     report: Option<ConversionReport>,
+}
+
+#[derive(serde::Serialize)]
+struct ResetReply {
+    message: &'static str,
 }
 
 #[derive(serde::Serialize)]
@@ -210,7 +236,9 @@ fn download(routes: &GenomeRoutes, _query: &str, _body: Vec<u8>) -> FileResponse
             body: bytes,
         },
         GenomeFileAnswer::Failed(error) => failure(error),
-        GenomeFileAnswer::Saved { .. } | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => failure(GenomeFileError::EngineGone),
+        GenomeFileAnswer::Saved { .. } | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) | GenomeFileAnswer::Reset => {
+            failure(GenomeFileError::EngineGone)
+        }
     }
 }
 
@@ -260,7 +288,9 @@ fn save(routes: &GenomeRoutes, _query: &str, body: Vec<u8>) -> FileResponse {
             },
         ),
         GenomeFileAnswer::Failed(error) => failure(error),
-        GenomeFileAnswer::File(_) | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => failure(GenomeFileError::EngineGone),
+        GenomeFileAnswer::File(_) | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) | GenomeFileAnswer::Reset => {
+            failure(GenomeFileError::EngineGone)
+        }
     }
 }
 
