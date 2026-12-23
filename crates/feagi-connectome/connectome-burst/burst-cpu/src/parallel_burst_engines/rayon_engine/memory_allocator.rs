@@ -56,7 +56,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             inputs: Vec::new(),
             window: vec![0; temporal_depth],
             window_position: PatternWindowPosition::default(),
-            index: vec![PatternIndex::EMPTY; PatternIndex::table_length(slots)],
+            index: vec![PatternIndex::EMPTY; PatternIndex::table_length(slots as u32) as usize],
             short_term: vec![0; slots],
             removed: Vec::new(),
             replay: None,
@@ -221,7 +221,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         if is_taken {
             return Err(ConnectomeReshapeError::MemoryReplayTwinTaken(step.twin_index));
         }
-        if area.replay.as_ref().is_some_and(|replay| replay.twins.len() >= MOST_REPLAY_TWINS) {
+        if area.replay.as_ref().is_some_and(|replay| replay.twins.len() >= usize::from(MOST_REPLAY_TWINS)) {
             return Err(ConnectomeReshapeError::MemoryReplayTooManyTwins);
         }
 

@@ -177,7 +177,7 @@ impl LearnedPiece {
             };
             let new_length = grown.max(old_length + 1).min(most_links.max(needed));
             self.links.resize(new_length, LearnedLink::EMPTY);
-            LearnedLinkStore::new(&mut self.links, &mut self.first_free, &mut self.sources).link_new_links(old_length);
+            LearnedLinkStore::new(&mut self.links, &mut self.first_free, &mut self.sources).link_new_links(old_length as u32);
         }
     }
 

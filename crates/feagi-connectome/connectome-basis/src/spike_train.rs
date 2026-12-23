@@ -2,7 +2,7 @@
 //! never a burst index, so nothing that reads it has to know when burst indexes start over
 
 /// Bursts per word of a spike train
-pub const BURSTS_PER_WORD: usize = u32::BITS as usize;
+pub const BURSTS_PER_WORD: u32 = u32::BITS;
 
 /// The last bursts of one neuron: bit 0 of the first word is the burst that ran last, bit 31 the burst 31
 /// before it, and bit 0 of the next word the one before that. Bursts further back than its words reach
@@ -23,44 +23,48 @@ impl<'a> SpikeTrain<'a> {
     }
 
     /// How many bursts it reaches back
-    pub const fn bursts(&self) -> usize {
-        self.words.len() * BURSTS_PER_WORD
+    pub const fn bursts(&self) -> u32 {
+        (self.words.len() as u32).saturating_mul(BURSTS_PER_WORD)
     }
 
     /// If the neuron fired that many bursts before the newest one, 0 being the newest
-    pub fn fired_ago(&self, bursts: usize) -> bool {
-        self.words.get(bursts / BURSTS_PER_WORD).is_some_and(|word| word >> (bursts % BURSTS_PER_WORD) & 1 == 1)
+    pub fn fired_ago(&self, bursts: u32) -> bool {
+        self.words.get((bursts / BURSTS_PER_WORD) as usize).is_some_and(|word| word >> (bursts % BURSTS_PER_WORD) & 1 == 1)
     }
 
     /// If the neuron fired in any of the last `window` bursts, the newest one included. Only those bursts
     /// count, not all that the train holds
-    pub fn fired_within(&self, window: usize) -> bool {
+    pub fn fired_within(&self, window: u32) -> bool {
         debug_assert!(window <= self.bursts(), "a train is kept for as far back as anyone asked");
         let whole = window / BURSTS_PER_WORD;
         let rest = window % BURSTS_PER_WORD;
-        self.words.iter().take(whole).any(|word| *word != 0)
-            || (rest > 0 && self.words.get(whole).is_some_and(|word| word & ((1u32 << rest) - 1) != 0))
+        self.words.iter().take(whole as usize).any(|word| *word != 0)
+            || (rest > 0 && self.words.get(whole as usize).is_some_and(|word| word & ((1u32 << rest) - 1) != 0))
     }
 
     /// How many times in a row the neuron fired exactly `spacing` bursts apart, seen from the burst after the newest
     /// one: it looks `spacing` bursts back from there, counts one if the neuron fired then, and looks another
     /// `spacing` bursts back. Stops at the first gap, or at `at_most`. A fire closer than `spacing` bursts is never
     /// where it starts, so a run that ended long ago doesn't count. `spacing` is at least 1
-    pub fn fires_in_a_row(&self, spacing: usize, at_most: usize) -> usize {
+    pub fn fires_in_a_row(&self, spacing: u32, at_most: u32) -> u32 {
         debug_assert!(spacing >= 1, "fires are at least one burst apart");
-        debug_assert!(spacing * at_most <= self.bursts(), "a train is kept for as far back as anyone asked");
+        debug_assert!(u64::from(spacing) * u64::from(at_most) <= u64::from(self.bursts()), "a train is kept for as far back as anyone asked");
         if spacing == 1 {
             // Fires in every burst: the ones at the start of the words, word after word
             let mut count = 0;
             for word in self.words {
-                count += word.trailing_ones() as usize;
+                count += word.trailing_ones();
                 if *word != u32::MAX || count >= at_most {
                     break;
                 }
             }
             return count.min(at_most);
         }
-        (1..=at_most).take_while(|fire| self.fired_ago(fire * spacing - 1)).count()
+        let mut fires = 0;
+        while fires < at_most && self.fired_ago((fires + 1).saturating_mul(spacing) - 1) {
+            fires += 1;
+        }
+        fires
     }
 }
 
@@ -74,7 +78,7 @@ mod tests {
     #[test]
     fn bursts_are_found_by_how_long_ago_they_were() {
         let train = SpikeTrain::new(&WORDS);
-        let fired: Vec<usize> = (0..100).filter(|bursts| train.fired_ago(*bursts)).collect();
+        let fired: Vec<u32> = (0..100).filter(|bursts| train.fired_ago(*bursts)).collect();
         assert_eq!(fired, [0, 31, 32, 33, 70]);
         assert_eq!(train.bursts(), 96);
     }
@@ -99,9 +103,9 @@ mod tests {
             for run in 0..=96 / spacing {
                 for stray in [None, Some(0), Some(spacing / 2)] {
                     let mut words = [0u32; 3];
-                    let mut set = |ago: usize| {
+                    let mut set = |ago: u32| {
                         if ago < 96 {
-                            words[ago / 32] |= 1 << (ago % 32);
+                            words[(ago / 32) as usize] |= 1 << (ago % 32);
                         }
                     };
                     (1..=run).for_each(|fire| set(fire * spacing - 1));

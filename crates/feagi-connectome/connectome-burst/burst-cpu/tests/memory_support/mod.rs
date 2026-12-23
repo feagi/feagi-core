@@ -41,7 +41,7 @@ impl AreaStorage {
     pub fn new(slots: usize) -> Self {
         Self {
             neurons: vec![MemoryNeuron::default(); slots],
-            table: vec![PatternIndex::EMPTY; PatternIndex::table_length(slots)],
+            table: vec![PatternIndex::EMPTY; PatternIndex::table_length(slots as u32) as usize],
             short_term: vec![0; slots],
             counters: MemoryCounters::default(),
         }

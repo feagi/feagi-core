@@ -204,7 +204,7 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
 /// The neurons of a full area: every slot holds a long-term neuron of a pattern no source will make. Made by the lifecycle itself
 fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>> {
     let mut neurons = vec![MemoryNeuron::default(); MEMORY_SLOTS];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(MEMORY_SLOTS)];
+    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(MEMORY_SLOTS as u32) as usize];
     let mut short_term = vec![0u32; MEMORY_SLOTS];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];

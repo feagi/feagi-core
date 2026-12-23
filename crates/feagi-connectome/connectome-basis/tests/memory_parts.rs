@@ -17,7 +17,7 @@ fn index_finds_and_removes_with_collisions() {
 
     const SLOTS: usize = 16;
     // Twice the slots is the least, so runs are long and collisions certain
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(SLOTS)];
+    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(SLOTS as u32) as usize];
     let patterns: Vec<PatternId> = (0..SLOTS as u32).map(|number| pattern_of(&[number])).collect();
     let mut index = PatternIndex::new(&mut table).expect("a power of two");
     index.clear();

@@ -171,8 +171,8 @@ fn firing_neurons_are_visualized() {
     assert_eq!(data.bit_data.store().as_slice(), expected);
 
     let packet = data.to_packet();
-    assert_eq!(packet[..VISUALIZATION_PACKET_HEADER_LEN], [VISUALIZATION_VERSION, 3, 0]);
-    assert_eq!(packet[VISUALIZATION_PACKET_HEADER_LEN..], expected);
+    assert_eq!(packet[..usize::from(VISUALIZATION_PACKET_HEADER_LEN)], [VISUALIZATION_VERSION, 3, 0]);
+    assert_eq!(packet[usize::from(VISUALIZATION_PACKET_HEADER_LEN)..], expected);
 }
 
 #[test]

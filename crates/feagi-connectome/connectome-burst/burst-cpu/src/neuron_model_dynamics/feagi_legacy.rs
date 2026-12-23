@@ -75,15 +75,15 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         if is_within_firing_window {
             // The fires in a row come from the spike train, which ends with the burst before. Fires forced by
             // stimulation or replay are in it, so they count too
-            let fire_limit = cortical_scratch.fire_limit.map(|limit| (limit.spacing as usize, limit.most_fires as usize));
-            let fires_in_a_row = fire_limit.map_or(0, |(spacing, most_fires)| spike_train.fires_in_a_row(spacing, most_fires));
-            if fire_limit.is_some_and(|(_, most_fires)| fires_in_a_row >= most_fires) {
+            let fire_limit = cortical_scratch.fire_limit;
+            let fires_in_a_row = fire_limit.map_or(0, |limit| spike_train.fires_in_a_row(limit.spacing, limit.most_fires));
+            if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, after which the train has a gap and the count starts again
             } else if is_excited(excitability, random) {
                 // The charge is left as the outgoing potential, and is cleared once the synapses read it
                 neuron_internal.refractory_countdown = cortical_properties.refractory_period;
-                if fire_limit.is_some_and(|(_, most_fires)| fires_in_a_row + 1 >= most_fires) {
+                if fire_limit.is_some_and(|limit| fires_in_a_row + 1 >= limit.most_fires) {
                     neuron_internal.refractory_countdown += cortical_properties.snooze_period;
                 }
                 return true;

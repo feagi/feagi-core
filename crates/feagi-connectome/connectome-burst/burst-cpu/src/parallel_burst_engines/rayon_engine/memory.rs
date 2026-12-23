@@ -489,7 +489,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
                 let needed: usize = replay
                     .twins
                     .iter()
-                    .map(|twin| (0..depth).map(|position| ReplayPool::blocks_for(fired(twin, position).count())).sum::<usize>())
+                    .map(|twin| (0..depth).map(|position| ReplayPool::blocks_for(fired(twin, position).count() as u32) as usize).sum::<usize>())
                     .sum();
                 needed.max(FIRST_POOL_BLOCKS)
             } else {
@@ -500,7 +500,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
                 return;
             }
             replay.blocks.resize(new_length, ReplayBlock::EMPTY);
-            ReplayPool::new(&mut replay.blocks, &mut replay.first_free, &mut replay.first_of_slot).link_new_blocks(old_length);
+            ReplayPool::new(&mut replay.blocks, &mut replay.first_free, &mut replay.first_of_slot).link_new_blocks(old_length as u32);
         }
     }
 
@@ -661,7 +661,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         let replay = self.areas.iter_mut().find(|area| area.cortical_index == memory)?.replay.as_mut()?;
         let total = replay.blocks.len();
         let pool = ReplayPool::new(&mut replay.blocks, &mut replay.first_free, &mut replay.first_of_slot);
-        Some((total, pool.free_blocks()))
+        Some((total, pool.free_blocks() as usize))
     }
 
     /// After the properties of a memory area were replaced. A new temporal depth gives the window the new length, and it starts empty,
