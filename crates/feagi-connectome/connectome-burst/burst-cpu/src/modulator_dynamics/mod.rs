@@ -2,6 +2,8 @@
 
 mod levels;
 mod step;
+mod strength;
 
 pub use levels::{LeakModulation, MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal};
-pub use step::step_modulator;
+pub use step::{modulator_signal, step_modulator};
+pub use strength::ModulatedStrength;

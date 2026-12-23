@@ -1,10 +1,11 @@
 //! What modulators do, without an engine: the golden traces of the previous engine, how the signals of a list add up, and how long
 //! effects last
 
-use burst_cpu::modulator_dynamics::{step_modulator, LeakModulation, MappingModulation, MemoryModulation, ModulationLevels, ModulatorSignal};
+use burst_cpu::modulator_dynamics::{
+    modulator_signal, step_modulator, LeakModulation, MappingModulation, MemoryModulation, ModulatedStrength, ModulationLevels, ModulatorSignal,
+};
 use connectome_basis::modulation::{
-    FiringFactors, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength,
-    ModulatorTiming,
+    FiringFactors, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming,
 };
 use serde::Deserialize;
 
@@ -78,7 +79,7 @@ fn on_one_list<T>(signals: &[ModulatorSignal], read: impl Fn(ModulationLevels<'_
 fn active(modulators: &[(ModulatorKind, f32)]) -> Vec<ModulatorSignal> {
     let signal = |&(kind, percent): &(ModulatorKind, f32)| ModulatorSignal {
         kind,
-        signal: plain(kind, percent).signal(true, 1.0),
+        signal: modulator_signal(&plain(kind, percent), true, 1.0),
     };
     modulators.iter().map(signal).collect()
 }
@@ -102,7 +103,7 @@ fn run_trace(trace: &Trace) -> Vec<(u32, u32, u32, u32)> {
         for (((settings, state), signal), m) in modulators.iter().zip(&mut states).zip(&mut signals).zip(&trace.settings.modulators) {
             let fired = m.fire_bursts.contains(&burst).then_some(m.driver_potential);
             let is_in_effect = step_modulator(state, settings.timing(), fired);
-            signal.signal = settings.signal(is_in_effect, state.held_potential);
+            signal.signal = modulator_signal(settings, is_in_effect, state.held_potential);
         }
     }
     out
@@ -178,8 +179,8 @@ fn settings_are_checked() {
 #[test]
 fn signal_is_magnitude_times_strength() {
     let m = plain(ModulatorKind::Reward, 30.0);
-    assert_eq!(m.signal(false, 5.0), 0.0);
-    assert_eq!(m.signal(true, 5.0).to_bits(), (30.0f32 / 100.0).to_bits());
+    assert_eq!(modulator_signal(&m, false, 5.0), 0.0);
+    assert_eq!(modulator_signal(&m, true, 5.0).to_bits(), (30.0f32 / 100.0).to_bits());
     let graded = ModulatorSettings::new(
         ModulatorKind::Reward,
         30.0,
@@ -187,8 +188,11 @@ fn signal_is_magnitude_times_strength() {
         ModulatorTiming::EVERY_FIRE,
     )
     .unwrap();
-    assert_eq!(graded.signal(true, 5.0).to_bits(), ((30.0f32 / 100.0) * (5.0f32 / 10.0)).to_bits());
-    assert_eq!(graded.signal(true, 40.0).to_bits(), (30.0f32 / 100.0).to_bits());
+    assert_eq!(
+        modulator_signal(&graded, true, 5.0).to_bits(),
+        ((30.0f32 / 100.0) * (5.0f32 / 10.0)).to_bits()
+    );
+    assert_eq!(modulator_signal(&graded, true, 40.0).to_bits(), (30.0f32 / 100.0).to_bits());
 }
 
 //region How long effects last
@@ -336,7 +340,7 @@ fn an_effect_holds_the_strength_of_its_first_burst() {
     let mut reward_after = |magnitude: f32, potential: f32| {
         let settings = make(magnitude);
         let is_in_effect = step_modulator(&mut state, settings.timing(), Some(potential));
-        settings.signal(is_in_effect, state.held_potential).to_bits()
+        modulator_signal(&settings, is_in_effect, state.held_potential).to_bits()
     };
     assert_eq!(reward_after(100.0, 0.5), 0.5f32.to_bits());
     assert_eq!(reward_after(100.0, 0.9), 0.5f32.to_bits());

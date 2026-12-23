@@ -2,7 +2,7 @@
 //! The piece count depends only on the areas and the limit, never on threads or learning.
 
 use crate::parallel_burst_engines::rayon_engine::learned_links::LearnedNotes;
-use connectome_basis::modulation::ModulatedStrength;
+use crate::modulator_dynamics::ModulatedStrength;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::learned_link::LearnedLink;

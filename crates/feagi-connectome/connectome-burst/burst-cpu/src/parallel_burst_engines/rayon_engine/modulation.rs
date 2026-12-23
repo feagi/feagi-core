@@ -6,7 +6,7 @@ use super::connectome::RayonConnectome;
 use super::connectome::{RayonDataNeuronMembranePotentialsCollection, RayonTableCorticalCollection};
 use super::firing::RayonFiring;
 use super::kept_charges::KeptCharges;
-use crate::modulator_dynamics::{step_modulator, ModulationLevels, ModulatorSignal};
+use crate::modulator_dynamics::{modulator_signal, step_modulator, ModulatedStrength, ModulationLevels, ModulatorSignal};
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace, LearnedMappingModulation,
@@ -14,7 +14,7 @@ use burst_basis::connectome_reshaping::{
 };
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
-use connectome_basis::modulation::{ModulatedStrength, ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
+use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::neuron_models::neuron_models::NMKind;
@@ -113,7 +113,7 @@ impl RayonModulation {
             // The charge only matters if it is graded
             let fired_with = fired.map(|neuron| modulator.graded_start.map_or(0.0, |start| self.graded.charge(start + neuron)));
             let is_in_effect = step_modulator(&mut modulator.state, modulator.settings.timing(), fired_with);
-            signal.signal = modulator.settings.signal(is_in_effect, modulator.state.held_potential);
+            signal.signal = modulator_signal(&modulator.settings, is_in_effect, modulator.state.held_potential);
         }
     }
 }

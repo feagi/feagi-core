@@ -4,7 +4,6 @@
 mod firing;
 mod settings;
 mod state;
-mod strength;
 
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
@@ -15,7 +14,6 @@ pub use settings::{
     ModulatorTiming,
 };
 pub use state::ModulatorState;
-pub use strength::ModulatedStrength;
 
 create_wrapped_quantized_unsigned_integer!(
     /// Position of a modulator in the table of modulators

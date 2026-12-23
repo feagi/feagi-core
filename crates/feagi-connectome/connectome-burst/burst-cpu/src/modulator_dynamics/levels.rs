@@ -1,6 +1,7 @@
 //! What the modulators of a list make of their targets in this burst
 
-use connectome_basis::modulation::{FiringFactors, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex};
+use super::ModulatedStrength;
+use connectome_basis::modulation::{FiringFactors, ModulatorIndex, ModulatorKind, ModulatorListIndex};
 use feagi_basis::quantization::quantizable::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 
 /// What a modulator says from the burst its signal was worked out in, until the next one is
