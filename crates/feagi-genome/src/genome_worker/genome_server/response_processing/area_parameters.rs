@@ -14,7 +14,7 @@ const MOST_PERIOD_BURSTS: u32 = 1 << f32::MANTISSA_DIGITS;
 
 /// The highest lifespan, growth and long-term threshold: what the quantization of memory neurons counts exactly
 pub(super) fn most_lifespan_bursts() -> u32 {
-    <NMMemoryFireHashingQuantStandard32Bit as NMMemoryFireHashingTrait>::Period::MOST_WHOLE.quant_to_f64() as u32
+    <NMMemoryFireHashingQuantStandard32Bit as NMMemoryFireHashingTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u32
 }
 
 /// The highest consecutive fire limit, as in the old core. The burst engine keeps a bit per neuron for each burst of such a run

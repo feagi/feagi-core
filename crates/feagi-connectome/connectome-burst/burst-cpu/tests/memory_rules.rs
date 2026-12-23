@@ -12,7 +12,7 @@ use support::{pattern_of, settings, settings_of, AreaStorage, MemoryNeuron, Mode
 
 /// A lifespan stops growing at the highest number its type counts in ones, and counts down from there
 fn a_lifespan_at_the_limit<NM: NMMemoryFireHashingTrait>(expected_most: u32) {
-    let most = <NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE.quant_to_f64() as u32;
+    let most = <NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u32;
     assert_eq!(most, expected_most);
     let mut storage = AreaStorage::<NM>::of(1);
     // A threshold no genome can set, so that the neuron stays short-term

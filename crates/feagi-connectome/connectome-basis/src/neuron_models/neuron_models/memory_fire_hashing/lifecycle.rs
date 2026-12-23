@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub(super) fn requantize_lifespan<NM: NMMemoryFireHashingTrait, To: NMMemoryFireHashingTrait>(
     lifespan: wrapped::Period<NM::Period>,
 ) -> Result<wrapped::Period<To::Period>, DataValueQuantizationError> {
-    if lifespan.quant_to_f64() > <To::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE.quant_to_f64() {
+    if lifespan.quant_to_f64() > <To::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64() {
         return Err(DataValueQuantizationError::QuantizationOutOfRange);
     }
     lifespan.try_to_quantization()
