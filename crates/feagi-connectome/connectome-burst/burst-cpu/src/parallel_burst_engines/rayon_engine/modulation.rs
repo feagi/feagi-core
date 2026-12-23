@@ -1,7 +1,7 @@
 //! The modulators of the CPU engine: the phase that works out their signals, and the gate and gain of synapses
 //!
 //! Everything that reads the signals reads the ones the phase wrote last. Only [`RayonModulation::step`] and the edit that replaces the
-//! modulators write them, between bursts or between the synapses and the consolidation. No locks, no atomics and no allocation per
+//! modulators write them, between bursts or as the last phase of one. No locks, no atomics and no allocation per
 //! burst: every buffer is made when the modulators are replaced.
 
 #[cfg(feature = "allow-reshape-edits")]
@@ -288,7 +288,7 @@ fn has_duplicates(numbers: impl Iterator<Item = usize>) -> bool {
     numbers.windows(2).any(|pair| pair[0] == pair[1])
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "allow-reshape-edits"))]
 impl RayonModulation {
     /// Sets the lists by hand, from list 1 on, with what each modulator on them says, for testing what reads them. The phase leaves
     /// this alone, as there are no modulators

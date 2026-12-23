@@ -1,6 +1,6 @@
 //! A constant, modulated and self-tuning leak, through real bursts
 //!
-//! Such an area leaks in phase 6, so that the level step and the homeostat of the same burst count for it. The tests run the
+//! Such an area leaks in phase 6, so that the homeostat of the same burst counts for it. The tests run the
 //! pure code of `leak_regulation` next to the engine and compare every burst bit for bit
 
 use super::*;
@@ -213,8 +213,8 @@ fn a_constant_leak_alone_takes_its_charge_once_per_burst() {
 }
 
 /// A modulator of the leak on top of a homeostat and a constant leak: the modulator multiplies the share the homeostat gives
-/// and the constant leak, in the burst its driver fires in (the level step runs before the consolidation, so the leak that
-/// the fires of a burst cause already acts on that burst's step, as in the old core)
+/// and the constant leak, in the burst after its driver fires, as modulators act everywhere. The old core did so in the
+/// burst of the fire already, and this difference is intended
 #[test]
 fn a_leak_modulator_on_a_homeostat_multiplies_the_leak_of_the_burst_after_its_driver() {
     let mut settings = defaults();
@@ -245,8 +245,8 @@ fn a_leak_modulator_on_a_homeostat_multiplies_the_leak_of_the_burst_after_its_dr
         rows.push((rig.fires(target)[0], rig.charge(target), average, leak));
     }
     assert!(driver_fired.iter().filter(|fired| **fired).count() == driver_bursts.len());
-    // The factors of burst `b` are those of the driver's fire in `b` itself
-    let expected = reference_with_two_factors(&settings, 0.1, 0.02, 0.35, |burst| if driver_fired[burst] { (2.0, 3.0) } else { (1.0, 1.0) }, 60);
+    // The factors of burst `b` are those of the driver's fire in `b - 1`
+    let expected = reference_with_two_factors(&settings, 0.1, 0.02, 0.35, |burst| if driver_fired[burst - 1] { (2.0, 3.0) } else { (1.0, 1.0) }, 60);
     assert!(expected.iter().any(|row| row.0), "the neuron fires at times");
     for (burst, (got, want)) in rows.iter().zip(&expected).enumerate() {
         assert_eq!(got.0, want.0, "fired, burst {}", burst + 1);

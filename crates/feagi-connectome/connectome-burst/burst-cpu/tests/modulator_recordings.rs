@@ -636,12 +636,15 @@ fn load(file: &str) -> Spec {
 }
 
 fn replay(file: &str) {
-    let spec = load(file);
-    let new = run_new(&spec);
+    compare(file, &load(file));
+}
+
+fn compare(file: &str, spec: &Spec) {
+    let new = run_new(spec);
     assert_eq!(new.len(), spec.old_fires.len());
     let mut fires = 0;
     for (burst, (Burst { fired, in_effect, .. }, old)) in new.iter().zip(&spec.old_fires).enumerate() {
-        let old = flat(&spec, old);
+        let old = flat(spec, old);
         fires += old.iter().filter(|fired| **fired).count();
         let circuit = old.len() - spec.modulators.len();
         assert_eq!(fired[..circuit], old[..circuit], "{file}, burst {burst}: the circuit");
@@ -676,7 +679,20 @@ fn a_threshold_and_a_chance_to_fire_act_as_in_the_old_engine() {
 
 #[test]
 fn both_leaks_act_as_in_the_old_engine() {
-    replay("modulators-leak.json");
+    // A leak modulator acts one burst later than in the old engine, which is intended. So both drivers here fire one
+    // burst earlier than recorded, and the fires of all other areas must be those of the old engine
+    let mut spec = load("modulators-leak.json");
+    for modulator in &mut spec.modulators {
+        assert!(matches!(kind_of(&modulator.kind), ModulatorKind::Leak | ModulatorKind::ConstantLeak));
+        modulator.driver_input_bursts.iter_mut().for_each(|burst| *burst -= 1);
+    }
+    let areas = spec.areas.len();
+    for burst in 0..spec.old_fires.len() {
+        let next = spec.old_fires.get(burst + 1).cloned().unwrap_or_default();
+        spec.old_fires[burst].retain(|(area, _)| *area < areas);
+        spec.old_fires[burst].extend(next.into_iter().filter(|(area, _)| *area >= areas));
+    }
+    compare("modulators-leak.json", &spec);
 }
 
 /// Every weight and trace, to the last bit

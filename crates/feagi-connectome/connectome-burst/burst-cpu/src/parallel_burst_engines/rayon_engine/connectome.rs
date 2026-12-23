@@ -549,11 +549,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             .run_phase_2c(&self.phase_2_neuron_dynamics.neuron_flags, &self.neuron_model_data);
     }
 
-    /// What the drivers of modulators did in this burst becomes the signals everything reads from now on. Must
-    /// run after the synapses, which still read those of the burst before, and before the consolidation, as
-    /// a leak that changed already acts on it
-    pub(super) fn burst_phase_modulators(&mut self) {
+    /// Counts the burst for the leaks that regulate themselves. Must run before the consolidation, where those neurons leak
+    pub(super) fn burst_phase_leak_count(&mut self) {
         self.leak_regulation.count_burst();
+    }
+
+    /// What the drivers of modulators did in this burst becomes the signals everything reads from the next one on. Must
+    /// run after the synapses and the consolidation, which still read those of the burst before
+    pub(super) fn burst_phase_modulators(&mut self) {
         if self.modulation.is_empty() {
             return;
         }
@@ -901,7 +904,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             <CPUParallelNeuronDynamics<FIQ, NM::QuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::is_lowered_by_negative_input(&cortical.properties)
         };
         if area.leak_regulation != LeakRegulationIndex::NONE {
-            // Its leak can change with this burst, so it leaks here and not at the end of its own step
+            // Its homeostat takes in whether it fired, so it leaks here and not at the end of its own step
             let local_index = area.engine_neuron_index_to_local_index(neuron_index).quant_to_usize();
             let modulation = self.modulation.levels().leak(area.modulation);
             self.leak_regulation.leak(area.leak_regulation, local_index, flags.scratch_is_firing(), &modulation, potential);

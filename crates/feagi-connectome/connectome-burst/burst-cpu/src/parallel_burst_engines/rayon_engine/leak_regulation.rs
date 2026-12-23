@@ -1,8 +1,9 @@
 //! The leak of areas that is not just a fixed share: a constant leak, a leak that modulators change, and a leak that tunes itself
 //!
-//! Such an area leaks in phase 6, where its inputs are added up, and not at the end of the neuron step in phase 2. The leak a
-//! neuron gets there already knows what fired in this burst, as in the previous engine. Every neuron leaks exactly once per burst,
-//! in the one phase or in the other
+//! Such an area leaks in phase 6, where its inputs are added up, and not at the end of the neuron step in phase 2. A homeostat
+//! there already knows if its neuron fired in this burst. Modulators of the leak act with their signals of the burst before, as
+//! all others do, which is one burst later than in the previous engine. Every neuron leaks exactly once per burst, in the one
+//! phase or in the other
 //!
 //! Nothing here runs per area and burst. What an area needs is written when it is edited, and the rest is worked out by each neuron
 

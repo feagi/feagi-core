@@ -134,7 +134,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
     async fn run_burst(&mut self, send_visualization: bool) {
         let started = std::time::Instant::now();
 
-        // Up to the phase of the modulators, everything reads their signals of the burst before
+        // Everything reads the signals the modulators had at the end of the burst before. Their phase comes last
         self.rayon_data.burst_phase_1_cortical_dynamics();
         self.rayon_data.burst_phase_1b_kept_charges();
         self.rayon_data.burst_phase_1c_graded_drivers();
@@ -165,8 +165,9 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_5b_learned_links(&self.burst_index);
         self.rayon_data.burst_phase_5c_learned_links(&self.burst_index);
         self.rayon_data.burst_phase_5d_learned_links();
-        self.rayon_data.burst_phase_modulators();
+        self.rayon_data.burst_phase_leak_count();
         self.rayon_data.burst_phase_6_synapse_consolidation();
+        self.rayon_data.burst_phase_modulators();
 
         self.rayon_data.finish_burst(started);
 
