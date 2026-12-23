@@ -18,7 +18,7 @@ use connectome_basis::neuron_models::neuron_models::NeuronModelEnumConversionErr
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use half::f16;
 
-/// `f16` potentials and periods, and `u16` lifespans
+/// `f16` potentials and periods
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Small;
 
@@ -28,7 +28,6 @@ impl MembranePotentialQuantization for Small {
 
 impl NMMemoryFireHashingTrait for Small {
     type Period = f16;
-    type Lifespan = u16;
 }
 
 impl NeuronModel for Small {

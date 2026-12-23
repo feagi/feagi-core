@@ -19,10 +19,11 @@ use feagi_basis::neurons::CorticalAreaNeuronCount;
 use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingDataCorticalVariance;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped as memory_wrapped, NMMemoryFireHashingDataCorticalProperties};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped as memory_wrapped, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingTrait};
 use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::basis::cortical_area::processing::memory::{CSTProcessingMemory, MEMORIES_OF_AN_UNCAPPED_AREA};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
@@ -471,22 +472,25 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         u64::from(MEMORY_WHEN_MISSING.initial_lifespan),
         u64::from(MEMORY_WHEN_ZERO.initial_lifespan),
     );
-    let initial_lifespan = u32::try_from(lifespan).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
+    // Lifespans above what memory neurons count are cut to it, not a reason to lose the area
+    let most_bursts = <MemoryNeuronModel as NMMemoryFireHashingTrait>::Period::MOST_WHOLE.quant_to_f64() as u64;
+    let initial_lifespan = u32::try_from(lifespan.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
     let growth = match read(&raw.lifespan_growth_rate) {
         None => MEMORY_WHEN_MISSING.lifespan_growth,
         Some(growth) if growth <= 0.0 => MEMORY_WHEN_ZERO.lifespan_growth,
         Some(growth) => growth,
     };
-    if !growth.is_finite() || growth >= f64::from(u32::MAX) {
+    if !growth.is_finite() {
         return Err(SKIP_AREA_SETTING);
     }
-    let lifespan_growth = growth as u32;
+    let lifespan_growth = growth.min(most_bursts as f64) as u32;
     let threshold = pick(
         read(&raw.longterm_mem_threshold),
         u64::from(MEMORY_WHEN_MISSING.longterm_threshold),
         u64::from(MEMORY_WHEN_ZERO.longterm_threshold),
     );
-    let longterm_threshold = u32::try_from(threshold).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
+    let longterm_threshold = u32::try_from(threshold.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
+    let is_lifespan_cut = lifespan > most_bursts || growth >= (most_bursts + 1) as f64 || threshold > most_bursts;
 
     // A cap is the number of slots. Without one the area has the slots of an uncapped area
     let cap = read(&raw.memory_neuron_cap).unwrap_or(0);
@@ -515,6 +519,9 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
     if raw.neuron_excitability.is_some_and(|excitability| excitability != 1.0 && excitability != 100.0) {
         notes.push(NOTE_MEMORY_EXCITABILITY.to_string());
     }
+    if is_lifespan_cut {
+        notes.push(NOTE_MEMORY_LIFESPAN_CUT.to_string());
+    }
 
     // What the neurons of the area send. `mp_driven_psp` is off here, as an area with it is skipped above
     let psp = setting(raw.postsynaptic_current, DEFAULT_POSTSYNAPTIC_CURRENT)?;
@@ -526,9 +533,9 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
     };
     let cortical_properties = NMMemoryFireHashingDataCorticalProperties::new(
         temporal_depth,
-        memory_wrapped::Lifespan::new(initial_lifespan.get()),
-        memory_wrapped::Lifespan::new(lifespan_growth),
-        memory_wrapped::Lifespan::new(longterm_threshold.get()),
+        memory_wrapped::Period::new(initial_lifespan.get() as f32),
+        memory_wrapped::Period::new(lifespan_growth as f32),
+        memory_wrapped::Period::new(longterm_threshold.get() as f32),
         most_neurons,
         makes_room,
         CorticalAreaNeuronPotential::new(MEMORY_PATTERN_FIRING_POTENTIAL),

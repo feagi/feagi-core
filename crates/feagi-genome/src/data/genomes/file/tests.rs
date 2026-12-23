@@ -1468,14 +1468,18 @@ fn a_memory_area_with_no_slots_or_a_potential_that_is_not_finite_in_a_file_is_an
 }
 
 #[test]
-fn a_memory_area_with_a_lifespan_of_0_in_a_file_is_an_error() {
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::Lifespan;
-    let new_memory = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.initial_lifespan = Lifespan::new(0));
-    let long_term = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.longterm_threshold = Lifespan::new(0));
-    for loaded in [new_memory, long_term] {
+fn a_memory_area_with_a_lifespan_it_cannot_count_in_a_file_is_an_error() {
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::Period;
+    let new_memory = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.initial_lifespan = Period::new(0.0));
+    let long_term = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.longterm_threshold = Period::new(0.0));
+    // 2^24 is the last number up to which `f32` has every whole number
+    let too_long = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.initial_lifespan = Period::new((1 << 25) as f32));
+    let not_whole = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.lifespan_growth = Period::new(0.5));
+    let negative = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.longterm_threshold = Period::new(-1.0));
+    for loaded in [new_memory, long_term, too_long, not_whole, negative] {
         let error = builder_error(loaded.err().unwrap());
         assert!(
-            matches!(error, GenomeBuilderError::MemoryAreaLifespanZero(id) if id == memory_id()),
+            matches!(error, GenomeBuilderError::MemoryAreaLifespanOutOfRange(id) if id == memory_id()),
             "{error:?}"
         );
     }

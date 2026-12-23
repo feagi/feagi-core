@@ -54,9 +54,9 @@ fn properties<NM: NMMemoryFireHashingTrait>() -> NMMemoryFireHashingDataCortical
     let potential = CorticalAreaNeuronPotential::new;
     let settings: NMMemoryFireHashingDataCorticalProperties<Model> = NMMemoryFireHashingDataCorticalProperties::new(
         NonZeroU16::MIN,
-        wrapped::Lifespan::new(20),
-        wrapped::Lifespan::new(3),
-        wrapped::Lifespan::new(30),
+        wrapped::Period::new(20.0),
+        wrapped::Period::new(3.0),
+        wrapped::Period::new(30.0),
         None,
         true,
         potential(1.5),

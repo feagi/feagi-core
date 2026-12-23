@@ -835,9 +835,10 @@ fn refuse_out_of_range<FIQ: FeagiIndexQuantization>(
         return Ok(());
     }
     let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
-    // Compared as the 32 bits that are held. One that is no number at all is never kept
-    let is_kept = |now: f64, value: f64| now.is_finite() && now as f32 == value as f32;
-    let names: Vec<&str> = outside.into_iter().filter(|(_, value, held)| !is_kept(held(&area), *value)).map(|(name, ..)| name).collect();
+    // Compared as the 32 bits that are held. One that is no number at all is never kept. Nor is a lifespan setting: a memory area never
+    // holds one above its limit, and one just past it would round to the limit
+    let is_kept = |name: &str, now: f64, value: f64| !LIFESPAN_KEYS.contains(&name) && now.is_finite() && now as f32 == value as f32;
+    let names: Vec<&str> = outside.into_iter().filter(|(name, value, held)| !is_kept(name, held(&area), *value)).map(|(name, ..)| name).collect();
     if names.is_empty() {
         return Ok(());
     }
@@ -994,6 +995,9 @@ async fn memory_areas_to_forget<FIQ: FeagiIndexQuantization>(
     let not_listed = u32::try_from(forgetting.len() - memory_areas.len()).unwrap_or(u32::MAX);
     Ok((memory_areas, not_listed))
 }
+
+/// Those of [`MEMORY_AREA_KEYS`] that count bursts of a memory's life
+const LIFESPAN_KEYS: [&str; 3] = ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold"];
 
 /// The keys of [`CorticalAreaChanges`] that only a memory area has
 const MEMORY_AREA_KEYS: [&str; 6] =
@@ -1431,7 +1435,9 @@ fn apply_memory_changes(
     };
     let bursts = |value: u32| u16::try_from(value).map_err(|_| Error::InvalidInput);
     let rest = |value: u32| bursts(value).map(|value| memory_wrapped::Period::new(f32::from(value)));
-    let at_least_1 = |value: u32| (value != 0).then(|| memory_wrapped::Lifespan::new(value)).ok_or(Error::InvalidInput);
+    // Above what a period counts exactly is refused before this
+    let lifespan = |value: u32| memory_wrapped::Period::new(value as f32);
+    let at_least_1 = |value: u32| (value != 0).then(|| lifespan(value)).ok_or(Error::InvalidInput);
 
     let NeuronModelEditableCorticalProperties { universal_properties: universal, cortical_properties: model, .. } = properties;
     if let Some(psp) = changes.neuron_post_synaptic_potential {
@@ -1464,7 +1470,7 @@ fn apply_memory_changes(
         model.initial_lifespan = at_least_1(lifespan)?;
     }
     if let Some(growth) = changes.neuron_lifespan_growth_rate {
-        model.lifespan_growth = memory_wrapped::Lifespan::new(growth);
+        model.lifespan_growth = lifespan(growth);
     }
     if let Some(threshold) = changes.neuron_longterm_mem_threshold {
         model.longterm_threshold = at_least_1(threshold)?;
@@ -1725,9 +1731,9 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         neuron_excitability: potential(model.map(|p| p.excitability)),
         neuron_burst_engine_active: true,
         // Memory areas only
-        neuron_init_lifespan: memory_model.map_or(0, |p| p.initial_lifespan.deref()),
-        neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| f64::from(p.lifespan_growth.deref())),
-        neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.deref()),
+        neuron_init_lifespan: memory_model.map_or(0, |p| p.initial_lifespan.quant_to_f64() as u32),
+        neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| p.lifespan_growth.quant_to_f64()),
+        neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.quant_to_f64() as u32),
         temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
         memory_neuron_cap: memory_model.map(|p| p.most_neurons.map_or(0, NonZeroU32::get)),
         ltm_eviction: memory_model.map(|p| if p.makes_room { LongTermEviction::LeastRecentlyUsed } else { LongTermEviction::Never }),

@@ -5,7 +5,35 @@ mod support;
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{
     MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome, MEMORY_FIRE_DELAY_BURSTS,
 };
-use support::{pattern_of, settings, AreaStorage, MemoryNeuron};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use feagi_basis::prelude::QuantizedDecimalTrait;
+use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+use support::{pattern_of, settings, settings_of, AreaStorage, MemoryNeuron, Model, Small};
+
+/// A lifespan stops growing at the highest number its type counts in ones, and counts down from there
+fn a_lifespan_at_the_limit<NM: NMMemoryFireHashingTrait>(expected_most: u32) {
+    let most = <NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE.quant_to_f64() as u32;
+    assert_eq!(most, expected_most);
+    let mut storage = AreaStorage::<NM>::of(1);
+    // A threshold no genome can set, so that the neuron stays short-term
+    let near = settings_of::<NM>(most - 1, 3, 2 * most, None, true);
+    let step = |storage: &mut AreaStorage<NM>, pattern| {
+        storage.area().step(pattern, &near, MemoryGate::default(), |_| {});
+        storage.neurons[0].lifespan.deref().quant_to_f64()
+    };
+    let pattern = Some(pattern_of(&[1]));
+    assert_eq!(step(&mut storage, pattern), f64::from(most - 1));
+    assert_eq!(step(&mut storage, pattern), f64::from(most));
+    assert_eq!(step(&mut storage, pattern), f64::from(most));
+    assert_eq!(step(&mut storage, None), f64::from(most - 1));
+    assert_eq!(step(&mut storage, None), f64::from(most - 2));
+}
+
+#[test]
+fn a_memory_at_the_limit_neither_grows_past_it_nor_stops_counting_down() {
+    a_lifespan_at_the_limit::<Model>(1 << 24);
+    a_lifespan_at_the_limit::<Small>(1 << 11);
+}
 
 #[test]
 fn a_lowered_limit_keeps_the_count_until_neurons_expire() {

@@ -573,6 +573,8 @@ pub mod memory {
     use core::num::NonZeroU16;
     use feagi_basis::neurons::CorticalAreaNeuronPotential;
     use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+    #[cfg(feature = "alloc")]
+    use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
     use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
     use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -604,9 +606,9 @@ pub mod memory {
         Some(value) => value,
         None => unreachable!(),
     };
-    const DEFAULT_INITIAL_LIFESPAN: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(9);
-    const DEFAULT_LIFESPAN_GROWTH: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(1);
-    const DEFAULT_LONGTERM_THRESHOLD: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(100);
+    const DEFAULT_INITIAL_LIFESPAN: wrapped::Period<f32> = wrapped::Period::const_new(9.0);
+    const DEFAULT_LIFESPAN_GROWTH: wrapped::Period<f32> = wrapped::Period::const_new(1.0);
+    const DEFAULT_LONGTERM_THRESHOLD: wrapped::Period<f32> = wrapped::Period::const_new(100.0);
     const DEFAULT_PATTERN_FIRING_POTENTIAL: f32 = 1.5;
     const DEFAULT_RECALL_THRESHOLD: f32 = 1.0;
 
@@ -831,15 +833,17 @@ pub mod memory {
         TooManySlots,
         /// A potential of the area is infinite or not a number
         PotentialNotFinite,
-        /// The lifespan of a new memory, or the lifespan that makes one long-term, is 0
-        LifespanZero,
+        /// A lifespan, the growth or the long-term threshold isn't a whole number the area can count, or the
+        /// lifespan of a new memory or the long-term threshold is 0
+        LifespanOutOfRange,
         /// The refractory or the snooze period is not a whole number of bursts of 0 or more
         PeriodNotWhole,
     }
 
     /// What every memory area added to a genome goes through, which does nothing for any other area.
     /// Checks the number of slots, from 1 to `u32::MAX - 1`, that every potential is finite, that
-    /// neither the lifespan of a new memory nor the long-term threshold is 0, and that the refractory
+    /// neither the lifespan of a new memory nor the long-term threshold is 0, that both and the growth
+    /// are whole numbers the area can count, and that the refractory
     /// and the snooze period are whole numbers of 0 or more. A
     /// generator also gets its counters, its learning switch and its neuron data back to their
     /// defaults, as a genome holds the design of a brain and no memories, and a clock or a birth
@@ -894,8 +898,13 @@ pub mod memory {
         if potentials.iter().any(|potential| !potential.quant_to_f64().is_finite()) {
             return Err(MemoryAreaProblem::PotentialNotFinite);
         }
-        if properties.initial_lifespan.is_zero() || properties.longterm_threshold.is_zero() {
-            return Err(MemoryAreaProblem::LifespanZero);
+        let most_bursts = <NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE.quant_to_f64();
+        let [initial, growth, threshold] = [properties.initial_lifespan, properties.lifespan_growth, properties.longterm_threshold]
+            .map(|lifespan| lifespan.quant_to_f64());
+        // NaN is in no range
+        let is_counted = |bursts: f64| (0.0..=most_bursts).contains(&bursts) && bursts % 1.0 == 0.0;
+        if initial == 0.0 || threshold == 0.0 || ![initial, growth, threshold].into_iter().all(is_counted) {
+            return Err(MemoryAreaProblem::LifespanOutOfRange);
         }
         let periods = [properties.refractory_period, properties.snooze_period].map(|period| period.quant_to_f64());
         if periods

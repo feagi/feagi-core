@@ -267,7 +267,7 @@ fn a_memory_area_accepts_its_limits_and_refuses_what_is_past_them() {
         }
         brain.edit(&memory, json!({key: parameter["current_value"]})).unwrap();
     }
-    assert_eq!(checked, 3 + 2 + 2 + 1, "periods, lifespans, the temporal depth and the cap");
+    assert_eq!(checked, 3 + 5 + 2 + 1, "periods, lifespans, the temporal depth and the cap");
     brain.stop();
 }
 

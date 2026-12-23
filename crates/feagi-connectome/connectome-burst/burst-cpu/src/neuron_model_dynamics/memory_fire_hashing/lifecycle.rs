@@ -14,6 +14,7 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use core::marker::PhantomData;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 
 /// How many bursts after the burst of a pattern (`t`) its memory neuron fires: `t + 2`. The previous engine does this when it has time
 /// to finish, as its recordings show (58 of 58 twin fires, 3 bursts after the source). The memory step of burst `t` runs at the start of burst
@@ -261,7 +262,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeu
 
     /// Makes every listed short-term neuron with enough lifespan long-term, and takes it off the list
     #[allow(clippy::needless_range_loop)] // the list is read and compacted in place, which an iterator can't do
-    fn convert_to_long_term(&mut self, threshold: wrapped::Lifespan<NM::Lifespan>) {
+    fn convert_to_long_term(&mut self, threshold: wrapped::Period<NM::Period>) {
         let listed = self.counters.short_term_listed as usize;
         let mut kept = 0;
         for place in 0..listed {
@@ -296,12 +297,13 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeu
                     neuron.last_match = now;
                     neuron.matches = neuron.matches.saturating_add(1);
                     if neuron.state == MemoryNeuronState::ShortTerm {
-                        // The integer trait has no add that stops at the highest number
-                        let room = wrapped::Lifespan::QUANT_MAX - neuron.lifespan;
+                        // Stops where taking 1 off would no longer change the number
+                        let most = wrapped::Period::const_new(<NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE);
+                        let room = most - neuron.lifespan;
                         neuron.lifespan = if neuron.lifespan_growth < room {
                             neuron.lifespan + neuron.lifespan_growth
                         } else {
-                            wrapped::Lifespan::QUANT_MAX
+                            most
                         };
                     }
                 }
@@ -376,7 +378,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeu
     /// longest ago (lowest birth number among equals). Never one that matched in this step
     fn pick_victim(&self, now: u32) -> Option<FIQ::NeuronIndexCountQuant> {
         let listed = self.counters.short_term_listed as usize;
-        let mut best_short: Option<(wrapped::Lifespan<NM::Lifespan>, u32, FIQ::NeuronIndexCountQuant)> = None;
+        let mut best_short: Option<(wrapped::Period<NM::Period>, u32, FIQ::NeuronIndexCountQuant)> = None;
         for &slot in &self.short_term[..listed] {
             let neuron = self.neurons.neuron(slot);
             if neuron.last_match == now {
@@ -473,10 +475,10 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeu
         for place in 0..listed {
             let neuron = self.neurons.neuron_mut(self.short_term[place]);
             if neuron.last_match != now {
-                if !neuron.lifespan.is_zero() {
-                    neuron.lifespan -= wrapped::Lifespan::QUANT_ONE;
+                if neuron.lifespan > wrapped::Period::QUANT_ZERO {
+                    neuron.lifespan -= wrapped::Period::QUANT_ONE;
                 }
-                any_expired |= neuron.lifespan.is_zero();
+                any_expired |= neuron.lifespan <= wrapped::Period::QUANT_ZERO;
             }
         }
         if !any_expired {
@@ -489,7 +491,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeu
             let mut first: Option<(u32, FIQ::NeuronIndexCountQuant)> = None;
             for &slot in &self.short_term[..listed] {
                 let neuron = self.neurons.neuron(slot);
-                if neuron.lifespan.is_zero() && first.is_none_or(|(birth, _)| neuron.birth_number < birth) {
+                if neuron.lifespan <= wrapped::Period::QUANT_ZERO && first.is_none_or(|(birth, _)| neuron.birth_number < birth) {
                     first = Some((neuron.birth_number, slot));
                 }
             }

@@ -106,9 +106,9 @@ impl MemorySpec {
     fn properties(&self) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
         NMMemoryFireHashingDataCorticalProperties::new(
             core::num::NonZeroU16::new(self.depth).unwrap(),
-            memory_wrapped::Lifespan::new(self.initial_lifespan),
-            memory_wrapped::Lifespan::new(self.growth),
-            memory_wrapped::Lifespan::new(self.threshold),
+            memory_wrapped::Period::new(self.initial_lifespan as f32),
+            memory_wrapped::Period::new(self.growth as f32),
+            memory_wrapped::Period::new(self.threshold as f32),
             self.most_neurons.and_then(core::num::NonZeroU32::new),
             true,
             potential(1.0),
@@ -368,7 +368,7 @@ impl Brain {
             .filter(|neuron| neuron.internal.memory.is_in_use())
             .map(|neuron| {
                 let m = &neuron.internal.memory;
-                (m.birth_number, m.is_long_term(), m.lifespan.deref(), m.matches)
+                (m.birth_number, m.is_long_term(), m.lifespan.deref() as u32, m.matches)
             })
             .collect();
         list.sort();
@@ -925,9 +925,9 @@ fn live_neuron() -> MemoryNeuron<MemoryModel> {
     burst.add_source(SourceKey::new(1), fires);
     let pattern = PatternWindow::new(&mut ring, &mut position).push(burst);
     let settings = MemorySettings {
-        initial_lifespan: memory_wrapped::Lifespan::new(10),
-        lifespan_growth: memory_wrapped::Lifespan::new(1),
-        longterm_threshold: memory_wrapped::Lifespan::new(100),
+        initial_lifespan: memory_wrapped::Period::new(10.0),
+        lifespan_growth: memory_wrapped::Period::new(1.0),
+        longterm_threshold: memory_wrapped::Period::new(100.0),
         most_neurons: None,
         makes_room: false,
     };
@@ -947,9 +947,9 @@ fn live_neuron() -> MemoryNeuron<MemoryModel> {
 fn recall_properties() -> Properties {
     Properties::new(
         core::num::NonZeroU16::new(1).unwrap(),
-        memory_wrapped::Lifespan::new(10),
-        memory_wrapped::Lifespan::new(1),
-        memory_wrapped::Lifespan::new(100),
+        memory_wrapped::Period::new(10.0),
+        memory_wrapped::Period::new(1.0),
+        memory_wrapped::Period::new(100.0),
         None,
         true,
         potential(1.5),

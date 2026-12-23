@@ -19,7 +19,7 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantiz
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::learned_links::{LearnedLinkStore, LearnedLinkVisit};
 use core::cmp::{Ordering, Reverse};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -101,7 +101,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: RayonMemoryModel> Memories<'a, FIQ, NM
             recalls,
             since_last_recall: (recalls > 0).then(|| self.since(memory.last_match)),
             since_formed: self.since(memory.created),
-            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan.quant_to_usize() as u32),
+            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan.quant_to_f64() as u32),
         }
     }
 }

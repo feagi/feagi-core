@@ -994,7 +994,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             MemoryAreaProblem::NoSlots => GenomeBuilderError::MemoryAreaHasNoSlots(*id),
             MemoryAreaProblem::TooManySlots => GenomeBuilderError::MemoryAreaHasTooManySlots(*id),
             MemoryAreaProblem::PotentialNotFinite => GenomeBuilderError::MemoryAreaPotentialNotFinite(*id),
-            MemoryAreaProblem::LifespanZero => GenomeBuilderError::MemoryAreaLifespanZero(*id),
+            MemoryAreaProblem::LifespanOutOfRange => GenomeBuilderError::MemoryAreaLifespanOutOfRange(*id),
             MemoryAreaProblem::PeriodNotWhole => GenomeBuilderError::MemoryAreaPeriodNotWhole(*id),
         })
     }
@@ -1124,8 +1124,8 @@ pub enum GenomeBuilderError {
     MemoryAreaHasTooManySlots(CorticalIdentifier),
     #[error("Memory area {0} has a potential that is not a finite number!")]
     MemoryAreaPotentialNotFinite(CorticalIdentifier),
-    #[error("Memory area {0} has a lifespan of 0, or makes memories long-term at a lifespan of 0!")]
-    MemoryAreaLifespanZero(CorticalIdentifier),
+    #[error("Memory area {0} has a lifespan it cannot count (not a whole number, or too large), a lifespan of 0, or makes memories long-term at a lifespan of 0!")]
+    MemoryAreaLifespanOutOfRange(CorticalIdentifier),
     #[error("Memory area {0} has a refractory or snooze period that is not a whole number of bursts!")]
     MemoryAreaPeriodNotWhole(CorticalIdentifier),
     #[error("Cortical area {0} has a linear layout, which has no voxels to map from or to!")]

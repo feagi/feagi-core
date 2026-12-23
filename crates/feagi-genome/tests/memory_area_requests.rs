@@ -145,6 +145,21 @@ fn a_refused_setting_changes_nothing_and_is_named() {
         ),
         (&id, json!({"neuron_init_lifespan": 0}), json!("InvalidInput")),
         (&id, json!({"neuron_longterm_mem_threshold": 0}), json!("InvalidInput")),
+        (
+            &id,
+            json!({"neuron_init_lifespan": 16_777_217}),
+            json!({"OutOfRange": "neuron_init_lifespan"}),
+        ),
+        (
+            &id,
+            json!({"neuron_lifespan_growth_rate": u32::MAX}),
+            json!({"OutOfRange": "neuron_lifespan_growth_rate"}),
+        ),
+        (
+            &id,
+            json!({"neuron_longterm_mem_threshold": 33_554_432}),
+            json!({"OutOfRange": "neuron_longterm_mem_threshold"}),
+        ),
         (&id, json!({"temporal_depth": 0}), json!("InvalidInput")),
         (&id, json!({"temporal_depth": 65536}), json!("InvalidInput")),
         (&id, json!({"neuron_refractory_period": 65536}), json!("InvalidInput")),

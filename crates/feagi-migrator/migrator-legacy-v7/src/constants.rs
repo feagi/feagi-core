@@ -363,6 +363,7 @@ pub const SKIP_CONNECTION_REPLAY_CLASSIFIER: &str = "the memory area belongs to 
 pub const NOTE_MEMORY_NOT_FLAGGED: &str = "the id says memory but the area is not switched on as memory (is_mem_type), and the old core runs it as an ordinary area";
 pub const NOTE_MEMORY_CAPTURE: &str = "capture_max_bursts only limits recordings of the old core, and is not carried";
 pub const NOTE_MEMORY_EXCITABILITY: &str = "neuron_excitability is not used by memory neurons and is not carried";
+pub const NOTE_MEMORY_LIFESPAN_CUT: &str = "an initial lifespan, lifespan growth or long-term threshold is more bursts than a memory neuron counts, and is cut to that";
 pub const NOTE_FEEDING_IGNORED: &str = "delay, strength, attractivity and modulators of a feeding rule mean nothing to the old core, and are not carried";
 pub const NOTE_FEEDING_LIST_FORM: &str = "the connection is in the list form; the old core reads its first entry";
 pub const NOTE_SECOND_FEEDING_RULE: &str = "a second feeding rule for the same pair: one input";
