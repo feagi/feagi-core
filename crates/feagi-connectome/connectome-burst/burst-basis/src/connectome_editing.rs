@@ -290,8 +290,8 @@ pub struct LearnedMappingReport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantQueryLearnedMapping(pub Option<LearnedMappingReport>);
 
-/// The most learned mappings in one answer
-pub const MOST_PER_LEARNED_PAGE: usize = 128;
+/// How many [`LearnedSynapses`] entries, one for each learned mapping, one reply can hold. For more, ask for the next page
+pub const LEARNED_SYNAPSES_REPLY_CAPACITY: usize = 128;
 
 /// Asks how many synapses every learned mapping holds, a page at a time. Changes nothing, so bursting does not pause for it
 #[derive(Debug, Clone, Copy)]
@@ -306,12 +306,14 @@ pub struct LearnedSynapses<FIQ: FeagiIndexQuantization> {
     pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub count: FIQ::SynapseIndexCountQuant,
-    /// The most it holds
+    /// How many synapses the mapping can hold
     pub limit: FIQ::SynapseIndexCountQuant,
 }
 
 /// Fewer than a full page: there are no more
-pub struct ConnectomeEditResultantQueryLearnedSynapses<FIQ: FeagiIndexQuantization>(pub heapless::Vec<LearnedSynapses<FIQ>, MOST_PER_LEARNED_PAGE>);
+pub struct ConnectomeEditResultantQueryLearnedSynapses<FIQ: FeagiIndexQuantization>(
+    pub heapless::Vec<LearnedSynapses<FIQ>, LEARNED_SYNAPSES_REPLY_CAPACITY>,
+);
 
 //endregion
 
