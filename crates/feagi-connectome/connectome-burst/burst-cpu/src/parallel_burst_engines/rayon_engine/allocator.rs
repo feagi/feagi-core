@@ -2,7 +2,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, R
 use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
 use burst_basis::connectome_editing::{
     ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
-    ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapses, ConnectomeEditResultantQueryLearnedSynapses, LearnedSynapses, MOST_PER_LEARNED_PAGE, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
+    ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapses, ConnectomeEditResultantQueryLearnedSynapses, LearnedSynapses, LEARNED_SYNAPSES_REPLY_CAPACITY, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
@@ -272,7 +272,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
         edit: ConnectomeEditQueryLearnedSynapses,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeEditQueryLearnedSynapses as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        let page = data.learned_mappings.mappings.iter().skip(edit.skip as usize).take(MOST_PER_LEARNED_PAGE);
+        let page = data.learned_mappings.mappings.iter().skip(edit.skip as usize).take(LEARNED_SYNAPSES_REPLY_CAPACITY);
         let synapses = page.map(|mapping| {
             let report = mapping.report();
             // Neither is over what the type holds: a mapping's limit is held to it when the mapping is made

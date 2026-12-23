@@ -95,7 +95,7 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)>,
     pub memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
     pub learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
-    /// The synapses each learned mapping had when last asked, and the most it holds
+    /// The synapses each learned mapping had when last asked, and its synapse limit
     learned_synapses: HashMap<CorticalMappingLearnedMappingIdentifier, (FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)>,
     learned_counts_failed: bool,
     learned_counts_read: bool,

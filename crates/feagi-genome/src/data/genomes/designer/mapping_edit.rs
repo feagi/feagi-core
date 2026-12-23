@@ -511,7 +511,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.wired_synapse_count(source, destination) + learned.map_or(0, |&(count, _)| count.quant_to_u64_unchecked())
     }
 
-    /// The synapses of the learned mapping of a pair and the most it holds. None if the pair has none
+    /// The synapses of the learned mapping of a pair and its synapse limit. None if the pair has none
     pub(crate) fn learned_synapse_counts(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<(FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)> {
         let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
         self.learned_mappings.contains_key(&learned).then(|| self.learned_synapses.get(&learned)).flatten().copied()
