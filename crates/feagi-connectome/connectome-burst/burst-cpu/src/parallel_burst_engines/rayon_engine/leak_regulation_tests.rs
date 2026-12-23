@@ -1,6 +1,6 @@
 //! The self-tuning leak of the legacy model in the engine: what each neuron keeps of it is in the neuron's own data
 
-use super::area_removal_tests::{Brain, Kind};
+use super::area_removal_tests::{Brain, Kind, Placed};
 use super::connectome::RayonConnectome;
 use super::firing::NEURONS_PER_GROUP;
 use super::memory_limit::bytes_per_spike_train;
@@ -425,24 +425,40 @@ fn bad_leak_settings_set_by_an_edit_give_no_panic_and_no_charge_that_is_not_a_nu
 
 #[test]
 fn bad_leak_settings_of_a_new_or_resized_area_give_no_panic_and_no_charge_that_is_not_a_number() {
+    let mut charged = 0;
     for (what, (share, constant_leak, homeostat)) in bad_leak_settings() {
-        let mut engine = new_engine();
         let bad = |properties: &mut NMFeagiLegacyDataCorticalProperties<Model>| {
             properties.is_accumulating_charge = true;
             properties.leak_coefficient = CorticalAreaNeuronPotential::new(share);
             properties.constant_leak = CorticalAreaNeuronPotential::new(constant_leak);
             properties.homeostat = homeostat;
         };
-        let area = add_area_with(&mut engine, 4, 1.0, bad);
-        (0..5).for_each(|_| run_burst(&mut engine));
-        let resize = ConnectomeReshapeStepCorticalAreaResize {
-            areas: vec![(area, area_neurogenesis_with(6, 1.0, bad))],
-            mappings: vec![],
-            memories: ResizeMemories::Refuse,
-        };
-        block_on_thread(engine.run_connectome_edit(resize.into())).unwrap_or_else(|error| panic!("{what}: {error}"));
-        (0..5).for_each(|_| run_burst(&mut engine));
+        // An area that never fires and keeps its charge, behind an input area
+        let mut brain = Brain::without_chance();
+        brain.add(1, 4, Kind::Input, 1.0);
+        let area = add_area_with(&mut brain.engine, 4, 1.0, bad);
+        brain.areas.push(Placed { id: 2, area, neurons: 4, kind: Kind::Relay, psp: 1.0, leak: share, homeostat: None });
+        brain.link(1, 2);
+        charged += assert_charges_of_area_are_numbers(&mut brain, &format!("{what}, new"));
+        let (mut resize, _) = brain.resize_step(2, 6);
+        resize.areas[0].1 = area_neurogenesis_with(6, 1.0, bad);
+        block_on_thread(brain.engine.run_connectome_edit(resize.into())).unwrap_or_else(|error| panic!("{what}: {error}"));
+        brain.areas[1].neurons = 6;
+        charged += assert_charges_of_area_are_numbers(&mut brain, &format!("{what}, resized"));
     }
+    assert!(charged > 1000, "the areas get input and keep charge: {charged}");
+}
+
+/// Runs the brain and looks at the charges of area 2 after each burst. How many of them held a charge
+fn assert_charges_of_area_are_numbers(brain: &mut Brain, what: &str) -> usize {
+    let mut charged = 0;
+    for burst in 0..30 {
+        brain.run(1);
+        let charges = brain.area_state(brain.placed(2)).charges;
+        assert!(charges.iter().all(|bits| !f32::from_bits(*bits).is_nan()), "{what}: burst {burst}");
+        charged += charges.iter().filter(|bits| f32::from_bits(**bits) != 0.0).count();
+    }
+    charged
 }
 
 #[test]
