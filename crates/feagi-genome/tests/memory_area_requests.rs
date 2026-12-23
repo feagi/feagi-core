@@ -86,6 +86,17 @@ fn a_memory_area_is_created_while_the_brain_runs_and_gets_the_settings_of_the_wi
     brain.edit(&id, changes.clone()).unwrap();
     let edited = brain.area_properties(&id);
     assert_has(&edited, &changes);
+    // The form of each number too, which `assert_has` does not look at
+    for (key, written) in [
+        ("neuron_init_lifespan", "20"),
+        ("neuron_lifespan_growth_rate", "3.0"),
+        ("neuron_longterm_mem_threshold", "70"),
+        ("neuron_refractory_period", "3"),
+        ("neuron_consecutive_fire_count", "4"),
+        ("neuron_snooze_period", "5"),
+    ] {
+        assert_eq!(edited[key].to_string(), written, "{key}");
+    }
 
     // What was read can be sent back, and one setting leaves the others alone
     let mut all = edited.clone();

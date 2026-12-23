@@ -570,7 +570,7 @@ pub mod memory {
     };
     #[cfg(feature = "alloc")]
     use crate::basis::cortical_area::CorticalTypedStorageOrGenerator;
-    use core::num::{NonZeroU16, NonZeroU32};
+    use core::num::NonZeroU16;
     use feagi_basis::neurons::CorticalAreaNeuronPotential;
     use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
     use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
@@ -580,12 +580,13 @@ pub mod memory {
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-        NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
+        wrapped, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingTrait,
     };
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -603,15 +604,9 @@ pub mod memory {
         Some(value) => value,
         None => unreachable!(),
     };
-    const DEFAULT_INITIAL_LIFESPAN: NonZeroU32 = match NonZeroU32::new(9) {
-        Some(value) => value,
-        None => unreachable!(),
-    };
-    const DEFAULT_LIFESPAN_GROWTH: u32 = 1;
-    const DEFAULT_LONGTERM_THRESHOLD: NonZeroU32 = match NonZeroU32::new(100) {
-        Some(value) => value,
-        None => unreachable!(),
-    };
+    const DEFAULT_INITIAL_LIFESPAN: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(9);
+    const DEFAULT_LIFESPAN_GROWTH: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(1);
+    const DEFAULT_LONGTERM_THRESHOLD: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(100);
     const DEFAULT_PATTERN_FIRING_POTENTIAL: f32 = 1.5;
     const DEFAULT_RECALL_THRESHOLD: f32 = 1.0;
 
@@ -637,9 +632,9 @@ pub mod memory {
             Potential::new(DEFAULT_PATTERN_FIRING_POTENTIAL),
             Potential::new(DEFAULT_RECALL_THRESHOLD),
             Potential::QUANT_ZERO,
+            wrapped::Period::QUANT_ZERO,
             0,
-            0,
-            0,
+            wrapped::Period::QUANT_ZERO,
         );
         (universal, properties)
     }
@@ -836,24 +831,41 @@ pub mod memory {
         TooManySlots,
         /// A potential of the area is infinite or not a number
         PotentialNotFinite,
+        /// The lifespan of a new memory, or the lifespan that makes one long-term, is 0
+        LifespanZero,
+        /// The refractory or the snooze period is not a whole number of bursts of 0 or more
+        PeriodNotWhole,
     }
 
     /// What every memory area added to a genome goes through, which does nothing for any other area.
-    /// Checks the number of slots, from 1 to `u32::MAX - 1`, and that every potential is finite. A
+    /// Checks the number of slots, from 1 to `u32::MAX - 1`, that every potential is finite, that
+    /// neither the lifespan of a new memory nor the long-term threshold is 0, and that the refractory
+    /// and the snooze period are whole numbers of 0 or more. A
     /// generator also gets its counters, its learning switch and its neuron data back to their
     /// defaults, as a genome holds the design of a brain and no memories, and a clock or a birth
     /// number from a file means nothing. Stored neuron data stays as it is
     #[cfg(feature = "alloc")]
     pub(crate) fn prepare_new_memory_area<FIQ: FeagiIndexQuantization>(neurogenesis: &mut CorticalTypedStorageOrGenerator<FIQ>) -> Result<(), MemoryAreaProblem> {
-        let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)))) =
-            neurogenesis
-        else {
+        let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(model)) = neurogenesis else {
             return Ok(());
         };
+        // Both are matched in full, so that another model or quantization is checked before it compiles
+        match model {
+            CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)) => {
+                prepare_fire_hashing::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(method)
+            }
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    fn prepare_fire_hashing<FIQ: FeagiIndexQuantization, NM>(method: &mut NeurogenesisStorageOrGenerator<FIQ, NM>) -> Result<(), MemoryAreaProblem>
+    where
+        NM: NMMemoryFireHashingTrait + NeuronModel<NeurogenesisByGenerator<FIQ> = NeurogenesisGeneratorUniformDefault<FIQ, NM>>,
+    {
         match method {
-            NeurogenesisStorageOrGenerator::Storage(storage) => check_memory_area::<FIQ, _>(storage)?,
+            NeurogenesisStorageOrGenerator::Storage(storage) => check_memory_area::<FIQ, NM, _>(storage)?,
             NeurogenesisStorageOrGenerator::Generator(generator) => {
-                check_memory_area::<FIQ, _>(generator)?;
+                check_memory_area::<FIQ, NM, _>(generator)?;
                 generator.cortical_internal = Default::default();
                 generator.neuron_internal = Default::default();
             }
@@ -862,7 +874,9 @@ pub mod memory {
     }
 
     #[cfg(feature = "alloc")]
-    fn check_memory_area<FIQ: FeagiIndexQuantization, M: NeurogenesisMethod<FIQ, NMMemoryFireHashingQuantStandard32Bit>>(method: &M) -> Result<(), MemoryAreaProblem> {
+    fn check_memory_area<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, M: NeurogenesisMethod<FIQ, NM>>(
+        method: &M,
+    ) -> Result<(), MemoryAreaProblem> {
         let slots = method.get_neuron_layout().get_number_neurons_to_allocate_for();
         if slots.is_zero() {
             return Err(MemoryAreaProblem::NoSlots);
@@ -879,6 +893,16 @@ pub mod memory {
         ];
         if potentials.iter().any(|potential| !potential.quant_to_f64().is_finite()) {
             return Err(MemoryAreaProblem::PotentialNotFinite);
+        }
+        if properties.initial_lifespan.is_zero() || properties.longterm_threshold.is_zero() {
+            return Err(MemoryAreaProblem::LifespanZero);
+        }
+        let periods = [properties.refractory_period, properties.snooze_period].map(|period| period.quant_to_f64());
+        if periods
+            .iter()
+            .any(|period| !(period.is_finite() && *period >= 0.0 && *period % 1.0 == 0.0))
+        {
+            return Err(MemoryAreaProblem::PeriodNotWhole);
         }
         Ok(())
     }

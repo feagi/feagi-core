@@ -19,7 +19,7 @@ use feagi_basis::neurons::CorticalAreaNeuronCount;
 use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingDataCorticalVariance;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingDataCorticalProperties;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped as memory_wrapped, NMMemoryFireHashingDataCorticalProperties};
 use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::basis::cortical_area::processing::memory::{CSTProcessingMemory, MEMORIES_OF_AN_UNCAPPED_AREA};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -494,7 +494,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         0 => (MEMORIES_OF_AN_UNCAPPED_AREA, None),
         cap => {
             let cap = u32::try_from(cap).ok().filter(|cap| *cap < u32::MAX).ok_or(SKIP_AREA_SETTING)?;
-            (cap as usize, NonZeroU32::new(cap))
+            (cap as usize, Some(cap))
         }
     };
     let makes_room = read_text(&raw.ltm_eviction) != Some(LTM_EVICTION_NONE);
@@ -526,17 +526,17 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
     };
     let cortical_properties = NMMemoryFireHashingDataCorticalProperties::new(
         temporal_depth,
-        initial_lifespan,
-        lifespan_growth,
-        longterm_threshold,
+        memory_wrapped::Lifespan::new(initial_lifespan.get()),
+        memory_wrapped::Lifespan::new(lifespan_growth),
+        memory_wrapped::Lifespan::new(longterm_threshold.get()),
         most_neurons,
         makes_room,
         CorticalAreaNeuronPotential::new(MEMORY_PATTERN_FIRING_POTENTIAL),
         CorticalAreaNeuronPotential::new(recall_threshold),
         CorticalAreaNeuronPotential::new(recall_threshold_limit),
-        refractory_period,
+        memory_wrapped::Period::new(f32::from(refractory_period)),
         consecutive_fire_limit,
-        snooze_period,
+        memory_wrapped::Period::new(f32::from(snooze_period)),
     );
     let generator = NeurogenesisGeneratorUniformDefault::<Fiq, MemoryNeuronModel> {
         universal_properties,
@@ -562,7 +562,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
             lifespan_growth,
             longterm_threshold: longterm_threshold.get(),
             slots: slots as u32,
-            most_neurons: most_neurons.map(NonZeroU32::get),
+            most_neurons,
             makes_room,
             pattern_firing_potential: MEMORY_PATTERN_FIRING_POTENTIAL,
             recall_threshold,

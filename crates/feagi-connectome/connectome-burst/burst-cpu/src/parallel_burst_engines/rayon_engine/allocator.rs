@@ -442,6 +442,8 @@ mod reshaping {
     use super::free_list_for;
     use super::CorticalAreaDetails;
     use super::RayonConnectomeAllocator;
+    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
     use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
     use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
     use crate::parallel_burst_engines::rayon_engine::connectome::{
@@ -560,8 +562,12 @@ mod reshaping {
                 }
             }
 
-            if let NMKind::MemoryFireHashing(_) = kind {
-                self.add_memory_area(
+            if let NMKind::MemoryFireHashing(memory) = kind {
+                let add = match memory {
+                    NMMemoryFireHashingQuantKind::Standard32Bit(_) => Self::add_memory_area::<NMMemoryFireHashingQuantStandard32Bit>,
+                };
+                add(
+                    self,
                     new_cortical_index,
                     model.cortical_index,
                     engine_neuron_start.quant_to_usize(),

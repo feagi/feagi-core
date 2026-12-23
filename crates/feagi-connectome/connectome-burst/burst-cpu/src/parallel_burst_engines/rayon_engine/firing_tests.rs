@@ -5,6 +5,7 @@ use super::combined_tests::add_memory;
 use super::connectome::RayonVisualizedAreaKind;
 use super::firing::NEURONS_PER_GROUP;
 use super::plastic_synapses_tests::{add_area, new_engine, Area, Engine, Fiq};
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::visualization::BurstVisualizationData;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use std::collections::VecDeque;
@@ -135,7 +136,11 @@ impl PlainTrains {
 
 fn read_fired(engine: &Engine, area: Area, neurons: usize, age: usize) -> Vec<u32> {
     let first_group = engine.rayon_data.table_cortical.cortical_lookups.get(area).unwrap().first_group;
-    engine.rayon_data.firing.fired_neurons(&area, first_group, neurons, age).collect()
+    let fires = engine.rayon_data.firing.area_fires(&area, first_group, neurons);
+    (0..neurons)
+        .filter(|&neuron| if age == 0 { fires.fired_newest(neuron) } else { SpikeTrain::new(fires.train(neuron)).fired_ago(age as u32) })
+        .map(|neuron| neuron as u32)
+        .collect()
 }
 
 fn check_trains(engine: &Engine, area: Area, plain: &PlainTrains, what: &str) {

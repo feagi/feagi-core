@@ -21,7 +21,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::parallel_burst_engines::rayon_engine::learned_pieces::{pieces_for, Candidate, LearnedBurst, LearnedPiece, PieceMap};
 use crate::parallel_burst_engines::rayon_engine::memory::{
-    is_learning_frozen, MemoryCorticalData, MemoryNeuronData, MemoryPotentialData, RayonMemoryAreas,
+    is_learning_frozen, MemoryCorticalData, MemoryModel, MemoryNeuronData, MemoryPotentialData, RayonMemoryAreas,
 };
 use crate::parallel_burst_engines::rayon_engine::modulation::{scale_output, RayonModulation};
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
@@ -552,7 +552,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         ))
     }
 
-    fn memory_neuron(&self, table: &RayonTableCorticalElement<FIQ>, slot: u32) -> &MemoryNeuron {
+    fn memory_neuron(&self, table: &RayonTableCorticalElement<FIQ>, slot: u32) -> &MemoryNeuron<MemoryModel> {
         let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(
             table.model_neuron_quant_start.quant_to_usize() + slot as usize,
         );
@@ -659,7 +659,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
     /// the same memory. A fire that a probe suppressed is not in the spike train and does not count
     fn ring_candidates(&self, area: Area<FIQ>, table: &RayonTableCorticalElement<FIQ>, window: PlasticityWindow, found: &mut Vec<Candidate>) {
         found.clear();
-        let Some(memory) = self.memory_areas.areas.iter().find(|memory| memory.cortical_index == area) else {
+        let Some(memory) = self.memory_areas.find(area) else {
             return;
         };
         let ring = &memory.pattern_fires;

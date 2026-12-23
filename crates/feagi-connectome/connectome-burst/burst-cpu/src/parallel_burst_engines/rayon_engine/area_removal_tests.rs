@@ -16,6 +16,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepMemoryInputAdd,
     ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
@@ -225,17 +226,17 @@ pub(super) fn memory_neurogenesis(depth: u16) -> Neurogenesis {
             neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(MEMORY_SLOTS)),
             cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
                 NonZeroU16::new(depth).unwrap(),
-                NonZeroU32::new(1_000).unwrap(),
-                1,
-                NonZeroU32::new(2_000).unwrap(),
+                memory_wrapped::Lifespan::new(1_000),
+                memory_wrapped::Lifespan::new(1),
+                memory_wrapped::Lifespan::new(2_000),
                 None,
                 true,
                 one,
                 one,
                 CorticalAreaNeuronPotential::QUANT_ZERO,
+                memory_wrapped::Period::new(0.0),
                 0,
-                0,
-                0,
+                memory_wrapped::Period::new(0.0),
             ),
             cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
             cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
@@ -399,6 +400,19 @@ impl Brain {
 
 //region Looking
 
+/// The text of a memory neuron with its lifespans and rest as plain numbers, the form in which the fingerprints of
+/// `area_edit_fingerprint_tests` were written down
+fn plain_numbers(mut text: String) -> String {
+    for name in ["Lifespan(", "Period("] {
+        while let Some(start) = text.find(name) {
+            let end = start + text[start..].find(')').expect("a closing bracket");
+            let number = text[start + name.len()..end].trim_end_matches(".0").to_string();
+            text.replace_range(start..=end, &number);
+        }
+    }
+    text
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub(super) struct AreaState {
     pub(super) charges: Vec<u32>,
@@ -500,7 +514,10 @@ impl Brain {
                 let elements = &data.neuron_model_data.memory_fire_hashing_32_bit.store()[model_start..model_start + count];
                 (
                     potentials.iter().map(|charge| charge.deref().to_bits()).collect(),
-                    elements.iter().map(|e| format!("{:?}", (&e.internal, &e.scratch, &e.variance))).collect(),
+                    elements
+                        .iter()
+                        .map(|e| plain_numbers(format!("{:?}", (&e.internal, &e.scratch, &e.variance))))
+                        .collect(),
                     elements.iter().map(|e| format!("{:?}", e.inversed_outgoing_connection_count)).collect(),
                 )
             }
@@ -573,7 +590,7 @@ impl Brain {
         let mut links: Vec<_> = self.links.iter().map(|link| self.link_state(link)).collect();
         links.sort_by_key(|link| (link.from, link.to));
         let memory = &self.engine.rayon_data.memory_areas;
-        let mut memories: Vec<_> = memory.areas.iter().map(|area| self.memory_state(area)).collect();
+        let mut memories: Vec<_> = memory.all().map(|area| self.memory_state(area)).collect();
         memories.sort_by_key(|state| state.id);
         let mut fingerprints: Vec<_> = memory
             .sources
@@ -1426,7 +1443,7 @@ pub(super) fn memory_case(with_twin_of_silent: bool, goes: impl Fn(&mut Brain)) 
 
 /// Has every memory area start its window again, as one whose inputs changed does
 pub(super) fn empty_windows(brain: &mut Brain) {
-    for area in &mut brain.engine.rayon_data.memory_areas.areas {
+    for area in brain.engine.rayon_data.memory_areas.all_mut() {
         area.empty_window(area.window.len());
     }
 }
@@ -1460,7 +1477,7 @@ pub(super) fn the_memory_area_goes_and_what_it_watched_goes_on() {
     }
     edited.check_visualization();
     edited.run(100);
-    assert!(edited.engine.rayon_data.memory_areas.areas.is_empty());
+    assert!(edited.engine.rayon_data.memory_areas.all().next().is_none());
     assert!(edited.engine.rayon_data.memory_areas.sources.is_empty());
     assert!(edited.engine.rayon_data.memory_areas.fingerprints.is_empty());
 }

@@ -100,7 +100,7 @@ const NEURAL_KEYS_OF_MEMORY_AREAS: [&str; 8] = [
     "neuron_mp_driven_psp",
 ];
 
-/// Narrows the limits to those of one memory area. It holds its periods in 16 bits, and has room for `slots` memories. `may_be_uncapped` is
+/// Narrows the limits to those of one memory area. Its edit takes periods of 16 bits, and it has room for `slots` memories. `may_be_uncapped` is
 /// whether it accepts 0 as its cap
 pub(super) fn narrow_to_memory_area(parameters: &mut [AreaParameter], slots: u32, may_be_uncapped: bool) {
     for parameter in parameters {

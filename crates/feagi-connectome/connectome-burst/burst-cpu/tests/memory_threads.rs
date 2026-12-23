@@ -8,11 +8,11 @@ mod support;
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryStepOutcome};
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryCounters;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
 use rayon::prelude::*;
 use serde::Serialize;
-use support::{settings, AreaStorage, Fiq};
+use support::{settings, AreaStorage, Fiq, MemoryNeuron, MemorySettings};
 
 const AREAS: usize = 16;
 const SOURCES: usize = 2;

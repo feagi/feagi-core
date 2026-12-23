@@ -1,4 +1,5 @@
 use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryNeuronDynamics;
+use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use connectome_basis::modulation::FiringFactors;
@@ -7,7 +8,7 @@ use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped, NMMemoryFireHashingTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
 
@@ -74,13 +75,14 @@ for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMem
         let input = *processing_buffer;
         *processing_buffer = zero;
         let fire_limit = cortical_properties.consecutive_fire_limit;
-        let has_fire_limit = fire_limit != 0;
+        let has_fire_limit = !fire_limit.is_zero();
 
         // Resting. The input is lost, and the rest ends the streak if the fire limit was reached
-        if neuron_internal.refractory_countdown > 0 {
-            neuron_internal.refractory_countdown -= 1;
-            if neuron_internal.refractory_countdown == 0 && has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
-                neuron_internal.consecutive_fires = 0;
+        let rested = wrapped::Period::QUANT_ZERO;
+        if neuron_internal.refractory_countdown > rested {
+            neuron_internal.refractory_countdown -= wrapped::Period::QUANT_ONE;
+            if neuron_internal.refractory_countdown <= rested && has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
+                neuron_internal.consecutive_fires = NM::FireCount::QUANT_ZERO;
             }
             return false;
         }
@@ -92,25 +94,27 @@ for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMem
         if !is_within_window {
             neuron_internal.charge = charge;
             if has_fire_limit {
-                neuron_internal.consecutive_fires = 0;
+                neuron_internal.consecutive_fires = NM::FireCount::QUANT_ZERO;
             }
             return false;
         }
 
         // Fired the limit's number of times in a row already. It keeps its charge and waits for the streak to end
         if has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
-            neuron_internal.consecutive_fires = 0;
+            neuron_internal.consecutive_fires = NM::FireCount::QUANT_ZERO;
             neuron_internal.charge = charge;
             return false;
         }
 
         neuron_internal.charge = zero;
-        neuron_internal.consecutive_fires = neuron_internal.consecutive_fires.saturating_add(1);
-        neuron_internal.refractory_countdown = if has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
-            cortical_properties.refractory_period.saturating_add(cortical_properties.snooze_period)
-        } else {
-            cortical_properties.refractory_period
-        };
+        // Without a limit the count goes on for as long as the neuron fires, so it stops at its highest number
+        if neuron_internal.consecutive_fires < NM::FireCount::QUANT_MAX {
+            neuron_internal.consecutive_fires += NM::FireCount::QUANT_ONE;
+        }
+        neuron_internal.refractory_countdown = cortical_properties.refractory_period;
+        if has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
+            neuron_internal.refractory_countdown += cortical_properties.snooze_period;
+        }
         *processing_buffer = charge;
         true
     }

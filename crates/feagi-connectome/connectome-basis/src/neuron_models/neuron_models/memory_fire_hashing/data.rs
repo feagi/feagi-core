@@ -1,7 +1,22 @@
 use crate::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
 use crate::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
-use core::num::{NonZeroU16, NonZeroU32};
+use core::num::NonZeroU16;
+use feagi_basis::prelude::QuantizedElementBase;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
+
+pub mod wrapped {
+    use feagi_basis::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
+
+    create_wrapped_quantized_decimal!(
+        /// For handling amounts of time
+        pub Period
+    );
+
+    create_wrapped_quantized_unsigned_integer!(
+        /// How long a memory lasts, and what that is measured against, in bursts
+        pub Lifespan
+    );
+}
 
 //region Cortical Properties
 
@@ -13,17 +28,17 @@ pub struct NMMemoryFireHashingDataCorticalProperties<NM: NMMemoryFireHashingTrai
     #[doc = " How many bursts a pattern lasts. The window of the area is this long"]
     pub temporal_depth: NonZeroU16,
 
-    #[doc = " The lifespan of a new neuron, in bursts"]
-    pub initial_lifespan: NonZeroU32,
+    #[doc = " The lifespan of a new neuron, in bursts. At least 1"]
+    pub initial_lifespan: wrapped::Lifespan<NM::Lifespan>,
 
     #[doc = " What a neuron's lifespan grows by each time its pattern is seen again. It is taken over by the neuron when it is created"]
-    pub lifespan_growth: u32,
+    pub lifespan_growth: wrapped::Lifespan<NM::Lifespan>,
 
-    #[doc = " A short-term neuron with at least this lifespan becomes long-term"]
-    pub longterm_threshold: NonZeroU32,
+    #[doc = " A short-term neuron with at least this lifespan becomes long-term. At least 1"]
+    pub longterm_threshold: wrapped::Lifespan<NM::Lifespan>,
 
     #[doc = " The most neurons the area holds. None: as many as it has slots"]
-    pub most_neurons: Option<NonZeroU32>,
+    pub most_neurons: Option<NM::NeuronCount>,
 
     #[doc = " If a full area removes a neuron to make room for a new pattern. If not, the new pattern is not stored"]
     pub makes_room: bool,
@@ -38,30 +53,30 @@ pub struct NMMemoryFireHashingDataCorticalProperties<NM: NMMemoryFireHashingTrai
     pub recall_threshold_limit: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
 
     #[doc = " Recall: bursts a neuron rests after firing"]
-    pub refractory_period: u16,
+    pub refractory_period: wrapped::Period<NM::Period>,
 
     #[doc = " Recall: how many times in a row a neuron may fire before it snoozes. 0 means no limit"]
-    pub consecutive_fire_limit: u16,
+    pub consecutive_fire_limit: NM::FireCount,
 
     #[doc = " Recall: bursts added to the rest after the fire limit was reached"]
-    pub snooze_period: u16,
+    pub snooze_period: wrapped::Period<NM::Period>,
 }
 
 impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM> {
     #[allow(clippy::too_many_arguments)] // one argument per property, as in the other models
     pub const fn new(
         temporal_depth: NonZeroU16,
-        initial_lifespan: NonZeroU32,
-        lifespan_growth: u32,
-        longterm_threshold: NonZeroU32,
-        most_neurons: Option<NonZeroU32>,
+        initial_lifespan: wrapped::Lifespan<NM::Lifespan>,
+        lifespan_growth: wrapped::Lifespan<NM::Lifespan>,
+        longterm_threshold: wrapped::Lifespan<NM::Lifespan>,
+        most_neurons: Option<NM::NeuronCount>,
         makes_room: bool,
         pattern_firing_potential: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         recall_threshold: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         recall_threshold_limit: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
-        refractory_period: u16,
-        consecutive_fire_limit: u16,
-        snooze_period: u16,
+        refractory_period: wrapped::Period<NM::Period>,
+        consecutive_fire_limit: NM::FireCount,
+        snooze_period: wrapped::Period<NM::Period>,
     ) -> Self {
         Self {
             temporal_depth,
@@ -80,7 +95,7 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM>
     }
 
     /// What the lifecycle of the neurons (create, grow, long-term, expire, make room) reads, in the form the rules take it
-    pub const fn lifecycle_settings(&self) -> MemorySettings {
+    pub const fn lifecycle_settings(&self) -> MemorySettings<NM> {
         MemorySettings {
             initial_lifespan: self.initial_lifespan,
             lifespan_growth: self.lifespan_growth,
@@ -91,25 +106,28 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM>
     }
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
-    #[doc = r" infinite or NaN"]
+    #[doc = r" infinite or NaN, or a lifespan is too large"]
     pub fn requantize<To: NMMemoryFireHashingTrait>(
         &self,
     ) -> ::core::result::Result<NMMemoryFireHashingDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
     {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+        use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
         Ok(NMMemoryFireHashingDataCorticalProperties::new(
             self.temporal_depth,
-            self.initial_lifespan,
-            self.lifespan_growth,
-            self.longterm_threshold,
-            self.most_neurons,
+            QuantizedUnsignedIntegerTrait::try_to_quantization(self.initial_lifespan)?,
+            QuantizedUnsignedIntegerTrait::try_to_quantization(self.lifespan_growth)?,
+            QuantizedUnsignedIntegerTrait::try_to_quantization(self.longterm_threshold)?,
+            match self.most_neurons {
+                Some(most) => Some(QuantizedUnsignedIntegerTrait::try_from_quantization(most)?),
+                None => None,
+            },
             self.makes_room,
             QuantizedDecimalTrait::try_to_quantization(self.pattern_firing_potential)?,
             QuantizedDecimalTrait::try_to_quantization(self.recall_threshold)?,
             QuantizedDecimalTrait::try_to_quantization(self.recall_threshold_limit)?,
-            self.refractory_period,
-            self.consecutive_fire_limit,
-            self.snooze_period,
+            QuantizedDecimalTrait::try_to_quantization(self.refractory_period)?,
+            QuantizedUnsignedIntegerTrait::try_from_quantization(self.consecutive_fire_limit)?,
+            QuantizedDecimalTrait::try_to_quantization(self.snooze_period)?,
         ))
     }
 }
@@ -233,28 +251,29 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalVariance<NM> {
 
 //region Neuron Internal
 
-/// A memory neuron: what it remembers, and the state of its recall. 48 bytes with `f32`
+/// A memory neuron: what it remembers, and the state of its recall. 56 bytes with `f32`
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
+#[serde(bound = "")] // only the number types of `NM` are written
 pub struct NMMemoryFireHashingDataNeuronInternal<NM: NMMemoryFireHashingTrait> {
     #[doc = " The pattern it stands for and its life. A slot without a neuron holds the default"]
-    pub memory: MemoryNeuron,
+    pub memory: MemoryNeuron<NM>,
 
     #[doc = " Recall: the charge it has collected, without leak. Its input of one burst is only in the processing buffer"]
     pub charge: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
 
     #[doc = " Recall: how many more bursts the neuron rests for"]
-    pub refractory_countdown: u16,
+    pub refractory_countdown: wrapped::Period<NM::Period>,
 
     #[doc = " Recall: how many times in a row it has fired"]
-    pub consecutive_fires: u16,
+    pub consecutive_fires: NM::FireCount,
 }
 
 impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
     pub const fn new(
-        memory: MemoryNeuron,
+        memory: MemoryNeuron<NM>,
         charge: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
-        refractory_countdown: u16,
-        consecutive_fires: u16,
+        refractory_countdown: wrapped::Period<NM::Period>,
+        consecutive_fires: NM::FireCount,
     ) -> Self {
         Self {
             memory,
@@ -269,12 +288,12 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
     pub fn requantize<To: NMMemoryFireHashingTrait>(
         &self,
     ) -> ::core::result::Result<NMMemoryFireHashingDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+        use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
         Ok(NMMemoryFireHashingDataNeuronInternal::new(
-            self.memory,
+            self.memory.requantize()?,
             QuantizedDecimalTrait::try_to_quantization(self.charge)?,
-            self.refractory_countdown,
-            self.consecutive_fires,
+            QuantizedDecimalTrait::try_to_quantization(self.refractory_countdown)?,
+            QuantizedUnsignedIntegerTrait::try_from_quantization(self.consecutive_fires)?,
         ))
     }
 }
@@ -282,7 +301,12 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
 impl<NM: NMMemoryFireHashingTrait> Default for NMMemoryFireHashingDataNeuronInternal<NM> {
     /// A slot without a neuron
     fn default() -> Self {
-        Self::new(MemoryNeuron::default(), CorticalAreaNeuronPotential::QUANT_ZERO, 0, 0)
+        Self::new(
+            MemoryNeuron::default(),
+            CorticalAreaNeuronPotential::QUANT_ZERO,
+            wrapped::Period::QUANT_ZERO,
+            NM::FireCount::QUANT_ZERO,
+        )
     }
 }
 

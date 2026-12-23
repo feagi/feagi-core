@@ -277,31 +277,23 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         self.train_words.len()
     }
 
-    /// The neurons of an area that fired `age` bursts before the newest one, by index in the area, lowest first. Only the first `neurons`
-    /// are looked at. The newest burst comes from who fired, older ones from the spike trains. Without trains that reach so far back, the
-    /// area counts as silent then
-    pub(super) fn fired_neurons(
+    /// What the first `neurons` neurons of an area did: who fired last, and their spike trains if it has any
+    pub(super) fn area_fires(
         &self,
         area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
         neurons: usize,
-        age: usize,
-    ) -> FiredNeurons<'_> {
-        if age == 0 {
-            let first = first_group.quant_to_usize();
-            let words = &self.fired.store()[first..first + neurons.div_ceil(NEURONS_PER_GROUP)];
-            return FiredNeurons::InWords { words, neurons, word: 0, bits: words.first().copied().unwrap_or(0) };
-        }
-        match self.train_places.get(area.quant_to_usize()).copied().flatten() {
-            Some(place) if age < place.words_per_neuron * BURSTS_PER_WORD => FiredNeurons::InTrains {
-                words: &self.train_words.store()[place.first_word..place.first_word + place.neurons * place.words_per_neuron],
-                words_per_neuron: place.words_per_neuron,
-                neurons: neurons.min(place.neurons),
-                age,
-                next: 0,
-            },
-            _ => FiredNeurons::None,
-        }
+    ) -> AreaFires<'_> {
+        let first = first_group.quant_to_usize();
+        let newest = &self.fired.store()[first..first + neurons.div_ceil(NEURONS_PER_GROUP)];
+        let (trains, words_per_neuron) = match self.train_places.get(area.quant_to_usize()).copied().flatten() {
+            Some(place) => {
+                let words = neurons.min(place.neurons) * place.words_per_neuron;
+                (&self.train_words.store()[place.first_word..place.first_word + words], place.words_per_neuron)
+            }
+            None => (&[][..], 0),
+        };
+        AreaFires { newest, trains, words_per_neuron }
     }
 
     /// If spike trains are kept for an area
@@ -357,54 +349,30 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
     }
 }
 
-/// What [`RayonFiring::fired_neurons`] gives: indexes in the area, lowest first
-pub(super) enum FiredNeurons<'a> {
-    /// From who fired in the newest burst, one bit per neuron
-    InWords {
-        words: &'a [u32],
-        neurons: usize,
-        word: usize,
-        /// What is left of the current word
-        bits: u32,
-    },
-    /// From the spike trains, one bit of each neuron's train
-    InTrains {
-        words: &'a [u32],
-        words_per_neuron: usize,
-        neurons: usize,
-        age: usize,
-        next: usize,
-    },
-    None,
+/// What [`RayonFiring::area_fires`] gives
+#[derive(Clone, Copy)]
+pub(super) struct AreaFires<'a> {
+    /// Who fired in the newest burst, one bit per neuron, 32 neurons to a word
+    pub(super) newest: &'a [u32],
+    /// Neuron after neuron. Empty for an area without spike trains
+    trains: &'a [u32],
+    pub(super) words_per_neuron: usize,
 }
 
-impl Iterator for FiredNeurons<'_> {
-    type Item = u32;
+impl<'a> AreaFires<'a> {
+    pub(super) fn fired_newest(&self, neuron: usize) -> bool {
+        self.newest[neuron / NEURONS_PER_GROUP] >> (neuron % NEURONS_PER_GROUP) & 1 == 1
+    }
 
-    fn next(&mut self) -> Option<u32> {
-        match self {
-            Self::InWords { words, neurons, word, bits } => loop {
-                if *bits != 0 {
-                    let neuron = *word * NEURONS_PER_GROUP + bits.trailing_zeros() as usize;
-                    *bits &= *bits - 1;
-                    // Bits past the last neuron of an area are never set, but fewer may be asked for
-                    return (neuron < *neurons).then_some(neuron as u32);
-                }
-                *word += 1;
-                *bits = *words.get(*word)?;
-            },
-            Self::InTrains { words, words_per_neuron, neurons, age, next } => {
-                while *next < *neurons {
-                    let neuron = *next;
-                    *next += 1;
-                    let train = SpikeTrain::new(&words[neuron * *words_per_neuron..][..*words_per_neuron]);
-                    if train.fired_ago(*age as u32) {
-                        return Some(neuron as u32);
-                    }
-                }
-                None
-            }
-            Self::None => None,
-        }
+    /// The words of one neuron's spike train, none for a neuron without
+    pub(super) fn train(&self, neuron: usize) -> &'a [u32] {
+        self.trains.get(neuron * self.words_per_neuron..(neuron + 1) * self.words_per_neuron).unwrap_or(&[])
+    }
+
+    /// The trains of the 32 neurons of one word of `newest`, or of as many of them as have one
+    pub(super) fn trains_of_word(&self, word: usize) -> &'a [u32] {
+        let words = NEURONS_PER_GROUP * self.words_per_neuron;
+        let end = ((word + 1) * words).min(self.trains.len());
+        &self.trains[(word * words).min(end)..end]
     }
 }

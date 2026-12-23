@@ -48,6 +48,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
     NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
     NMMemoryFireHashingDataNeuronInternal,
@@ -229,17 +230,17 @@ fn legacy_variance() -> NMFeagiLegacyDataCorticalVariance<NMFeagiLegacyQuantStan
 fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
     NMMemoryFireHashingDataCorticalProperties::new(
         core::num::NonZeroU16::new(depth).unwrap(),
-        core::num::NonZeroU32::new(100).unwrap(),
-        1,
-        core::num::NonZeroU32::new(1).unwrap(),
+        memory_wrapped::Lifespan::new(100),
+        memory_wrapped::Lifespan::new(1),
+        memory_wrapped::Lifespan::new(1),
         None,
         true,
         CorticalAreaNeuronPotential::QUANT_ONE,
         CorticalAreaNeuronPotential::QUANT_ONE,
         CorticalAreaNeuronPotential::QUANT_ZERO,
+        memory_wrapped::Period::new(0.0),
         0,
-        0,
-        0,
+        memory_wrapped::Period::new(0.0),
     )
 }
 

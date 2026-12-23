@@ -305,7 +305,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
 
         //region Everything else that keeps a place of the neurons
-        let model_range = matches!(kind, NMKind::MemoryFireHashing(_)).then_some(model_start..model_end);
+        let model_range = match kind {
+            NMKind::MemoryFireHashing(memory) => Some((memory, model_start..model_end)),
+            _ => None,
+        };
         data.memory_areas.move_places(engine_start..engine_end, model_range);
         let first_group = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?.first_group;
         let number_groups = number_neurons.div_ceil(NEURONS_PER_GROUP);

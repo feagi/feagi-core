@@ -114,7 +114,7 @@ fn an_input_that_comes_back_finds_its_memories() {
 fn the_window_starts_again_when_the_inputs_change() {
     let mut brain = two_inputs();
     brain.run(50);
-    let window = |brain: &Brain| brain.engine.rayon_data.memory_areas.areas[0].window.clone();
+    let window = |brain: &Brain| brain.engine.rayon_data.memory_areas.standard_32_bit.areas[0].window.clone();
     assert!(window(&brain).iter().any(|burst| *burst != 0));
     remove_input(&mut brain, id::MEMORY, OTHER);
     assert_eq!(window(&brain), [0; 3]);

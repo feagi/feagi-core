@@ -5,8 +5,7 @@ mod support;
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{
     MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome, MEMORY_FIRE_DELAY_BURSTS,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryNeuron;
-use support::{pattern_of, settings, AreaStorage};
+use support::{pattern_of, settings, AreaStorage, MemoryNeuron};
 
 #[test]
 fn a_lowered_limit_keeps_the_count_until_neurons_expire() {

@@ -3,6 +3,8 @@ mod measurements;
 mod connectome;
 mod allocator;
 mod memory;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_quantization_tests;
 mod memory_edits;
 mod memory_inspection;
 mod learning_edits;

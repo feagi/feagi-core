@@ -18,6 +18,7 @@ use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLa
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
@@ -44,9 +45,8 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use feagi_basis::BurstIndex;
-use crate::parallel_burst_engines::rayon_engine::memory::{is_learning_frozen, RayonMemoryAreas};
+use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
-use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryGate;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
@@ -211,25 +211,16 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         if *bursts_run == 0 {
             return;
         }
-        let levels = modulation.levels();
-        let cortical_lookups = &table_cortical.cortical_lookups;
         memory_areas.run_phase_1(
             &phase_2_neuron_dynamics.neuron_flags,
             &*firing,
             &*table_cortical,
             &*neuron_potentials,
-            &neuron_model_data.memory_fire_hashing_32_bit,
-            &neuron_potentials.memory_fire_hashing_32_bit,
-            &cortical_model_data.memory_fire_hashing_32_bit,
+            &*neuron_model_data,
+            &*cortical_model_data,
             &*delayed_inputs,
             &*learned_mappings,
-            |area| {
-                let table = &cortical_lookups[*area];
-                MemoryGate {
-                    is_frozen: is_learning_frozen(table, &cortical_model_data.memory_fire_hashing_32_bit, &levels),
-                    is_formation_blocked: levels.memory(table.modulation).formation().is_closed(),
-                }
-            },
+            modulation.levels(),
         );
     }
 
@@ -350,9 +341,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             <CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind> as NeuronCPUParallelDynamics<FIQ, NMExclusivePowerQuantFloat32>>::own_spike_train(spike_train),
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
-                }
-                NMKind::ExclusivePower(_) => {
-                    panic!("Other Quants not supported yet!");
                 }
                 NMKind::FeagiLegacy(NMFeagiLegacyQuantKind::Standard32Bit(_)) => {
                     let neuron_potential = unsafe { neuron_potentials.feagi_legacy_32_bit.get_mut_par(neuron_quant_index) };
@@ -504,9 +492,16 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
-                _ => {
-                    panic!("Unsupported QuantKind");
-                }
+                // Each quantization is named, so that a new one has to be placed here before it compiles
+                NMKind::ExclusivePower(
+                    NMExclusivePowerQuantKind::Float16(_) | NMExclusivePowerQuantKind::BFloat16(_) | NMExclusivePowerQuantKind::Float64(_),
+                )
+                | NMKind::ExclusiveDeath(
+                    NMExclusiveDeathQuantKind::Float16(_)
+                    | NMExclusiveDeathQuantKind::BFloat16(_)
+                    | NMExclusiveDeathQuantKind::Float32(_)
+                    | NMExclusiveDeathQuantKind::Float64(_),
+                ) => panic!("Unsupported QuantKind"),
             }
         });
     }
@@ -551,7 +546,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// and before anything makes or removes a memory neuron
     pub(super) fn burst_phase_2c_memory_sources(&mut self) {
         self.memory_areas
-            .run_phase_2c(&self.phase_2_neuron_dynamics.neuron_flags, &self.neuron_model_data.memory_fire_hashing_32_bit);
+            .run_phase_2c(&self.phase_2_neuron_dynamics.neuron_flags, &self.neuron_model_data);
     }
 
     /// What the drivers of modulators did in this burst becomes the signals everything reads from now on. Must
