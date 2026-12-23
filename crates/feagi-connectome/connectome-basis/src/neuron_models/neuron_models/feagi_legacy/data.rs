@@ -1,4 +1,3 @@
-use crate::modulation::FiringFactors;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -123,10 +122,15 @@ pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// area whose leak can change from burst to burst, when the area is edited
     #[serde(skip)]
     pub leaks_with_inputs: bool,
-    /// What modulators make of its threshold and excitability in this burst. The engine writes it before the neurons run, for areas that
-    /// list such modulators only
+    /// What the threshold of each neuron, its offset included, is multiplied with in this burst. The engine keeps this and the next two
     #[serde(skip)]
-    pub firing_factors: Option<FiringFactors>,
+    pub threshold_factor: NM::MembranePotentialQuant,
+    /// The lowest that product counts as: 0 if a modulator of the threshold is listed, else minus infinity
+    #[serde(skip)]
+    pub threshold_floor: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+    /// The chance (0 to 1) in this burst of a neuron at its threshold to fire
+    #[serde(skip)]
+    pub excitability: NM::MembranePotentialQuant,
     /// Bursts from one fire of a run to the next, where the fire limit does something. The engine sets this whenever
     /// the properties of the area are set
     #[serde(skip)]
@@ -147,7 +151,16 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalScratch<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalScratch<NM> {
     fn default() -> Self {
-        Self { leaks_with_inputs: false, firing_factors: None, fire_spacing: None, _p: Default::default() }
+        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+        let one = CorticalAreaNeuronPotential::<NM::MembranePotentialQuant>::QUANT_ONE.deref();
+        Self {
+            leaks_with_inputs: false,
+            threshold_factor: one,
+            threshold_floor: CorticalAreaNeuronPotential::new(QuantizedDecimalTrait::from_quantization(f32::NEG_INFINITY)),
+            excitability: one,
+            fire_spacing: None,
+            _p: Default::default(),
+        }
     }
 }
 

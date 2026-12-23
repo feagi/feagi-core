@@ -12,8 +12,12 @@ pub mod replay;
 
 
 pub use data::*;
+use crate::modulation::ModulatorKind;
 use crate::neuron_layout::linear::NeuronLayoutTagLinear;
 use crate::neuron_models::model_basis::NeuronModel;
+
+/// The kinds of modulators a memory area of this model can list
+pub const MODULATOR_KINDS: &[ModulatorKind] = &[ModulatorKind::MemoryFormation, ModulatorKind::MemoryFreeze];
 
 /// Quantization For the Memory type
 pub trait NMFeagiLegacyMemoryTrait:

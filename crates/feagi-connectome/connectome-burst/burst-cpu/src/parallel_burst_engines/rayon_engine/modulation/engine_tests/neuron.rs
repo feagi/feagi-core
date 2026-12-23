@@ -3,7 +3,6 @@
 
 use super::*;
 use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
-use connectome_basis::modulation::FiringFactors;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 
 /// What the target did in each burst, and whether the driver fired in it
@@ -179,28 +178,17 @@ fn an_edit_of_the_properties_keeps_the_area_modulated() {
 #[test]
 fn an_area_that_lost_its_list_uses_its_own_threshold() {
     let (mut rig, target, driver) = modulated_target(ModulatorKind::FiringThreshold, 100.0, 1.5, 1, 0.0, &[3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    let factors = |rig: &Rig| {
+    // Threshold factor, threshold floor and chance
+    let terms = |rig: &Rig| {
         let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap();
-        rig.engine
-            .rayon_data
-            .cortical_model_data
-            .feagi_legacy_32_bit
-            .get(table.model_cortical_quant_start)
-            .unwrap()
-            .scratch
-            .firing_factors
+        let element = rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start);
+        let scratch = &element.unwrap().scratch;
+        (scratch.threshold_factor, scratch.threshold_floor.deref(), scratch.excitability)
     };
     for _ in 0..6 {
         rig.run_burst();
     }
-    assert_eq!(
-        factors(&rig),
-        Some(FiringFactors {
-            threshold: Some(2.0),
-            chance: None
-        }),
-        "modulated while the driver fires"
-    );
+    assert_eq!(terms(&rig), (2.0, 0.0, 1.0), "modulated while the driver fires");
     assert_eq!(
         rig.engine.rayon_data.phase_1_cortical_dynamics.cortical_indexes_dynamics.store(),
         &[target]
@@ -215,10 +203,61 @@ fn an_area_that_lost_its_list_uses_its_own_threshold() {
     );
     rig.replace(plan(vec![placement(modulator, driver, Some(0))], vec![vec![0]], vec![]))
         .unwrap();
-    assert_eq!(factors(&rig), None);
+    assert_eq!(terms(&rig), (1.0, f32::NEG_INFINITY, 1.0));
     assert!(rig.engine.rayon_data.phase_1_cortical_dynamics.cortical_indexes_dynamics.is_empty());
     rig.run_burst();
     assert!(rig.fires(target)[0], "back to its own threshold of 1");
+}
+
+/// Modulators taken away while in effect: a negative threshold is below 0 again, and the chance is the area's own. An edit of that
+/// chance then counts
+#[test]
+fn removed_modulators_give_back_the_floor_and_the_chance() {
+    for (kind, percent, threshold, input) in [
+        (ModulatorKind::FiringThreshold, 50.0, -1.0, -0.5),
+        (ModulatorKind::FiringProbability, -100.0, 1.0, 1.5),
+    ] {
+        let mut rig = Rig::new(1);
+        let source = rig.add_power(input);
+        let target = rig.add_legacy(
+            Legacy {
+                threshold,
+                ..Legacy::default()
+            },
+            None,
+        );
+        rig.connect(source, target, 1.0);
+        let driver = rig.add_driver_fed_by_power();
+        let modulator = settings(kind, percent, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE);
+        let mut step = plan(vec![placement(modulator, driver, None)], vec![vec![0]], vec![]);
+        step.areas = vec![(target, ModulatorListIndex::new(1))];
+        rig.replace(step).unwrap();
+        (0..4).for_each(|_| rig.run_burst());
+        assert!(!rig.fires(target)[0], "{kind:?} in effect");
+        rig.replace(plan(vec![placement(modulator, driver, Some(0))], vec![vec![0]], vec![]))
+            .unwrap();
+        rig.run_burst();
+        assert!(rig.fires(target)[0], "{kind:?} taken away");
+
+        let start = rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap().model_cortical_quant_start;
+        let element = rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(start).unwrap();
+        let mut properties = NeuronModelEditableCorticalProperties::<NMFeagiLegacyQuantStandard32Bit> {
+            universal_properties: universal(1.0),
+            cortical_properties: element.properties.clone(),
+            cortical_variance: element.variance.clone(),
+        };
+        properties.cortical_properties.excitability = CorticalAreaNeuronPotential::new(0.0);
+        rig.edit(
+            ConnectomeEditCorticalAreaProperties {
+                engine_cortical_index: target,
+                new_properties: NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)),
+            }
+            .into(),
+        )
+        .unwrap();
+        rig.run_burst();
+        assert!(!rig.fires(target)[0], "with an excitability of 0");
+    }
 }
 
 /// A target with these properties that gets `input` in every burst and lists one modulator, whose driver fires in every burst from the second

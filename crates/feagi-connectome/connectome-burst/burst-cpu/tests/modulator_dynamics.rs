@@ -1,12 +1,9 @@
 //! What modulators do, without an engine: the golden traces of the previous engine, how the signals of a list add up, and how long
 //! effects last
 
-use burst_cpu::modulator_dynamics::{
-    modulator_signal, step_modulator, LeakModulation, MappingModulation, MemoryModulation, ModulatedStrength, ModulationLevels, ModulatorSignal,
-};
-use connectome_basis::modulation::{
-    FiringFactors, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming,
-};
+use burst_cpu::modulator_dynamics::{modulator_signal, step_modulator, LeakModulation, MappingModulation, ModulatedStrength, ModulationLevels, ModulatorSignal};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
+use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -374,12 +371,14 @@ fn list_zero_and_kinds_for_other_targets_change_nothing() {
         (ModulatorKind::Leak, 50.0),
         (ModulatorKind::MemoryFreeze, 50.0),
     ]);
+    let memory = |levels: ModulationLevels<'_>, list: List| MemoryModulation::of(levels.list(list).signals());
+    let unchanged = MemoryModulation::of(std::iter::empty());
     let of_none = on_one_list(&signals, |levels, _| {
-        (levels.mapping(List::NONE), levels.leak(List::NONE), levels.memory(List::NONE))
+        (levels.mapping(List::NONE), levels.leak(List::NONE), memory(levels, List::NONE))
     });
-    assert_eq!(of_none, (MappingModulation::NONE, LeakModulation::NONE, MemoryModulation::NONE));
-    let only_gate = on_one_list(&signals[..1], |levels, list| (levels.leak(list), levels.memory(list)));
-    assert_eq!(only_gate, (LeakModulation::NONE, MemoryModulation::NONE));
+    assert_eq!(of_none, (MappingModulation::NONE, LeakModulation::NONE, unchanged));
+    let only_gate = on_one_list(&signals[..1], |levels, list| (levels.leak(list), memory(levels, list)));
+    assert_eq!(only_gate, (LeakModulation::NONE, unchanged));
     // Only a gate closes a connection. One that lists just a reward stays open, whether the reward comes or not
     for signal in [0.0, 1.0] {
         let rewarded = on_one_list(
@@ -404,40 +403,21 @@ fn list_zero_and_kinds_for_other_targets_change_nothing() {
 #[test]
 #[should_panic]
 fn reading_a_list_that_does_not_exist_stops() {
-    on_one_list(&[], |levels, _| levels.memory(List::new(9)));
+    on_one_list(&[], |levels, _| levels.list(List::new(9)).signals().count());
 }
 
 #[test]
-fn factors_of_an_area_are_only_there_for_the_kinds_it_lists() {
+fn leak_factors_come_from_the_leak_kinds_alone() {
     let signals = active(&[
         (ModulatorKind::FiringThreshold, 100.0),
         (ModulatorKind::Leak, 400.0),
         (ModulatorKind::ConstantLeak, -100.0),
         (ModulatorKind::FiringThreshold, 50.0),
     ]);
-    let (leak, firing) = on_one_list(&signals, |levels, list| (levels.leak(list), levels.firing(list)));
+    let leak = on_one_list(&signals, |levels, list| levels.leak(list));
     assert_eq!(
         (leak.modulate_leak(0.1), leak.modulate_leak(0.5), leak.modulate_constant_leak(2.0)),
         (0.5, 1.0, 0.0)
-    );
-    assert_eq!(
-        firing,
-        FiringFactors {
-            threshold: Some(3.0),
-            chance: None
-        }
-    );
-    // Listed and silent is a factor of 1, not none
-    let silent = [ModulatorSignal {
-        kind: ModulatorKind::FiringProbability,
-        signal: 0.0,
-    }];
-    assert_eq!(
-        on_one_list(&silent, |levels, list| levels.firing(list)),
-        FiringFactors {
-            threshold: None,
-            chance: Some(1.0)
-        }
     );
     assert_eq!(LeakModulation::NONE.modulate_leak(0.25), 0.25);
 }
@@ -462,7 +442,7 @@ fn two_gates_on_one_list_give_the_larger_signal() {
 
 #[test]
 fn memory_formations_multiply_and_freezes_add_up() {
-    let read = |modulators: &[(ModulatorKind, f32)]| on_one_list(&active(modulators), |levels, list| levels.memory(list));
+    let read = |modulators: &[(ModulatorKind, f32)]| MemoryModulation::of(active(modulators).into_iter());
     // (1 - 0.5) * (1 - 0.5) = 0.25; added they would close it (0), and the larger alone would give 0.5
     let halved_twice = read(&[(ModulatorKind::MemoryFormation, -50.0), (ModulatorKind::MemoryFormation, -50.0)]);
     assert_eq!(halved_twice.formation().apply(1.0).to_bits(), 0.25f32.to_bits());
@@ -478,11 +458,8 @@ fn two_of_every_other_kind_that_is_a_factor_multiply_too() {
     let learning = on_one_list(&two(ModulatorKind::LearningRate), |levels, list| levels.mapping(list));
     let leak = on_one_list(&two(ModulatorKind::Leak), |levels, list| levels.leak(list));
     let constant_leak = on_one_list(&two(ModulatorKind::ConstantLeak), |levels, list| levels.leak(list));
-    let threshold = on_one_list(&two(ModulatorKind::FiringThreshold), |levels, list| levels.firing(list));
-    let chance = on_one_list(&two(ModulatorKind::FiringProbability), |levels, list| levels.firing(list));
     assert_eq!(learning.learning_rate().factor(), 3.0);
     assert_eq!((leak.modulate_leak(0.125), constant_leak.modulate_constant_leak(0.125)), (0.375, 0.375));
-    assert_eq!((threshold.threshold, chance.chance), (Some(3.0), Some(3.0)));
 }
 
 /// One of them in effect is enough, wherever it is on the list
@@ -493,7 +470,7 @@ fn any_freeze_of_a_list_freezes() {
         signal,
     };
     for signals in [[signal(1.0), signal(0.0)], [signal(0.0), signal(1.0)]] {
-        assert!(on_one_list(&signals, |levels, list| levels.memory(list)).is_frozen());
+        assert!(on_one_list(&signals, |levels, list| MemoryModulation::of(levels.list(list).signals())).is_frozen());
     }
 }
 

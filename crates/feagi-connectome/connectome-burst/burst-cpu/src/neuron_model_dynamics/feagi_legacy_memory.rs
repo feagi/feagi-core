@@ -2,7 +2,8 @@ use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryNeuronDy
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
-use connectome_basis::modulation::FiringFactors;
+use crate::modulator_dynamics::{ModulatedStrength, ModulatorList, ModulatorSignal};
+use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -19,6 +20,40 @@ pub mod pattern_index;
 pub(crate) mod record_pool;
 pub mod replay;
 
+/// What a memory area makes of its modulators in this burst
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemoryModulation {
+    /// Product of the formation factors, from 1. Limited to 0 to 1 when read
+    formation: f32,
+    /// Sum of the freeze signals
+    freeze: f32,
+}
+
+impl MemoryModulation {
+    /// Reads the signals in the order of the list, as that decides the last digit. Without any it changes nothing
+    pub fn of(signals: impl Iterator<Item = ModulatorSignal>) -> Self {
+        let mut modulation = Self { formation: 1.0, freeze: 0.0 };
+        for ModulatorSignal { kind, signal } in signals {
+            match kind {
+                ModulatorKind::MemoryFormation => modulation.formation *= 1.0 + signal,
+                ModulatorKind::MemoryFreeze => modulation.freeze += signal,
+                _ => {}
+            }
+        }
+        modulation
+    }
+
+    /// Closed: the area forms no new memory neurons. Known patterns still fire
+    pub fn formation(&self) -> ModulatedStrength {
+        ModulatedStrength::from_factor(self.formation.clamp(0.0, 1.0))
+    }
+
+    /// The area is a full snapshot: nothing is created, ages, expires or is promoted
+    pub fn is_frozen(&self) -> bool {
+        self.freeze > 0.0
+    }
+}
+
 // Memory areas must run in EVERY burst, whatever input they get, like Power. A neuron whose pattern was seen fires without any input, its
 // pending fires move by one per burst, and its area ages its neurons and moves its window. So this model can't be lazy (skipped until
 // it gets input), once the engine can do that for others
@@ -26,7 +61,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ
 for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFeagiLegacyMemoryTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
-        _firing_factors: FiringFactors,
+        _modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,

@@ -7,7 +7,7 @@ pub mod feagi_legacy_memory;
 
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::{BurstDelta, BurstIndex};
-use connectome_basis::modulation::FiringFactors;
+use crate::modulator_dynamics::ModulatorList;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -24,8 +24,8 @@ where
     fn process_model_cortical_area_dynamics(
         // TODO does this need BurstDelta?
         layout_context: &NeuronLayoutOf<FIQ, NM>,
-        // What modulators make of the firing of its neurons in this burst. Only models that modulators can act on use it
-        firing_factors: FiringFactors,
+        // The modulators of the area, with their signals of the burst before. Models that take none ignore them
+        modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
@@ -33,7 +33,7 @@ where
         // TODO may be best to have the ability to read prior neuron spiking data for memory
     ) -> (); // TODO return type?
 
-    /// called per area whenever its properties are set, for what its neurons would otherwise each work out from them
+    /// called per area when its properties are set or the modulators replaced. Fills what its neurons read, as without modulators
     fn process_model_cortical_area_properties(_cortical_properties: &NM::CorticalDataProperties, _cortical_scratch: &mut NM::CorticalDataScratch) {}
 
     /// called per neuron, outputs the firing potential (to processing buffer) to be further post processed (or ignored) and if we are firing

@@ -6,7 +6,7 @@ use super::*;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
 use crate::data::containers::modulator::ModulatorListError;
-use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
+use crate::data::containers::modulator::acts_on_mappings;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError,
@@ -82,7 +82,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         properties.rule.is_associative = true;
         plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::Settings)?;
 
-        self.check_list(&modulators, Some(ModulatorTarget::Mapping)).map_err(Error::Modulators)?;
+        self.check_list(&modulators, acts_on_mappings).map_err(Error::Modulators)?;
         if let Some(area) =
             self.learning_into_reward_driver(Some((CorticalMappingVoxelToVoxelIdentifier { source, destination }, &[&modulators[..]])))
         {

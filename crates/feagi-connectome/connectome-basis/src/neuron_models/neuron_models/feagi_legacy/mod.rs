@@ -6,8 +6,13 @@ pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
 pub use data::*;
+use crate::modulation::ModulatorKind;
 use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use crate::neuron_models::model_basis::NeuronModel;
+
+/// The kinds of modulators an area of this model can list
+pub const MODULATOR_KINDS: &[ModulatorKind] =
+    &[ModulatorKind::FiringThreshold, ModulatorKind::Leak, ModulatorKind::ConstantLeak, ModulatorKind::FiringProbability];
 
 /// The main neuron model used by FEAGI, effectively an extended LIF model
 pub trait NMFeagiLegacyTrait:

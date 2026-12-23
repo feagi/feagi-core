@@ -13,8 +13,8 @@ use super::leak_regulation::RayonLeakRegulation;
 use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
-use connectome_basis::modulation::{FiringFactors, ModulatorListIndex};
-use crate::modulator_dynamics::ModulatedStrength;
+use connectome_basis::modulation::ModulatorListIndex;
+use crate::modulator_dynamics::{ModulatedStrength, ModulatorList};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
@@ -247,8 +247,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.modulation.keep_graded_charges(&self.table_cortical, &self.neuron_potentials);
     }
 
-    /// Areas whose neurons need something worked out for all of them: what modulators make of their threshold and chance to fire. Must run
-    /// before the neurons
+    /// Areas whose neurons need something worked out for all of them: those with a modulator of their threshold or chance to fire.
+    /// Must run before the neurons
     pub(super) fn burst_phase_1d_area_dynamics(&mut self) {
         // The data of an area is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;
@@ -257,14 +257,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             let area = this.table_cortical.cortical_lookups.get(*area).unwrap();
             with_neuron_model!(
                 area.neuron_model_quant_identifier,
-                NM => this.process_area::<NM>(area, levels.firing(area.modulation)),
+                NM => this.process_area::<NM>(area, levels.list(area.modulation)),
                 _ => panic!("Unsupported QuantKind")
             );
         });
     }
 
     /// [`Self::burst_phase_1d_area_dynamics`] for a single area. Must not run for the same one in parallel!
-    fn process_area<NM>(&self, area: &RayonTableCorticalElement<FIQ>, firing_factors: FiringFactors)
+    fn process_area<NM>(&self, area: &RayonTableCorticalElement<FIQ>, modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>)
     where
         NM: RayonNeuronModel,
         CPUParallelNeuronDynamics<FIQ, NM::QuantKind>: NeuronCPUParallelDynamics<FIQ, NM>,
@@ -274,7 +274,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let data = unsafe { NM::cortical_data(&self.cortical_model_data).get_mut_par(area.model_cortical_quant_start) };
         <CPUParallelNeuronDynamics<FIQ, NM::QuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_cortical_area_dynamics(
             layout,
-            firing_factors,
+            modulators,
             &data.properties,
             &mut data.internal,
             &mut data.scratch,

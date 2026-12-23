@@ -17,6 +17,7 @@ use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
 use crate::neuron_model_dynamics::feagi_legacy_memory::replay::{pack_fired, ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
@@ -141,7 +142,8 @@ pub(super) fn is_learning_frozen<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyM
     saved: &MemoryCorticalData<FIQ, NM>,
     levels: &ModulationLevels<'_>,
 ) -> bool {
-    saved.get(area.model_cortical_quant_start).is_some_and(|element| element.internal.is_learning_frozen) || levels.memory(area.modulation).is_frozen()
+    saved.get(area.model_cortical_quant_start).is_some_and(|element| element.internal.is_learning_frozen)
+        || MemoryModulation::of(levels.list(area.modulation).signals()).is_frozen()
 }
 
 /// A memory that a pattern made fire, for the burst the fire happens in. Learned mappings read these only for an end whose window is not longer
@@ -490,7 +492,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         let table = &fires.table.cortical_lookups[self.cortical_index];
         let gate = MemoryGate {
             is_frozen: is_learning_frozen(table, cortical, levels),
-            is_formation_blocked: levels.memory(table.modulation).formation().is_closed(),
+            is_formation_blocked: MemoryModulation::of(levels.list(table.modulation).signals()).formation().is_closed(),
         };
         // SAFETY: every area has its own cortical element of the memory model (the allocator gives each its own index), and only this
         // area's task touches it in phase 1. Phase 2 reads it, but it doesn't run now
