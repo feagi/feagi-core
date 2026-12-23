@@ -30,7 +30,7 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 #[cfg(feature = "allow-reshape-edits")]
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 
 /// One modulator: what it is, what it watches, and where it is in its effect
@@ -116,10 +116,14 @@ impl RayonModulation {
     pub(super) fn step<FIQ: FeagiIndexQuantization>(&mut self, table_cortical: &RayonTableCorticalCollection<FIQ>, firing: &RayonFiring<FIQ>) {
         for (modulator, signal) in self.modulators.iter_mut().zip(&mut self.signals) {
             let Some(driver) = modulator.driver else { continue };
-            let area = table_cortical.area(driver);
-            let fired = firing.first_fired(area.first_group, area.number_neurons());
-            // The charge only matters if it is graded
-            let fired_with = fired.map(|neuron| modulator.graded_start.map_or(0.0, |start| self.graded.charge(start + neuron)));
+            // The charge only matters if it is graded, so only then is the first neuron that fired looked for
+            let fired_with = match modulator.graded_start {
+                None => (firing.activity(driver) > FIQ::NeuronIndexCountQuant::QUANT_ZERO).then_some(0.0),
+                Some(start) => {
+                    let area = table_cortical.area(driver);
+                    firing.first_fired(area.first_group, area.number_neurons()).map(|neuron| self.graded.charge(start + neuron))
+                }
+            };
             let is_in_effect = step_modulator(&mut modulator.state, modulator.settings.timing(), fired_with);
             signal.signal = modulator_signal(&modulator.settings, is_in_effect, modulator.state.held_potential);
         }

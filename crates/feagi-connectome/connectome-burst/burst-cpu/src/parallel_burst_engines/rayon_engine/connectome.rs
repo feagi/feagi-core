@@ -43,7 +43,7 @@ use connectome_basis::visualization::{
 use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use feagi_basis::{BurstDelta, BurstIndex};
 use crate::parallel_burst_engines::rayon_engine::leak_regulation;
@@ -559,9 +559,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             let groups = area.first_group.quant_to_usize()..area.first_group.quant_to_usize() + area.number_neurons.div_ceil(NEURONS_PER_GROUP);
             match area.kind {
                 RayonVisualizedAreaKind::EveryNeuron => write_fired_words(bytes, &fired[groups]),
-                // TODO from the activity of whole areas, once there is a phase for it (step 5 of the design)
                 RayonVisualizedAreaKind::AnyNeuron => {
-                    let is_any_firing = fired[groups].iter().any(|word| *word != 0);
+                    let is_any_firing = firing.activity(area.area) > FIQ::NeuronIndexCountQuant::QUANT_ZERO;
                     bytes.copy_from_slice(&[VoxelBitPacked::from(is_any_firing), 0, 0, 0]);
                 }
             }
