@@ -220,16 +220,6 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
             })
             .sum()
     }
-
-    /// Drops everything on its way to an area
-    // TODO call this from the reset of an area, once there is one
-    #[allow(dead_code)]
-    pub fn forget_area(&mut self, area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>) {
-        if let Some(area) = self.areas.get_mut(area) {
-            area.pending.clear();
-            area.has_pending.store_mut().fill(false);
-        }
-    }
 }
 
 impl<FIQ: FeagiIndexQuantization> AreaWithDelayedInputs<FIQ> {

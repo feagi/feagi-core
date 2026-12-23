@@ -227,34 +227,6 @@ fn what_is_sent_is_fixed_when_the_source_fires() {
     assert_eq!(charge, [0.0, 0.0, 0.0, 8.0, 15.0, 21.0, 21.0, 21.0]);
 }
 
-#[test]
-fn what_is_on_its_way_to_an_area_can_be_dropped() {
-    let mut engine = new_engine();
-    let source = (add_area(&mut engine, 1, 1.0), 1);
-    let destinations = [1.0, 1.0].map(|psp| (add_area(&mut engine, 2, psp), 2));
-    for destination in destinations {
-        connect(&mut engine, source, destination, 1.0, 5);
-    }
-    fire(&mut engine, &source.0, 0);
-    run_burst(&mut engine);
-    let area = engine
-        .rayon_data
-        .table_cortical
-        .cortical_lookups
-        .get(destinations[0].0)
-        .unwrap()
-        .delayed_inputs
-        .unwrap();
-    engine.rayon_data.delayed_inputs.forget_area(area);
-    for burst in 1..10 {
-        run_burst(&mut engine);
-        assert_eq!(charges(&engine, destinations[0]), [0.0, 0.0]);
-        assert_eq!(got_input(&engine, destinations[0]), [false, false]);
-        assert_eq!(got_input(&engine, destinations[1]), [burst == 4, burst == 4]);
-    }
-    assert_eq!(charges(&engine, destinations[1]), [1.0, 1.0]);
-}
-
 /// The removed area has the first ring, gets delayed inputs, and sends the only delayed inputs of another area. What it sent before still
 /// arrives, nothing else of the others changes, and the next area in its place starts with nothing on its way
 #[test]

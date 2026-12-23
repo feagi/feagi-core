@@ -1068,11 +1068,6 @@ impl Brain {
         data.spike_train_bursts(&area.index)
     }
 
-    fn keeps_spike_trains(&mut self) -> bool {
-        let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
-        data.keeps_spike_trains()
-    }
-
     /// The neurons of `area` that fired in each of `bursts` bursts
     fn fires_of(&mut self, area: &Area, bursts: usize) -> Vec<Vec<usize>> {
         (0..bursts).map(|_| self.burst().fired(area)).collect()
@@ -1290,7 +1285,7 @@ fn memory_areas_without_a_twin_have_no_replay_and_keep_no_spike_trains() {
         brain.burst();
     }
     assert_eq!(brain.pool(&memory), None);
-    assert!(!brain.keeps_spike_trains());
+    assert_eq!([&source, &memory.area].map(|area| brain.spike_train_bursts(area)), [0, 0]);
 }
 
 //endregion

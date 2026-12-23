@@ -1,5 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring, VisualizationBytes, NEURONS_PER_GROUP};
+use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring, write_fired_words, NEURONS_PER_GROUP};
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use super::measurements::BurstMeasurements;
@@ -56,8 +56,10 @@ use half::{bf16, f16};
 // TODO Macroize all this
 
 pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
-    /// What neurons leave to chance is worked out from the count of bursts here, since the first cortical area was
-    /// added. Nothing but adding the first area to an empty engine may start it over, or other neurons would fire
+    /// Bursts finished since the first cortical area was added, the only count of them. What neurons leave to chance and
+    /// where delayed inputs are both follow from it. Nothing but adding the first area to an empty engine may start it over,
+    /// or other neurons would fire
+    pub(super) bursts_run: u64,
     pub measurements: BurstMeasurements,
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
@@ -92,6 +94,7 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
     fn default() -> Self {
         Self {
+            bursts_run: 0,
             measurements: BurstMeasurements::default(),
             phase_1_cortical_dynamics: RayonPhase1CorticalDynamics { cortical_indexes_dynamics: QuantIndexedVector::default() },
             phase_2_neuron_dynamics: RayonPhase2NeuronDynamics { neuron_indexes_dynamics: QuantIndexedVector::default(), neuron_flags: QuantIndexedVector::default() },
@@ -161,9 +164,16 @@ impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonConnectome<
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
-    /// For checks: true if the firing phase keeps spike trains of any area
-    pub fn keeps_spike_trains(&self) -> bool {
-        self.firing.keeps_any_spike_trains()
+    /// Counts the burst that started at `started`, once all of its phases ran
+    pub(super) fn finish_burst(&mut self, started: std::time::Instant) {
+        self.bursts_run = self.bursts_run.saturating_add(1);
+        self.measurements.finish_burst(started, self.bursts_run);
+    }
+
+    /// The bursts whose neurons have fired, the current one included, for the phases behind the firing phase. A spike
+    /// train holds no fire from before it was kept, so nothing older than this is in any of them
+    pub(super) fn bursts_fired(&self) -> u32 {
+        u32::try_from(self.bursts_run.saturating_add(1)).unwrap_or(u32::MAX)
     }
 
     /// For checks: how many bursts back the firing phase keeps the spike trains of an area, 0 for none
@@ -190,10 +200,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             firing,
             delayed_inputs,
             learned_mappings,
+            bursts_run,
             ..
         } = self;
         // Before the first burst there is nothing to remember
-        if firing.bursts_recorded() == 0 {
+        if *bursts_run == 0 {
             return;
         }
         let levels = modulation.levels();
@@ -498,36 +509,37 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
     /// The firing phase (`firing.rs`): what the neurons did, worked out once for everyone. Must run in every burst, right
     /// after the neuron dynamics. `visualization` is a slot to fill, if a visualization is due and one is free
-    pub(super) fn burst_phase_3_firing(&mut self, mut visualization: Option<&mut BurstVisualizationData<FIQ>>) {
+    pub(super) fn burst_phase_3_firing(&mut self, visualization: Option<&mut BurstVisualizationData<FIQ>>) {
         let RayonConnectome { phase_3_visualization: layout, firing, phase_2_neuron_dynamics, table_cortical, .. } = self;
-
-        if let Some(visualization) = visualization.as_deref_mut() {
-            visualization.version = VISUALIZATION_VERSION;
-            visualization.change_counter = layout.change_counter;
-            let bits = &mut visualization.bit_data;
-            if bits.store().len() != layout.number_bytes {
-                *bits = BitBatchParDataVector::new_uniform(
-                    NeuronVisualizationVoxelBitIndex::quant_from_usize_unchecked(layout.number_bytes * VoxelBitPacked::BITS as usize),
-                    0,
-                );
-            }
-        }
-        let bytes = visualization.as_deref_mut().map(|visualization| VisualizationBytes::new(visualization.bit_data.store_mut().as_mut_slice()));
         let table_cortical = &*table_cortical;
-        firing.record(&phase_2_neuron_dynamics.neuron_flags, bytes, |area| {
-            let area = table_cortical.cortical_lookups.get(*area).unwrap();
-            (area.first_group, area.visualization_start.map(|start| start.quant_to_usize()))
-        });
+        firing.record(&phase_2_neuron_dynamics.neuron_flags, |area| table_cortical.cortical_lookups.get(*area).unwrap().first_group);
 
-        // TODO from the activity of whole areas, once there is a phase for it (step 5 of the design). Until then
-        //  as before, a loop of its own over the few areas that show a single voxel
         let Some(visualization) = visualization else { return };
-        let bytes = visualization.bit_data.store_mut().as_mut_slice();
+        visualization.version = VISUALIZATION_VERSION;
+        visualization.change_counter = layout.change_counter;
+        let bits = &mut visualization.bit_data;
+        if bits.store().len() != layout.number_bytes {
+            *bits = BitBatchParDataVector::new_uniform(
+                NeuronVisualizationVoxelBitIndex::quant_from_usize_unchecked(layout.number_bytes * VoxelBitPacked::BITS as usize),
+                0,
+            );
+        }
+
+        // Areas are in order and leave no gaps, so each takes its bytes off the front of what remains
         let fired = firing.fired().store().as_slice();
-        for area in layout.areas.iter().filter(|area| area.kind == RayonVisualizedAreaKind::AnyNeuron) {
+        let mut remaining = bits.store_mut().as_mut_slice();
+        for area in &layout.areas {
+            let (bytes, rest) = remaining.split_at_mut(area.number_bytes());
+            remaining = rest;
             let groups = area.first_group.quant_to_usize()..area.first_group.quant_to_usize() + area.number_neurons.div_ceil(NEURONS_PER_GROUP);
-            let is_any_firing = fired[groups].iter().any(|word| *word != 0);
-            bytes[area.start..area.start + VISUALIZATION_AREA_ALIGNMENT_BYTES].copy_from_slice(&[VoxelBitPacked::from(is_any_firing), 0, 0, 0]);
+            match area.kind {
+                RayonVisualizedAreaKind::EveryNeuron => write_fired_words(bytes, &fired[groups]),
+                // TODO from the activity of whole areas, once there is a phase for it (step 5 of the design)
+                RayonVisualizedAreaKind::AnyNeuron => {
+                    let is_any_firing = fired[groups].iter().any(|word| *word != 0);
+                    bytes.copy_from_slice(&[VoxelBitPacked::from(is_any_firing), 0, 0, 0]);
+                }
+            }
         }
     }
 
@@ -554,7 +566,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     pub(super) fn burst_phase_4_axon_bundle_dynamics(&mut self, current_burst: &BurstIndex) {
         // Per axon bundle data is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;
-        let bursts_recorded = this.firing.bursts_recorded();
+        let bursts_recorded = this.bursts_fired();
 
         this.phase_4_axon_bundle_dynamics.axon_bundle_indexes_dynamics.rayon_iter().for_each(|axon_bundle| {
             let axon_bundle = this.table_axon_bundle.axon_bundle_lookups.get(*axon_bundle).unwrap();
@@ -739,7 +751,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// Every neuron adds up the input slots its synapses wrote to, as the potential it starts the next
     /// burst with. Must run after all synapses, as it clears the outgoing potential they read
     pub(super) fn burst_phase_6_synapse_consolidation(&mut self) {
-        self.delayed_inputs.find_places_in_rings(self.measurements.bursts_run());
+        self.delayed_inputs.find_places_in_rings(self.bursts_run);
 
         // Per neuron data is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;

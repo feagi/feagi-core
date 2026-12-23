@@ -470,6 +470,7 @@ fn sort_by_key(found: &mut [Candidate]) {
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// Runs one of the phases of learned links: borrows what they read, and gives the mappings, which they write
     fn with_learned_reads(&mut self, current_burst: &BurstIndex, run: impl FnOnce(&mut Vec<RayonLearnedMapping<FIQ>>, &LearnedReads<'_, FIQ>)) {
+        let bursts_recorded = self.bursts_fired();
         let RayonConnectome {
             learned_mappings,
             table_cortical,
@@ -495,7 +496,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             cortical: &cortical_model_data.memory_fire_hashing_32_bit,
             memory_areas: &*memory_areas,
             modulation: &*modulation,
-            bursts_recorded: firing.bursts_recorded(),
+            bursts_recorded,
             current_burst,
         };
         run(&mut learned_mappings.mappings, &reads);

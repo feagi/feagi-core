@@ -483,9 +483,10 @@ mod reshaping {
             let model = with_neurogenesis!(step.cortical_area_neurogenesis, n, NM => self.add_model_data::<NM>(n, kind, None, data))?;
 
             // Starting over with the first area of a genome makes its first burst the same one for what is left
-            // to chance, however many ran before. The worker runs no bursts until all of the genome is loaded. The measurements share
-            // that count, so they start over with it, and nothing else may set it back
+            // to chance, however many ran before. The worker runs no bursts until all of the genome is loaded. Nothing else may set
+            // the count of bursts back
             if self.cortical_areas.iter().all(Option::is_none) {
+                data.bursts_run = 0;
                 data.measurements.start_over();
                 // What happened before belongs to no neuron of it
                 data.memory_areas = Default::default();
