@@ -298,6 +298,8 @@ pub struct VoxelToVoxelGeneratedSynapseMapping<FIQ: FeagiIndexQuantization> {
 pub enum ConnectivityRuleMapperInitError {
     #[error("Number of synapses to generate exceeds the synapse index quantization")]
     TooManySynapses,
+    #[error("A length of an area is more than the 32 bits the randomizer hashes")]
+    LengthAboveHash,
     #[error("A pattern contains a negative number, which cannot be the position of a voxel")]
     NegativePosition,
     // TODO add more

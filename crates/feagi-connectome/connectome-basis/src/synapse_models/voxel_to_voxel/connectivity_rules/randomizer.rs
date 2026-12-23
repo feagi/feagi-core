@@ -6,7 +6,6 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::SeededRandom;
 use serde::{Deserialize, Serialize};
 
 /// Connectivity Generator (Voxel to Voxel) that connects every source neuron to one destination voxel,
@@ -33,6 +32,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperRandomizer<FIQ> {
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, seed: u64) -> Result<Self, ConnectivityRuleMapperInitError> {
         let ([source_x, source_y, source_z], source_density) = voxel_size_and_density(&source_layout);
         let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
+        // The hash is over 32 bit numbers, as earlier FEAGI versions had it, so every length has to fit them
+        let lengths = [source_x, source_y, source_z, source_density].into_iter().chain(destination_size);
+        if lengths.into_iter().any(|length| length.quant_to_u64_unchecked() > u64::from(u32::MAX)) {
+            return Err(ConnectivityRuleMapperInitError::LengthAboveHash);
+        }
         // Without a destination voxel there is nothing to draw from
         let drawn_voxels = u64::from(!destination_size.iter().any(|length| length.is_zero()));
 
@@ -120,15 +124,82 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 const AXIS_SALTS: [u32; 3] = [0, 1, 2];
 
 /// The destination voxel for one neuron of a source voxel. The seed is a fixed 64 bits, as it is hashed and a
-/// genome means the same wiring at every index level
+/// genome means the same wiring at every index level. All places are known to fit the 32 bits that are hashed
 fn drawn_voxel<N: QuantizedUnsignedIntegerTrait>(seed: u64, source_voxel: [N; 3], source_place: N, destination_size: [N; 3]) -> [N; 3] {
     let [x, y, z] = source_voxel;
-    let neuron = SeededRandom::from_seed(seed)
-        .with_position(x.quant_to_usize())
-        .with_position(y.quant_to_usize())
-        .with_position(z.quant_to_usize())
-        .with_position(source_place.quant_to_usize());
-    [0, 1, 2].map(|axis| N::quant_from_usize_unchecked(neuron.with(AXIS_SALTS[axis]).below(destination_size[axis].quant_to_usize())))
+    let neuron = [x, y, z, source_place].iter().fold(SeededRandom::from_seed(seed), |neuron, place| neuron.with(place.quant_to_u32_unchecked()));
+    [0, 1, 2].map(|axis| N::from_quantization_unchecked(neuron.with(AXIS_SALTS[axis]).below(destination_size[axis].quant_to_u32_unchecked())))
+}
+
+/// A random looking number that is worked out, not drawn, from the seed of a rule and the place of a
+/// neuron. The same ones always give the same number, on every platform. The order they are added in matters
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SeededRandom(u32);
+
+// The numbers of the PCG hash (RXS-M-XS, 32 bit), as earlier FEAGI versions used them. All numbers here are
+// part of every result: changing one wires the genomes that use the randomizer anew!
+const PCG_MULTIPLIER: u32 = 747_796_405;
+const PCG_INCREMENT: u32 = 2_891_336_453;
+const PCG_OUTPUT_MULTIPLIER: u32 = 277_803_737;
+/// Added before each number, so that a 0 changes the result as well
+const STEP: u32 = 0x9E37_79B9;
+
+impl SeededRandom {
+    const fn from_seed(seed: u64) -> Self {
+        Self(pcg_hash(pcg_hash(low_half(seed)) ^ high_half(seed)))
+    }
+
+    /// Another number for every value
+    const fn with(self, value: u32) -> Self {
+        Self(pcg_hash(self.0.wrapping_add(STEP) ^ value))
+    }
+
+    /// From 0 to just below the given length, each as likely. Always 0 for a length of 0
+    const fn below(self, length: u32) -> u32 {
+        // number * length / 2^32, which is below the length
+        ((self.0 as u64 * length as u64) >> 32) as u32
+    }
+}
+
+const fn pcg_hash(input: u32) -> u32 {
+    let state = input.wrapping_mul(PCG_MULTIPLIER).wrapping_add(PCG_INCREMENT);
+    let word = ((state >> ((state >> 28) + 4)) ^ state).wrapping_mul(PCG_OUTPUT_MULTIPLIER);
+    (word >> 22) ^ word
+}
+
+const fn low_half(value: u64) -> u32 {
+    value as u32
+}
+
+const fn high_half(value: u64) -> u32 {
+    (value >> 32) as u32
 }
 
 //endregion
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Saved genomes are wired by these numbers, so they must never change
+    #[test]
+    fn numbers_never_change() {
+        assert_eq!(SeededRandom::from_seed(0), SeededRandom(817_759_070));
+        assert_eq!(SeededRandom::from_seed(u64::MAX - 1).with(7), SeededRandom(2_970_023_819));
+        assert_eq!(
+            SeededRandom::from_seed(1).with(0x0506_0708).with(0x0102_0304).with(9),
+            SeededRandom(2_056_679_925)
+        );
+    }
+
+    /// The longest lengths are worked out without wrapping
+    #[test]
+    fn a_draw_is_below_the_length() {
+        for length in [0, 1, 10, 1 << 31, u32::MAX] {
+            for number in [0, 1, 1 << 31, 0xDEAD_BEEF, u32::MAX] {
+                let exact = (u128::from(number) * u128::from(length)) >> 32;
+                assert_eq!(u128::from(SeededRandom(number).below(length)), exact, "{number} onto {length}");
+            }
+        }
+    }
+}

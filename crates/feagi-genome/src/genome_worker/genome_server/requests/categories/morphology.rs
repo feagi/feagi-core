@@ -54,14 +54,6 @@ pub enum CreateMorphologyFeagiRequestMessageError {
 
 impl FeagiMessageError for CreateMorphologyFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = CreateMorphologyFeagiRequestMessageError::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::MorphologyNameTaken => Kind::Conflict,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors that changing a morphology can respond with. Written by hand, as the generated errors cannot say where exactly something was wrong
@@ -92,15 +84,6 @@ pub enum EditMorphologyFeagiRequestMessageError {
 
 impl FeagiMessageError for EditMorphologyFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = EditMorphologyFeagiRequestMessageError::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::BoardRule(_) => Kind::Conflict,
-            Self::MorphologyNotFound => Kind::NotFound,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of reading a morphology by path. Written by hand, as generated errors have no kind of their own
@@ -114,14 +97,6 @@ pub enum ReadInfoFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadInfoFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::MorphologyNotFound => Kind::NotFound,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of reading a morphology. Written by hand, as generated errors have no kind of their own
@@ -135,14 +110,6 @@ pub enum CreateMorphologyPropertiesFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMorphologyPropertiesFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::MorphologyNotFound => Kind::NotFound,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of renaming a morphology. Written by hand, as generated errors have no kind of their own
@@ -162,15 +129,6 @@ pub enum EditRenameFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRenameFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::MorphologyNotFound => Kind::NotFound,
-            Self::MorphologyIdTaken => Kind::Conflict,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of deleting a morphology. Written by hand, as generated errors have no kind of their own
@@ -188,14 +146,6 @@ pub enum DeleteMorphologyFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMorphologyFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::MorphologyNotFound => Kind::NotFound,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 define_request_message_category! {

@@ -12,11 +12,11 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
+use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, SeededRandom, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::{BurstIndex, SeededRandom};
+use feagi_basis::BurstIndex;
 
 type FIQ = FeagiIndexQuantizationStandard;
 type NM = NMFeagiLegacyQuantStandard32Bit;

@@ -4,7 +4,7 @@
 
 use crate::transport::rest::server::error::FeagiRestServerError;
 use crate::transport::rest::server::server_basis::routing::RestCategoryRoutes;
-use crate::transport::rest::server::server_basis::{build_router_with_routes, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
+use crate::transport::rest::server::server_basis::{build_router_with_routes, AsMessages, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
 use crate::transport::rest::server::web_page_access::{WebPageAccess, WebPageAccessLayer};
 use core::future::Future;
 use core::marker::PhantomData;
@@ -40,8 +40,8 @@ const DEFAULT_ACCEPT_POLL_INTERVAL: core::time::Duration = core::time::Duration:
 ///
 /// Serves an endpoint for every message of every category in `Group`. The group's requesters
 /// and its categories' configurables are passed by value to `build_worker`, and are held by the
-/// server for as long as it runs
-pub struct StdRestServerBuilder<Group> {
+/// server for as long as it runs. `Refusals` is how the replies to refused requests are written
+pub struct StdRestServerBuilder<Group, Refusals = AsMessages> {
     /// The endpoint to bind to
     socket_address: core::net::SocketAddr,
     /// How long the idle listener sleeps between checks for a connection or a request. Bounds
@@ -65,10 +65,10 @@ pub struct StdRestServerBuilder<Group> {
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
     pub open_api_json: Option<&'static str>,
-    _group: PhantomData<fn() -> Group>,
+    _group: PhantomData<fn() -> (Group, Refusals)>,
 }
 
-impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group> {
+impl<Group, Refusals> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group, Refusals> {
     fn new(socket_address: core::net::SocketAddr) -> Self {
         StdRestServerBuilder {
             socket_address,
@@ -84,10 +84,10 @@ impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> fo
     }
 }
 
-impl<Group> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group>
+impl<Group, Refusals: 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Refusals>
 where
     Group: FeagiRequestCategoryGroup<FeagiRequestResponseChannelsAllocBackend>,
-    GroupRestRoutes<Group, FeagiRequestResponseChannelsAllocBackend>: RestCategoryRoutes + Send + 'static,
+    GroupRestRoutes<Group, FeagiRequestResponseChannelsAllocBackend>: RestCategoryRoutes<Refusals> + Send + 'static,
 {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
     /// The group whose categories are served, and the configurables of those categories
@@ -119,7 +119,7 @@ where
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
-            let router = build_router_with_routes(
+            let router = build_router_with_routes::<Refusals, _>(
                 routes,
                 max_body_len,
                 legacy_replies,

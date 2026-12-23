@@ -629,7 +629,7 @@ pub fn spawn_mapper(
 ) -> Result<ConnectivityRuleMapperEnum<Fiq>, &'static str> {
     let (source, destination) = (source.clone(), destination.clone());
     let refused = |error: ConnectivityRuleMapperInitError| match error {
-        ConnectivityRuleMapperInitError::TooManySynapses => SKIP_CONNECTION_TOO_MANY_SYNAPSES,
+        ConnectivityRuleMapperInitError::TooManySynapses | ConnectivityRuleMapperInitError::LengthAboveHash => SKIP_CONNECTION_TOO_MANY_SYNAPSES,
         ConnectivityRuleMapperInitError::NegativePosition => SKIP_CONNECTION_PATTERN_NEGATIVE,
     };
     Ok(match spec {

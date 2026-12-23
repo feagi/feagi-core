@@ -965,6 +965,7 @@ dependencies = [
  "feagi-connectome",
  "feagi-genome",
  "feagi-interop",
+ "feagi-io-units",
  "feagi-migrator",
  "feagi-pns",
  "flate2",

@@ -772,17 +772,6 @@ pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCustomCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::RegionNotFound => Kind::Internal,
-            Self::RegionNotAllowed => Kind::Internal,
-            Self::EngineDamaged => Kind::Internal,
-            Self::CreationFailed => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Why a cortical area could not be cloned. Written by hand, as it holds numbers the generated ones can't
@@ -813,17 +802,6 @@ pub enum CreateCloneFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCloneFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::MappingsRefused => Kind::Internal,
-            Self::BoardRule(_) => Kind::Conflict,
-            Self::EngineDamaged => Kind::Internal,
-            Self::CreationFailed => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// The names of keys of a request. A fixed size, so that the error holding it has one
@@ -925,16 +903,6 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::AreaUsedByAgent | Self::GroupTaken | Self::NotOfAUnit | Self::ListedTwice => Kind::Conflict,
-            Self::ConnectomeEditFailed => Kind::Internal,
-            Self::EngineDamaged => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Why the areas of a unit could not be created. Written by hand, as it holds what the generated ones can't
@@ -975,16 +943,6 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::EngineDamaged => Kind::Internal,
-            Self::CreationFailed => Kind::Internal,
-            Self::ResizeRefused { reason, .. } => feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError::kind(reason),
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Something that lists a modulator. Exactly one of the two forms
@@ -1032,20 +990,6 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::AreaUsedByAgent => Kind::Conflict,
-            Self::CoreAreaNotDeletable => Kind::Internal,
-            Self::TwinBelongsToMemory => Kind::Internal,
-            Self::AreaBelongsToModulator => Kind::Internal,
-            Self::EngineRefusedRemoval => Kind::Internal,
-            Self::EngineDamaged => Kind::Internal,
-            Self::ConnectomeEditFailed => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of deleting cortical areas. Written by hand, as generated errors have no kind of their own
@@ -1075,20 +1019,6 @@ pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMultiCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::AreaUsedByAgent => Kind::Conflict,
-            Self::CoreAreaNotDeletable => Kind::Internal,
-            Self::TwinBelongsToMemory => Kind::Internal,
-            Self::AreaBelongsToModulator => Kind::Internal,
-            Self::EngineRefusedRemoval => Kind::Internal,
-            Self::EngineDamaged => Kind::Internal,
-            Self::ConnectomeEditFailed => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of moving areas to other groups. Written by hand, as generated errors have no kind of their own
@@ -1112,15 +1042,6 @@ pub enum CreateMoveGroupsFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMoveGroupsFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::GroupTaken | Self::NotOfAUnit | Self::ListedTwice => Kind::Conflict,
-            Self::AreaUsedByAgent => Kind::Conflict,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of resetting the weights of areas. Written by hand, as generated errors have no kind of their own
@@ -1140,15 +1061,6 @@ pub enum EditResetWeightsFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetWeightsFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ConnectomeEditFailed => Kind::Internal,
-            Self::EngineDamaged => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 define_request_message_category! {

@@ -89,17 +89,6 @@ pub enum WriteModulatorError {
 
 impl FeagiMessageError for WriteModulatorError {
     const NOT_IMPLEMENTED: Self = WriteModulatorError::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ModulatorNotFound => Kind::NotFound,
-            Self::ModulatorNameTaken | Self::DriverTaken | Self::TypeInUse { .. } => Kind::Conflict,
-            Self::EngineDamaged => Kind::Internal,
-            Self::ConnectomeEditFailed => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors that deleting a modulator can respond with. Written by hand, as the generated errors can't say who uses it
@@ -122,17 +111,6 @@ pub enum DeleteModulatorError {
 
 impl FeagiMessageError for DeleteModulatorError {
     const NOT_IMPLEMENTED: Self = DeleteModulatorError::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ModulatorNotFound => Kind::NotFound,
-            Self::ModulatorInUse { .. } | Self::AreaUsedByAgent => Kind::Conflict,
-            Self::EngineDamaged => Kind::Internal,
-            Self::ConnectomeEditFailed => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of reading a modulator. Written by hand, as generated errors have no kind of their own
@@ -146,14 +124,6 @@ pub enum ReadModulatorFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadModulatorFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ModulatorNotFound => Kind::NotFound,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of reading who uses a modulator. Written by hand, as generated errors have no kind of their own
@@ -167,14 +137,6 @@ pub enum ReadModulatorUsageFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadModulatorUsageFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ModulatorNotFound => Kind::NotFound,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of renaming a modulator. Written by hand, as generated errors have no kind of their own
@@ -192,15 +154,6 @@ pub enum EditModulatorRenameFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditModulatorRenameFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ModulatorNotFound => Kind::NotFound,
-            Self::ModulatorNameTaken => Kind::Conflict,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 define_request_message_category! {

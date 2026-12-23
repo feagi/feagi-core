@@ -165,16 +165,6 @@ pub enum EditResetMappingWeightsFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetMappingWeightsFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::MappingNotFound => Kind::NotFound,
-            Self::ConnectomeEditFailed => Kind::Internal,
-            Self::EngineDamaged => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors the request "Replace the connection rules from one cortical area to another" can respond with. Written by hand, as generated
@@ -242,14 +232,6 @@ pub enum EditMappingPropertiesFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditMappingPropertiesFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::BoardRule(_) => Kind::Conflict,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 define_request_message_category! {
