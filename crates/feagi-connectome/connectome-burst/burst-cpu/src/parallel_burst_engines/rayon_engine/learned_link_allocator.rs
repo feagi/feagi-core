@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::record_pool::NO_RECORD;
+use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::NO_RECORD;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::plastic_generator_parameters;
 

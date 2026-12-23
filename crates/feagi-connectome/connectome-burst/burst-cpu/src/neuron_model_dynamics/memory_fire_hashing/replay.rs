@@ -2,8 +2,8 @@
 //!
 //! The neurons of a window go into blocks from a pool with a free list. Everything is a borrowed slice, so the same code runs
 //! on a chip, where the pool never grows, and on a desktop, where the caller may give it a larger slice and link the new blocks in.
+use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::{PoolRecord, RecordPool, NO_RECORD};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::record_pool::{PoolRecord, RecordPool, NO_RECORD};
 use connectome_basis::spike_train::SpikeTrain;
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use serde::{Deserialize, Serialize};

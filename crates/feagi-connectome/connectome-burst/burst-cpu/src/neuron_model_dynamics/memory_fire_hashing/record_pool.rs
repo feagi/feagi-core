@@ -5,7 +5,7 @@
 //! such as stored windows for replay and links made by learning.
 
 /// What a record holds when there is no next record, and what a list holds when it is empty
-pub const NO_RECORD: u32 = u32::MAX;
+pub(crate) const NO_RECORD: u32 = u32::MAX;
 
 /// A record that can live in a [`RecordPool`]. While it is free, its link is the next free record
 pub trait PoolRecord: Copy {

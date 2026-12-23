@@ -17,7 +17,7 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecyc
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::learned_links::{LearnedLinkStore, LearnedLinkVisit};
+use crate::neuron_model_dynamics::memory_fire_hashing::learned_links::{LearnedLinkStore, LearnedLinkVisit};
 use core::cmp::{Ordering, Reverse};
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 

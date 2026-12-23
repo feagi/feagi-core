@@ -7,6 +7,7 @@ pub mod neurogenesis;
 pub mod quantizations;
 pub mod pattern;
 pub mod lifecycle;
+pub mod learned_link;
 pub mod replay;
 
 
