@@ -24,7 +24,13 @@ impl<'a> SpikeTrain<'a> {
 
     /// How many bursts it reaches back
     pub const fn bursts(&self) -> u32 {
-        (self.words.len() as u32).saturating_mul(BURSTS_PER_WORD)
+        let words = self.words.len();
+        // More words than 32 bits count bursts are counted as the most
+        if words > (u32::MAX / BURSTS_PER_WORD) as usize {
+            u32::MAX
+        } else {
+            words as u32 * BURSTS_PER_WORD
+        }
     }
 
     /// If the neuron fired that many bursts before the newest one, 0 being the newest

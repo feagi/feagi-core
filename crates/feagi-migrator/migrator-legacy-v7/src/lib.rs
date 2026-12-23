@@ -111,7 +111,7 @@ pub struct ConvertedArea {
 pub struct ConvertedConnection {
     pub source: String,
     pub destination: String,
-    pub position: usize,
+    pub position: u32,
     pub morphology_id: String,
     pub rule: String,
     pub entry_id: String,
@@ -261,7 +261,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     // The areas
     let mut converted_areas = Vec::new();
     let mut area_entries = Vec::new();
-    let mut skipped_by_reason: BTreeMap<String, usize> = BTreeMap::new();
+    let mut skipped_by_reason: BTreeMap<String, u64> = BTreeMap::new();
     let mut counts = Counts::default();
     let mut extra_ids: BTreeMap<String, String> = BTreeMap::new();
     // The list of each area, set once every modulator is there
@@ -509,7 +509,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                 let mut entry = ConnectionEntry {
                     source: source.old_id.to_string(),
                     destination: destination_old.clone(),
-                    position,
+                    position: position as u32,
                     morphology_id: None,
                     converted: false,
                     skip_reason: None,
@@ -566,12 +566,12 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         }
     }
 
-    counts.areas_total = rows.len();
-    counts.areas_converted = converted_areas.len();
-    counts.memory_areas = converted_areas.iter().filter(|area| area.kind == KIND_MEMORY).count();
-    counts.regions_total = genome.brain_regions.len();
-    counts.regions_converted = plan.entries.iter().filter(|entry| !entry.old_id.is_empty()).count();
-    counts.rules_made = rule_book_len(&rule_book);
+    counts.areas_total = rows.len() as u32;
+    counts.areas_converted = converted_areas.len() as u32;
+    counts.memory_areas = (converted_areas.iter().filter(|area| area.kind == KIND_MEMORY).count()) as u32;
+    counts.regions_total = genome.brain_regions.len() as u32;
+    counts.regions_converted = (plan.entries.iter().filter(|entry| !entry.old_id.is_empty()).count()) as u32;
+    counts.rules_made = rule_book_len(&rule_book) as u32;
 
     let mut region_entries = plan.entries.clone();
     if needs_added_region {
@@ -611,11 +611,11 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     let dropped_ports = convert_ports(&mut builder, genome, header, &plan.ids, &area_ids)?;
 
     let built_genome = builder.export_as_storage_genome_lite();
-    counts.plastic_connections = built_connections(&built_genome)?.values().filter(|built| built.learning.is_some()).count();
-    counts.learned_mappings = built_genome.get_learned_mappings().len();
+    counts.plastic_connections = (built_connections(&built_genome)?.values().filter(|built| built.learning.is_some()).count()) as u32;
+    counts.learned_mappings = (built_genome.get_learned_mappings().len()) as u32;
     let modulator_entries = modulator_entries(genome, &modulator_plan, &built_genome);
-    counts.modulators_total = modulator_entries.len();
-    counts.modulators_converted = modulator_entries.iter().filter(|entry| entry.converted).count();
+    counts.modulators_total = modulator_entries.len() as u32;
+    counts.modulators_converted = (modulator_entries.iter().filter(|entry| entry.converted).count()) as u32;
     for reason in modulator_entries.iter().filter_map(|entry| entry.skip_reason.as_ref()) {
         *skipped_by_reason.entry(reason.clone()).or_insert(0) += 1;
     }
@@ -799,7 +799,7 @@ fn convert_connection(
     Ok(Attempt::Converted(ConvertedConnection {
         source: source.old_id.to_string(),
         destination: destination_old.to_string(),
-        position,
+        position: position as u32,
         morphology_id: morphology_id.to_string(),
         rule: rule_name,
         entry_id: entry_id.to_string(),
@@ -1234,7 +1234,7 @@ fn modulator_entries(genome: &GenomeV7, plan: &ModulatorPlan, built: &GenomeStor
                 entry.new_id = Some(carried.id.to_string());
                 entry.duration_bursts = Some(carried.settings.timing().duration_bursts);
                 entry.pause_bursts = Some(carried.settings.timing().pause_bursts);
-                entry.users = users_of_modulators(built).filter(|(_, list)| list.contains(&carried.id)).count();
+                entry.users = (users_of_modulators(built).filter(|(_, list)| list.contains(&carried.id)).count()) as u32;
                 entry.notes = carried.notes.clone();
                 if let PlannedDriver::Own(old_id) = &carried.driver {
                     entry.is_own_driver = true;
