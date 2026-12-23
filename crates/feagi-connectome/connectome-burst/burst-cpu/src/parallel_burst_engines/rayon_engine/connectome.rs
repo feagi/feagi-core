@@ -3,7 +3,7 @@ use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, Rayo
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
 use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use super::measurements::BurstMeasurements;
-use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags};
+use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
 use burst_basis::connectome_editing::EngineConnectomeData;
 use super::leak_regulation::RayonLeakRegulation;
 use super::kept_charges::AreasWithCharges;
@@ -39,7 +39,7 @@ use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
-use feagi_basis::{BurstIndex, SeededRandom};
+use feagi_basis::BurstIndex;
 use crate::parallel_burst_engines::rayon_engine::memory::{is_learning_frozen, RayonMemoryAreas};
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryGate;

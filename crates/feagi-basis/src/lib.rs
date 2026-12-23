@@ -83,8 +83,6 @@ pub use feagi_basis_error::FeagiBasisError;
 
 pub use burst_index::{BurstIndex, BurstDelta};
 mod burst_index;
-pub use seeded_random::SeededRandom;
-mod seeded_random;
 pub mod capabilities;
 mod feagi_basis_error;
 pub mod feagi_message;

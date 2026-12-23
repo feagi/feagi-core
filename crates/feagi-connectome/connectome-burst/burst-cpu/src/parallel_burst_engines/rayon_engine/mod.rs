@@ -90,9 +90,10 @@ use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
-use feagi_basis::{BurstIndex, SeededRandom};
+use feagi_basis::BurstIndex;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::shared_structs::SeededRandom;
 
 
 pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> {
