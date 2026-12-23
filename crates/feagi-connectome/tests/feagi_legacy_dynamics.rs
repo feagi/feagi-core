@@ -164,7 +164,7 @@ fn run_counting(properties: &Properties, inputs: &[f32]) -> (String, Vec<u32>) {
         .map(|input| {
             let is_firing = neuron.burst(properties, *input);
             let spacing = properties.refractory_period.quant_to_f32().ceil() as usize + 1;
-            counts.push(SpikeTrain::new(&neuron.train).fires_in_a_row(spacing, properties.consecutive_fire_count_max as usize) as u32);
+            counts.push(SpikeTrain::new(&neuron.train).fires_in_a_row(spacing as u32, properties.consecutive_fire_count_max));
             if is_firing { '1' } else { '_' }
         })
         .collect();

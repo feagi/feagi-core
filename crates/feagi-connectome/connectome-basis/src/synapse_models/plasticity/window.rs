@@ -28,7 +28,7 @@ impl PlasticityWindow {
     /// If a neuron fired in the bursts the window holds, the newest one included
     #[inline]
     pub fn saw_fire(&self, train: SpikeTrain<'_>) -> bool {
-        train.fired_within(usize::from(self.0))
+        train.fired_within(u32::from(self.0))
     }
 
     /// If a history of this many bursts, the current one included, is as long as the window. Nothing is
@@ -84,13 +84,13 @@ mod tests {
     use super::*;
 
     /// A train of the whole longest window, with a single fire that many bursts ago
-    fn fired_ago(bursts: usize) -> Vec<u32> {
+    fn fired_ago(bursts: u32) -> Vec<u32> {
         let mut words = vec![0; usize::from(PlasticityWindow::MAX_BURSTS).div_ceil(32)];
-        words[bursts / 32] = 1 << (bursts % 32);
+        words[(bursts / 32) as usize] = 1 << (bursts % 32);
         words
     }
 
-    fn sees(window: &PlasticityWindow, bursts: usize) -> bool {
+    fn sees(window: &PlasticityWindow, bursts: u32) -> bool {
         window.saw_fire(SpikeTrain::new(&fired_ago(bursts)))
     }
 
@@ -106,9 +106,9 @@ mod tests {
     #[test]
     fn the_longest_window_reaches_exactly_its_length() {
         let longest = PlasticityWindow::new(PlasticityWindow::MAX_BURSTS).unwrap();
-        let length = usize::from(PlasticityWindow::MAX_BURSTS);
+        let length = u32::from(PlasticityWindow::MAX_BURSTS);
         assert!(sees(&longest, length - 1) && !sees(&longest, length));
-        assert!(!longest.saw_fire(SpikeTrain::new(&vec![0; length.div_ceil(32)])));
+        assert!(!longest.saw_fire(SpikeTrain::new(&vec![0; length.div_ceil(32) as usize])));
     }
 
     #[test]

@@ -84,13 +84,14 @@ pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataA
         ModeText::Rstdp => PlasticityMode::RewardGated,
         ModeText::Unknown => return Err(SKIP_CONNECTION_PLASTIC_MODE_UNKNOWN),
     };
-    // `as_u64`, then `as u32`: a fraction, a negative number or a text is 0, and a number past 32 bits wraps
+    // `as_u64`: a fraction, a negative number or a text is 0. A number past 32 bits is refused
     let eligibility_decay_bursts = rule
         .eligibility_decay_bursts
         .as_ref()
         .and_then(Lenient::get)
         .and_then(|decay| decay.whole())
-        .map_or(0, |decay| decay as u32);
+        .map_or(Ok(0), u32::try_from)
+        .map_err(|_| SKIP_CONNECTION_PLASTIC_DECAY_TOO_LONG)?;
     if mode_text != ModeText::Rstdp && eligibility_decay_bursts != 0 {
         return Err(SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE);
     }

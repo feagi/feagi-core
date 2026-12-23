@@ -858,7 +858,7 @@ type Properties = NMMemoryFireHashingDataCorticalProperties<MemoryModel>;
 /// A neuron that holds a pattern, as a step of the lifecycle makes one
 fn live_neuron() -> MemoryNeuron {
     let mut neurons = [MemoryNeuron::default()];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(1)];
+    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(1) as usize];
     let mut short_term = [0u32];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];

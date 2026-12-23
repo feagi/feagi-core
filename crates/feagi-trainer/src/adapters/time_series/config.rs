@@ -75,7 +75,7 @@ pub enum TimeSeriesPresentation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WfdbChannelMap {
     /// Zero-based signal index in the `.hea` file.
-    pub source_index: usize,
+    pub source_index: u32,
     /// Portable stream id written into the corpus / IR metadata.
     pub stream_id: String,
 }

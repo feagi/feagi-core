@@ -149,7 +149,7 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
     /// and the list at least as many entries as there are slots, so that nothing can run out while the brain runs
     pub fn new(neurons: &'a mut S, index: PatternIndex<'a>, short_term: &'a mut [u32], counters: &'a mut MemoryCounters) -> Option<Self> {
         let slots = neurons.len();
-        if slots >= u32::MAX as usize || short_term.len() < slots || index.table_len() < PatternIndex::table_length(slots) {
+        if slots >= u32::MAX as usize || short_term.len() < slots || index.table_len() < PatternIndex::table_length(slots as u32) {
             return None;
         }
         Some(Self {
