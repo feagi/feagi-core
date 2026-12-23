@@ -88,7 +88,7 @@ pub enum LeakRegulationError {
 /// A count of bursts as a period of the model. Refused above the largest whole number its periods hold
 pub fn bursts_from_count<NM: NMFeagiLegacyTrait>(count: impl QuantizedUnsignedIntegerUnwrappedTrait) -> Result<NM::Period, LeakRegulationError> {
     let count = count.quant_to_u64_unchecked();
-    if count > <NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE.quant_to_f64() as u64 {
+    if count > <NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u64 {
         return Err(LeakRegulationError::BurstsNotWhole);
     }
     Ok(NM::Period::from_quantization(count as f64))
@@ -185,7 +185,7 @@ impl<NM: NMFeagiLegacyTrait> LeakHomeostatSettings<NM> {
         }
         if self.rule == LeakRule::Counter {
             // A level is kept in the potential type
-            if !(2.0..=<NM::MembranePotentialQuant as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE.quant_to_f64()).contains(&f64::from(self.leak_levels)) {
+            if !(2.0..=<NM::MembranePotentialQuant as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64()).contains(&f64::from(self.leak_levels)) {
                 return Err(LeakRegulationError::LevelsNotWhole);
             }
             if self.counter_timeout_bursts < 1 {
