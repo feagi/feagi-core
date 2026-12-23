@@ -1,0 +1,512 @@
+//! Runs the burst loop for chips with the engine of the ESP32-S3, on a clock that the test moves. The same engine driven by hand has
+//! to fire the same neurons. That this engine fires as `burst-cpu` does is tested by itself
+
+use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+    NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
+};
+use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use connectome_basis::neuron_models::neuron_models::NMEnum;
+use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditQueryMetrics};
+use connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+use connectome_burst::burst_basis::neuron_io::{
+    BurstEngineNeuronIo, BurstInputArea, BurstLoopState, BurstOutputArea, BurstOutputChoice, NeuronSignal, WatchedArea,
+};
+use connectome_burst::burst_basis::neuron_io_fixed::{FixedBurstInput, FixedBurstOutput};
+use connectome_burst::burst_esp32::esp_32_s3::engine::S3BurstEngine;
+use connectome_burst::burst_esp32::esp_32_s3::on_computer::S3ConnectomeFiller;
+use connectome_burst::npu_workers::embassy_single_engine::{run_burst_loop, EmbassyBurstLoopChannels, WaitingInput};
+use connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use core::future::Future;
+use core::pin::Pin;
+use core::task::{Context, Waker};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_time::{Duration, MockDriver};
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use feagi_basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::{
+    FeagiChannelEmbassy, FeagiEmbassyReceiver, FeagiEmbassyTransmitter,
+};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::target_frequency::TargetFrequency;
+use std::sync::{Mutex, MutexGuard};
+
+type Fiq = FeagiIndexQuantizationLow;
+type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
+type Request = NeuralProcessingUnitRequest<Fiq, SingleEngineIndexing>;
+type Answer = NeuralProcessingUnitResultant<Fiq, SingleEngineIndexing>;
+type Engine = S3BurstEngine<Fiq>;
+
+const AREAS: usize = 2;
+const SIGNALS: usize = 8;
+const FIRED: usize = 12;
+const NEURONS: usize = 10;
+const SLOTS: usize = 4;
+type Input = FixedBurstInput<Fiq, AREAS, SIGNALS>;
+type Output = FixedBurstOutput<Fiq, AREAS, FIRED>;
+type Channel<T> = FeagiChannelEmbassy<CriticalSectionRawMutex, T, SLOTS>;
+
+//region A brain
+
+fn layout() -> NeuronLayoutVoxel<Fiq> {
+    NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
+        NEURONS, 1, 1, 1,
+    ]))
+}
+
+fn area(index: usize) -> Area {
+    Area::quant_from_usize_unchecked(index)
+}
+
+/// What an Embassy executor for a chip calls to wake up. The channels' crate has tasks too, so it has to be there, but no executor runs here
+#[unsafe(no_mangle)]
+fn __pender(_context: *mut ()) {}
+
+/// Three areas in a row, one to one. A neuron fires if it holds 1 or more, and else keeps what it has
+fn engine() -> Engine {
+    let mut filler = S3ConnectomeFiller::<Fiq>::default();
+    let potential = CorticalAreaNeuronPotential::new;
+    for _ in 0..3 {
+        let generator = NeurogenesisGeneratorUniformDefault {
+            universal_properties: NeuronModelUniversalCorticalProperties {
+                cortical_level_psp: potential(1.0),
+                is_psp_uniform: true,
+                is_psp_using_neuron_potential: false,
+            },
+            neuron_layout: layout(),
+            cortical_properties: NMFeagiLegacyDataCorticalProperties {
+                refractory_period: Period::new(0.0),
+                firing_threshold: potential(1.0),
+                leak_coefficient: potential(0.0),
+                leak_variability: potential(0.0),
+                postsynaptic_current: potential(0.0),
+                postsynaptic_current_max: potential(0.0),
+                degeneration: potential(0.0),
+                firing_threshold_limit: potential(0.0),
+                excitability: potential(1.0),
+                consecutive_fire_count_max: 0,
+                snooze_period: Period::new(0.0),
+                is_accumulating_charge: true,
+            },
+            cortical_internal: Default::default(),
+            cortical_variance: NMFeagiLegacyDataCorticalVariance {
+                firing_threshold_increment_x: potential(0.0),
+                firing_threshold_increment_y: potential(0.0),
+                firing_threshold_increment_z: potential(0.0),
+            },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal {
+                refractory_countdown: Period::new(0.0),
+            },
+        };
+        let neurogenesis = NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+            generator,
+        )));
+        filler.add_cortical_area(&neurogenesis).unwrap();
+    }
+    for source in 0..2 {
+        let rule = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
+            .unwrap()
+            .into_enum();
+        let generator: VoxelToVoxelSynaptogenesisGenerator<Fiq, _> = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(rule);
+        let mapping = SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into();
+        filler
+            .add_mapping(area(source), area(source + 1), &mapping, SynapticDelay::SHORTEST)
+            .unwrap();
+    }
+    S3BurstEngine::new(filler.finish(), 1, BurstEngineIndex(0)).unwrap()
+}
+
+fn signal(neuron: usize, potential: f32) -> NeuronSignal<Fiq> {
+    NeuronSignal {
+        neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron),
+        potential,
+    }
+}
+
+//endregion
+
+//region The loop, moved on by hand
+
+/// All that is on the other end of the channels
+struct Outside {
+    requests: FeagiEmbassyTransmitter<'static, CriticalSectionRawMutex, Request, SLOTS>,
+    answers: FeagiEmbassyReceiver<'static, CriticalSectionRawMutex, Answer, SLOTS>,
+    input: FeagiEmbassyTransmitter<'static, CriticalSectionRawMutex, Input, SLOTS>,
+    output: FeagiEmbassyReceiver<'static, CriticalSectionRawMutex, Output, SLOTS>,
+    next_number: u32,
+    /// There is one clock for all tests
+    _clock: MutexGuard<'static, ()>,
+}
+
+fn frequency(hz: f64) -> TargetFrequency {
+    TargetFrequency::new_from_frequency(hz).unwrap()
+}
+
+fn start(hz: f64) -> (Outside, impl Future<Output = core::convert::Infallible>) {
+    start_with(hz, &mut vec![WaitingInput::new()].leak()[0])
+}
+
+fn start_with(
+    hz: f64,
+    waiting_input: &mut WaitingInput<Fiq, AREAS, SIGNALS>,
+) -> (Outside, impl Future<Output = core::convert::Infallible> + use<'_>) {
+    static CLOCK: Mutex<()> = Mutex::new(());
+    fn channel<T: feagi_basis::parallelism::feagi_channel::recycling::Recyclable>() -> &'static mut Channel<T> {
+        &mut vec![Channel::<T>::new()].leak()[0]
+    }
+    let clock = CLOCK.lock().unwrap_or_else(|error| error.into_inner());
+    MockDriver::get().reset();
+    let (requests, for_loop_requests) = channel::<Request>().split();
+    let (for_loop_answers, answers) = channel::<Answer>().split();
+    let (input, for_loop_input) = channel::<Input>().split();
+    let (for_loop_output, output) = channel::<Output>().split();
+    let channels = EmbassyBurstLoopChannels {
+        requests: for_loop_requests,
+        answers: for_loop_answers,
+        input: for_loop_input,
+        output: for_loop_output,
+    };
+    let outside = Outside {
+        requests,
+        answers,
+        input,
+        output,
+        next_number: 1,
+        _clock: clock,
+    };
+    let running = async move {
+        run_burst_loop::<Fiq, _, _, _, _, _, AREAS, SIGNALS, FIRED>(engine(), frequency(hz), frequency(30.0), channels, waiting_input).await
+    };
+    (outside, running)
+}
+
+/// Runs the loop until it waits for the clock. A wait for a time that has passed takes one more try
+fn go_on<F: Future<Output = core::convert::Infallible>>(running: &mut Pin<&mut F>) {
+    for _ in 0..4 {
+        assert!(running.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    }
+}
+
+fn pass(duration: Duration) {
+    MockDriver::get().advance(duration);
+}
+
+impl Outside {
+    fn send(&mut self, areas: &[(usize, bool, &[NeuronSignal<Fiq>])]) -> u32 {
+        let mut input = self.input.try_send_ref().unwrap();
+        input.number = self.next_number;
+        for (index, is_held_for_a_burst, signals) in areas {
+            let of_area = BurstInputArea {
+                area: area(*index),
+                number_signals: signals.len() as u64,
+                is_held_for_a_burst: *is_held_for_a_burst,
+                is_forced: false,
+            };
+            assert!(input.areas.push(of_area).is_ok());
+            input.signals.extend_from_slice(signals).unwrap();
+        }
+        self.next_number += 1;
+        input.number
+    }
+
+    fn watch(&mut self, areas: &[usize]) {
+        let mut input = self.input.try_send_ref().unwrap();
+        input.number = self.next_number;
+        input.output = BurstOutputChoice::Watched;
+        for index in areas {
+            let watched = WatchedArea {
+                area: area(*index),
+                with_charges: false,
+            };
+            assert!(input.watched.push(watched).is_ok());
+        }
+        self.next_number += 1;
+    }
+
+    fn ask(&self, request: Request) {
+        self.requests.try_send(request).unwrap();
+    }
+
+    /// The neurons that fired in the areas that are watched
+    fn fired(&self) -> Vec<Vec<usize>> {
+        let output = self.output.try_recv().unwrap();
+        assert!(output.state == BurstLoopState::Running && !output.is_incomplete);
+        fired_in(&output)
+    }
+}
+
+fn fired_in(output: &Output) -> Vec<Vec<usize>> {
+    let mut fired = output.fired.iter().map(|neuron| neuron.quant_to_usize());
+    let of_area = |area: &BurstOutputArea<Fiq>| fired.by_ref().take(area.number_fired as usize).collect();
+    output.areas.iter().map(of_area).collect()
+}
+
+//endregion
+
+#[test]
+fn the_same_neurons_fire_as_without_the_loop() {
+    let (mut outside, running) = start(1000.0);
+    let mut running = core::pin::pin!(running);
+    let mut by_hand = engine();
+    outside.watch(&[1, 2]);
+    let mut random = 1u64;
+    let mut below = |n: u64| {
+        random = random.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        (random >> 33) % n
+    };
+    let mut total = 0;
+    for burst in 1..=2_000u32 {
+        let signals: Vec<_> = (0..below(6))
+            .map(|_| signal(below(NEURONS as u64) as usize, [0.4, 0.7, 1.0][below(3) as usize]))
+            .collect();
+        let number = outside.send(&[(0, false, &signals)]);
+        by_hand.add_neuron_input(area(0), &signals).unwrap();
+        by_hand.run_a_burst();
+        go_on(&mut running);
+
+        let output = outside.output.try_recv().unwrap();
+        assert_eq!((output.burst, output.newest_input, output.is_incomplete), (burst, number, false));
+        assert_eq!(output.time_between_bursts, core::time::Duration::from_millis(1));
+        let expected = [1, 2].map(|index| {
+            let mut fired = vec![];
+            by_hand
+                .for_each_fired_neuron(area(index), |neuron| fired.push(neuron.quant_to_usize()))
+                .unwrap();
+            fired
+        });
+        assert_eq!(fired_in(&output), expected, "burst {burst}");
+        total += output.fired.len();
+        assert!(outside.output.is_empty(), "more than one burst ran");
+        pass(Duration::from_millis(1));
+    }
+    assert!(total > 1_000);
+}
+
+#[test]
+fn new_input_replaces_old_and_can_be_held_for_a_burst() {
+    let (mut outside, running) = start(100.0);
+    let mut running = core::pin::pin!(running);
+    let mut next = |outside: &Outside| {
+        go_on(&mut running);
+        pass(Duration::from_millis(10));
+        outside.fired().remove(0)
+    };
+    outside.watch(&[0]);
+    outside.send(&[(0, false, &[signal(1, 1.0)])]);
+    outside.send(&[(0, true, &[signal(2, 1.0)])]);
+    // It fires in the same burst that got the input
+    assert_eq!(next(&outside), [2]);
+    assert_eq!(next(&outside), [2], "it is held");
+    assert_eq!(next(&outside), [0usize; 0], "but only once");
+}
+
+#[test]
+fn what_waited_in_an_earlier_loop_is_gone() {
+    let mut waiting_input = WaitingInput::new();
+    let first_burst = |waiting_input: &mut WaitingInput<Fiq, AREAS, SIGNALS>, signals: &[NeuronSignal<Fiq>]| {
+        let (mut outside, running) = start_with(100.0, waiting_input);
+        let mut running = core::pin::pin!(running);
+        outside.watch(&[0]);
+        if !signals.is_empty() {
+            outside.send(&[(0, true, signals)]);
+        }
+        go_on(&mut running);
+        outside.fired().remove(0)
+    };
+    assert_eq!(first_burst(&mut waiting_input, &[signal(2, 1.0)]), [2]);
+    // The loop ended while its input was held for one more burst
+    assert_eq!(first_burst(&mut waiting_input, &[]), [0usize; 0]);
+}
+
+#[test]
+fn what_doesnt_fit_is_said() {
+    let (mut outside, running) = start(100.0);
+    let mut running = core::pin::pin!(running);
+    outside.watch(&[0, 1]);
+    // Three areas get input at once, and there is room for two
+    outside.send(&[(0, false, &[signal(1, 1.0)]), (1, false, &[signal(1, 1.0)])]);
+    outside.send(&[(2, false, &[signal(1, 1.0)])]);
+    go_on(&mut running);
+    assert!(outside.output.try_recv().unwrap().is_incomplete);
+    pass(Duration::from_millis(10));
+    go_on(&mut running);
+    assert!(!outside.output.try_recv().unwrap().is_incomplete, "nothing was lost since");
+    // 16 neurons fire, and there is room for 12
+    let half: Vec<_> = (0..4).map(|neuron| signal(neuron, 1.0)).collect();
+    let other_half: Vec<_> = (4..8).map(|neuron| signal(neuron, 1.0)).collect();
+    let all: Vec<_> = half.iter().chain(&other_half).copied().collect();
+    outside.send(&[(0, false, &all)]);
+    outside.send(&[(1, false, &all)]);
+    pass(Duration::from_millis(10));
+    go_on(&mut running);
+    let output = outside.output.try_recv().unwrap();
+    assert!(output.is_incomplete);
+    assert_eq!(output.areas.iter().map(|area| area.number_fired).collect::<Vec<_>>(), [8, 4]);
+}
+
+#[test]
+fn bursts_keep_to_the_clock() {
+    let (mut outside, running) = start(3.0);
+    let mut running = core::pin::pin!(running);
+    outside.watch(&[]);
+    let period = 333_333;
+    // Seen every 1,111 µs. Burst n comes n periods after the first, whenever the loop was looked at before
+    let mut bursts = 0;
+    for step in 0..60_000u64 {
+        go_on(&mut running);
+        while outside.output.try_recv().is_ok() {
+            let due = bursts * period;
+            assert!((due..due + 1_111).contains(&(step * 1_111)), "burst {bursts} came at {}", step * 1_111);
+            bursts += 1;
+        }
+        pass(Duration::from_micros(1_111));
+    }
+    assert_eq!(bursts, 60_000 * 1_111 / period + 1);
+    // Late by ten periods: the one that is late, one right after it, then the schedule from now
+    go_on(&mut running);
+    pass(Duration::from_micros(10 * period));
+    go_on(&mut running);
+    assert_eq!(outside.output.len(), 2);
+}
+
+#[test]
+fn a_full_output_stops_no_burst() {
+    let (mut outside, running) = start(100.0);
+    let mut running = core::pin::pin!(running);
+    outside.watch(&[0]);
+    for _ in 0..20 {
+        go_on(&mut running);
+        pass(Duration::from_millis(10));
+    }
+    let taken: Vec<u32> = core::iter::from_fn(|| outside.output.try_recv().ok().map(|output| output.burst)).collect();
+    assert_eq!(taken, [1, 2, 3, 4]);
+    go_on(&mut running);
+    assert_eq!(outside.output.try_recv().unwrap().burst, 21);
+}
+
+#[test]
+fn requests_are_answered_in_order_and_take_effect() {
+    let (mut outside, running) = start(100.0);
+    let mut running = core::pin::pin!(running);
+    outside.watch(&[0]);
+    outside.ask(NeuralProcessingUnitRequest::BurstRate(frequency(50.0)));
+    outside.ask(NeuralProcessingUnitRequest::VisualizationRate(frequency(10.0)));
+    outside.ask(NeuralProcessingUnitRequest::ConnectomeEdit(
+        SingleEngineIndexing,
+        ConnectomeEditQueryMetrics.into(),
+    ));
+    outside.ask(NeuralProcessingUnitRequest::Pause);
+    go_on(&mut running);
+    assert!(matches!(outside.answers.try_recv(), Ok(NeuralProcessingUnitResultant::BurstRate)));
+    assert!(matches!(outside.answers.try_recv(), Ok(NeuralProcessingUnitResultant::VisualizationRate)));
+    assert!(matches!(
+        outside.answers.try_recv(),
+        Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Err(_)))
+    ));
+    assert!(matches!(outside.answers.try_recv(), Ok(NeuralProcessingUnitResultant::Paused)));
+
+    // Paused: no bursts, input is thrown away, and every 100 ms it says so
+    outside.send(&[(0, false, &[signal(3, 1.0)])]);
+    let mut reports = 0;
+    for _ in 0..350 {
+        go_on(&mut running);
+        while let Ok(output) = outside.output.try_recv() {
+            assert_eq!((output.state, output.burst), (BurstLoopState::Paused, 0));
+            reports += 1;
+        }
+        pass(Duration::from_millis(1));
+    }
+    assert_eq!(reports, 3);
+
+    outside.ask(NeuralProcessingUnitRequest::Resume);
+    go_on(&mut running);
+    assert!(matches!(outside.answers.try_recv(), Ok(NeuralProcessingUnitResultant::Resumed)));
+    assert_eq!(outside.fired(), [[0usize; 0]], "input from the pause was used");
+    // At the new rate
+    pass(Duration::from_millis(19));
+    go_on(&mut running);
+    assert!(outside.output.is_empty());
+    pass(Duration::from_millis(1));
+    go_on(&mut running);
+    assert_eq!(outside.output.try_recv().unwrap().burst, 2);
+}
+
+#[test]
+fn an_edit_pauses_until_resumed() {
+    let (mut outside, running) = start(100.0);
+    let mut running = core::pin::pin!(running);
+    outside.watch(&[0]);
+    let example = engine();
+    let mut properties = example
+        .connectome
+        .models
+        .feagi_legacy_32_bit
+        .areas
+        .iter()
+        .next()
+        .unwrap()
+        .properties
+        .clone();
+    properties.cortical_properties.firing_threshold = CorticalAreaNeuronPotential::new(5.0);
+    let edit = ConnectomeEditCorticalAreaProperties {
+        engine_cortical_index: area(0),
+        new_properties: NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)),
+    };
+    outside.ask(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, edit.into()));
+    go_on(&mut running);
+    assert!(matches!(
+        outside.answers.try_recv(),
+        Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(_)))
+    ));
+    assert!(outside.output.is_empty());
+    outside.ask(NeuralProcessingUnitRequest::Resume);
+    pass(Duration::from_millis(1));
+    go_on(&mut running);
+    assert_eq!(outside.fired(), [[0usize; 0]]);
+    outside.send(&[(0, false, &[signal(1, 4.0), signal(2, 5.0)])]);
+    pass(Duration::from_millis(10));
+    go_on(&mut running);
+    assert_eq!(outside.fired(), [[2]], "the new threshold isn't used");
+}
+
+/// While nobody takes answers, requests wait and bursts run on
+#[test]
+fn answers_that_nobody_takes_stop_no_burst() {
+    let (mut outside, running) = start(100.0);
+    let mut running = core::pin::pin!(running);
+    outside.watch(&[]);
+    for _ in 0..2 {
+        (0..SLOTS).for_each(|_| outside.ask(NeuralProcessingUnitRequest::Nothing));
+        go_on(&mut running);
+        assert!(outside.output.try_recv().is_ok());
+        pass(Duration::from_millis(10));
+    }
+    assert!(outside.answers.is_full() && outside.requests.is_full());
+    (0..SLOTS).for_each(|_| assert!(matches!(outside.answers.try_recv(), Ok(NeuralProcessingUnitResultant::Nothing))));
+    go_on(&mut running);
+    assert!(outside.answers.is_full() && outside.requests.is_empty());
+}
+
+/// What a firmware would set aside for 8 areas, 64 signals and 128 fired neurons. Counted here, not on a chip
+#[test]
+fn how_much_memory_messages_take() {
+    let (input, output) = (size_of::<FixedBurstInput<Fiq, 8, 64>>(), size_of::<FixedBurstOutput<Fiq, 8, 128>>());
+    println!("an input takes {input} bytes, an output {output}, 4 of each {}", 4 * (input + output));
+    println!("a request {}, an answer {}", size_of::<Request>(), size_of::<Answer>());
+    assert!(4 * (input + output) < 8 * 1024);
+}

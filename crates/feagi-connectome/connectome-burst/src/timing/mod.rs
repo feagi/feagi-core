@@ -1,6 +1,8 @@
 
 #[cfg(feature = "std")]
 pub mod std_impls;
+#[cfg(feature = "embassy")]
+pub mod embassy_impls;
 
 // TODO turn some specific implementations to traits
 

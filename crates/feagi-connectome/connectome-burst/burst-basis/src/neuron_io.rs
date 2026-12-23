@@ -113,7 +113,6 @@ pub struct WatchedArea<FIQ: FeagiIndexQuantization> {
     pub with_charges: bool,
 }
 
-#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Copy)]
 pub struct BurstInputArea<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
