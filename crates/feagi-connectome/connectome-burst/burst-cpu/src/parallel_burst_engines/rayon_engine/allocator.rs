@@ -421,7 +421,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
 
-        element.scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
+        element.scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
         element.cortical_level_psp = new.universal_properties.cortical_level_psp;
         element.properties = new.cortical_properties;
         element.variance = new.cortical_variance;
@@ -735,7 +735,7 @@ mod reshaping {
             // Cortical level data
             let spike_train_bursts = NM::spike_train_bursts(method.get_model_cortical_properties());
             let (properties, internal) = method.into_model_cortical_data();
-            let scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &properties, &internal);
+            let scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &properties, &internal);
             let element = RayonDataCorticalModelElement {
                 properties,
                 internal,

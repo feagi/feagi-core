@@ -6,7 +6,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations:
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
-    NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal, NMFeagiLegacyDataNeuronScratch,
+    NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalScratch, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal, NMFeagiLegacyDataNeuronScratch,
     NMFeagiLegacyDataNeuronVariance,
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
@@ -44,6 +44,13 @@ fn properties() -> Properties {
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
     }
+}
+
+/// The cortical scratch of an area with these properties, as the engine fills it
+fn cortical_scratch(properties: &Properties) -> NMFeagiLegacyDataCorticalScratch<NM> {
+    let mut scratch = Default::default();
+    <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_cortical_area_properties(properties, &mut scratch);
+    scratch
 }
 
 /// Bursts a neuron of these tests keeps of what it did. Enough for every fire limit here
@@ -88,11 +95,12 @@ impl Neuron {
 
     /// Runs a burst. A burst with input 0 is one without input, which goes through its own function
     fn burst(&mut self, properties: &Properties, input: f32) -> bool {
+        let cortical_scratch = cortical_scratch(properties);
         let is_firing = if input == 0.0 {
             <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_neuron_without_input(
                 &mut self.charge,
                 properties,
-                &Default::default(),
+                &cortical_scratch,
                 &mut self.internal,
                 &mut self.scratch,
             );
@@ -106,7 +114,7 @@ impl Neuron {
                 &self.index,
                 properties,
                 &Default::default(),
-                &Default::default(),
+                &cortical_scratch,
                 &mut self.internal,
                 &mut self.scratch,
                 &mut self.variance,

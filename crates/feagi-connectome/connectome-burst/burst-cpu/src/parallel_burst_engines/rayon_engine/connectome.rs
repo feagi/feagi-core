@@ -288,7 +288,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             let neuron_quant_index = this_cortical_area_table.engine_neuron_index_to_model_quant_index(&neuron_index);
             let neuron_quant_enum = this_cortical_area_table.neuron_model_quant_identifier;
             // What the neuron did up to the burst before, if its neuron model or anything else asked for it
-            let spike_train = firing.spike_train_or_empty(cortical_index_of_neuron, neuron_local_index.quant_to_usize());
+            let spike_train = || firing.spike_train_or_empty(cortical_index_of_neuron, neuron_local_index.quant_to_usize());
 
             // SAFETY: every engine neuron maps to its own `neuron_quant_index` (the
             // allocator must guarantee this), so no two iterations write the same element
@@ -332,7 +332,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            spike_train,
+                            <CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind> as NeuronCPUParallelDynamics<FIQ, NMExclusivePowerQuantFloat32>>::own_spike_train(spike_train),
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -371,7 +371,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            spike_train,
+                            <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiLegacyQuantStandard32Bit>>::own_spike_train(spike_train),
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -407,7 +407,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            spike_train,
+                            <CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiAdvancedQuantStandard32Bit>>::own_spike_train(spike_train),
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -443,7 +443,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            spike_train,
+                            <CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiSimpleQuantStandard32Bit>>::own_spike_train(spike_train),
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -485,7 +485,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            spike_train,
+                            <CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> as NeuronCPUParallelDynamics<FIQ, NMMemoryFireHashingQuantStandard32Bit>>::own_spike_train(spike_train),
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -739,6 +739,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// Every neuron adds up the input slots its synapses wrote to, as the potential it starts the next
     /// burst with. Must run after all synapses, as it clears the outgoing potential they read
     pub(super) fn burst_phase_6_synapse_consolidation(&mut self) {
+        self.delayed_inputs.find_places_in_rings(self.measurements.bursts_run());
+
         // Per neuron data is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;
 
@@ -766,7 +768,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         if let Some(delayed_inputs) = area.delayed_inputs {
             let neuron = area.engine_neuron_index_to_local_index(neuron_index).quant_to_usize();
             let (input_sum, is_getting_input) =
-                self.delayed_inputs.take_arriving::<NM::MembranePotentialQuant>(delayed_inputs, neuron, self.measurements.bursts_run(), inputs, &self.neuron_input_slots);
+                self.delayed_inputs.take_arriving::<NM::MembranePotentialQuant>(delayed_inputs, neuron, inputs, &self.neuron_input_slots);
             self.apply_neuron_input_sum::<NM>(neuron_index, area, input_sum, is_getting_input);
             return;
         }
@@ -1462,6 +1464,13 @@ pub trait RayonNeuronModel: NeuronModel {
     fn spike_train_bursts(_cortical_properties: &Self::CorticalDataProperties) -> usize {
         0
     }
+
+    /// The scratch of an area with these properties, with what the dynamics work out from them filled in
+    fn settled_cortical_scratch<FIQ: FeagiIndexQuantization>(
+        layout: &NeuronLayoutOf<FIQ, Self>,
+        properties: &Self::CorticalDataProperties,
+        internal: &Self::CorticalDataInternal,
+    ) -> Self::CorticalDataScratch;
 }
 
 /// `[function]` after a model names what answers `spike_train_bursts` for it
@@ -1487,6 +1496,19 @@ macro_rules! impl_rayon_neuron_model {
                     data: &RayonDataCorticalModelCollection<FIQ>,
                 ) -> &QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<Self>> {
                     &data.$field
+                }
+
+                fn settled_cortical_scratch<FIQ: FeagiIndexQuantization>(
+                    layout: &NeuronLayoutOf<FIQ, Self>,
+                    properties: &Self::CorticalDataProperties,
+                    internal: &Self::CorticalDataInternal,
+                ) -> Self::CorticalDataScratch {
+                    let mut scratch = <Self as NeuronModel>::generate_cortical_scratch::<FIQ>(layout, properties, internal);
+                    <CPUParallelNeuronDynamics<FIQ, <Self as NeuronModel>::QuantKind> as NeuronCPUParallelDynamics<FIQ, Self>>::process_model_cortical_area_properties(
+                        properties,
+                        &mut scratch,
+                    );
+                    scratch
                 }
 
                 $(

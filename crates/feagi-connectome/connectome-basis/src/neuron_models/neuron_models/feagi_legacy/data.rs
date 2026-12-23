@@ -116,6 +116,13 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Cort
 
 //region Cortical Scratch
 
+/// The fire limit of an area: at most `most_fires` fires in a row, `spacing` bursts apart
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FireLimit {
+    pub spacing: usize,
+    pub most_fires: usize,
+}
+
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// Whether a neuron leaks where its inputs are added up and not at the end of its own step. The engine sets this for an
@@ -126,6 +133,9 @@ pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// list such modulators only
     #[serde(skip)]
     pub firing_factors: Option<FiringFactors>,
+    /// None where the limit does nothing. The engine sets this whenever the properties of the area are set
+    #[serde(skip)]
+    pub fire_limit: Option<FireLimit>,
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -142,7 +152,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalScratch<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalScratch<NM> {
     fn default() -> Self {
-        Self { leaks_with_inputs: false, firing_factors: None, _p: Default::default() }
+        Self { leaks_with_inputs: false, firing_factors: None, fire_limit: None, _p: Default::default() }
     }
 }
 
