@@ -1,6 +1,6 @@
+use connectome_models::wrapped_indexes::BurstIndex;
 use core::future::Future;
 use feagi_data::feagi_data_neuron::quantization_levels::FeagiIndexQuantization;
-use connectome_models::wrapped_indexes::BurstIndex;
 use feagi_npu_burst_core::burst_phases::RunBurstPhase;
 use feagi_npu_burst_core::errors::BurstEngineError;
 use feagi_npu_burst_core::npu_sealed::non_composable::{

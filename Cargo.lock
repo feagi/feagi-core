@@ -259,8 +259,10 @@ dependencies = [
 name = "burst-esp32"
 version = "0.1.1"
 dependencies = [
+ "burst-cpu",
  "connectome-basis",
  "feagi-basis",
+ "half",
  "heapless 0.9.3",
  "paste",
  "serde",
