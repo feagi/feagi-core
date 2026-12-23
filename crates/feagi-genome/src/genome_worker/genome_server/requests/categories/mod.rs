@@ -26,4 +26,4 @@ pub mod stub_errors;
 pub mod training;
 mod modulator;
 mod morphology;
-mod region;
+pub mod region;

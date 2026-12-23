@@ -136,7 +136,7 @@ fn rest_server_sends_requests_through_category_channels() {
     assert_eq!(http("DELETE", "/shops/downtown/orders/7", None), (200, "null".into()));
 
     // A message's own error
-    assert_eq!(http("GET", "/shops/downtown/orders/8", None), (400, r#"{"code":400,"message":"No order has that ID"}"#.into()));
+    assert_eq!(http("GET", "/shops/downtown/orders/8", None), (400, r#""OrderNotFound""#.into()));
 
     // The path exists, but not with this method, including methods no message uses
     assert_eq!(http("PUT", "/shops/downtown/orders/7", None).0, 405);

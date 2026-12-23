@@ -5,7 +5,6 @@
 use crate::feagi_message::feagi_message_path::configurables::FeagiMessagePathConfigurables;
 use crate::feagi_message::request::feagi_request_descriptor::{FeagiMessageEnum, FeagiRequestMessageDescriptor};
 use crate::feagi_message::request::feagi_request_message::FeagiRequestMessage;
-use crate::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use crate::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use crate::parallelism::feagi_channel::recycling::Recyclable;
 use crate::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
@@ -47,9 +46,6 @@ pub trait FeagiRequestCategory: Sized {
 
     /// Whether `response` is the error of a message, rather than its response payload
     fn response_is_error(response: &Self::ResponseEnum) -> bool;
-
-    /// Shows `visitor` the error `response` holds. `None` if it is not an error
-    fn visit_response_error<Visitor: FeagiMessageErrorVisitor>(response: &Self::ResponseEnum, visitor: Visitor) -> Option<Visitor::Output>;
 
     /// The response to `request` with its message's `FeagiMessageError::NOT_IMPLEMENTED` error.
     /// For responders that don't handle (some of) the category's messages yet, so those
@@ -99,13 +95,6 @@ pub type FeagiMessageResult<Message> = Result<
     <<Message as FeagiRequestMessage>::Descriptor as FeagiRequestMessageDescriptor>::ResponsePayload,
     <<Message as FeagiRequestMessage>::Descriptor as FeagiRequestMessageDescriptor>::ResponseError,
 >;
-
-/// Something done with the error of a failed response, whichever message's error type it is
-pub trait FeagiMessageErrorVisitor {
-    type Output;
-
-    fn visit<Error: FeagiMessageError>(self, error: &Error) -> Self::Output;
-}
 
 //region Requester
 

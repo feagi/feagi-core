@@ -4,6 +4,10 @@ use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRe
 use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyReply, FeagiLegacyRequest};
 use routing::{FeagiRestGroupRouter, RestCategoryRoutes};
+use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
+use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use feagi_basis::feagi_message::request::feagi_request_message_grouping::{NMDes, NNull};
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 
 /// The routes serving every category of `Group`, paired with their configurables
 pub type GroupRestRoutes<Group, Channels> = <Group as FeagiRequestCategoryGroup<Channels>>::NestedCategories;
@@ -21,18 +25,76 @@ pub trait RestServerWorkerBuilder<Channels: FeagiRequestResponseChannelBackend>:
     fn new(socket_address: core::net::SocketAddr) -> Self;
 }
 
+//region Refusals
+
+/// What a refused request is answered with
+pub enum Refusal {
+    /// The message's error, as it serializes
+    AsMessage { status: u16 },
+    /// This json
+    #[cfg(feature = "alloc")]
+    Json { status: u16, body: alloc::string::String },
+}
+
+/// How a server writes one type of error. If one is missing, it doesn't compile
+pub trait WriteRefusal<Error: FeagiMessageError> {
+    fn write(error: &Error) -> Refusal;
+}
+
+/// 400 and the error as it is. The default of the REST server
+pub struct AsMessages;
+
+impl<Error: FeagiMessageError> WriteRefusal<Error> for AsMessages {
+    fn write(_error: &Error) -> Refusal {
+        // TODO per error status codes
+        Refusal::AsMessage { status: 400 }
+    }
+}
+
+/// Finds which message of `Category` a response is of, to have `Writer` write its error. Implemented for the
+/// `NMDes` chain of the category
+pub trait MessageRefusals<Category: FeagiRequestCategory, Writer> {
+    /// Gives the response back too, as it is written from there
+    fn refusal(response: Category::ResponseEnum) -> (Refusal, Category::ResponseEnum);
+}
+
+impl<Category: FeagiRequestCategory, Writer> MessageRefusals<Category, Writer> for NNull {
+    fn refusal(response: Category::ResponseEnum) -> (Refusal, Category::ResponseEnum) {
+        // No message has this response, so it holds no error
+        (Refusal::AsMessage { status: 400 }, response)
+    }
+}
+
+impl<Category, Writer, Head, Tail> MessageRefusals<Category, Writer> for NMDes<Head, Tail>
+where
+    Category: FeagiRequestCategory,
+    Head: FeagiRequestMessageDescriptor<Category = Category>,
+    Writer: WriteRefusal<Head::ResponseError>,
+    Tail: MessageRefusals<Category, Writer>,
+{
+    fn refusal(response: Category::ResponseEnum) -> (Refusal, Category::ResponseEnum) {
+        match Head::try_from_category_response(response) {
+            Ok(Err(error)) => (Writer::write(&error), Head::into_category_response(Err(error))),
+            Ok(Ok(payload)) => Tail::refusal(Head::into_category_response(Ok(payload))),
+            Err(other) => Tail::refusal(other),
+        }
+    }
+}
+
+//endregion
+
 /// Builds the router of the server: an endpoint for every message of every category in
 /// `routes`, plus the predefined routes enabled by crate features. `open_api_json` is the
 /// document served at `OPEN_API_JSON_PATH`, built with `feagi_open_api_json!`. Without one, that
 /// path is answered with 404
-pub(crate) fn build_router_with_routes<Routes: RestCategoryRoutes>(
+pub(crate) fn build_router_with_routes<Refusals, Routes: RestCategoryRoutes<Refusals>>(
     routes: Routes,
     max_body_len: Option<usize>,
     legacy_replies: &'static [&'static [FeagiLegacyReply]],
     legacy_requests: &'static [&'static [FeagiLegacyRequest]],
     #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
-    let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(routes, max_body_len, legacy_replies, legacy_requests));
+    let router = picoserve::Router::from_service(FeagiRestGroupRouter::<Routes, Refusals>::new(routes, max_body_len, legacy_replies, legacy_requests));
 
     // OpenAPI / Swagger
     #[cfg(feature = "open_api_endpoint")]
@@ -104,7 +166,8 @@ impl<State, PathParameters> picoserve::routing::RequestHandlerService<State, Pat
 ///
 /// A message is matched by its path and its REST method together, so messages of different
 /// methods may share a path. Read messages take their payload from the URL query, all others
-/// from a json body, or from both. Responses are json: the response payload on success, or the old interface's error body
+/// from a json body, or from both. Responses are json: the response payload on success, or the message's error, written as
+/// the server's `Refusals` says
 pub mod routing {
     use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
     use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory, FeagiRequestPayloadDecoder};
@@ -116,7 +179,8 @@ pub mod routing {
     use picoserve::response::{IntoResponse, Json, ResponseWriter, StatusCode};
     use picoserve::routing::PathRouterService;
     use picoserve::ResponseSent;
-    use super::super::legacy_errors::{LegacyErrorBody, StatusOfError};
+    use super::{AsMessages, MessageRefusals, Refusal};
+    use core::marker::PhantomData;
     #[cfg(feature = "alloc")]
     use super::super::legacy_replies::{body_of, old_payload, shape_of, shaped_body};
     use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiLegacyBody, FeagiLegacyReply, FeagiLegacyReplyShape, FeagiLegacyRequest};
@@ -161,22 +225,23 @@ pub mod routing {
     //region Group
 
     /// The `PathRouterService` serving every message of every category of a group
-    pub struct FeagiRestGroupRouter<Routes> {
+    pub struct FeagiRestGroupRouter<Routes, Refusals = AsMessages> {
+        refusals: PhantomData<fn() -> Refusals>,
         routes: Routes,
         max_body_len: Option<usize>,
         legacy_replies: &'static [&'static [FeagiLegacyReply]],
         legacy_requests: &'static [&'static [FeagiLegacyRequest]],
     }
 
-    impl<Routes: RestCategoryRoutes> FeagiRestGroupRouter<Routes> {
+    impl<Refusals, Routes: RestCategoryRoutes<Refusals>> FeagiRestGroupRouter<Routes, Refusals> {
         /// `max_body_len` is the longest body that is taken, in bytes. With none, a body has to fit the
         /// request buffer, as it always has to without an allocator
         pub fn new(routes: Routes, max_body_len: Option<usize>, legacy_replies: &'static [&'static [FeagiLegacyReply]], legacy_requests: &'static [&'static [FeagiLegacyRequest]]) -> Self {
-            FeagiRestGroupRouter { routes, max_body_len, legacy_replies, legacy_requests }
+            FeagiRestGroupRouter { refusals: PhantomData, routes, max_body_len, legacy_replies, legacy_requests }
         }
     }
 
-    impl<State, Routes: RestCategoryRoutes> PathRouterService<State> for FeagiRestGroupRouter<Routes> {
+    impl<State, Refusals, Routes: RestCategoryRoutes<Refusals>> PathRouterService<State> for FeagiRestGroupRouter<Routes, Refusals> {
         async fn call_path_router_service<R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
             _state: &State,
@@ -223,7 +288,7 @@ pub mod routing {
 
     /// Tries the categories in turn. Implemented for the `NCat` chain of a group's
     /// `FeagiConfiguredCategoryRequester`s
-    pub trait RestCategoryRoutes {
+    pub trait RestCategoryRoutes<Refusals = AsMessages> {
         /// Handles the request with the message of `method` at `segments`, if there is one. Each
         /// category finds its message with its generated path matcher, and only the category
         /// that matches awaits anything, so futures nest once per category rather than once per
@@ -242,7 +307,7 @@ pub mod routing {
         fn any_path_matches(&self, segments: &[&str]) -> bool;
     }
 
-    impl RestCategoryRoutes for NNull {
+    impl<Refusals> RestCategoryRoutes<Refusals> for NNull {
         async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
             _segments: &[&str],
@@ -260,12 +325,13 @@ pub mod routing {
         }
     }
 
-    impl<Category, Channels, Tail> RestCategoryRoutes for NCat<FeagiConfiguredCategoryRequester<Category, Channels>, Tail>
+    impl<Category, Channels, Tail, Refusals> RestCategoryRoutes<Refusals> for NCat<FeagiConfiguredCategoryRequester<Category, Channels>, Tail>
     where
         Category: FeagiRequestCategory,
         Channels: FeagiRequestResponseChannelBackend,
         FeagiCategoryRequester<Category, Channels>: Clone,
-        Tail: RestCategoryRoutes,
+        Category::NestedMessageDescriptors: MessageRefusals<Category, Refusals>,
+        Tail: RestCategoryRoutes<Refusals>,
     {
         async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
@@ -279,7 +345,7 @@ pub mod routing {
             let path_match = method.and_then(|method| Category::match_message_path(self.head.configurables, method, segments));
             match (path_match, method) {
                 (Some(path_match), Some(method)) => {
-                    RouteOutcome::Handled(respond_to_message::<Category, Channels, R, W>(&self.head.requester, path_match, method, max_body_len, legacy, request, response_writer).await)
+                    RouteOutcome::Handled(respond_to_message::<Category, Channels, Refusals, R, W>(&self.head.requester, path_match, method, max_body_len, legacy, request, response_writer).await)
                 }
                 // Categories may share a base path, so the rest are still tried
                 _ => self.tail.try_handle(segments, method, max_body_len, legacy, request, response_writer).await,
@@ -297,7 +363,7 @@ pub mod routing {
 
     /// Decodes the matched message's payload from the request, sends the request through the
     /// category channel, and writes back the response
-    async fn respond_to_message<Category, Channels, R, W>(
+    async fn respond_to_message<Category, Channels, Refusals, R, W>(
         requester: &FeagiCategoryRequester<Category, Channels>,
         path_match: Category::PathMatch,
         method: FeagiMessageEnum,
@@ -310,6 +376,7 @@ pub mod routing {
         Category: FeagiRequestCategory,
         Channels: FeagiRequestResponseChannelBackend,
         FeagiCategoryRequester<Category, Channels>: Clone,
+        Category::NestedMessageDescriptors: MessageRefusals<Category, Refusals>,
         R: Read,
         W: ResponseWriter<Error = R::Error>,
     {
@@ -359,16 +426,25 @@ pub mod routing {
 
         let connection = request.body_connection.finalize().await?;
         match response {
-            Ok(response) => match Category::visit_response_error(&response, StatusOfError) {
-                Some(status) => {
-                    Json(LegacyErrorBody::<Category>::new(status, &response))
-                        .into_response()
-                        .with_status_code(status)
-                        .write_to(connection, response_writer)
-                        .await
+            Ok(response) if Category::response_is_error(&response) => {
+                match <Category::NestedMessageDescriptors as MessageRefusals<Category, Refusals>>::refusal(response) {
+                    (Refusal::AsMessage { status }, response) => {
+                        Json(response)
+                            .into_response()
+                            .with_status_code(StatusCode::new(status))
+                            .write_to(connection, response_writer)
+                            .await
+                    }
+                    #[cfg(feature = "alloc")]
+                    (Refusal::Json { status, body }, _) => {
+                        picoserve::response::Response::new(StatusCode::new(status), body.as_str())
+                            .with_content_type("application/json")
+                            .write_to(connection, response_writer)
+                            .await
+                    }
                 }
-                None => write_reply(legacy.reply, response, connection, response_writer).await,
-            },
+            }
+            Ok(response) => write_reply(legacy.reply, response, connection, response_writer).await,
             Err(channel_error) => {
                 (StatusCode::SERVICE_UNAVAILABLE, format_args!("{channel_error}\r\n"))
                     .write_to(connection, response_writer)

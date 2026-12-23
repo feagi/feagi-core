@@ -19,14 +19,6 @@ pub enum CreateManualStimulationFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateManualStimulationFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::NotHandedOver => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 define_request_message_category! {

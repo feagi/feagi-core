@@ -409,18 +409,6 @@ pub enum EditRegionError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRegionError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::NoRegionToDelete => Kind::NotFound,
-            Self::AreaUsedByAgent => Kind::Conflict,
-            Self::BoardRule(_) | Self::PortRefused(_) => Kind::Conflict,
-            Self::EngineDamaged => Kind::Internal,
-            Self::ConnectomeEditFailed => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of reading one region. Written by hand, as generated errors have no kind of their own
@@ -434,14 +422,6 @@ pub enum ReadRegionFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadRegionFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::RegionNotFound => Kind::NotFound,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 define_request_message_category! {

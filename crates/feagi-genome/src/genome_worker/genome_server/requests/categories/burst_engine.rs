@@ -36,14 +36,6 @@ pub enum BurstNotRespondingError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for BurstNotRespondingError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ConnectomeNotResponding => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of setting the simulation timestep. Written by hand, as generated errors have no kind of their own
@@ -59,14 +51,6 @@ pub enum CreateSimulationTimestepFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateSimulationTimestepFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ConnectomeNotResponding => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 /// Errors of changing the burst engine configuration. Written by hand, as generated errors have no kind of their own
@@ -82,14 +66,6 @@ pub enum EditConfigFeagiRequestMessageError {
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditConfigFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
-
-    fn kind(&self) -> feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind {
-        use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageErrorKind as Kind;
-        match self {
-            Self::ConnectomeNotResponding => Kind::Internal,
-            _ => Kind::Invalid,
-        }
-    }
 }
 
 define_request_message_category! {
