@@ -294,7 +294,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
                     neuron.matches = neuron.matches.saturating_add(1);
                     if neuron.state == MemoryNeuronState::ShortTerm {
                         // Stops where taking 1 off would no longer change the number
-                        let most = wrapped::Period::const_new(<NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE);
+                        let most = wrapped::Period::const_new(<NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER);
                         let room = most - neuron.lifespan;
                         neuron.lifespan = if neuron.lifespan_growth < room {
                             neuron.lifespan + neuron.lifespan_growth
