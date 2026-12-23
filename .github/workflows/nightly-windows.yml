@@ -1,12 +1,11 @@
 # Copyright 2025 Neuraville Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-# Builds and tests the new core's `int2` branch on Windows once a night, and only if `int2` has
-# commits since the last full run that passed. GitHub starts scheduled runs only from the default
-# branch, so this file does nothing until it has reached the default branch with `int2`; until then
-# it cannot be started by hand either. It checks out `int2` and changes nothing on any branch.
+# Builds and tests on Windows once a night, and only if the commit it starts from has not passed yet.
+# GitHub starts scheduled runs only from the default branch, so this file does nothing until it has
+# reached that branch. It changes nothing on any branch.
 
-name: Nightly Windows check of int2
+name: Nightly Windows check
 
 on:
   schedule:
@@ -14,7 +13,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: nightly-windows-int2
+  group: nightly-windows
   cancel-in-progress: false
 
 permissions:
@@ -27,53 +26,46 @@ env:
 
 jobs:
   decide:
-    name: Has int2 changed?
+    name: Has this commit passed?
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       sha: ${{ steps.compare.outputs.sha }}
       run: ${{ steps.compare.outputs.run }}
     steps:
-      - name: Compare int2 with the last passing Windows run
+      - name: Look for a passing Windows run of this commit
         id: compare
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          sha=$(gh api "repos/$REPO/commits/int2" --jq .sha)
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          # A passing run that tested int2 keeps the commit it tested as an artifact; a run that found
-          # nothing to do keeps none, so the search goes on to the one before
-          last=""
-          for id in $(gh run list -R "$REPO" --workflow nightly-windows-int2.yml --status success --limit 50 --json databaseId --jq '.[].databaseId'); do
-            if gh run download "$id" -R "$REPO" -n int2-tested -D "tested-$id" 2>/dev/null; then
-              last=$(cat "tested-$id/sha.txt")
-              break
-            fi
-          done
-          if [ "$last" = "$sha" ]; then
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          # A passing run keeps an artifact named after the commit it tested
+          passed=$(gh api "repos/$REPO/actions/artifacts?name=windows-passed-$SHA" --jq .total_count)
+          if [ "$passed" -gt 0 ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Nothing to do: int2 is still at $sha, which passed in the last full Windows run." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Nothing to do: $SHA passed a full Windows run before." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "int2 is at $sha. The last full Windows run that passed tested ${last:-no commit yet}." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$SHA has not passed a full Windows run yet." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
   windows:
-    name: Build and test int2 on Windows
+    name: Build and test on Windows
     needs: decide
     if: needs.decide.outputs.run == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout int2
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.decide.outputs.sha }}
 
-      # rustup installs the version that int2's rust-toolchain.toml names
+      # rustup installs the version that rust-toolchain.toml names
       - name: Install Rust
         shell: bash
         run: rustup toolchain install
@@ -98,6 +90,6 @@ jobs:
       - name: Upload the commit that passed
         uses: actions/upload-artifact@v4
         with:
-          name: int2-tested
+          name: windows-passed-${{ needs.decide.outputs.sha }}
           path: sha.txt
           retention-days: 90
