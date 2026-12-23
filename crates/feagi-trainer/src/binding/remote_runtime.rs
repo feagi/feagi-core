@@ -731,6 +731,7 @@ mod tests {
                 areas: registered,
                 stimulated_areas: heapless::Vec::from_slice(&[[1, 1, 1], [2, 1, 1]]).unwrap(),
                 has_death_signal: false,
+                created: Default::default(),
             },
         }
     }

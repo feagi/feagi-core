@@ -106,6 +106,7 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite()),
         run_seed: 0,

@@ -5,9 +5,10 @@ use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifier
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::foundation::signal::CoreSignal;
 use crate::basis::cortical_area::foundation::CorticalIdentifierFoundation;
-use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, Unit, UnitArea, UnitAreaRole};
+use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, CreationFailure, Frames, Unit, UnitArea, UnitAreaRole};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::designer::{GenomeDesigner, NotMade};
+use std::collections::HashMap;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
@@ -54,6 +55,18 @@ pub struct UnitAreasQuestion {
     pub units: Vec<CorticalUnitSpawnRequest>,
     /// Only for `Find`. The IDs of areas of any kind that will get extra charge
     pub stimulated_areas: Vec<[u8; 8]>,
+    /// Only for `Find`. Areas of the units that the genome doesn't have are made, all of them or none
+    pub creation: Option<CreationLimits>,
+}
+
+/// What has to hold before areas are made, as nothing is made for a registration that is refused anyway
+#[derive(Debug, Default)]
+pub struct CreationLimits {
+    pub motor_rate_hz: Option<f32>,
+    /// What the stimulated areas may have together
+    pub max_stimulated_voxels: u64,
+    /// The numbers of the questions of the agents that stay. A sensor one of them feeds is not for this one
+    pub other_agents: Vec<u32>,
 }
 
 /// What an answer says
@@ -86,6 +99,8 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     /// Every area of the units that has another size or number of channels, in the order of `areas`. Only if `refused` is
     /// [`UnitAreasError::SizeDiffers`]
     pub size_conflicts: Vec<SizeConflict>,
+    /// The places in `areas` of those that were made for this question
+    pub created: Vec<(u8, CorticalIdentifier)>,
     /// Only for `Stimulate`
     pub stimuli: Stimuli<FIQ>,
 }
@@ -173,6 +188,15 @@ pub enum UnitAreasError {
     StimulatedAreaMissing { place: u8 },
     #[error("Stimulated area {place} is of a kind that can't be stimulated")]
     StimulatedAreaNotSupported { place: u8 },
+    #[error("Area {area} of unit {unit} is missing and was not made: {reason}")]
+    NotCreated { unit: u8, area: u8, reason: CreationFailure },
+    #[error("The motor rate is above the burst rate")]
+    MotorRateRefused,
+    #[error("The areas have too many voxels")]
+    TooManyVoxels,
+    /// `agent` is the number of the question of the agent that feeds it
+    #[error("Area {area} of unit {unit} is a sensor another agent feeds")]
+    SensorInUse { unit: u8, area: u8, agent: u32 },
 }
 
 impl Recyclable for UnitAreasQuestion {
@@ -183,6 +207,7 @@ impl Recyclable for UnitAreasQuestion {
     fn recycle_self(&mut self) {
         self.units.clear();
         self.stimulated_areas.clear();
+        self.creation = None;
     }
 }
 
@@ -197,6 +222,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             bursts_per_second: 0.0,
             refused: None,
             size_conflicts: Vec::new(),
+            created: Vec::new(),
             stimuli: Stimuli::default(),
         }
     }
@@ -209,6 +235,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.bursts_per_second = 0.0;
         self.refused = None;
         self.size_conflicts.clear();
+        self.created.clear();
         self.stimuli.areas.clear();
         self.stimuli.signals.clear();
     }
@@ -227,6 +254,10 @@ pub struct UnitAreasRequester<FIQ: FeagiIndexQuantization> {
 pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     questions: Receiver<UnitAreasQuestion>,
     answers: Transmitter<UnitAreasAnswer<FIQ>>,
+    /// The sensor areas noted for each question
+    sensors: HashMap<u32, Vec<CorticalIdentifier>>,
+    /// What was last refused for memory, and the genome it was refused for. Agents ask again several times a second
+    refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, u64, UnitAreasError)>,
 }
 
 pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRequester<FIQ>, UnitAreasResponder<FIQ>) {
@@ -240,25 +271,49 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
         UnitAreasResponder {
             questions: questions_receiver,
             answers,
+            sensors: HashMap::new(),
+            refused_for_memory: None,
         },
     )
 }
 
 impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     /// Answers the next question, if there is one. Returns whether one was answered
-    pub(crate) fn answer_next(&self, genome: &mut GenomeDesigner<FIQ>) -> bool {
-        let Ok(question) = self.questions.try_recv_ref() else { return false };
+    pub(crate) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
+        let Ok(mut received) = self.questions.try_recv_ref() else { return false };
+        // Taken out, as the channel must not be held while areas are made
+        let question = core::mem::take(&mut *received);
+        drop(received);
         if question.kind == UnitAreasQuestionKind::Release {
             genome.release_areas_used_by_agent(question.number);
+            self.sensors.remove(&question.number);
             return true;
         }
         let mut answer = UnitAreasAnswer::new_for_recycler();
-        let found = find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
+        let mut looked = find_unit_areas(genome, &question.units, &mut answer.size_conflicts);
+        let mut made = Vec::new();
+        if let (Err(UnitAreasError::AreaMissing { .. }), Some(limits)) = (&looked, &question.creation) {
+            looked = match self.create_missing(genome, &question, limits).await {
+                Ok(ids) => {
+                    made = ids;
+                    find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
+                }
+                Err(error) => Err(error),
+            };
+        }
+        let found = looked
             .and_then(|(areas, ids)| Ok((areas, ids, find_stimulated_areas(genome, &question.stimulated_areas)?)));
         answer.number = question.number;
         answer.bursts_per_second = genome.get_target_frequency().tick_frequency();
         match found {
             Ok((areas, mut ids, (stimulated_areas, stimulated_ids))) => {
+                // `ids` is in the order of `areas` here
+                answer.created = (0u8..).zip(ids.iter().copied()).filter(|(_, id)| made.contains(id)).collect();
+                let sensors = areas
+                    .iter()
+                    .zip(&ids)
+                    .filter(|(area, _)| matches!(area.unit_area.role(), UnitAreaRole::Sensor { .. }));
+                self.sensors.insert(question.number, sensors.map(|(_, id)| *id).collect());
                 ids.extend(stimulated_ids);
                 // Whoever reads a motor is told when the brain dies
                 if areas.iter().any(|area| matches!(area.unit_area.role(), UnitAreaRole::Motor { .. })) {
@@ -277,6 +332,61 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
         let _ = self.answers.try_send(answer);
         true
+    }
+
+    /// Makes what is missing, if nothing else stands in the way of the registration
+    async fn create_missing(
+        &mut self,
+        genome: &mut GenomeDesigner<FIQ>,
+        question: &UnitAreasQuestion,
+        limits: &CreationLimits,
+    ) -> Result<Vec<CorticalIdentifier>, UnitAreasError> {
+        let (stimulated, _) = find_stimulated_areas(genome, &question.stimulated_areas)?;
+        let voxels = |size: &[u32; 3]| size.iter().map(|side| u64::from(*side)).product::<u64>();
+        if stimulated.iter().map(|area| voxels(&area.size)).sum::<u64>() > limits.max_stimulated_voxels {
+            return Err(UnitAreasError::TooManyVoxels);
+        }
+        let bursts_per_second = genome.get_target_frequency().tick_frequency();
+        // A burst rate is not exact as a float
+        if limits.motor_rate_hz.is_some_and(|rate| f64::from(rate) > bursts_per_second * (1.0 + 1e-6)) {
+            return Err(UnitAreasError::MotorRateRefused);
+        }
+        for (unit, request) in question.units.iter().enumerate() {
+            let checked = request.check().expect("was checked when the areas were looked for");
+            for asked in checked.areas(0).map(|new| new.unit_area()) {
+                if !matches!(asked.role(), UnitAreaRole::Sensor { .. }) {
+                    continue;
+                }
+                let there = genome
+                    .get_cortical_areas()
+                    .iter()
+                    .find(|(_, (container, _))| container.get_unit_area().is_some_and(|other| other.occupies_same_place(&asked)));
+                let Some((id, _)) = there else { continue };
+                let feeds_it = |agent: &&u32| self.sensors.get(*agent).is_some_and(|sensors| sensors.contains(id));
+                if let Some(&agent) = limits.other_agents.iter().find(feeds_it) {
+                    return Err(UnitAreasError::SensorInUse {
+                        unit: unit as u8,
+                        area: asked.area(),
+                        agent,
+                    });
+                }
+            }
+        }
+        if let Some((units, version, error)) = &self.refused_for_memory {
+            if *units == question.units && *version == genome.structure_version() {
+                return Err(*error);
+            }
+        }
+        genome.create_missing_unit_areas(&question.units, is_supported).await.map_err(|not_made| {
+            let error = match not_made {
+                NotMade::NotSupportedYet { unit, area } => UnitAreasError::NotSupportedYet { unit, area },
+                NotMade::Failed { unit, area, reason } => UnitAreasError::NotCreated { unit, area, reason },
+            };
+            if matches!(error, UnitAreasError::NotCreated { reason: CreationFailure::NotEnoughMemory { .. }, .. }) {
+                self.refused_for_memory = Some((question.units.clone(), genome.structure_version(), error));
+            }
+            error
+        })
     }
 
     /// Says that all areas found so far can't be used any more. To be called when the whole genome was replaced, before the next
@@ -306,6 +416,9 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
 ) -> Result<(Vec<FoundUnitArea<FIQ>>, Vec<CorticalIdentifier>), UnitAreasError> {
     let mut found = Vec::new();
     let mut ids = Vec::new();
+    // Told only if nothing is wrong with the areas that are there
+    let mut first_missing = None;
+    size_conflicts.clear();
     for (unit, request) in units.iter().enumerate() {
         let unit = unit as u8;
         let checked = request.check().map_err(|_| UnitAreasError::UnitRefused { unit })?;
@@ -313,15 +426,15 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
         for asked in checked.areas(0) {
             let asked_area = asked.unit_area();
             let area = asked_area.area();
-            let (cortical_id, (container, context)) = genome
-                .get_cortical_areas()
-                .iter()
-                .find(|(_, (container, _))| {
-                    container
-                        .get_unit_area()
-                        .is_some_and(|unit_area| unit_area.occupies_same_place(&asked_area))
-                })
-                .ok_or(UnitAreasError::AreaMissing { unit, area })?;
+            let there = genome.get_cortical_areas().iter().find(|(_, (container, _))| {
+                container
+                    .get_unit_area()
+                    .is_some_and(|unit_area| unit_area.occupies_same_place(&asked_area))
+            });
+            let Some((cortical_id, (container, context))) = there else {
+                first_missing.get_or_insert(UnitAreasError::AreaMissing { unit, area });
+                continue;
+            };
             let unit_area = container.get_unit_area().expect("was just compared");
 
             let not_supported = UnitAreasError::NotSupportedYet { unit, area };
@@ -354,6 +467,9 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     }
     if !size_conflicts.is_empty() {
         return Err(UnitAreasError::SizeDiffers);
+    }
+    if let Some(missing) = first_missing {
+        return Err(missing);
     }
     Ok((found, ids))
 }

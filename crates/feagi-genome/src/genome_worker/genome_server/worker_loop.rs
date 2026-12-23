@@ -50,7 +50,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
     initial_genome: GenomeStorageLiteOrFull<FIQ>,
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
-    unit_areas: Option<UnitAreasResponder<FIQ>>,
+    mut unit_areas: Option<UnitAreasResponder<FIQ>>,
     brain_summary: Option<BrainSummaryResponder>,
 )
 {
@@ -98,7 +98,9 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= feagi_genome_response(&feagi_genome).await;
         busy |= neuroplasticity_response(&neuroplasticity).await;
         busy |= training_response(&training).await;
-        busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&mut designer_genome));
+        if let Some(unit_areas) = &mut unit_areas {
+            busy |= unit_areas.answer_next(&mut designer_genome).await;
+        }
         if let Some(brain_summary) = &brain_summary {
             busy |= answer_brain_summary(brain_summary, &designer_genome, &burst_metrics, genome_loaded_at).await;
         }

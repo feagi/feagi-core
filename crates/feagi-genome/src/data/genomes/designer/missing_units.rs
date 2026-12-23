@@ -1,0 +1,123 @@
+//! Makes the areas of a body that the genome does not have, all of them or none, in one pause
+
+use super::units::{NewContainer, NewUnitPlace};
+use super::{CreateCorticalAreaError, GenomeConnectomeEditError, GenomeDesigner};
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::cortical_unit::{CorticalUnitSpawnRequest, CreationFailure, UnitArea};
+use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
+
+/// Why the areas were not made, and the first one that stood in the way
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotMade {
+    /// This kind of area can't be connected yet, so it is not made
+    NotSupportedYet {
+        unit: u8,
+        area: u8,
+    },
+    Failed {
+        unit: u8,
+        area: u8,
+        reason: CreationFailure,
+    },
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
+    /// Gives the IDs of the areas made, where the table of units puts them in the root region. Everything that can be
+    /// checked is checked before the bursts pause. After a later failure, those made so far are deleted again
+    pub(crate) async fn create_missing_unit_areas(
+        &mut self,
+        units: &[CorticalUnitSpawnRequest],
+        is_supported: fn(&UnitArea) -> bool,
+    ) -> Result<Vec<CorticalIdentifier>, NotMade> {
+        let mut new_areas: Vec<(u8, u8, NewContainer<FIQ>)> = Vec::new();
+        let mut taken = self.taken_positions();
+        for (unit, request) in units.iter().enumerate() {
+            let unit = unit as u8;
+            let checked = request.check().expect("was checked when the areas were looked for");
+            for new in checked.areas(request.group()) {
+                let asked = new.unit_area();
+                let area = asked.area();
+                let is_same = |other: Option<UnitArea>| other.is_some_and(|other| other.occupies_same_place(&asked));
+                let is_there = self.cortical_areas.values().any(|(other, _)| is_same(other.unit_area));
+                if is_there || new_areas.iter().any(|(_, _, (_, other))| is_same(other.unit_area)) {
+                    continue;
+                }
+                if !is_supported(&asked) {
+                    return Err(NotMade::NotSupportedYet { unit, area });
+                }
+                let place = NewUnitPlace {
+                    parent_region: self.root_brain_region.0.hierarchy.root_id.clone(),
+                    anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+                    position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
+                };
+                let failed = |reason| NotMade::Failed { unit, area, reason };
+                let (id, container) = self.new_unit_area(&new, place, None, &mut taken).map_err(|error| {
+                    failed(match error {
+                        super::units::CreateCorticalUnitError::AreaTooLarge { .. } => CreationFailure::TooLarge,
+                        super::units::CreateCorticalUnitError::Create(CreateCorticalAreaError::CollidingCorticalID(_)) => CreationFailure::IdTaken,
+                        _ => CreationFailure::Failed,
+                    })
+                })?;
+                if new_areas.iter().any(|(_, _, (other, _))| *other == id) {
+                    return Err(failed(CreationFailure::IdTaken));
+                }
+                new_areas.push((unit, area, (id, container)));
+            }
+        }
+        let result = self.insert_all_or_none(new_areas).await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn insert_all_or_none(&mut self, new_areas: Vec<(u8, u8, NewContainer<FIQ>)>) -> Result<Vec<CorticalIdentifier>, NotMade> {
+        let Some(&(unit, area, _)) = new_areas.first() else {
+            return Ok(Vec::new());
+        };
+        let failed = |unit, area, reason| NotMade::Failed { unit, area, reason };
+        if self.is_engine_damaged {
+            return Err(failed(unit, area, CreationFailure::EngineDamaged));
+        }
+        let edit_paused = self.edit_will_pause();
+        if self.hold_connectome().await.is_err() {
+            return Err(failed(unit, area, CreationFailure::Failed));
+        }
+        let mut made = Vec::with_capacity(new_areas.len());
+        let mut outcome = Ok(());
+        for (unit, area, (id, container)) in new_areas {
+            if let Err(error) = self.insert_cortical_area(id, container).await {
+                outcome = Err(failed(unit, area, self.failure_of(&error)));
+                break;
+            }
+            made.push(id);
+        }
+        if let Err(NotMade::Failed { unit, area, .. }) = outcome {
+            if !made.is_empty() && !self.is_engine_damaged && self.delete_cortical_areas(&made).await.is_err() {
+                self.is_engine_damaged = true;
+                // What matters now is not why an area was refused, but that some stayed
+                outcome = Err(failed(unit, area, CreationFailure::EngineDamaged));
+            }
+        }
+        if self.resume_after_edit(edit_paused).await.is_err() && outcome.is_ok() {
+            outcome = Err(failed(unit, area, CreationFailure::EngineDamaged));
+        }
+        outcome.map(|()| made)
+    }
+
+    fn failure_of(&self, error: &GenomeConnectomeEditError<FIQ>) -> CreationFailure {
+        const BYTES_PER_MB: u64 = 1024 * 1024;
+        match error {
+            GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory {
+                needed_bytes,
+                most_bytes,
+            })) => CreationFailure::NotEnoughMemory {
+                needed_mb: needed_bytes.div_ceil(BYTES_PER_MB),
+                limit_mb: most_bytes / BYTES_PER_MB,
+            },
+            _ if self.is_engine_damaged => CreationFailure::EngineDamaged,
+            _ => CreationFailure::Failed,
+        }
+    }
+}

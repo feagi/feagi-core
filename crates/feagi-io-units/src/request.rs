@@ -97,6 +97,29 @@ impl fmt::Display for RequestError {
 
 impl core::error::Error for RequestError {}
 
+/// Why a missing area was not made
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CreationFailure {
+    NotEnoughMemory { needed_mb: u64, limit_mb: u64 },
+    TooLarge,
+    IdTaken,
+    /// The neural engine is left paused
+    EngineDamaged,
+    Failed,
+}
+
+impl fmt::Display for CreationFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotEnoughMemory { needed_mb, limit_mb } => write!(f, "it needs {needed_mb} MB of memory and the limit is {limit_mb} MB"),
+            Self::TooLarge => f.write_str("it would have more neurons than can be indexed"),
+            Self::IdTaken => f.write_str("its ID is taken"),
+            Self::EngineDamaged => f.write_str("the neural engine is damaged and stays paused"),
+            Self::Failed => f.write_str("the neural engine could not add it"),
+        }
+    }
+}
+
 /// Asks for all areas of one unit. Can come from a robot, so nothing in it is trusted until `check`
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CorticalUnitSpawnRequest {
