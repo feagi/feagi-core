@@ -1,7 +1,7 @@
 # Copyright 2025 Neuraville Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-# Checks for the new core: pull requests into `just-enums` and `integration`, and pushes to
+# Checks for the new core: pull requests into `just-enums`, `int2` and `integration`, and pushes to
 # `integration`. A branch with an open pull request is checked once per push, by that pull request.
 
 name: Integration CI
@@ -10,7 +10,7 @@ on:
   push:
     branches: [integration]
   pull_request:
-    branches: [integration, just-enums]
+    branches: [integration, just-enums, int2]
 
 # A newer push replaces the run of an older one on the same branch or pull request.
 concurrency:
