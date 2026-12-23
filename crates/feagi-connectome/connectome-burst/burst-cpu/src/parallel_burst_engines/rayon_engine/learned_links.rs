@@ -678,7 +678,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
                 continue;
             }
             let neuron = self.memory_neuron(table, entry.slot);
-            if neuron.is_in_use() && neuron.birth_number == entry.birth && self.train(&area, entry.slot as usize).fired_ago(age) {
+            if neuron.is_in_use() && neuron.birth_number == entry.birth && self.train(&area, entry.slot as usize).fired_ago(age as u32) {
                 found.push(Candidate {
                     key: entry.birth,
                     slot: entry.slot,

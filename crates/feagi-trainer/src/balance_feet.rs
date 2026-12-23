@@ -2532,7 +2532,7 @@ pub struct DeviationAssist {
     /// Least-squares intercept of assistance on deviation. Null without deviation variance.
     pub intercept: Option<f64>,
     /// Points in the timeline.
-    pub n: usize,
+    pub n: u32,
     /// Means over the first 20% of the timeline.
     pub early: DeviationAssistMeans,
     /// Means over the last 20% of the timeline.
@@ -2572,7 +2572,7 @@ impl DeviationAssist {
             r,
             slope,
             intercept,
-            n,
+            n: u32::try_from(n).unwrap_or(u32::MAX),
             timeline,
         })
     }
@@ -6679,7 +6679,8 @@ fn run_phase_attempts(
     session.harness_h_stand = harness_run.as_ref().map(|run| run.state.h_stand_m).filter(|h| *h > 0.0);
     let support_possible = support_can_exceed_zero(&mode, support, brain_only, adaptive_on || harness_run.is_some());
     let mut dev_assist = (!brain_only).then(|| saved.deviation.clone().unwrap_or_default());
-    let offset = saved.attempts_done as usize;
+    let offset = usize::try_from(saved.attempts_done)
+        .map_err(|_| TrainerError::Validation(format!("{} attempts done are more than this host counts", saved.attempts_done)))?;
     let probe_every = if brain_only { 0 } else { criterion.probe_every };
     let planned_probes = if probe_every == 0 {
         0
@@ -16641,8 +16642,8 @@ mod tests {
             run.add((i % 10) as f64 / 10.0, 0.5, 1, 1.0);
         }
         let out = run.finish().expect("block");
-        assert!(out.n <= ASSIST_TIMELINE_MAX_POINTS);
-        assert!(out.n > ASSIST_TIMELINE_MAX_POINTS / 2);
+        assert!(out.n as usize <= ASSIST_TIMELINE_MAX_POINTS);
+        assert!(out.n as usize > ASSIST_TIMELINE_MAX_POINTS / 2);
         assert!(out.timeline.windows(2).all(|w| w[1].t_s > w[0].t_s));
         assert!(out.timeline.last().expect("last").t_s >= ASSIST_TIMELINE_MAX_POINTS as f64);
     }

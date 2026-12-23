@@ -10,12 +10,14 @@ use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::BURSTS_PER_WORD;
+use connectome_basis::spike_train::BURSTS_PER_WORD as WORD_BURSTS;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use half::{bf16, f16};
+
+const BURSTS_PER_WORD: usize = WORD_BURSTS as usize;
 
 /// A sum of bytes in checked 64 bit numbers. Once it overflows, it stays so
 #[derive(Clone, Copy, Debug)]

@@ -324,7 +324,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             let unit_area = new.unit_area();
             let size = new.size();
             let voxels = size.iter().try_fold(1u64, |count, side| count.checked_mul(u64::from(*side)));
-            if !voxels.is_some_and(|count| count <= FIQ::MAX_NEURON_COUNT as u64) {
+            if !voxels.is_some_and(|count| count <= FIQ::MAX_NEURON_COUNT) {
                 return Err(GenomeBuilderError::UnitAreaTooLarge { area: unit_area.area(), size });
             }
             // The areas of one unit differ in their numbers, so only the genome can hold the place
@@ -572,7 +572,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
                 return Err(GenomeBuilderError::MemoryReplayTwinTaken(twin));
             }
             let twins_of_memory = self.memory_inputs.iter().filter(|(id, input)| id.memory == memory && input.twin.is_some()).count();
-            if twins_of_memory >= MOST_REPLAY_TWINS {
+            if twins_of_memory >= usize::from(MOST_REPLAY_TWINS) {
                 return Err(GenomeBuilderError::MemoryReplayTooManyTwins(memory));
             }
         }

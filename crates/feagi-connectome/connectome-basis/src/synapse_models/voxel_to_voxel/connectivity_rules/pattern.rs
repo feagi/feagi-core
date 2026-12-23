@@ -1,6 +1,6 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{block_synapses, checked_pair_count, clamped_count, known_size_and_density, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
 use core::ops::Range;
 use serde::{Deserialize, Serialize};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -80,8 +80,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperPattern<FIQ> {
         if pattern_pairs.iter().any(ConnectivityRulePatternPair::has_negative_number) {
             return Err(ConnectivityRuleMapperInitError::NegativePosition);
         }
-        let (source_size, source_density) = voxel_size_and_density(&source_layout);
-        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
+        let (source_size, source_density) = voxel_size_and_density(&source_layout)?;
+        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout)?;
 
         let mut skipped_voxel_pairs: u128 = 0;
         pattern_pairs.retain(|pattern_pair| {
@@ -93,20 +93,20 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperPattern<FIQ> {
         let valid_voxel_pairs = if let [only_pair] = pattern_pairs.as_slice() {
             // Nothing to overlap with, so there is no need to walk the blocks
             let (_, valid) = only_pair.count_voxel_pairs(source_size, destination_size);
-            usize::try_from(valid).map_err(|_| ConnectivityRuleMapperInitError::TooManySynapses)?
+            u64::try_from(valid).map_err(|_| ConnectivityRuleMapperInitError::TooManySynapses)?
         } else {
             // Given up on as soon as there are too many, no matter how many more there would be
-            let most = FIQ::SynapseIndexCountQuant::QUANT_MAX_USIZE;
+            let most = FIQ::SynapseIndexCountQuant::QUANT_CLAMPED_U64;
             connected_blocks(&pattern_pairs, source_size, destination_size)
-                .try_fold(0usize, |total, block| total.checked_add(block.number_voxel_pairs()?).filter(|total| *total <= most))
+                .try_fold(0u64, |total, block| total.checked_add(block.number_voxel_pairs()?).filter(|total| *total <= most))
                 .ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?
         };
 
         // Every neuron of a source voxel connects to every neuron of its destination voxels
         let number_pairs = checked_pair_count::<FIQ>(&[
             valid_voxel_pairs,
-            source_density,
-            destination_density,
+            u64::from(source_density),
+            u64::from(destination_density),
         ])?;
         // A skipped voxel pair skips every neuron pair between the two voxels
         let skipped_neuron_pairs = skipped_voxel_pairs
@@ -118,9 +118,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperPattern<FIQ> {
             destination_layout,
             pattern_pairs,
             number_pairs,
-            number_skipped: usize::try_from(skipped_neuron_pairs).ok()
-                .and_then(|skipped| SynapseCount::quant_try_from_usize(skipped).ok())
-                .unwrap_or(SynapseCount::QUANT_MAX),
+            number_skipped: clamped_count::<FIQ>(u64::try_from(skipped_neuron_pairs).unwrap_or(u64::MAX)),
         })
     }
 }
@@ -163,8 +161,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
-        let (source_size, _) = voxel_size_and_density(&self.source_layout);
-        let (destination_size, _) = voxel_size_and_density(&self.destination_layout);
+        let (source_size, _) = known_size_and_density(&self.source_layout);
+        let (destination_size, _) = known_size_and_density(&self.destination_layout);
         let blocks = connected_blocks(&self.pattern_pairs, source_size, destination_size);
         block_synapses(&self.source_layout, &self.destination_layout, self.number_pairs, blocks)
     }
@@ -174,22 +172,22 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 //region Internal
 
 // Where each axis is in the arrays that are in XYZ order
-const X: usize = 0;
-const Y: usize = 1;
-const Z: usize = 2;
+const X: u8 = 0;
+const Y: u8 = 1;
+const Z: u8 = 2;
 
 /// The positions from `first` to `last` (both included) that are on an axis of the given length
-fn positions_on_axis(first: i128, last: i128, length: usize) -> Range<usize> {
-    // Being clamped to a usize, both fit one
-    let start = first.clamp(0, length as i128) as usize;
-    let end = (last + 1).clamp(0, length as i128) as usize;
+fn positions_on_axis(first: i128, last: i128, length: u32) -> Range<u32> {
+    // Being clamped to the length, both fit its type
+    let start = first.clamp(0, i128::from(length)) as u32;
+    let end = (last + 1).clamp(0, i128::from(length)) as u32;
     start..end.max(start)
 }
 
 impl PatternElementValue {
     /// If a source voxel at this position takes part
-    fn selects_source(&self, position: usize) -> bool {
-        let position = position as i128;
+    fn selects_source(&self, position: u32) -> bool {
+        let position = i128::from(position);
         match *self {
             PatternElementValue::Number(number) => position == number.into(),
             PatternElementValue::NumberRange(first, last) => i128::from(first) <= position && position <= last.into(),
@@ -199,9 +197,9 @@ impl PatternElementValue {
 
     /// The positions on a destination axis of the given length that a source at this position
     /// connects to. Only `ExceptSource` needs the second range
-    fn destination_positions(&self, source_position: usize, length: usize) -> [Range<usize>; 2] {
+    fn destination_positions(&self, source_position: u32, length: u32) -> [Range<u32>; 2] {
         // An i128 holds any position with any offset added to it
-        let (source, end_of_axis) = (source_position as i128, length as i128 - 1);
+        let (source, end_of_axis) = (i128::from(source_position), i128::from(length) - 1);
         let (first, last) = match *self {
             PatternElementValue::Number(number) => (number.into(), number.into()),
             PatternElementValue::Wildcard => (0, end_of_axis),
@@ -233,25 +231,25 @@ impl ConnectivityRulePatternPair {
 
     /// How many voxel pairs this names, and how many of those fit both areas. Only exact positions
     /// can name a voxel outside its area, everything else ends at the edge
-    fn count_voxel_pairs(&self, source_size: [usize; 3], destination_size: [usize; 3]) -> (u128, u128) {
+    fn count_voxel_pairs(&self, source_size: [u32; 3], destination_size: [u32; 3]) -> (u128, u128) {
         // The axes are independent, so the counts per axis can be multiplied
-        (0..3).fold((1, 1), |(named, valid): (u128, u128), axis| {
-            let (named_on_axis, valid_on_axis) = self.count_position_pairs(axis, source_size[axis], destination_size[axis]);
+        [X, Y, Z].into_iter().zip(source_size.into_iter().zip(destination_size)).fold((1, 1), |(named, valid): (u128, u128), (axis, (source, destination))| {
+            let (named_on_axis, valid_on_axis) = self.count_position_pairs(axis, source, destination);
             (named.saturating_mul(named_on_axis), valid.saturating_mul(valid_on_axis))
         })
     }
 
     /// The same as `count_voxel_pairs`, for the positions along a single axis
-    fn count_position_pairs(&self, axis: usize, source_length: usize, destination_length: usize) -> (u128, u128) {
-        let (source, destination) = (&self.source[axis], &self.destination[axis]);
+    fn count_position_pairs(&self, axis: u8, source_length: u32, destination_length: u32) -> (u128, u128) {
+        let (source, destination) = (&self.source[usize::from(axis)], &self.destination[usize::from(axis)]);
         let source_positions = match *source {
-            PatternElementValue::Number(number) => positions_on_axis(number.into(), number.into(), usize::MAX),
+            PatternElementValue::Number(number) => positions_on_axis(number.into(), number.into(), u32::MAX),
             PatternElementValue::NumberRange(first, last) => positions_on_axis(first.into(), last.into(), source_length),
             _ => 0..source_length,
         };
         source_positions.fold((0, 0), |(named, valid): (u128, u128), source_position| {
             let reached: u128 = destination.destination_positions(source_position, destination_length).iter()
-                .map(|range| range.len() as u128).sum();
+                .map(|range| u128::from(range.end.saturating_sub(range.start))).sum();
             (
                 named.saturating_add(if destination.is_one_position() { 1 } else { reached }),
                 valid.saturating_add(if source_position < source_length { reached } else { 0 }),
@@ -268,20 +266,22 @@ impl ConnectivityRulePatternPair {
 /// many pairs make it, and nothing must be remembered to avoid making it again
 fn connected_blocks(
     pattern_pairs: &[ConnectivityRulePatternPair],
-    source_size: [usize; 3],
-    destination_size: [usize; 3],
+    source_size: [u32; 3],
+    destination_size: [u32; 3],
 ) -> impl Iterator<Item=ConnectedBlock> + '_ {
     let all_pairs: Vec<&ConnectivityRulePatternPair> = pattern_pairs.iter().collect();
-    (0..source_size[Z])
-        .flat_map(move |source_z| destination_stretches(&all_pairs, Z, source_z, destination_size[Z])
+    let [source_x_length, source_y_length, source_z_length] = source_size;
+    let [destination_x_length, destination_y_length, destination_z_length] = destination_size;
+    (0..source_z_length)
+        .flat_map(move |source_z| destination_stretches(&all_pairs, Z, source_z, destination_z_length)
             .map(move |(range_z, pairs)| (source_z, range_z, pairs)))
-        .flat_map(move |(source_z, range_z, pairs)| (0..source_size[Y])
-            .flat_map(move |source_y| destination_stretches(&pairs, Y, source_y, destination_size[Y])
+        .flat_map(move |(source_z, range_z, pairs)| (0..source_y_length)
+            .flat_map(move |source_y| destination_stretches(&pairs, Y, source_y, destination_y_length)
                 .map(move |(range_y, pairs)| (source_y, range_y, pairs)))
             .flat_map(move |(source_y, range_y, pairs)| {
                 let range_z = range_z.clone();
-                (0..source_size[X])
-                    .flat_map(move |source_x| destination_runs(&pairs, source_x, destination_size[X])
+                (0..source_x_length)
+                    .flat_map(move |source_x| destination_runs(&pairs, source_x, destination_x_length)
                         .map(move |range_x| (source_x, range_x)))
                     .map(move |(source_x, range_x)| ConnectedBlock {
                         source: [source_x, source_y, source_z],
@@ -293,13 +293,13 @@ fn connected_blocks(
 /// The ranges of destination positions each pair connects this source position to, on one axis
 fn destination_ranges<'a>(
     pattern_pairs: &[&'a ConnectivityRulePatternPair],
-    axis: usize,
-    source_position: usize,
-    destination_length: usize,
-) -> Vec<(Range<usize>, &'a ConnectivityRulePatternPair)> {
-    let mut ranges: Vec<(Range<usize>, &ConnectivityRulePatternPair)> = pattern_pairs.iter()
-        .filter(|pair| pair.source[axis].selects_source(source_position))
-        .flat_map(|pair| pair.destination[axis].destination_positions(source_position, destination_length).map(|range| (range, *pair)))
+    axis: u8,
+    source_position: u32,
+    destination_length: u32,
+) -> Vec<(Range<u32>, &'a ConnectivityRulePatternPair)> {
+    let mut ranges: Vec<(Range<u32>, &ConnectivityRulePatternPair)> = pattern_pairs.iter()
+        .filter(|pair| pair.source[usize::from(axis)].selects_source(source_position))
+        .flat_map(|pair| pair.destination[usize::from(axis)].destination_positions(source_position, destination_length).map(|range| (range, *pair)))
         .filter(|(range, _)| !range.is_empty())
         .collect();
     ranges.sort_by_key(|(range, _)| range.start);
@@ -310,12 +310,12 @@ fn destination_ranges<'a>(
 /// same pairs apply, and gives those pairs with each. In ascending order, without overlaps
 fn destination_stretches<'a>(
     pattern_pairs: &[&'a ConnectivityRulePatternPair],
-    axis: usize,
-    source_position: usize,
-    destination_length: usize,
-) -> impl Iterator<Item=(Range<usize>, Vec<&'a ConnectivityRulePatternPair>)> + 'a {
+    axis: u8,
+    source_position: u32,
+    destination_length: u32,
+) -> impl Iterator<Item=(Range<u32>, Vec<&'a ConnectivityRulePatternPair>)> + 'a {
     let mut upcoming = destination_ranges(pattern_pairs, axis, source_position, destination_length).into_iter().peekable();
-    let mut open: Vec<(Range<usize>, &ConnectivityRulePatternPair)> = Vec::new();
+    let mut open: Vec<(Range<u32>, &ConnectivityRulePatternPair)> = Vec::new();
     let mut position = 0;
     core::iter::from_fn(move || {
         open.retain(|(range, _)| range.end > position);
@@ -339,17 +339,17 @@ fn destination_stretches<'a>(
 /// not matter anymore
 fn destination_runs(
     pattern_pairs: &[&ConnectivityRulePatternPair],
-    source_position: usize,
-    destination_length: usize,
-) -> impl Iterator<Item=Range<usize>> {
+    source_position: u32,
+    destination_length: u32,
+) -> impl Iterator<Item=Range<u32>> {
     // Most of the time a single pair is left, which needs no allocation
     let (single, joined) = match pattern_pairs {
-        [pair] if pair.source[X].selects_source(source_position) => {
-            (pair.destination[X].destination_positions(source_position, destination_length), Vec::new())
+        [pair] if pair.source[usize::from(X)].selects_source(source_position) => {
+            (pair.destination[usize::from(X)].destination_positions(source_position, destination_length), Vec::new())
         }
         [_] => ([0..0, 0..0], Vec::new()),
         _ => {
-            let mut joined: Vec<Range<usize>> = Vec::new();
+            let mut joined: Vec<Range<u32>> = Vec::new();
             for (range, _) in destination_ranges(pattern_pairs, X, source_position, destination_length) {
                 match joined.last_mut() {
                     Some(last) if range.start <= last.end => last.end = last.end.max(range.end),

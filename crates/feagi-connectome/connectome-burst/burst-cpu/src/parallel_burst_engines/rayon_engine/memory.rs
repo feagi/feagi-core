@@ -825,7 +825,7 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, Memory: NMMemoryFireHashingTrait,
         pool.for_each_stored(slot, |burst, source, local| {
             let k = usize::from(burst);
             // The newest burst is in who fired, not in every area's trains
-            let has_fired = if k == 0 { newest } else { k < own.depth && train.fired_ago(k) };
+            let has_fired = if k == 0 { newest } else { k < own.depth && train.fired_ago(k as u32) };
             if source == place && has_fired && neuron.was_created_before(clock.wrapping_sub(k as u32)) {
                 force(local);
             }
@@ -988,7 +988,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         let replay = self.find_mut(memory)?.replay.as_mut()?;
         let total = replay.blocks.len();
         let pool = ReplayPool::new(&mut replay.blocks, &mut replay.first_free, &mut replay.first_of_slot);
-        Some((total, pool.free_blocks()))
+        Some((total, pool.free_blocks() as usize))
     }
 
     /// After the properties of a memory area were replaced. A new temporal depth gives the window the new length, and it starts empty,

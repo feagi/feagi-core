@@ -138,7 +138,7 @@ fn read_fired(engine: &Engine, area: Area, neurons: usize, age: usize) -> Vec<u3
     let first_group = engine.rayon_data.table_cortical.cortical_lookups.get(area).unwrap().first_group;
     let fires = engine.rayon_data.firing.area_fires(&area, first_group, neurons);
     (0..neurons)
-        .filter(|&neuron| if age == 0 { fires.fired_newest(neuron) } else { SpikeTrain::new(fires.train(neuron)).fired_ago(age) })
+        .filter(|&neuron| if age == 0 { fires.fired_newest(neuron) } else { SpikeTrain::new(fires.train(neuron)).fired_ago(age as u32) })
         .map(|neuron| neuron as u32)
         .collect()
 }
@@ -146,8 +146,8 @@ fn read_fired(engine: &Engine, area: Area, neurons: usize, age: usize) -> Vec<u3
 fn check_trains(engine: &Engine, area: Area, plain: &PlainTrains, what: &str) {
     for (neuron, expected) in plain.0.iter().enumerate() {
         let train = engine.rayon_data.firing.spike_train(&area, neuron);
-        assert_eq!(train.bursts(), expected.len(), "{what}, neuron {neuron}");
-        let found: VecDeque<bool> = (0..expected.len()).map(|ago| train.fired_ago(ago)).collect();
+        assert_eq!(train.bursts() as usize, expected.len(), "{what}, neuron {neuron}");
+        let found: VecDeque<bool> = (0..expected.len()).map(|ago| train.fired_ago(ago as u32)).collect();
         assert_eq!(&found, expected, "{what}, neuron {neuron}");
     }
 }

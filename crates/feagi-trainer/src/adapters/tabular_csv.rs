@@ -30,9 +30,9 @@ pub struct TabularCsvConfig {
     /// Whether the first row is a header to skip.
     pub has_header: bool,
     /// Zero-based indices of the numeric feature columns, in feature order.
-    pub feature_columns: Vec<usize>,
+    pub feature_columns: Vec<u32>,
     /// Zero-based index of the class-label column.
-    pub label_column: usize,
+    pub label_column: u32,
     /// Ordered class labels; position is the resulting `class_id`.
     pub class_labels: Vec<String>,
     /// The split role all rows in this source belong to.
@@ -109,7 +109,7 @@ impl TabularCsvAdapter {
         let mut features: Vec<f64> = Vec::with_capacity(self.config.feature_columns.len());
         for &col in &self.config.feature_columns {
             let field = cols
-                .get(col)
+                .get(col as usize)
                 .ok_or_else(|| TrainerError::Parse(format!("row {row_index}: missing feature column {col}")))?;
             let value: f64 = field
                 .parse()
@@ -118,7 +118,7 @@ impl TabularCsvAdapter {
         }
 
         let label_field = cols
-            .get(self.config.label_column)
+            .get(self.config.label_column as usize)
             .ok_or_else(|| TrainerError::Parse(format!("row {row_index}: missing label column {}", self.config.label_column)))?;
         let class_id = self
             .config
