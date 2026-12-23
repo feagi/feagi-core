@@ -8,11 +8,8 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
-/// Connectivity Generator (Voxel to Voxel) that shows the source turned around its center in each layer of the
-/// destination along Z, stretched to the size of the destination: from -90 degrees in the first layer to 90
-/// degrees in the last, in even steps. A single layer is not turned. Voxels turned out of the destination are
-/// skipped, and which layer of the source a voxel is in makes no difference. An axis of a single voxel is
-/// treated as one of 2, so its voxel is not at the center. No User Parameters
+/// Voxel to voxel rule turning each destination Z layer around its center, -90 to 90 degrees in even steps, stretched to the destination size.
+/// Voxels turned outside are skipped; source Z makes no difference; a 1-voxel axis counts as 2. No user parameters.
 #[derive(Debug, Clone)]
 pub struct ConnectivityRuleMapperRotatorZ<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
@@ -122,11 +119,8 @@ struct Turn {
 }
 
 impl Turn {
-    /// From -90 degrees for the first layer to 90 degrees for the last. Not turned if it is the only one.
-    ///
-    /// The sine and cosine are from `libm` and not from the standard library, as that takes them from the
-    /// platform. Where a voxel ends up right between two others, their last digit decides which one it is,
-    /// so genomes would be wired differently per platform
+    /// -90 degrees for the first layer to 90 for the last; a single layer is not turned.
+    /// Uses `libm` sine and cosine so that every platform wires genomes the same.
     fn of_layer(layer: u32, number_layers: u32) -> Self {
         let degrees = if number_layers <= 1 {
             0.0
@@ -138,11 +132,8 @@ impl Turn {
     }
 }
 
-/// Where the rotator puts a source voxel in the layer of the given turn. None if that is outside of the
-/// destination.
-///
-/// The order of these operations is part of the result, as it decides the rounding. They MUST stay as they
-/// are for genomes to keep their wiring!
+/// Where a source voxel goes in the layer of this turn; None if outside the destination.
+/// The order of these operations decides rounding and MUST stay as is for genomes to keep their wiring!
 fn turned_voxel(turn: &Turn, source: [u32; 3], source_size: [u32; 3], destination_size: [u32; 3]) -> Option<[u32; 3]> {
     // From the first to the last position of an axis. An axis of 1 counts as one of 2
     let span = |length: u32| f64::from(length.saturating_sub(1).max(1));

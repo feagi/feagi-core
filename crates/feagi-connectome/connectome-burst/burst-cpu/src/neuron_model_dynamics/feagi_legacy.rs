@@ -147,11 +147,8 @@ pub fn spike_train_bursts<NM: NMFeagiLegacyTrait>(cortical_properties: &NMFeagiL
     fire_limit::<NM>(cortical_properties).map_or(0, |limit| (limit.spacing as usize).saturating_mul(limit.most_fires as usize))
 }
 
-/// The fire limit of an area, as read from a spike train. A rest after a fire doesn't end a run, but a burst in which
-/// the neuron neither rests nor fires does, so the fires of a run are exactly one rest and one burst apart.
-///
-/// None where the limit does nothing: with no limit, and with a rest of at least a burst but no pause after the
-/// last fire, as the run is over once that rest ends. Neurons of those areas need no spike train
+/// An area's fire limit as read from a spike train; runs have fires one rest and one burst apart.
+/// None where the limit does nothing (no limit, or rest of a burst or more with no pause); those neurons need no spike train.
 fn fire_limit<NM: NMFeagiLegacyTrait>(properties: &NM::CorticalDataProperties) -> Option<FireLimit> {
     let most_fires = Some(properties.consecutive_fire_count_max).filter(|limit| *limit > 0)?;
     let rest = properties.refractory_period;

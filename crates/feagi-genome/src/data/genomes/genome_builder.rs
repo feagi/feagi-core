@@ -421,10 +421,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(())
     }
 
-    /// Gives an area that was added a leak besides the leak share of its neuron model. Refused
-    /// for whatever the engine would refuse, so a genome that passes can be loaded. Settings with
-    /// no constant leak and no homeostat are held as none, as the engine would leak such an area
-    /// in another phase. Nothing is changed on an error
+    /// Adds a leak besides the model's leak share, refusing what the engine would; no constant leak or homeostat is stored as none.
+    /// Nothing changes on an error.
     pub fn set_area_leak(&mut self, id: CorticalIdentifier, settings: LeakRegulationSettings) -> Result<(), GenomeBuilderError> {
         let area = self.cortical_areas.get_mut(&id).ok_or(GenomeBuilderError::MissingCorticalID(id))?;
         let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties() else {
@@ -530,10 +528,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     //region Memory Inputs
 
-    /// Makes the neurons of `source` that fire patterns of the memory area `memory`, and with a
-    /// `twin`, an area that plays back what the memory area saw in the source. Makes no synapses.
-    /// Every refusal of the engine is one here first, so a genome that passes can be loaded.
-    /// Nothing is added on an error
+    /// Makes `source` feed memory area `memory`, with an optional `twin`; makes no synapses and refuses all the engine would.
+    /// Nothing is added on an error.
     pub fn add_memory_input(
         &mut self,
         source: CorticalIdentifier,
@@ -581,11 +577,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(())
     }
 
-    /// [`Self::add_memory_input`] with a twin that is made here, with the ID `twin_id`: an area of
-    /// the settings and the layout of `source`, named `<name of the source>_twin` (spaces as `_`),
-    /// to the right of the source with a gap of a quarter of its width, in the region of the
-    /// source (the region of the memory area if the source is in the root region). The source
-    /// must be an Interconnect area. Nothing is added on an error
+    /// [`Self::add_memory_input`] with a new twin `twin_id` of an Interconnect `source`, named `<source>_twin`, to its right.
+    /// Nothing is added on an error.
     pub fn add_memory_input_with_new_twin(
         &mut self,
         source: CorticalIdentifier,
@@ -620,10 +613,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     //region Learned Mappings
 
-    /// Adds a learned mapping from the memory area `source` to `destination`: a connection that starts with no links, which the
-    /// engine makes while the brain runs. A pair has at most one. The settings are those of a plastic axon bundle, with
-    /// `is_associative` on. `most_links` is the most links it holds, `None` for the engine's default of 1 million. Every refusal of the
-    /// engine is one here first, so a genome that passes can be loaded. Nothing is added on an error
+    /// Adds a learned mapping (no links yet, one per pair, `is_associative` on); `most_links` `None` means 1 million.
+    /// Refuses all the engine would; nothing is added on an error.
     pub fn add_learned_mapping(
         &mut self,
         source: CorticalIdentifier,
@@ -676,9 +667,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(id)
     }
 
-    /// Adds a modulator together with the area it makes to be its driver, as neither can be without the other. The area is one neuron of
-    /// the subtype `CSTProcessingModulatorDriver`, in any region. It may have no rest, limit or pause of its own, as the modulator has the
-    /// duration and the pause. Nothing is added on an error
+    /// Adds a modulator with its own one-neuron `CSTProcessingModulatorDriver` area, which may have no rest, limit or pause.
+    /// Nothing is added on an error.
     #[allow(clippy::too_many_arguments)]
     pub fn add_modulator_with_own_driver(
         &mut self,
@@ -829,9 +819,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(id)
     }
 
-    /// Adds a connectivity rule that is already a container, under the given ID. Used when a genome
-    /// is read back from a file. The container must not be built in, must be of the kind the ID
-    /// names, and neither its ID nor its name may be in use already
+    /// Adds a container connectivity rule under `id` (from a genome file): not built in, kind matching the ID, ID and name unused.
     pub fn add_connectivity_rule_with_container(
         &mut self,
         id: ConnectivityRuleIdentifier,

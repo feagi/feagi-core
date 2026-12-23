@@ -1,9 +1,4 @@
-//! Serde round-trip tests for the shared contract primitives.
-//!
-//! These pin the wire format of the primitives this crate owns, independent of any
-//! consuming engine: transparent id newtypes serialize as bare strings, taxonomy enums use
-//! `snake_case`, and `MetadataValue` is untagged. The trainer/capture aggregate contracts
-//! rely on these guarantees, so a regression here is a breaking interchange change.
+//! Serde round trips that pin the wire format of the shared primitives; a failure is a breaking interchange change.
 
 use std::collections::BTreeMap;
 

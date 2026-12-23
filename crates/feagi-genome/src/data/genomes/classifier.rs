@@ -1,8 +1,4 @@
-//! Classifier records: which areas and which circuit region make up one classifier. A record holds
-//! only what the rest of the genome does not. The sample inputs are the memory inputs of the sample
-//! memory, the class inputs and their outputs are the memory inputs of the class memory and their
-//! twins, and reward training and its modulators are on the learned mapping from the sample memory
-//! to the class memory. No genome file holds these records yet
+//! Classifier records: the areas and circuit region of one classifier, holding only what the genome does not. Not yet in genome files.
 
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;

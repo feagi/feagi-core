@@ -162,12 +162,8 @@ struct RebuiltEntry<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Checks everything that can be known about resizing an area, changing nothing. If the area is as asked for already, there is nothing
-    /// to do and nothing else matters.
-    ///
-    /// `channels` is for the areas of units only, which keep the number they have if it is not given. Their width is shared evenly by them.
-    /// `memories` says whether memory areas may forget. If they may not, that is the last thing refused, so what may be asked for is
-    /// possible otherwise
+    /// Checks a resize without changes; an unchanged request is fine. `channels` is for unit areas only and shares the width evenly.
+    /// Forbidden forgetting (`memories`) is the last thing refused.
     pub(crate) fn check_resize(
         &self,
         id: &CorticalIdentifier,
@@ -322,13 +318,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         areas
     }
 
-    /// Gives a cortical area new dimensions, in the connectome then the genome, then resumes the connectome. Its neurons are made again
-    /// with the settings it has, and every mapping entry from or to it is made again from its connectivity rule for the new layouts,
-    /// with what was learned in them lost. The area goes to the end of the visualization. A running effect of a modulator that
-    /// watches the area or one of its twins ends. The genome is unchanged on an error.
-    ///
-    /// `properties` are new settings for the area, if it gets other neurons. If memory areas may forget, those that watch the area do, and
-    /// its twins get its size, all in the same step
+    /// Resizes an area, remaking neurons and mappings; learned data in mappings is lost and running modulator effects end.
+    /// `properties` apply with new neurons; unchanged genome on error.
     pub(crate) async fn resize_cortical_area(
         &mut self,
         id: &CorticalIdentifier,

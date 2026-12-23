@@ -47,10 +47,8 @@ pub struct StdRestServerBuilder<Group, Forms = AsMessages> {
     /// how late a new connection is accepted and how long a `stop` waits while no connection is
     /// open. Shorter intervals wake the thread more often while idle
     pub accept_poll_interval: core::time::Duration,
-    /// Which web pages may use the server. Allowed pages get the cross-origin headers a browser
-    /// needs to read answers, and every other page is refused with 403 before anything is
-    /// acted on. Requests with no `Origin` header (programs) are not affected. Defaults to
-    /// this computer only
+    /// Which web pages may use the server; others get 403 before anything is acted on. Requests without `Origin` are unaffected.
+    /// Defaults to this computer only.
     pub web_page_access: WebPageAccess,
     /// The longest request body taken, in bytes. A longer one is answered with 413. With none, a
     /// body has to fit the request buffer (`HTTP_BUFFER_LEN`) beside the request line and headers

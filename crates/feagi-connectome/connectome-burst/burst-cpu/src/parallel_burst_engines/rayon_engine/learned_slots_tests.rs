@@ -1,7 +1,4 @@
-//! Input slots of learned mappings, and a memory slot that is used again. The slots are checked by where they are, and by what arrives
-//! through them: a value written by hand into slot `k` of a neuron must reach it in the burst the delay of entry `k` says, and add up with
-//! what ordinary synapses send. All values are whole numbers below 2^24, so the sums are exact and the expected ones are worked out from
-//! nothing but the meaning of a delay
+//! Tests input slots of learned mappings (position and delayed arrival) and reuse of a memory slot.
 
 use super::area_removal_tests::{memory_neurogenesis, Brain, Kind, Placed, MEMORY_SLOTS};
 use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area};

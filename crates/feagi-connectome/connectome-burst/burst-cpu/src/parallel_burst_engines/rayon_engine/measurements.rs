@@ -51,9 +51,8 @@ impl BurstMeasurements {
     }
 }
 
-/// Adds a burst to the metrics. `bursts_run` counts the bursts since the genome was loaded, this one included. Without a
-/// time budget, no burst is late. `since_previous` is the time since the previous burst ended, or `None` for the first burst after the schedule
-/// started again
+/// Adds a burst to the metrics; `bursts_run` counts since the genome was loaded, this one included.
+/// No burst is late without a time budget; `since_previous` is `None` for the first burst after the schedule restarts.
 fn record_burst(
     metrics: &mut BurstEngineMetrics,
     bursts_run: u64,

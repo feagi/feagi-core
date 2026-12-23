@@ -1,6 +1,4 @@
-//! Learned mappings through the whole engine: the traces of the old core, the rules one by one, memories in reused slots, removing and
-//! resizing, modulators of memory areas, and the same bits on any number of threads. Whatever is expected here is worked out from the rules
-//! or read from the old core's traces, never from what the engine did
+//! Learned mappings through the whole engine. Expectations come from the rules or the old core's traces, never from engine output.
 
 use super::area_removal_tests::{Brain, Kind, Placed, RemoveError, MEMORY_SLOTS};
 use super::connectome::RayonConnectome;
@@ -261,10 +259,7 @@ pub(super) fn give_reward_list(brain: &mut Brain, from: usize, to: usize) {
     mapping.modulation = ModulatorListIndex::new(1);
 }
 
-/// The window of a mapping is covered in the new engine one burst before the old core's is, as the engine runs a burst later than the harness.
-/// So that learning starts as in the old core, the mapping is held back in the burst in which its window is first covered, which is burst
-/// `window - 1` counted from 0. While it is held back nothing changes in it, traces included, as in the old core, which skips a mapping
-/// whose window is not covered. Call it before each burst with the number of the burst
+/// Holds the mapping back in burst `window - 1` (from 0), so learning starts as in the old core. Call before each burst with its number.
 pub(super) fn hold_learning_back(brain: &mut Brain, from: usize, to: usize, window: u16, burst: usize) {
     let (from, to) = (brain.area(from), brain.area(to));
     let mapping = brain
@@ -358,20 +353,8 @@ fn new_state(brain: &mut Brain) -> OldState {
     (memories, rows)
 }
 
-/// Plays a trace of the old core and compares, burst by burst, the memories that are long-term and the links with their weights.
-///
-/// The old harness makes a memory fire in the burst after its pattern and the new core two after, as `MEMORY_FIRE_DELAY_BURSTS` says. So
-/// what the old trace shows at the end of burst `b` is what the new engine holds at the end of burst `b + 1`, with the inputs of burst `b`
-/// given in burst `b`. `promoted_late` lists rows of the old trace where a reward made memories long-term in the same burst as it made the
-/// links: the new core notes that in burst `b + 1` and promotes in phase 1 of burst `b + 2` (design 25.6, as the old core also promotes in the
-/// next lifecycle step), so there those memories are compared with the row before
-///
-/// The memories that fired in a burst, and the neurons of the twin if the scene has one, are compared with the row before too (the same shift of
-/// one burst). `twin_rows` is how many rows of the old trace have their twin compared: the old core changes `replay_trigger` in the middle
-/// of `assoc_stdp`, and the new core only knows `any_fire`, so the twin is left out from there on
-///
-/// Learning starts one row later in the old core than the window alone says: the new engine runs one burst later than the harness, so its
-/// window is covered one row too early. `hold_learning_back` keeps it from learning in that burst, by the same formula for every mapping
+/// Plays an old core trace, comparing long-term memories and links: old burst `b` is new burst `b + 1`. `promoted_late` rows compare
+/// with the row before; `twin_rows` is how many rows compare the twin. Applies `hold_learning_back`.
 #[allow(clippy::too_many_arguments)]
 fn play_old_trace(
     name: &str,
@@ -562,9 +545,7 @@ fn the_comparison_with_the_old_traces_fails_for_a_changed_step_and_for_sends_one
     }
 }
 
-/// Rule 21 as the old core has it (17-memory-design.md 26.9): a recalled memory counts for a new link only if the window of the mapping is longer
-/// than the temporal depth of its area. A memory of the destination is recalled while a new memory of the source fires by its pattern, in a
-/// burst whose window holds no pattern fire of the destination memory
+/// Rule 21 (design 26.9): a recalled memory counts for a new link only if the mapping's window is longer than its area's temporal depth.
 fn recalled_destination_gets_a_link_from_a_new_source(window: u16) -> bool {
     let mut brain = two_memories(MemorySpec::plain(), MemorySpec::plain(), props(window, 1, 3, 1, PlasticityMode::CoFiring));
     // Burst 2: both fire by their patterns, and the first link is made
@@ -590,9 +571,7 @@ fn a_recalled_memory_counts_for_a_new_link_only_if_the_window_is_longer_than_the
     assert!(recalled_destination_gets_a_link_from_a_new_source(3));
 }
 
-/// When learning starts, in the new engine alone: with a window of `W` bursts nothing is made in the first `W - 1` bursts, and the first link
-/// is made in burst `W` (counted from 1), the first in which the window is covered. The memory and the destination fire from burst 3 on, so
-/// from a window of 3 on it is the window and not the fires that decides
+/// With a window of `W` bursts, nothing is made in bursts 1 to `W - 1` and the first link is made in burst `W`.
 #[test]
 fn learning_starts_in_the_burst_in_which_the_window_is_covered() {
     for window in [3u16, 4, 6, 9] {

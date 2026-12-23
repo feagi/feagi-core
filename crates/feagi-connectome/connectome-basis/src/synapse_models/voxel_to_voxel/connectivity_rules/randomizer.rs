@@ -8,9 +8,8 @@ use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, Synapse
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use serde::{Deserialize, Serialize};
 
-/// Connectivity Generator (Voxel to Voxel) that connects every source neuron to one destination voxel,
-/// drawn at random. The same seed on areas of the same sizes always gives the same synapses, on every
-/// platform, as nothing but the seed and the place of the source neuron decides a draw
+/// Voxel to voxel rule connecting every source neuron to one random destination voxel.
+/// The same seed and area sizes give the same synapses on every platform.
 #[derive(Debug, Clone)]
 pub struct ConnectivityRuleMapperRandomizer<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,

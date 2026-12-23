@@ -1,10 +1,5 @@
-//! Memory areas in the CPU engine
-//!
-//! How a circuit is played: a Power neuron fires every burst, a player area
-//! has one neuron per chosen burst that starts with a countdown so it fires once, and a known list mapping from the player makes
-//! the chosen neurons of a source area fire. A legacy neuron counts its countdown down in every burst, with or without input, so a player neuron with
-//! countdown `c >= 1` fires in burst `c` (Power's output reaches it in burst 1, so `c = 0` also fires in burst 1), and the source neuron it is
-//! mapped to fires in burst `c + 1`. A memory area then sees that fire at the start of burst `c + 2`, and its neuron fires in `c + 3`
+//! Memory areas in the CPU engine. A player neuron with countdown `c >= 1` fires in burst `c` (`c = 0` in burst 1), its source in `c + 1`,
+//! the memory area sees it at the start of `c + 2`, and its neuron fires in `c + 3`.
 #![cfg(all(feature = "burst-cpu", feature = "allow-reshape-edits"))]
 
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
@@ -406,9 +401,8 @@ impl Brain {
 
 //region Regression traces of the previous engine
 
-/// A trace of `tests/fixtures/memory-regression/golden-traces.json` of the previous engine, cut down to what a memory area decides.
-/// Its harness had a delay of 1 and applied the memory step in the burst of the pattern, so here the source fires 2 bursts later, a
-/// list shows 3 bursts later, and a memory neuron fires 3 bursts after the one in the file
+/// A previous engine golden trace (`golden-traces.json`), memory parts only. Here sources fire 2 bursts later and lists and memory
+/// neurons 3 bursts later than in the file.
 struct Golden {
     name: &'static str,
     depth: u16,

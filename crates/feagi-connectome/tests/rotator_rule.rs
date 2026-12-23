@@ -1,7 +1,4 @@
-//! The rotator (a built in rule), against what the old core connected.
-//!
-//! None of these tests may compare with the sine of the standard library where a voxel ends up right
-//! between two others, as that sine depends on the platform and the rule does not
+//! The rotator rule against what the old core connected. Never compare with std's sine where a voxel lands between two others.
 
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
@@ -59,9 +56,8 @@ fn voxels_connect_as_in_the_old_core() {
     }
 }
 
-/// The only 2 sizes that known genomes use. The number of synapses and a hash (FNV-1a) of them are from
-/// the old core as it runs on macOS. In the first, many voxels end up right between two others. If this
-/// fails on a platform or with a newer `libm`, genomes are wired differently there!
+/// The 2 sizes known genomes use: synapse count and FNV-1a hash from the old core on macOS.
+/// A failure means genomes are wired differently on that platform or `libm`!
 #[test]
 fn sizes_used_by_genomes_keep_their_wiring() {
     for (destination, synapses, hash) in [([32, 32, 9], 8_312, 0x6612_38bb_77bb_2fb5), ([32, 32, 10], 9_184, 0x3c58_b11c_914e_6a45)] {

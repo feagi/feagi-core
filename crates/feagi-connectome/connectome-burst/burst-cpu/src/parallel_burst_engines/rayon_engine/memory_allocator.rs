@@ -21,9 +21,8 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-    /// Makes the memory side of an area the general code just placed: the window, the pattern index and the list of short-term slots,
-    /// then rebuilds them from the neurons, so an area added with neurons already in it (a loaded one) works too. The slots are the neurons
-    /// of its layout. Without inputs the area sees no pattern until a `ConnectomeReshapeStepMemoryInputAdd` gives it some
+    /// Builds a placed area's memory side (window, pattern index, short-term list) from its neurons, so loaded neurons work.
+    /// It sees no pattern until `ConnectomeReshapeStepMemoryInputAdd` gives it inputs.
     pub(super) fn add_memory_area<NM: RayonMemoryModel>(
         &mut self,
         cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -155,9 +154,8 @@ fn is_same_layout<FIQ: FeagiIndexQuantization>(first: &NeuronLayoutEnum<FIQ>, se
     }
 }
 
-/// Makes `twin_index` the twin of `source_index` for `memory_index`: when a neuron of the memory area fires, the neurons it saw in the
-/// source fire in the twin, one burst later for the newest burst of its window and so on. Every check comes before the first change, so an
-/// error changes nothing
+/// Makes `twin_index` replay what `memory_index`'s firing neurons saw in `source_index`, newest burst one burst later.
+/// An error changes nothing.
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepMemoryReplayAdd<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>
 {

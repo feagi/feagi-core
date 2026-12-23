@@ -1,9 +1,4 @@
-//! The old core's projector, for the sizes where the projector of the new core connects other voxels.
-//!
-//! Both pair every position of the longer one of two axes with one of the shorter one. The old core
-//! divides 32 bit floats for that, the new one whole numbers. Now and then a float ends up just below
-//! the exact result, and is rounded down to the position before it. The new core does not copy that:
-//! such a connection is converted to the list of its pairs instead.
+//! The old core's projector where f32 rounding makes it differ from the new one; such connections become lists of pairs.
 
 use crate::areas::make_layout;
 use crate::constants::{Fiq, MAX_LISTED_PAIRS, SKIP_CONNECTION_LIST_TOO_LONG, SKIP_CONNECTION_TOO_MANY_SYNAPSES};
@@ -14,9 +9,8 @@ use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
 
-/// The neuron numbers of every pair the old core makes, sorted, if those are not the pairs of the new
-/// core's projector. `from_axis` is the source axis that each destination axis is scaled from. The destination
-/// MUST have one neuron per voxel
+/// The old core's sorted neuron pairs, if unlike the new projector's. `from_axis` names each destination axis's source axis.
+/// The destination MUST have one neuron per voxel.
 pub fn pairs_if_different(ends: &Ends<'_>, from_axis: [usize; 3]) -> Result<Option<Vec<(usize, usize)>>, &'static str> {
     let lengths = [0, 1, 2].map(|axis| (ends.source_dimensions[from_axis[axis]], ends.destination_dimensions[axis]));
     let mut same = true;

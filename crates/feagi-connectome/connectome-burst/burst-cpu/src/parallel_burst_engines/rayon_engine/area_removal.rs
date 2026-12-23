@@ -1,8 +1,5 @@
-//! Removing a cortical area. Everything behind what is cut out moves up, so the burst loop never meets a hole. The slots of areas, of
-//! their data in a neuron model and of axon bundles are not moved: the next one added takes them.
-//!
-//! Anything that holds the place of a neuron or of a synapse has to be moved here, or it points to the wrong one afterwards.
-//! `area_removal_tests` compares a brain after a removal with what it was before, so it fails for a place that was forgotten
+//! Removes a cortical area, moving everything behind it up; area, model data and bundle slots stay for reuse.
+//! Anything holding a neuron or synapse position MUST be moved here; `area_removal_tests` checks it.
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{
@@ -158,9 +155,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         })
     }
 
-    /// Cuts the synapses of these axon bundles out of every array in one pass over each, and has the axon bundles behind start earlier.
-    /// What an axon bundle holds of its own, such as its slots and its place in lists, stays. Its table holds no range afterwards, as
-    /// phase 5 visits every slot
+    /// Cuts these bundles' synapses from every array and shifts later bundles. Slots and list places stay; the cut bundles' ranges become empty.
     pub(super) fn cut_synapses(
         &mut self,
         bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>],
@@ -248,9 +243,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         Ok(())
     }
 
-    /// Cuts the neurons of an area out of every array, and moves up everything behind them: the areas, the synapses that start or end at
-    /// them, the firing phase, memory, modulators and the visualization. `details` are those of the area, which is not in the allocator. Its
-    /// axon bundles have been cut already. Gives where the visualization lost its bytes, and how many
+    /// Cuts an area's neurons from every array and moves up everything behind. The area must be out of the allocator and its bundles cut.
+    /// Returns where and how many visualization bytes went.
     pub(super) fn cut_neurons(
         &mut self,
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,

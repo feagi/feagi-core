@@ -11,9 +11,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 /// most 2 axes are swapped
 const OTHER_AXIS: [u8; 3] = [0, 2, 1];
 
-/// Connectivity Generator (Voxel to Voxel) that scales the source area onto the destination area,
-/// with Y and Z swapped. Several source voxels share a destination voxel along an axis that gets
-/// smaller, and a source voxel connects to several along one that gets larger. No User Parameters
+/// Voxel to voxel rule scaling the source onto the destination with Y and Z swapped. No user parameters.
 #[derive(Debug, Clone)]
 pub struct ConnectivityRuleMapperTransposeYZ<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,

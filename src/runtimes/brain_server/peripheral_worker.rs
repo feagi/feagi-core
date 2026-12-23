@@ -1,6 +1,4 @@
-//! Connects bodies to the brain: registers agents, passes their sensor frames on to the burst loop, and sends them
-//! what fired in their motor areas after every burst. An agent can also stimulate areas of any kind, as for a reward.
-//! What is stimulated by hand goes the same way. Never waits for any of the others
+//! Connects bodies to the brain: registration, sensor frames in, motor frames out, and agent stimulation. Never waits on another.
 
 use super::request_agents::{
     AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, ReadListFeagiRequestMessageResponse,

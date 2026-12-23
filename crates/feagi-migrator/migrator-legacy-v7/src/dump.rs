@@ -1,7 +1,4 @@
-//! What the example prints with `--dump`: the settings of each converted area, and for each
-//! converted connection every connected pair, under the old area ids. The pairs, the strength and
-//! the sign are read back from the built genome (`built.rs`), so they are what the new core would
-//! wire. Only the old ids and the position come from the migrator's own records.
+//! The `--dump` output: area settings and every connected pair under old ids, read back from the built genome.
 
 use crate::areas::AreaSettings;
 use crate::built::built_connections;

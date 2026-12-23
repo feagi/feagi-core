@@ -67,9 +67,7 @@ pub struct PointerLayout {
 }
 
 impl PointerLayout {
-    /// A layout, or an error when the depth is 0 or too deep. A unit's coder comes from
-    /// `CheckedUnit::coder`. An angular pointer with one column never gives
-    /// a value, as it needs three.
+    /// Errors when the depth is 0 or too deep. An angular pointer with one column never gives a value, as it needs three.
     pub fn new(channels: NonZeroU16, kind: PointerKind, form: PointerForm, placement: Placement, depth: u32) -> Result<Self, CoderError> {
         Ok(Self {
             channels,
@@ -89,9 +87,7 @@ impl PointerLayout {
         self.form.columns() as usize * self.channels.get() as usize
     }
 
-    /// Reads the voxels of one burst. `scratch` needs one column per column of the area,
-    /// `states` and `changed` one entry per channel. A channel keeps its last numbers when
-    /// nothing valid came.
+    /// Reads one burst; `scratch` one column per area column, `states` and `changed` per channel. Channels keep numbers if nothing valid came.
     pub fn decode<'v>(
         &self,
         voxels: impl Iterator<Item = &'v Voxel>,

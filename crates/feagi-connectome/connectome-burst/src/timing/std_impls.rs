@@ -68,9 +68,7 @@ use sleep_halves_wait::BurstWaiter;
 /// last sleep still has half of this left when it should wake, so it can wake 1 ms late without missing the tick
 const SPIN_MARGIN: Duration = Duration::from_millis(2);
 
-/// Waits until `deadline` by sleeping half of the remaining time with `sleep`, again and again, until
-/// `SPIN_MARGIN` before it, then spinning the rest. An OS wakes a thread late, and later the longer it sleeps
-/// (macOS up to a quarter of the time, measured), so a single long sleep would need a long and costly spin after it
+/// Waits until `deadline` by repeatedly sleeping half the remaining time, then spinning the last `SPIN_MARGIN`, as OSes wake threads late.
 fn sleep_halves_then_spin<Sleep: FnMut(Duration)>(deadline: Instant, mut sleep: Sleep) {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -104,15 +102,7 @@ mod sleep_halves_wait {
     }
 }
 
-/// Windows sleeps in coarse steps unless the timer asks for high resolution, which Windows 10 offers from
-/// version 1803 on. Where that timer can be made, the wait sleeps in halves on it. Where it cannot, it falls
-/// back to sleeping until 18 ms before the tick and spinning the rest.
-///
-/// Microsoft states no accuracy for either: the flag is meant for "time-critical situations when short
-/// expiration delays on the order of a few milliseconds are unacceptable", and the accuracy of a timer "depends
-/// on the capability of your hardware".
-/// <https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw>,
-/// <https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-setwaitabletimer>
+/// Windows waits: sleeps in halves on a high resolution timer (Windows 10 1803+), else sleeps until 18 ms before the tick and spins.
 #[cfg(windows)]
 mod windows_wait {
     use core::ffi::c_void;
@@ -221,10 +211,8 @@ mod windows_wait {
 
 #[cfg(test)]
 mod wait_timing_report {
-    //! Measures the wait between bursts on the system it runs on. Reports and never fails on the numbers, as
-    //! they depend on the machine. Ignored by default; CI runs it with
+    //! Reports the wait between bursts on this machine; never fails on the numbers. Ignored by default, run with
     //! `cargo test -p connectome-burst --features std --lib burst_wait_timing_report -- --ignored --nocapture`.
-    //! When `GITHUB_STEP_SUMMARY` is set, the table is added to the run's summary as well
     use super::NPUTimings;
     use feagi_basis::target_frequency::TargetFrequency;
     use std::io::Write;

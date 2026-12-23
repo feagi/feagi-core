@@ -1,10 +1,4 @@
-//! Cortical areas: which kind an old id says, and the new area built from the old settings.
-//! Custom areas become `CSTProcessingInterconnect` areas of the legacy neuron model, with every
-//! setting written out, because the defaults of the two cores differ (refractory 0 against 1,
-//! charge accumulation off against on). Sensor and motor areas are built the same way, as
-//! `CSTSensorUnitArea` and `CSTMotorUnitArea`, and keep what their old id says about them
-//! (`UnitArea`). Power becomes a `CSTFoundationPower` area, and the core areas that stand for a signal
-//! (Death, Fatigue, Pain, Pleasure, Fear, Hope) a `CSTFoundationSignal` area with the settings of the file.
+//! Converts old areas by their id. All settings of custom areas are written out, as the cores' defaults differ.
 
 use crate::constants::*;
 use crate::input::{AreaV7, Lenient, read, read_text};
@@ -120,9 +114,7 @@ fn core_signal_of(bytes: &[u8; OLD_ID_BYTES]) -> Option<CoreSignal> {
     CoreSignal::from_inner_bytes(inner)
 }
 
-/// The kind an old id says, from its 8 bytes of standard base64, and the area's own switch: only an
-/// area with `is_mem_type` on, whose id starts with `m` or `c`, works as memory in the old core
-/// (`plasticity_detector.rs:375`). With the switch off, an `m` area runs as an ordinary one
+/// The area kind from the old id's 8 base64 bytes and its switch: only `is_mem_type` on with an `m` or `c` id works as memory.
 pub fn classify(old_id: &str, raw: &AreaV7) -> AreaKind {
     let Some(bytes) = old_id_bytes(old_id) else {
         return AreaKind::BadId;
@@ -439,9 +431,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
     })
 }
 
-/// A memory area. Its settings are read the way the old core reads them, and a setting the new
-/// core cannot honour skips the area. It has no voxels: the layout of the built area is a made up
-/// 1x1x1, which no connection reads, as every connection of a memory area is handled apart
+/// A memory area read as the old core does; unsupported settings skip it. Its 1x1x1 layout is made up and never read.
 fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static str> {
     if read_text(&raw.mp_change_mode).is_some_and(|mode| mode != MP_CHANGE_MODE_NONE) {
         return Err(SKIP_AREA_MEMORY_CHANGE_MODE);

@@ -61,9 +61,7 @@ pub fn assign_area_ids_with(old_ids: &[&str], reserved: &[[u8; 6]], hash: impl F
     out
 }
 
-/// The old id the converter gives a replay twin it makes, which the old core would give by a hash
-/// (`build_memory_twin_id`, XXH64, not available here). It is only a name for `assign_area_ids`, the
-/// report and the dump: no genome holds an area under the old core's id, so nothing refers to it
+/// The old id given to a replay twin the converter makes; only a name for ids, report and dump.
 pub fn made_twin_old_id(memory: &str, source: &str) -> String {
     format!("{memory}/{source}/{}", crate::constants::TWIN_OLD_ID_SUFFIX)
 }

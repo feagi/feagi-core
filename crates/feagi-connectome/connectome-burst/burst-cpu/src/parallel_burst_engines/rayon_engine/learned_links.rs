@@ -1,18 +1,5 @@
-//! Learned mappings in the burst: the links a memory area makes while the brain runs, and phases 5b, 5c and 5d, which send through them, let
-//! them learn and make new ones.
-//!
-//! A learned mapping is no axon bundle: it has no connectivity rule and no synapses between bursts. It is one record that holds its
-//! settings and its pieces (`learned_pieces.rs`), which hold the links (by source slot, in the order they were made) and what the mapping
-//! noted for the memory areas at its ends. A piece owns the links to its own destination neurons, and so their input slot (slot `place` of
-//! the neuron, see `learned_slots.rs`). No work item runs a large loop: each phase is a loop over mappings with a loop over pieces in it.
-//!
-//! - 5b, per mapping: the step of the burst, who fired in the window, and the memories that may get a new link, sorted by birth number.
-//! - 5c, per piece: for each source memory that has links, free the links that lost their destination memory, send with the weights from
-//!   before this burst, and learn. Then count, for each source candidate, the links the piece lacks.
-//! - 5d, per mapping: share the free room out, and per piece make the links it was given.
-//!
-//! A piece never names a neuron by its place in the engine, only by the slot in its area and by birth number, so an area that is removed behind
-//! it changes nothing in it.
+//! Learned mappings in the burst: phase 5b per mapping, 5c per piece (send, learn, count links), 5d makes new links.
+//! A piece names neurons only by slot in their area and birth number, never by engine index.
 
 use crate::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonConnectome, RayonDataNeuronInputSlotsCollection, RayonInputSlotQuant, RayonTableCorticalCollection,
@@ -55,11 +42,8 @@ use feagi_basis::BurstIndex;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
-/// The most links a learned mapping holds when the genome sets no limit. Links are not covered by `most_bytes` of the engine while a brain
-/// runs (only what a mapping always takes is, when it is added): a mapping that fills up would otherwise hold up to 20 MB of them, and
-/// this number, and the one a genome gives, are the bound. Nor are the lists by source of its pieces, which take up to 16 bytes per source
-/// slot in use and piece, and a pool that moves links between pieces can hold more than the links in use, at the most the limit in every
-/// piece (`17-memory-design.md` 27.6)
+/// The link limit of a learned mapping when the genome sets none. Links are not covered by the engine's `most_bytes` while a brain runs,
+/// so this limit bounds them (up to 20 MB per mapping), plus source lists per piece.
 pub const DEFAULT_MOST_LEARNED_LINKS: u32 = 1_000_000;
 
 /// Words of 64 neurons a task looks at in the least, when it works out who fired in the window
@@ -348,9 +332,8 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
         }
     }
 
-    /// The slots of a source area whose number of links is to be worked out again, with that number: the sum over all pieces of all mappings
-    /// that leave the area. Slots below `high_water` only. With `everything`, every one of them, and else those a piece noted. Lowest slot
-    /// first, a word of 64 slots at a time
+    /// Calls with each source slot below `high_water` and its link count over all mappings leaving the area, lowest first.
+    /// With `everything` all slots, else only those a piece noted.
     pub(super) fn for_each_count(&self, area: Area<FIQ>, high_water: usize, everything: bool, mut on_count: impl FnMut(u32, u32)) {
         // Over the mappings directly: this runs in every burst for every memory area, and a list of them would be a heap allocation
         let pieces = || {
@@ -397,12 +380,8 @@ pub struct LearnedLinkReport {
 
 //region Rule 22a
 
-/// Rule 22a of the old core: a link that ends at an ordinary area counts as "both fired" as soon as any neuron of that area fired in the
-/// window, not only its own. So all links of a source into that area get stronger together. The old core meant it for placeholder neurons.
-/// A more exact rule, that counts only the neuron the link ends at, may follow, and is a change of this function alone
-///
-/// `this_neuron_fired_in_the_window` answers for the neuron the link ends at. It is asked only by a rule that needs it, so today's rule costs
-/// nothing for it
+/// Old core rule 22a: a link ending at an ordinary area counts as "both fired" once any neuron of that area fired in the window.
+/// `this_neuron_fired_in_the_window` answers for the link's own neuron and is asked only by a rule that needs it.
 fn ordinary_destination_counts_as_fired(
     any_neuron_of_the_area_fired_in_the_window: bool,
     _this_neuron_fired_in_the_window: impl FnOnce() -> bool,
@@ -410,10 +389,7 @@ fn ordinary_destination_counts_as_fired(
     any_neuron_of_the_area_fired_in_the_window
 }
 
-/// Which fires of a memory make it a candidate for a new link. The old core's rule: its history of fires made by a pattern reaches back only
-/// as far as the temporal depth of the area, so if the window of the mapping is longer, it takes every fire in the window, recalled ones too.
-/// Each end of a mapping is judged on its own area. Like rule 22a this looks unintended and may change later, as a step of its own
-/// (`17-memory-design.md` 26.9)
+/// Whether recalled fires make a memory a candidate for a new link: old core rule, only if the window is longer than the area's temporal depth.
 fn counts_recalled_fires(window: PlasticityWindow, temporal_depth: u16) -> bool {
     window.bursts() > temporal_depth
 }
@@ -507,9 +483,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         run(&mut learned_mappings.mappings, &reads);
     }
 
-    /// Phase 5b: every learned mapping works out the step of this burst, who fired in the window, and which memories may get a new link. Must
-    /// run after the synapses of phase 5 and before the level step of the modulators, as it reads the levels of the burst before. Writes only
-    /// what the records of the mappings keep for 5c and 5d
+    /// Phase 5b: each learned mapping works out the burst step, who fired in the window and candidate memories, for 5c and 5d.
+    /// Must run after the phase 5 synapses and before the modulators' level step, as it reads last burst's levels.
     pub(super) fn burst_phase_5b_learned_links(&mut self, current_burst: &BurstIndex) {
         // Brains without learned mappings stop here
         if self.learned_mappings.mappings.is_empty() {
@@ -1059,10 +1034,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
-    /// Phase 5d for one mapping that lacks links. The room is the limit minus the links in use of all pieces, after the frees of this burst.
-    /// If every missing link fits, every piece makes all of its own. If not, the source candidates are served oldest first, as the running
-    /// sums of the pieces show: a binary search finds the candidate where the room ends. Those before it get all their links, those behind it
-    /// none, and at that one the pieces are served in order. Then the pieces make their links in parallel
+    /// Phase 5d for one mapping: room is the limit minus links in use. If short, source candidates are served oldest first, then pieces in order.
     fn make_new_links(&mut self) {
         let Some(burst) = self.burst else {
             return;

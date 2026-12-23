@@ -108,9 +108,8 @@ impl<FIQ: FeagiIndexQuantization> SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogen
 }
 
 impl SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
-    /// Builds the generator from these properties and the mapper of its connectivity rule. The brain's
-    /// part starts at its default (not frozen) and the rest is worked out again. Refuses properties the
-    /// model cannot learn with
+    /// Builds the generator from these properties and the rule's mapper; brain data starts at default (not frozen), derived data is recomputed.
+    /// Refuses properties the model cannot learn with.
     pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
         self,
         mapper: ConnectivityRuleMapperEnum<FIQ>,
@@ -186,8 +185,7 @@ impl<P: SMV2VDataTag> From<SMV2VPlasticQuantEnum<P>> for SMV2VData<P> {
 //region Data
 
 /// When the synapses of an axon bundle learn.
-///
-/// Genome files store the variants by position, so new ones go last and the order stays as it is
+/// Genome files store variants by position: add new ones last and keep the order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
 pub enum PlasticityMode {
     /// Never, but they keep what they learned before
@@ -201,8 +199,7 @@ pub enum PlasticityMode {
 }
 
 /// What a genome says about a plastic axon bundle.
-///
-/// Genome files store the fields by position, so a change of the fields changes the genome file
+/// Genome files store the fields by position, so changing the fields changes the genome file.
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct SMV2VPlasticDataAxonBundleProperties {
     /// The weight every synapse starts with. Not below 0

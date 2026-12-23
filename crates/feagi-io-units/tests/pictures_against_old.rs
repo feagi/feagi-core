@@ -1,12 +1,5 @@
-//! The picture coders against recorded answers of the old core.
-//!
-//! `data/old_picture_coders.json` holds what the old picture encoder, the old picture output decoder and the
-//! old segmentation (`feagi-sensorimotor`, old core commit 1e7c21b9) answered for chosen inputs. The file is
-//! written by a program that contains only the old code. Every byte and every voxel is compared bit for bit.
-//!
-//! Kept apart, because the old core stops there and the new code differs on purpose: a picture output of
-//! fewer than 3 colours that gets a voxel of a colour it lacks, and a greyscale camera cut into
-//! greyscale parts. Each of those cases was run on the old code, which stopped.
+//! Picture coders and segmentation against old core answers in `data/old_picture_coders.json`, bit for bit.
+//! Cases where the old code stopped are kept apart.
 
 use core::num::NonZeroU16;
 

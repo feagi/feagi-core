@@ -1,9 +1,4 @@
-//! The grid, text and pose coders against recorded answers of the old core.
-//!
-//! `data/old_grid_coders.json` holds what the old misc encoder and decoder, the old text helpers on top of
-//! them, and the old pose decoder (`feagi-sensorimotor`, old core commit 1e7c21b9) answered for chosen
-//! inputs. The file is written by a program that contains only the old code. Every voxel, value and joint
-//! is compared bit for bit.
+//! Grid, text and pose coders against old core answers in `data/old_grid_coders.json`, bit for bit.
 
 mod common;
 

@@ -40,9 +40,8 @@ impl BooleanLayout {
         Ok(())
     }
 
-    /// Reads the voxels of one burst. A channel is on when `(channel, 0, 0)` fires with a strength other than 0, and off
-    /// otherwise, so a silent burst switches every channel off. `on` and `changed` have one entry per channel, and
-    /// `changed` is set for every channel in every burst. A burst must come in one piece.
+    /// Reads one burst: a channel is on if `(channel, 0, 0)` fires non-zero, so silence turns all off; `changed` is always set.
+    /// A burst must come in one piece.
     pub fn decode<'v>(&self, voxels: impl Iterator<Item = &'v Voxel>, on: &mut [bool], changed: &mut [bool]) -> Result<(), CoderError> {
         let channels = usize::from(self.channels.get());
         require_len(on.len(), channels)?;

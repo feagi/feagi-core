@@ -232,10 +232,7 @@ struct AskedPlasticityNumbers {
     window: PlasticityNumber,
 }
 
-/// The one place that decides what a left out constant, LTP multiplier, LTD multiplier or window of a rule that learns becomes. Each, on its
-/// own, keeps the value of the stored settings: those of the learned mapping, or of the rule of the pair with the same connectivity rule that
-/// learns or is switched off (the one with the highest axon bundle index if several). If the pair has none, as a new pair or one with only
-/// fixed rules, the number is refused by name
+/// The one place deciding left out constant, LTP and LTD multipliers and window: taken from the pair's stored settings, else refused.
 fn plasticity_numbers_of(
     rule: &MappingRule,
     stored: Option<&SMV2VPlasticDataAxonBundleProperties>,
@@ -253,9 +250,7 @@ fn plasticity_numbers_of(
     })
 }
 
-/// A rule of the request as the genome holds it: the connectivity rule named by `morphology_id`, and what it does to the signal. Each
-/// field the genome can't hold is refused by name, the more exact reason of learning first. `plasticity_flag` decides whether it learns, as
-/// in the old core: with it, no mode or `stdp` learns and `off` is a connection that learns nothing and keeps its weights
+/// A request rule as the genome holds it; unsupported fields are refused by name. `plasticity_flag` decides learning: `off` learns nothing.
 fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     source: CorticalIdentifier,

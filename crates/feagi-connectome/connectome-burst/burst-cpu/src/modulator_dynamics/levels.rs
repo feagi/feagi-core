@@ -155,10 +155,8 @@ impl MemoryModulation {
     }
 }
 
-/// The signals of all modulators and who is on which list, for reading. List `i` is `entries[list_starts[i]..list_starts[i + 1]]`,
-/// and list 0 is empty. An index that is out of range stops the program: the edit that sets the lists checks them
-///
-/// Every target goes through its own list where it needs it. A list holds a few modulators, so this is no loop to split up
+/// All modulator signals and lists, read only. List `i` is `entries[list_starts[i]..list_starts[i + 1]]`, list 0 is empty.
+/// An out of range index panics; the edit that sets lists checks them.
 #[derive(Debug, Clone, Copy)]
 pub struct ModulationLevels<'a> {
     signals: &'a [ModulatorSignal],

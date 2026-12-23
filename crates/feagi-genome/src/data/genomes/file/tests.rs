@@ -1,6 +1,4 @@
-//! Tests of the genome file: a made up genome holding every kind of area, neuron model and rule
-//! that `GenomeBuilder` can hold today, a stored file of it that must keep loading, and damaged
-//! files. Run with overflow checks on (the default of the test profile).
+//! Genome file tests: a made up genome of every kind, a stored file that must keep loading, and damaged files. Run with overflow checks.
 
 use super::*;
 use crate::basis::brain_region::BrainRegionAncestryID;
@@ -317,9 +315,7 @@ fn made_up_plastic_properties() -> [(u8, SMV2VPlasticDataAxonBundleProperties); 
     ]
 }
 
-/// The three learned mappings of the made up genome: from the memory area to the small area, from the capped area to the big area, and from the
-/// capped area to the memory area. Every field of each holds a number that is not the default, and no two share a number, so that swapped fields
-/// show. The limit is set on two of them, and the third has none
+/// Three learned mappings with all fields non-default and distinct, so swapped fields show; the third has no limit.
 fn made_up_learned_mappings() -> [(&'static str, &'static str, SMV2VPlasticDataAxonBundleProperties, u8, Option<NonZeroU32>); 3] {
     let settings = |window, constant, ltp_multiplier, ltd_multiplier, learning_rate, trace_decay_bursts, max_weight, one_sided_firing| PlasticityRuleSettings {
         window: PlasticityWindow::new(window).unwrap(),
@@ -421,10 +417,7 @@ fn built_in_rules() -> Vec<(ConnectivityRuleIdentifier, ConnectivityRuleMappingC
     ]
 }
 
-/// A genome with fixed IDs holding an area of every type with every neuron model the builder can
-/// hold today, and every kind of rule with an entry of each. Regions are added in an order that is
-/// not the order of their IDs. Not held, as no area type takes them yet: the Death and memory
-/// neuron models, and linear (memory) areas
+/// A genome with fixed IDs holding every area type, neuron model and rule the builder supports (not Death, memory neuron or linear areas).
 fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
     let root = region_id(1);
     let mut builder = GenomeBuilder::<Fiq>::init_void(
@@ -721,9 +714,7 @@ fn assert_refused_as_older(stored: &[u8]) {
     assert!(matches!(error, GenomeFileLoadError::Decode(_)), "{error}");
 }
 
-/// This one is never made again. It is the stored file from before mappings could learn, and it holds multiplier entries only. After it was
-/// made, the file got its list of learned mappings at the end. So it can't be read any more: it is refused with an error, and never loads with
-/// other values
+/// Never regenerate: a stored file from before the learned mapping list, which must be refused and never load with other values.
 #[test]
 fn the_stored_file_from_before_plasticity_is_refused_since_the_file_got_its_list_of_learned_mappings() {
     assert_refused_as_older(STORED_FILE_BEFORE_PLASTICITY);

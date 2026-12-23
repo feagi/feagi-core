@@ -71,12 +71,8 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Creat
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Makes the areas of a unit, each with `name` if one is given or else its own. An area of the same group and coding that exists
-    /// already keeps its name, place and settings. If it has another size or number of channels than asked for, it is resized
-    /// as by editing it. `memories` says whether memory areas may forget for that.
-    ///
-    /// All is checked first, and any other refusal comes before that for memories. The areas are resized before the missing ones
-    /// are made. If one then fails, those before it stay, and so does what was forgotten for them
+    /// Creates or resizes a unit's areas; existing ones keep name, place and settings. `memories` allows forgetting.
+    /// All is checked first, forgetting refused last; resizes done before a later failure stay.
     pub(crate) async fn create_cortical_unit(
         &mut self,
         request: CorticalUnitSpawnRequest,

@@ -1,7 +1,4 @@
-//! Connections: the old morphology of each one as a rule of the new core, and the rules made.
-//!
-//! One old connection becomes one mapping entry. The rule is the exact equal of the old
-//! morphology for the two areas, or the connection is skipped with a reason.
+//! Turns each old connection's morphology into one exactly equal new rule and mapping entry, or skips it with a reason.
 
 use crate::constants::*;
 use crate::error::MigrateError;
@@ -244,9 +241,7 @@ pub struct Translation {
     pub notes: Vec<String>,
 }
 
-/// The exact equal of a morphology between two areas, or why there is none. The old core picks
-/// what to do by the type of the morphology first, and for functions and composites by its name
-/// (`apply_single_morphology_rule`, `apply_function_morphology`)
+/// The exact equal of a morphology between two areas, or why none: dispatched by type, and by name for functions and composites.
 pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>, seed: Seed) -> Result<Translation, &'static str> {
     let (kind, inferred) = morphology.kind_and_inferred().ok_or(SKIP_CONNECTION_TYPE)?;
     let mut translation = match kind {
@@ -431,11 +426,7 @@ fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Tran
     })
 }
 
-/// Where the new pattern rule and the old matcher differ (`07-pattern-rule-design.md`, section 8)
-/// for a rule that was read without error: a relative range whose end falls below 0 for some source
-/// position, a destination range up to the largest number, and offsets that make the old core's
-/// own `i32` sum of a source position and an offset overflow (`expand_axis`). Those pairs are not
-/// converted: what the old core wires for them is not the documented result
+/// Skips pattern pairs where the old matcher differs (`07-pattern-rule-design.md` 8): negative range ends, largest ranges, `i32` overflow.
 fn check_same_as_old_core(pairs: &[ConnectivityRulePatternPair], ends: &Ends<'_>) -> Result<(), &'static str> {
     for pair in pairs {
         for (axis, element) in pair.destination.iter().enumerate() {

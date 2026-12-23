@@ -1,9 +1,5 @@
-//! Pieces of a learned mapping (`17-memory-design.md` 27): no work item of phases 5b to 5d runs a large loop.
-//!
-//! A mapping is cut by destination neuron. A piece owns its links and their free list, its lists by source slot, a bit for each source that has
-//! links in it, its count of links, its notes and what it needs to count new links. A destination neuron `d` belongs to piece
-//! `(d / block) % pieces`, so its input slot has one writer, and a piece holds links to its own neurons only. Nothing is shared between pieces.
-//! How many pieces a mapping has depends on its areas and its limit alone, never on threads or on what is learned.
+//! Pieces of a learned mapping, cut by destination neuron: neuron `d` is in piece `(d / block) % pieces`, so each input slot has one writer.
+//! The piece count depends only on the areas and the limit, never on threads or learning.
 
 use crate::parallel_burst_engines::rayon_engine::learned_links::LearnedNotes;
 use connectome_basis::modulation::ModulatedStrength;
@@ -22,9 +18,7 @@ const LARGEST_BLOCK: usize = 16;
 /// Links a pool gets when its first link is made, at the least
 const FIRST_POOL_LINKS: usize = 64;
 
-/// The number of pieces of a mapping, and the block size, from the slots of its source, the neurons of its destination and its limit of links.
-/// The links are as many as the pairs allow or the limit, and never fewer than one per destination neuron. A neuron belongs to one piece, so there
-/// are no more pieces than neurons
+/// The number of pieces and block size from source slots, destination neurons and link limit; never more pieces than neurons.
 pub(super) fn pieces_for(source_slots: usize, destination_neurons: usize, most_links: u32) -> PieceMap {
     let pairs = (source_slots as u64).saturating_mul(destination_neurons as u64);
     let links = pairs.min(u64::from(most_links)).max(destination_neurons as u64);

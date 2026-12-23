@@ -7,10 +7,8 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 
-/// Connectivity Generator (Voxel to Voxel) that connects each voxel to the one after its own position in the
-/// destination: along X, then at the start of the next Y, then at the start of the next Z. There is none after
-/// the last voxel of the destination. A position past the end of an axis counts as being at its end. No User
-/// Parameters
+/// Voxel to voxel rule connecting each voxel to the next position in the destination (X, then Y, then Z); the last has none.
+/// A position past the end of an axis counts as at its end. No user parameters.
 #[derive(Debug, Clone)]
 pub struct ConnectivityRuleMapperSweeper<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,

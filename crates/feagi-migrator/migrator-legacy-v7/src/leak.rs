@@ -1,8 +1,4 @@
-//! The bridge for the old core's two leaks besides the leak share of the neuron model: the constant
-//! leak (`neuron_constant_leak`) and the self regulating leak (`rate_modulated_leak`). The names,
-//! defaults and checks of the block are those of the old core (`RateModulatedLeakConfig` in
-//! `burst-engine/src/rate_modulated_leak.rs`), so that a block the old core refuses is refused here
-//! and the area leaks without it, as there.
+//! Bridge for the old core's constant and self regulating leak; blocks it refuses are refused here and the area leaks without.
 
 use crate::constants::*;
 use feagi_connectome::connectome_basis::leak_regulation::{
@@ -31,9 +27,7 @@ pub struct RateLeakSwitchV7 {
     enabled: bool,
 }
 
-/// The block with every setting of the type the old core reads. A value the old core only takes from
-/// a list of words is kept as text. An `Option` is for a setting of which it matters whether the file
-/// has it
+/// The block with every setting the old core reads; an `Option` where presence in the file matters.
 #[derive(Debug, Clone, Deserialize)]
 pub struct RateModulatedLeakV7 {
     #[serde(default)]

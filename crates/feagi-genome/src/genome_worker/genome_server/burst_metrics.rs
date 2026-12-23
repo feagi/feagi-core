@@ -1,6 +1,4 @@
-//! What the burst engine has measured, asked for ahead of time. The genome manager always keeps one query
-//! under way on its own clone of the connectome requester, and the burst routes answer from the newest reply,
-//! so no read waits for a burst
+//! Burst engine metrics asked for ahead of time: one query is always under way, so reads never wait for a burst.
 
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;

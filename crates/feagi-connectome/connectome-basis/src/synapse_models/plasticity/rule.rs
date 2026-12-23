@@ -2,9 +2,8 @@ use crate::synapse_models::plasticity::window::PlasticityWindow;
 use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
 use serde::{Deserialize, Serialize};
 
-/// What happens to the trace of a synapse while only one of its ends fired within the window.
-///
-/// Genome files store the variants by position, so new ones go last and the order stays as it is
+/// What happens to a synapse's trace while only one of its ends fired within the window.
+/// Genome files store variants by position: add new ones last and keep the order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OneSidedFiring {
     /// It goes down, so connections whose ends fire apart become weaker
@@ -15,8 +14,7 @@ pub enum OneSidedFiring {
 }
 
 /// How the synapses of an axon bundle learn.
-///
-/// Genome files store the fields by position, so a change of the fields changes the genome file
+/// Genome files store the fields by position, so changing the fields changes the genome file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlasticityRuleSettings {
     pub window: PlasticityWindow,

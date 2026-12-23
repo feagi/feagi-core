@@ -1,6 +1,4 @@
-//! Which of the two ID layouts a genome was written in. The old core moved the area number from
-//! byte 6 into the flags and left the files as they were, and an ID alone does not tell. All sensor
-//! and motor IDs of a genome together do, as a genome has one layout throughout.
+//! Which of the two ID layouts a genome uses, decided from all its sensor and motor IDs together.
 
 use crate::io_ids::{IdLayout, unit_from_code};
 use core::fmt;
@@ -84,10 +82,7 @@ impl fmt::Display for LayoutError {
 
 impl core::error::Error for LayoutError {}
 
-/// The layout of a genome, from all its sensor and motor IDs.
-///
-/// An ID of a unit that does not exist counts as a unit of one area, and is refused later, when it
-/// is read with `unit_area_from_id`.
+/// The layout from all sensor and motor IDs. Unknown units count as one area and are refused later by `unit_area_from_id`.
 pub fn find_layout<I: AsRef<[u8]>>(ids: &[I]) -> Result<FoundLayout, LayoutError> {
     let ids = ids.iter().map(|id| checked(id.as_ref())).collect::<Result<Vec<_>, _>>()?;
 

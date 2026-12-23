@@ -1,9 +1,5 @@
-//! Segmentation: one camera picture is cut into nine pictures by the gaze. The middle one is the
-//! centre, which the gaze moves and resizes, and the eight around it are what is left. Each cut is
-//! then shrunk or stretched to the shape of its area, and made grey when the area has one colour.
-//!
-//! Everything here is 32-bit arithmetic in the order the old core used, so the cuts and the pixels
-//! are the same.
+//! Segmentation: the gaze cuts a camera picture into the centre and eight around it, scaled to their areas.
+//! 32-bit arithmetic in the old core's order, so results match.
 
 use core::num::NonZeroU16;
 
@@ -105,11 +101,8 @@ pub struct Segmentation {
 }
 
 impl Segmentation {
-    /// A segmentation for a camera of this shape. `coders` are the nine picture areas of a
-    /// Segmented Vision unit, from `CheckedUnit::coder`, in the order lower left, lower middle,
-    /// lower right, middle left, centre, middle right, upper left, upper middle, upper right.
-    /// A camera below 3 x 3, a camera of two colours, an area with more colours than the camera
-    /// and a gaze whose centre has no pixel are refused.
+    /// `coders` are the nine areas, lower left to upper right by row (centre fifth). Refuses cameras below 3 x 3 or of 2 colours,
+    /// areas with more colours than the camera, and a centre without pixels.
     pub fn new(camera: PictureShape, coders: &AreaCoders, gaze: GazeState, space: ColourSpace) -> Result<Self, CoderError> {
         if camera.colours() == Colours::RedGreen {
             return Err(CoderError::CameraColours);

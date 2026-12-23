@@ -61,9 +61,8 @@ use half::{bf16, f16};
 // TODO Macroize all this
 
 pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
-    /// Of the burst being run, and between bursts of the next one. What neurons leave to chance follows from how far it
-    /// is from its start. Nothing but its own end and adding the first area to an empty engine may start it over, or
-    /// other neurons would fire
+    /// The burst being run, between bursts the next one. Chance in neurons depends on its distance from the start.
+    /// Only its own end and adding the first area to an empty engine may restart it, else other neurons would fire.
     pub(super) burst_index: BurstIndex,
     /// If the burst index started over since the first area was added, so more bursts ran than it can tell
     pub(super) burst_index_started_over: bool,
@@ -637,9 +636,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         Dynamics::prepare_model_learning(learning, &data.properties, &data.internal, &mut data.scratch);
     }
 
-    /// Every synapse writes what it passes on from its source neuron to its own input slot. Then the synapses
-    /// of an axon bundle that can learn do so. Must run after the neuron dynamics of the same burst, which leave the outgoing
-    /// potential of the neurons that fired, and after their axon bundles are prepared
+    /// Synapses write to their input slots, then learning bundles learn.
+    /// Must run after the same burst's neuron dynamics and after their axon bundles are prepared.
     pub(super) fn burst_phase_5_synapse_dynamics(&mut self, current_burst: &BurstIndex) {
         // Per synapse data and slots are only written through `get_mut_par`, so the closure shares
         // everything
@@ -896,14 +894,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.apply_neuron_input_sum::<NM>(neuron_index, area, input_sum, is_getting_input);
     }
 
-    /// What follows the adding up of the inputs of a neuron: clears the charge of one that fired, leaks in
-    /// an area with a regulated leak, decides if a negative sum counts, adds the sum to the charge, and says if the neuron got input.
-    ///
-    /// Must be called exactly once per neuron and burst, also for a neuron without any input (the sum
-    /// is then zero and `is_getting_input` false). Rules that count bursts, like a leak that tunes
-    /// itself, count one per call. Inputs that arrive in a later burst (delayed connections) take the
-    /// place of the loop in [`Self::consolidate_neuron_inputs`] and call this, so a neuron is never in
-    /// both. Must not run for the same neuron in parallel!
+    /// Finishes a neuron's input sum: clears a fired charge, applies regulated leak and negative sum rule, adds to charge, reports input.
+    /// MUST be called exactly once per neuron and burst, also with no input, and not for the same neuron in parallel.
     fn apply_neuron_input_sum<NM>(
         &self,
         neuron_index: &EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
@@ -964,9 +956,7 @@ pub struct RayonPhase2NeuronDynamics<FIQ: FeagiIndexQuantization> {
 
 // TODO summerizer / Bring back Spike Train?
 
-/// Below this, splitting up the synapses of an axon bundle takes longer than processing them. With it, every
-/// brain of the benchmark `synapse_shapes` is faster than with one loop over the synapses of all axon
-/// bundles. Other numbers were not tried
+/// Below this many synapses, splitting an axon bundle into tasks costs more than it saves (benchmark `synapse_shapes`).
 pub(super) const MIN_SYNAPSES_PER_TASK: usize = 1024;
 
 /// Every cortical area starts at a multiple of this many bytes, so that a GPU can read the

@@ -22,9 +22,7 @@ pub(crate) enum MoveGroupsError {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Moves areas to other groups, all or none, and gives those whose group changed. All move at once, so two can swap.
-    ///
-    /// Only what the area is for changes. Its ID, neurons and mappings stay, so the connectome isn't told
+    /// Moves areas to other groups, all or none, so two can swap; returns those changed. IDs, neurons and mappings stay.
     pub(crate) fn move_unit_areas_to_groups(&mut self, moves: &[(CorticalIdentifier, u16)]) -> Result<Vec<CorticalIdentifier>, MoveGroupsError> {
         use MoveGroupsError as Error;
         let mut moved: HashMap<CorticalIdentifier, UnitArea> = HashMap::with_capacity(moves.len());

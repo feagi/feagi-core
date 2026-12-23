@@ -676,16 +676,12 @@ pub struct CorticalAreaChanges {
     /// Position [x, y, z] or {"x", "y", "z"}
     #[serde(alias = "coordinate_3d", alias = "coordinates", alias = "position")]
     pub coordinates_3d: Option<CorticalPosition3d>,
-    /// New dimensions, [x, y, z] or {"x", "y", "z"}. The same as now changes nothing. Not for core and memory areas, and not for twins,
-    /// which get the size of their source. An area that feeds a memory area needs `forget_memories`.
-    /// The width of a sensor or motor area is shared evenly by its channels. Has to agree with
-    /// `cortical_dimensions_per_device` if both are given. Neurorobotics Studio calls it `dimensions`
+    /// New [x, y, z] or {"x","y","z"}; not for core, memory or twin areas; feeding a memory area needs `forget_memories`; channels share width.
+    /// Must agree with `cortical_dimensions_per_device` if both given. Neurorobotics Studio calls it `dimensions`.
     #[serde(alias = "dimensions")]
     pub cortical_dimensions: Option<CorticalDimensions>,
-    /// Whether memory areas may forget all their memories for what is given beside it. For a new size those that learned from the area,
-    /// as their memories name its neurons by place. For a new `temporal_depth` the area itself, as it would never recognise them again,
-    /// and those that learned from it. Without it, or if false, such a change is refused as `ResizeForgetsMemories` or
-    /// `TemporalDepthForgetsMemories`, which say what would be forgotten
+    /// Lets memory areas forget for a new size (those that learned from the area) or `temporal_depth` (it and those learners).
+    /// Otherwise refused with `ResizeForgetsMemories` or `TemporalDepthForgetsMemories`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forget_memories: Option<bool>,
     /// Sensor and motor areas only: new dimensions of one channel, which times the number of channels in x are those of the area

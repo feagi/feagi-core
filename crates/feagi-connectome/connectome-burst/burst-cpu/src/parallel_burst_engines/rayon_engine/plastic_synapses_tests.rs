@@ -1,6 +1,4 @@
-//! Runs what the previous burst engine was made to fire on a whole new engine, and compares every weight and
-//! trace after every burst. All recorded plays run side by side in one engine, each with axon bundles,
-//! areas and modulators of its own. So anything that mixes up the data of two of them shows
+//! Plays the previous engine's recordings side by side in one engine and compares every weight and trace after every burst.
 
 #[path = "plastic_synapses_tests/recorded.rs"]
 mod recorded;
@@ -617,9 +615,7 @@ const SIZES: [usize; 12] = [
     3,
 ];
 
-/// Axon bundles next to each other, of sizes around those at which their synapses are split up between
-/// threads. Every other one learns. If a range was off by one anywhere, a synapse would run twice, as one of
-/// another model, or not at all
+/// Neighbouring axon bundles sized around the task split point, every other one learning; each synapse must run exactly once.
 #[test]
 fn axon_bundles_of_any_size_run_each_of_their_synapses_once() {
     let weight = |bundle: usize, neuron: usize| 1.0 + bundle as f32 + (neuron % 97) as f32 / 4.0;

@@ -1,6 +1,4 @@
-//! Reads the connections back from the BUILT genome, through the public getters of
-//! `GenomeStorage`, so that the dump and the digest show what the new core would wire and not the
-//! migrator's own notes: a mix-up while calling the builder would show here.
+//! Reads connections back from the built genome, so dump and digest show what the new core would wire.
 
 use crate::constants::Fiq;
 use crate::error::MigrateError;

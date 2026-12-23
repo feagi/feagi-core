@@ -1,16 +1,5 @@
-//! How a synapse learns in this engine. What a genome says of a rule, and what a synapse keeps, are in `connectome_basis`
-//!
-//! Learning does not look at which end fired first. Every burst, a synapse asks if its source and its
-//! destination neuron fired within the last few bursts, the plasticity window:
-//!
-//! - Both did: its trace goes up by 1
-//! - One did: its trace goes down by 1, unless the settings ignore that
-//!
-//! The trace fades over time. A signal, such as reward, turns what is left of it into a change of the
-//! weight. So a reward that comes late still reaches the synapses that were active before it.
-//!
-//! Once per burst and axon bundle [`start_burst`] works out the numbers of the burst from the settings, then every synapse
-//! takes them in [`learn_synapse`]. No step allocates
+//! How synapses learn here: both ends fired in the plasticity window raises the trace, one lowers it (unless ignored), and a signal such as
+//! reward turns the fading trace into weight. Call `start_burst` per axon bundle and burst, then `learn_synapse`; nothing allocates.
 
 use crate::modulator_dynamics::MappingModulation;
 use crate::spike_train::fired_within;
@@ -159,10 +148,8 @@ pub fn is_covered_by(window: PlasticityWindow, bursts_recorded: u32) -> bool {
     bursts_recorded >= u32::from(window.bursts())
 }
 
-/// Works out the numbers of this burst from the settings, which must have passed their check. `signal` scales every change:
-/// 1 for learning without reward, below 0 for punishment. At 0 only the traces change. None if the synapses must not learn
-///
-/// They rest if the signal and both steps are 0 too. Then nothing changes, not even the traces
+/// This burst's numbers from checked settings; `signal` scales every change (1 unrewarded, below 0 punishment, 0 traces only).
+/// None if the synapses must not learn, or signal and both steps are 0.
 pub fn start_burst<SM: SMV2VPlasticDefinition>(
     scratch: &mut SMV2VPlasticDataAxonBundleScratch<SM>,
     rule: &PlasticityRuleSettings,
@@ -240,9 +227,8 @@ impl LearningResult {
     };
 }
 
-/// One burst of learning for one synapse of an axon bundle that doesn't rest. Reads and writes nothing else.
-///
-/// The order of the calculations is that of the previous engine, as another order rounds differently
+/// One burst of learning for one synapse of a bundle that doesn't rest.
+/// The calculation order matches the previous engine; another order rounds differently.
 #[inline]
 pub fn learn_synapse<SM: SMV2VPlasticDefinition, P: PairRule, S: BurstSignal>(
     scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,

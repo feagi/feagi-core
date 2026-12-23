@@ -14,10 +14,8 @@ pub fn fired_within(train: SpikeTrain<'_>, window: usize) -> bool {
     words.iter().take(whole).any(|word| *word != 0) || (rest > 0 && words.get(whole).is_some_and(|word| word & ((1u32 << rest) - 1) != 0))
 }
 
-/// How many times in a row the neuron fired exactly `spacing` bursts apart, seen from the burst after the newest
-/// one: it looks `spacing` bursts back from there, counts one if the neuron fired then, and looks another
-/// `spacing` bursts back. Stops at the first gap, or at `at_most`. A fire closer than `spacing` bursts is never
-/// where it starts, so a run that ended long ago doesn't count. `spacing` is at least 1
+/// How many fires exactly `spacing` bursts apart end here, looking back from the burst after the newest; stops at a gap or `at_most`.
+/// `spacing` is at least 1.
 pub fn fires_in_a_row(train: SpikeTrain<'_>, spacing: usize, at_most: usize) -> usize {
     debug_assert!(spacing >= 1, "fires are at least one burst apart");
     debug_assert!(spacing * at_most <= train.bursts() as usize, "a train is kept for as far back as anyone asked");

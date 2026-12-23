@@ -1,8 +1,4 @@
-//! The old `memory-regression` traces (real NPU and plasticity service): memory state, commands, and memory and twin fires per burst
-//!
-//! Inputs are only which `up` neurons fired and whether the modulator driver `drv` fired. The comparison is the memory list and the
-//! commands `register`, `inject .. reactivation=`, `to_ltm` and `removed`; for the first five traces also which memory neurons fired and
-//! which twin neurons were replayed. The two `assoc` traces check the lifecycle only.
+//! Replays the old `memory-regression` traces, comparing memory list, commands and (first five) memory and twin fires.
 #[path = "memory_support/mod.rs"]
 mod support;
 

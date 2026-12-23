@@ -1,6 +1,4 @@
-//! What only exists with everything in one engine: modulators, memory areas, synapses that learn, the firing rules and the
-//! regulated leak of the legacy model, and the measurements. Each feature has tests of its own elsewhere, so here are only places at which
-//! two of them meet
+//! Tests of where two features of the one engine meet; each feature has tests of its own elsewhere.
 
 use super::plastic_synapses_tests::{
     burst_index_before_end,
