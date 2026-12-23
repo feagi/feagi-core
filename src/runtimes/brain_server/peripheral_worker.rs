@@ -551,7 +551,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     /// The first sensor that another agent gives values to. One this registration replaces is not another
     fn find_sensor_in_use(&self, request: &AgentRegistrationRequest, found: &[FoundUnitArea<FIQ>]) -> Option<RegistrationRefusal> {
-        let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| *agent.id() != request.agent_id && agent.node_id() != request.agent_node_id;
+        let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| !agent.id().is_same_name(&request.agent_id) && agent.node_id() != request.agent_node_id;
         found
             .iter()
             .filter(|area| matches!(area.unit_area.role(), UnitAreaRole::Sensor { .. }))
