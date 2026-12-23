@@ -57,14 +57,16 @@ use connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepC
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_burst::burst_esp32::esp_32_s3::connectome::{S3ConnectomeError, S3SynapsesShape};
+use connectome_burst::burst_esp32::esp_32_s3::connectome::{S3Connectome, S3ConnectomeError, S3SynapsesShape};
 use connectome_burst::burst_esp32::esp_32_s3::engine::S3BurstEngine;
 use connectome_burst::burst_esp32::esp_32_s3::neuron_block::NeuronMask;
 use connectome_burst::burst_esp32::esp_32_s3::on_computer::{S3ConnectomeFiller, S3FillingError};
+use connectome_burst::burst_esp32::esp_32_s3::saving::{S3ConnectomeMemory, S3NeuronModelMemory};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use heapless::Vec as FixedVec;
 
 type Fiq = FeagiIndexQuantizationLow;
 type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -333,6 +335,40 @@ impl Both {
         self.s3.add_neuron_input(area(index), signals).unwrap();
     }
 
+/// The engine of the ESP32-S3 goes on from a saved brain
+fn save_and_load(&mut self, run_seed: u64) {
+    #[repr(align(16))]
+    struct Aligned<T>(T);
+    fn forever<V>(value: V) -> &'static mut V {
+        &mut vec![value].leak()[0]
+    }
+    let mut saved = vec![0; 1 << 20];
+    let used = self.s3.connectome.save(&mut saved).unwrap();
+    let in_flash = &mut forever(Aligned([0; 1 << 17])).0[..used];
+    in_flash.copy_from_slice(&saved[..used]);
+    let memory = S3ConnectomeMemory {
+        table_cortical: forever(FixedVec::<_, 8>::new()),
+        exclusive_power_float_32: S3NeuronModelMemory {
+            areas: forever(FixedVec::<_, 8>::new()),
+            internal: forever(FixedVec::<_, 0>::new()),
+            variance: forever(FixedVec::<_, 0>::new()),
+        },
+        feagi_legacy_32_bit: S3NeuronModelMemory {
+            areas: forever(FixedVec::<_, 8>::new()),
+            internal: forever(FixedVec::<_, 1024>::new()),
+            variance: forever(FixedVec::<_, 1024>::new()),
+        },
+        potentials: &mut forever(Aligned([Potential::new(9.0); 2048])).0,
+        shares: forever(FixedVec::<_, 1024>::new()),
+        spike_trains: forever(FixedVec::<_, 4096>::new()),
+        masks: forever(FixedVec::<_, 128>::new()),
+        table_axon_bundle: forever(FixedVec::<_, 16>::new()),
+        parts: forever(FixedVec::<_, 1024>::new()),
+    };
+    let connectome = S3Connectome::load(in_flash, memory).unwrap();
+    self.s3 = S3Engine::new(connectome, run_seed, BurstEngineIndex(run_seed as u8 % 3)).unwrap();
+}
+
     /// Gives if the ESP32-S3 engine had a place for the new ones. If not, neither engine gets them
     fn edit(&mut self, index: usize, properties: &NeuronModelEditableCorticalProperties<Legacy>) -> bool {
         let edit = || ConnectomeEditCorticalAreaProperties {
@@ -451,10 +487,14 @@ fn random_brains_fire_as_on_burst_cpu() {
                 mappings.push((source, destination, rule, multiplier));
             }
         }
-        let mut both = Both::new(&areas, &mappings, random.next());
+        let run_seed = random.next();
+        let mut both = Both::new(&areas, &mappings, run_seed);
         seen.count_shapes(&both.s3);
 
         for burst in 0..BURSTS {
+            if case % 20 == 0 && burst == BURSTS / 2 {
+                both.save_and_load(run_seed);
+            }
             for (index, neurons) in both.neurons.clone().into_iter().enumerate() {
                 if random.chance(30) {
                     let signals: Vec<NeuronSignal<Fiq>> = (0..random.below(6))

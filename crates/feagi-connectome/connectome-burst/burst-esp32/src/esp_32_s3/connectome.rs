@@ -67,6 +67,8 @@ create_wrapped_quantized_unsigned_integer!(
 
 //region Areas
 
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(bound = "")]
 pub struct S3TableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub neuron_model: NMKind,
     pub model_cortical_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -223,7 +225,8 @@ pub struct S3NeuronArrays<FIQ: FeagiIndexQuantization> {
 
 //region Axon bundles
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
+#[serde(bound = "")]
 pub enum S3SynapsesShape<FIQ: FeagiIndexQuantization> {
     /// Each neuron reaches the one at its own place. Both areas have as many neurons
     OneToOne,
@@ -236,6 +239,8 @@ pub enum S3SynapsesShape<FIQ: FeagiIndexQuantization> {
 
 /// The synapses of a mapping, in parts that run one after another. In each the source neurons go upwards. The parts are made
 /// so that every destination gets its inputs in the order of the connectivity rule, as that decides the last digit of a sum
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(bound = "")]
 pub struct S3TableAxonBundleElement<FIQ: FeagiIndexQuantization> {
     pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,

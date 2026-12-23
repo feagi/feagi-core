@@ -266,6 +266,7 @@ dependencies = [
  "half",
  "heapless 0.9.3",
  "paste",
+ "postcard",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -452,6 +453,7 @@ dependencies = [
  "connectome-basis",
  "criterion",
  "feagi-basis",
+ "heapless 0.9.3",
  "thiserror 2.0.21",
 ]
 

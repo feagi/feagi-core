@@ -13,6 +13,7 @@ pub mod neuron_model_dynamics;
 #[cfg(feature = "alloc")]
 pub mod on_computer;
 pub mod potential_loops;
+pub mod saving;
 pub mod seeded_random;
 pub mod spike_train;
 pub mod synapse_dynamics;
