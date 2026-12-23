@@ -4,7 +4,7 @@ use super::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, Link, NotConfi
 use crate::frames::{place_of, FrameWriter, SensorHeader};
 use crate::registry::is_newer;
 use core::time::Duration;
-use feagi_io_units::{PercentageLayout, ValueCount, Voxel};
+use feagi_io_units::{CoderError, GridLayout, PercentageLayout, SinkFull, ValueCount, Voxel};
 use std::time::Instant;
 
 /// [`FeagiAgent::send_confirmed`] sends a value again after this many bursts without it being used
@@ -14,11 +14,29 @@ const SEND_AGAIN_AFTER_BURSTS: u32 = 5;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueShape {
-    Numbers { channels: u16, values: ValueCount, signed: bool },
-    Servo { channels: u16 },
+    Numbers {
+        channels: u16,
+        values: ValueCount,
+        signed: bool,
+    },
+    Servo {
+        channels: u16,
+    },
+    /// A grid per channel of width, height and depth, its values X slowest, then Y, then Z
+    Grid {
+        channels: u16,
+        size: [u32; 3],
+    },
 }
 
 impl ValueShape {
+    pub(super) fn of_grid(layout: &GridLayout) -> Self {
+        Self::Grid {
+            channels: layout.channels().get(),
+            size: [layout.width(), layout.height(), layout.depth()],
+        }
+    }
+
     pub(super) fn of(layout: &PercentageLayout) -> Self {
         Self::Numbers {
             channels: layout.channels().get(),
@@ -28,8 +46,23 @@ impl ValueShape {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum SensorLayout {
+    Percentage(PercentageLayout),
+    Grid(GridLayout),
+}
+
+impl SensorLayout {
+    fn encode(&self, channel: u16, values: &[f32], write: impl FnMut(Voxel) -> Result<(), SinkFull>) -> Result<(), CoderError> {
+        match self {
+            Self::Percentage(layout) => layout.encode(channel, values, write),
+            Self::Grid(layout) => layout.encode(channel, values, write),
+        }
+    }
+}
+
 pub(super) struct SensorArea {
-    pub(super) layout: PercentageLayout,
+    pub(super) layout: SensorLayout,
     pub(super) size: [u32; 3],
     /// What each channel sent last. Sent again whenever another channel of the unit gets a new value, as brains
     /// only keep what came last
@@ -43,7 +76,10 @@ impl FeagiAgent {
     /// What an area of a sensor takes. Answers before any connection
     pub fn sensor_shape(&self, unit: usize, area: usize) -> Option<ValueShape> {
         match self.units.get(unit)? {
-            UnitState::Sensor { areas, .. } => Some(ValueShape::of(&areas.get(area)?.layout)),
+            UnitState::Sensor { areas, .. } => Some(match &areas.get(area)?.layout {
+                SensorLayout::Percentage(layout) => ValueShape::of(layout),
+                SensorLayout::Grid(layout) => ValueShape::of_grid(layout),
+            }),
             _ => None,
         }
     }
@@ -51,7 +87,7 @@ impl FeagiAgent {
     /// Keeps the values of a channel for the next [`Self::send`]. `unit` is the place of the unit in the list the agent
     /// was made with
     pub fn set_sensor(&mut self, unit: usize, area: usize, channel: u16, values: &[f32]) -> Result<(), FeagiAgentError> {
-        let Some(UnitState::Sensor { areas, has_new }) = self.units.get_mut(unit) else {
+        let Some(UnitState::Sensor { areas, has_new, was_set }) = self.units.get_mut(unit) else {
             return Err(FeagiAgentError::NoSuchSensor);
         };
         let area = areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?;
@@ -64,6 +100,7 @@ impl FeagiAgent {
         encoding.map_err(FeagiAgentError::Value)?;
         *voxels = encoded;
         *has_new = true;
+        *was_set = true;
         Ok(())
     }
 
@@ -138,8 +175,9 @@ impl FeagiAgent {
             if bursts_waited >= SEND_AGAIN_AFTER_BURSTS {
                 bursts_waited = 0;
                 for unit in &mut self.units {
-                    if let UnitState::Sensor { areas, has_new } = unit {
-                        *has_new = areas.iter().flat_map(|area| &area.channels).any(|voxels| !voxels.is_empty());
+                    // A grid of zeros has no voxels and is still a value
+                    if let UnitState::Sensor { has_new, was_set, .. } = unit {
+                        *has_new = *was_set;
                     }
                 }
                 sent = self.send();

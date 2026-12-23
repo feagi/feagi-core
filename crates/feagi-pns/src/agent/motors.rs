@@ -2,7 +2,7 @@
 
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
-use feagi_io_units::{PercentageLayout, ServoState, Voxel};
+use feagi_io_units::{GridLayout, PercentageLayout, ServoState, Voxel};
 
 pub(super) struct MotorArea {
     pub(super) size: [u32; 3],
@@ -13,6 +13,11 @@ pub(super) struct MotorArea {
 
 pub(super) struct PercentageMotor {
     pub(super) layout: PercentageLayout,
+    pub(super) values: Vec<f32>,
+}
+
+pub(super) struct GridMotor {
+    pub(super) layout: GridLayout,
     pub(super) values: Vec<f32>,
 }
 
@@ -44,6 +49,16 @@ impl UnitState {
                         .expect("the buffers were made for this layout");
                 }
             }
+            Self::Grids { areas, motors, changed } => {
+                read_voxels(areas);
+                changed.fill(false);
+                for (area, motor) in areas.iter().zip(motors) {
+                    motor
+                        .layout
+                        .decode(area.voxels.iter(), &mut motor.values, changed)
+                        .expect("the buffers were made for this layout");
+                }
+            }
             Self::Servo {
                 areas,
                 layout,
@@ -69,6 +84,7 @@ impl FeagiAgent {
     pub fn motor_shape(&self, unit: usize, area: usize) -> Option<ValueShape> {
         match self.units.get(unit)? {
             UnitState::Percentages { motors, .. } => Some(ValueShape::of(&motors.get(area)?.layout)),
+            UnitState::Grids { motors, .. } => Some(ValueShape::of_grid(&motors.get(area)?.layout)),
             UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
                 channels: layout.channels().get(),
             }),
@@ -80,7 +96,7 @@ impl FeagiAgent {
     pub fn area_count(&self, unit: usize) -> Option<usize> {
         Some(match self.units.get(unit)? {
             UnitState::Sensor { areas, .. } => areas.len(),
-            UnitState::Percentages { areas, .. } | UnitState::Servo { areas, .. } => areas.len(),
+            UnitState::Percentages { areas, .. } | UnitState::Grids { areas, .. } | UnitState::Servo { areas, .. } => areas.len(),
         })
     }
 
@@ -88,6 +104,7 @@ impl FeagiAgent {
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
         match self.units.get(unit)? {
             UnitState::Percentages { motors, .. } => Some(&motors.get(area)?.values),
+            UnitState::Grids { motors, .. } => Some(&motors.get(area)?.values),
             _ => None,
         }
     }
@@ -103,7 +120,7 @@ impl FeagiAgent {
     /// Which channels of a motor got something in the last burst
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
         match self.units.get(unit)? {
-            UnitState::Percentages { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
+            UnitState::Percentages { changed, .. } | UnitState::Grids { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
             UnitState::Sensor { .. } => None,
         }
     }

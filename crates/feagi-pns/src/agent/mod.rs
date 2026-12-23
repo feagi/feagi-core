@@ -12,8 +12,8 @@ use crate::safe_stop::SafeStop;
 use core::time::Duration;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
-use motors::{MotorArea, PercentageMotor};
-use sensors::SensorArea;
+use motors::{GridMotor, MotorArea, PercentageMotor};
+use sensors::{SensorArea, SensorLayout};
 use std::time::Instant;
 
 /// How long [`FeagiAgent::next_event`] sleeps between looking for a brain frame
@@ -109,12 +109,19 @@ enum UnitState {
     Sensor {
         areas: Vec<SensorArea>,
         has_new: bool,
+        /// If any channel ever got a value
+        was_set: bool,
     },
     Percentages {
         areas: Vec<MotorArea>,
         motors: Vec<PercentageMotor>,
         changed: Vec<bool>,
         scratch: Vec<Column>,
+    },
+    Grids {
+        areas: Vec<MotorArea>,
+        motors: Vec<GridMotor>,
+        changed: Vec<bool>,
     },
     Servo {
         areas: Vec<MotorArea>,
@@ -148,17 +155,42 @@ impl UnitState {
                 let areas = coders
                     .iter()
                     .zip(&sizes)
-                    .map(|(coder, size)| match coder {
-                        AreaCoder::Percentage(layout) => Ok(SensorArea {
-                            layout: *layout,
+                    .map(|(coder, size)| {
+                        let layout = match coder {
+                            AreaCoder::Percentage(layout) => SensorLayout::Percentage(*layout),
+                            AreaCoder::Grid(layout) => SensorLayout::Grid(*layout),
+                            _ => return Err(not_supported),
+                        };
+                        Ok(SensorArea {
+                            layout,
                             size: *size,
                             channels: vec![Vec::new(); channels],
                             number: None,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok(Self::Sensor {
+                    areas,
+                    has_new: false,
+                    was_set: false,
+                })
+            }
+            (Unit::Motor(_), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Grid(_))) => {
+                let motors = coders
+                    .iter()
+                    .map(|coder| match coder {
+                        AreaCoder::Grid(layout) => Ok(GridMotor {
+                            layout: *layout,
+                            values: vec![0.0; layout.values_total()],
                         }),
                         _ => Err(not_supported),
                     })
                     .collect::<Result<_, _>>()?;
-                Ok(Self::Sensor { areas, has_new: false })
+                Ok(Self::Grids {
+                    areas: motor_areas(),
+                    motors,
+                    changed: vec![false; channels],
+                })
             }
             (Unit::Motor(_), UnitCoder::Areas(coders)) => {
                 let motors = coders
@@ -193,7 +225,9 @@ impl UnitState {
         let area = usize::from(area);
         let slot = match self {
             Self::Sensor { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
-            Self::Percentages { areas, .. } | Self::Servo { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
+            Self::Percentages { areas, .. } | Self::Grids { areas, .. } | Self::Servo { areas, .. } => {
+                areas.get_mut(area).map(|area| &mut area.number)
+            }
         };
         if let Some(slot) = slot {
             *slot = Some(number);
