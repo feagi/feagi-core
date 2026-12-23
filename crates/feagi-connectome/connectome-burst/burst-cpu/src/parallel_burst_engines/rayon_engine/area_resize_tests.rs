@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove,
     ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
-    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories, VoxelToVoxelMappingEntry,
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -149,17 +149,17 @@ impl Brain {
                 } else {
                     (connect_data(from, to), vec![])
                 };
-                let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+                let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
                     source_index: self.area(link.from),
                     destination_index: destination,
                     synaptogenesis,
                     delay,
-                };
+                }] };
                 let ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added) = try_edit(&mut self.engine, step.into())? else {
                     panic!("the engine answered with something else")
                 };
                 let link = &mut self.links[number];
-                assert_eq!(added.mapping_axon_index, link.bundle, "the axon bundle has its index again");
+                assert_eq!(added.mapping_axon_indexes[0], link.bundle, "the axon bundle has its index again");
                 link.delay = delay;
                 link.plastic = is_plastic.then_some(PlasticMapping { axon_bundle: link.bundle, place_of_synapse });
             }
@@ -695,7 +695,7 @@ fn try_add(brain: &mut Brain, id: usize, neurons: usize) -> Result<(), RemoveErr
 fn try_link(brain: &mut Brain, from: usize, to: usize) -> Result<(), RemoveError> {
     use burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd;
     let (a, b) = (brain.placed(from).neurons, brain.placed(to).neurons);
-    let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index: brain.area(from), destination_index: brain.area(to), synaptogenesis: connect_data(a, b), delay: SynapticDelay::SHORTEST };
+    let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry { source_index: brain.area(from), destination_index: brain.area(to), synaptogenesis: connect_data(a, b), delay: SynapticDelay::SHORTEST }] };
     let edit: ConnectomeEditEnum<Fiq> = step.into();
     match block_on_thread(brain.engine.run_connectome_edit(edit)) {
         Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(_))) => Ok(()),

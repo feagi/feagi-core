@@ -259,9 +259,16 @@ pub struct ConnectomeReshapeResultantMemoryTemporalDepthSet<FIQ: FeagiIndexQuant
 
 //endregion
 
-//region Add voxel-to-voxel Cortical Mapping Entry
+//region Add voxel-to-voxel Cortical Mapping Entries
 
+/// Adds axon bundles, laying out the inputs of each destination once. All checks come before the first change, so an error changes nothing
 pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
+    /// Get their indexes in this order. None changes nothing
+    pub mappings: Vec<VoxelToVoxelMappingEntry<FIQ>>,
+}
+
+/// One mapping of those the step adds
+pub struct VoxelToVoxelMappingEntry<FIQ: FeagiIndexQuantization> {
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
@@ -271,7 +278,8 @@ pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuant
 
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
-    pub mapping_axon_index: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>
+    /// In the order of the step's mappings
+    pub mapping_axon_indexes: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
 }
 
 //endregion

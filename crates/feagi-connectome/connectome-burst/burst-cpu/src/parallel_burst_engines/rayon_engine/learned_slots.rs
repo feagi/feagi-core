@@ -39,7 +39,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
         learned.remove(place);
         // No check of the memory limit: a removal leaves fewer slots, and learned links may have grown past the limit since
-        let plan = self.plan_input_slots_with(destination, None, &learned, data)?;
+        let plan = self.plan_input_slots_with(destination, &learned, data)?;
         self.lay_out_input_slots(destination, plan, data)
     }
 
@@ -50,7 +50,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         learned: Vec<SynapticDelay>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        let plan = self.plan_input_slots_with(destination, None, &learned, data)?;
+        let plan = self.plan_input_slots_with(destination, &learned, data)?;
         Self::add_layout_bytes(data.estimate_held(), destination, &plan, data).check::<FIQ>(self.most_bytes())?;
         self.lay_out_input_slots(destination, plan, data)
     }

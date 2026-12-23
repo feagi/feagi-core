@@ -1147,8 +1147,8 @@ fn a_resize_the_engine_refuses_part_way_goes_back_to_the_old_size() {
     let mut brain = TestBrain::new(genome);
     let records = connection_records(&brain.designer);
     brain.check_counts();
-    // C at the second of its entries, A at its first after its memory input, and S at the playback of its memory input
-    for (area, fate) in [(ids.c, Fate::RefuseAddAfter(1)), (ids.a, Fate::RefuseAddAfter(0)), (ids.s, Fate::RefuseReplayAdd)] {
+    // C at its mapping entries, A at its own after its memory input, and S at the playback of its memory input
+    for (area, fate) in [(ids.c, Fate::RefuseAddAfter(0)), (ids.a, Fate::RefuseAddAfter(0)), (ids.s, Fate::RefuseReplayAdd)] {
         brain.fates.send(fate).unwrap();
         let error = block_on_thread(brain.designer.resize_cortical_area(&area, [3, 3, 3], None, None, None, ResizeMemories::Forget)).unwrap_err();
         assert!(matches!(error, ResizeCorticalAreaError::TakenBack(_)), "{error:?}");

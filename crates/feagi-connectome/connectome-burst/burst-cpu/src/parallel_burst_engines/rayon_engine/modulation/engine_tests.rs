@@ -7,7 +7,7 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry, ModulatorPlacement,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
@@ -236,15 +236,15 @@ impl Rig {
                 axon_bundle_variance: (),
             },
         );
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
             source_index: source,
             destination_index: destination,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(),
             delay: SynapticDelay::SHORTEST,
-        };
+        }] };
         match self.edit(add.into()).unwrap() {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => {
-                added.mapping_axon_index
+                added.mapping_axon_indexes[0]
             }
             _ => panic!("wrong resultant"),
         }

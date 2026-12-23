@@ -67,7 +67,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         // What it always takes: its slots in the destination, its record, and the spike trains at both ends
         let mut learned = destination.learned_incoming.clone();
         learned.push(delay);
-        let plan = self.plan_input_slots_with(&destination_index, None, &learned, data)?;
+        let plan = self.plan_input_slots_with(&destination_index, &learned, data)?;
         let old_ring = data.delayed_inputs.ring_length_of(
             data.table_cortical
                 .cortical_lookups

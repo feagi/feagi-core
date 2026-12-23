@@ -28,7 +28,7 @@ use connectome_basis::visualization::{BurstVisualizationData, VISUALIZATION_PACK
 use connectome_burst::burst_basis::burst_engine::BurstEngine;
 use connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
 };
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
@@ -136,12 +136,12 @@ fn add_legacy(engine: &mut Engine, neurons: usize, threshold_increment_x: f32) -
 fn map_all_to_all(engine: &mut Engine, source: (EngineCorticalIndex<u16>, usize), destination: (EngineCorticalIndex<u16>, usize)) {
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(source.1), layout(destination.1), ()).unwrap().into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
         source_index: source.0,
         destination_index: destination.0,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
         delay: SynapticDelay::SHORTEST,
-    };
+    }] };
     assert!(block_on_thread(engine.run_connectome_edit(add.into())).is_ok());
 }
 

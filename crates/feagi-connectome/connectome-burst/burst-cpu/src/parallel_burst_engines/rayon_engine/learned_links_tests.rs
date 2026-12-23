@@ -1075,10 +1075,12 @@ fn the_step_that_adds_a_mapping_checks_everything_before_it_changes_anything() {
     // A memory area sends only through learned mappings
     brain.engine.connectome_allocator.set_most_bytes(u64::MAX);
     let step = burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
-        source_index: brain.area(MEM),
-        destination_index: brain.area(ORD),
-        synaptogenesis: super::combined_tests::connect_data(MEMORY_SLOTS, 3),
-        delay,
+        mappings: vec![burst_basis::connectome_reshaping::VoxelToVoxelMappingEntry {
+            source_index: brain.area(MEM),
+            destination_index: brain.area(ORD),
+            synaptogenesis: super::combined_tests::connect_data(MEMORY_SLOTS, 3),
+            delay,
+        }],
     };
     match block_on_thread(brain.engine.run_connectome_edit(step.into())) {
         Err(ConnectomeEditError::ConnectomeReshapingError(RemoveError::MappingSourceIsMemory(_))) => {}

@@ -52,7 +52,7 @@ use connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
     ConnectomeReshapeStepResultantEnum,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
 };
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
@@ -315,12 +315,12 @@ impl Brain {
 
     fn map(&mut self, source: &Area, destination: &Area, mapper: connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum<FIQ>) {
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
             source_index: source.index,
             destination_index: destination.index,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
             delay: SynapticDelay::SHORTEST,
-        };
+        }] };
         assert!(block_on_thread(self.engine.run_connectome_edit(add.into())).is_ok(), "the engine refused a mapping");
     }
 

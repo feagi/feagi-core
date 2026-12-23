@@ -20,7 +20,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
-    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    VoxelToVoxelMappingEntry, ResizeMemories,
 };
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use feagi_basis::feagi_id::feagi_id::FeagiID;
@@ -867,9 +868,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
         delay: SynapticDelay,
     ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, GenomeConnectomeEditError<FIQ>> {
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis, delay };
-        match self.request_edit(add.into()).await? {
-            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
+        let mapping = VoxelToVoxelMappingEntry { source_index, destination_index, synaptogenesis, delay };
+        match self.add_mapping_entries_to_connectome(vec![mapping]).await?.first() {
+            Some(bundle) => Ok(*bundle),
+            None => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
+    /// Adds mapping entries to only the connectome in one step, which refuses them all or none. Gives their axon bundle indexes in order
+    async fn add_mapping_entries_to_connectome(
+        &mut self,
+        mappings: Vec<VoxelToVoxelMappingEntry<FIQ>>,
+    ) -> Result<Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>, GenomeConnectomeEditError<FIQ>> {
+        let number = mappings.len();
+        if number == 0 {
+            return Ok(Vec::new());
+        }
+        match self.request_edit(ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings }.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) if added.mapping_axon_indexes.len() == number => {
+                Ok(added.mapping_axon_indexes)
+            }
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
     }

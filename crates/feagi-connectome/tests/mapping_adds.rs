@@ -27,7 +27,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, Sy
 use connectome_burst::burst_basis::burst_engine::BurstEngine;
 use connectome_burst::burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditResultantEnum};
 use connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
 };
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -73,14 +73,14 @@ fn all_to_all() -> Synaptogenesis {
 }
 
 fn add_mapping(engine: &mut Engine, source: u16, destination: u16, synaptogenesis: Synaptogenesis) -> Result<EngineAxonBundleIndex<u16>, ConnectomeEditError<FIQ>> {
-    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
         source_index: EngineCorticalIndex::new(source),
         destination_index: EngineCorticalIndex::new(destination),
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
         delay: SynapticDelay::SHORTEST,
-    };
+    }] };
     match block_on_thread(engine.run_connectome_edit(add.into()))? {
-        ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
+        ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_indexes[0]),
         _ => panic!("wrong resultant"),
     }
 }

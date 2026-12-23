@@ -43,7 +43,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ForgottenMemories, ResizeMemories,
-    MOST_AREAS_PER_RESIZE,
+    VoxelToVoxelMappingEntry, MOST_AREAS_PER_RESIZE,
 };
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 
@@ -168,8 +168,8 @@ struct RebuiltEntry<FIQ: FeagiIndexQuantization> {
 
 /// What is attached to the resized areas
 struct Attached<FIQ: FeagiIndexQuantization> {
-    /// Sorted by destination, and into one by axon bundle. They are added in this order and removed in the reverse of it, so that the
-    /// connectome hands each the index it had
+    /// Sorted by destination, and into one by axon bundle. They are added in this order in one step and removed in the reverse of it,
+    /// so that the connectome hands each the index it had
     entries: Vec<RebuiltEntry<FIQ>>,
     /// The learned mappings into a resized area, with what the connectome knows of each
     learned: Vec<(CorticalMappingLearnedMappingIdentifier, LearnedMappingReport)>,
@@ -177,17 +177,16 @@ struct Attached<FIQ: FeagiIndexQuantization> {
     inputs: Vec<(CorticalMappingMemoryInputIdentifier, Option<CorticalIdentifier>)>,
 }
 
-/// What of it the connectome has been given again
-struct Added<FIQ: FeagiIndexQuantization> {
-    bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
+/// What of it the connectome has been given again. No mapping entries: their step comes last, and refuses all or none
+struct Added {
     learned: Vec<CorticalMappingLearnedMappingIdentifier>,
     /// The first this many of the inputs
     inputs: usize,
 }
 
-impl<FIQ: FeagiIndexQuantization> Added<FIQ> {
+impl Added {
     fn nothing() -> Self {
-        Self { bundles: Vec::new(), learned: Vec::new(), inputs: 0 }
+        Self { learned: Vec::new(), inputs: 0 }
     }
 }
 
@@ -505,8 +504,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Undoes a resize that got this far
-    async fn go_back(&mut self, resize: &Resize<FIQ>, resized: usize, added: Added<FIQ>, attached: &mut Attached<FIQ>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        self.take_off(added.bundles, &added.learned, &attached.inputs[..added.inputs], &mut false).await?;
+    async fn go_back(&mut self, resize: &Resize<FIQ>, resized: usize, added: Added, attached: &mut Attached<FIQ>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        self.take_off(Vec::new(), &added.learned, &attached.inputs[..added.inputs], &mut false).await?;
         self.resize_neurons(&resize.areas[..resized], &resize.old[..resized], &mut 0).await?;
         if let Some((_, old)) = &resize.properties {
             self.send_properties(&resize.areas[0], old.clone()).await?;
@@ -563,15 +562,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
-    /// Adds everything to the connectome, with all that goes into one area in a row, as that keeps its input slots in one place
-    async fn add_again(&mut self, attached: &mut Attached<FIQ>, is_old_size: bool, added: &mut Added<FIQ>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    /// Adds everything to the connectome: the memory inputs, the learned mappings, then every mapping entry in one step
+    async fn add_again(&mut self, attached: &mut Attached<FIQ>, is_old_size: bool, added: &mut Added) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         for (input, twin) in &attached.inputs {
             let twin_index = twin.map(|twin| self.index_of(&twin));
             self.add_memory_input_to_connectome(input.source, self.index_of(&input.source), self.index_of(&input.memory), twin_index).await?;
             added.inputs += 1;
         }
-        let mut destinations: Vec<CorticalIdentifier> = attached.entries.iter().map(|entry| entry.mapping.destination).collect();
-        destinations.extend(attached.learned.iter().map(|(pair, _)| pair.destination));
+        // Those into one area in a row, as that keeps its input slots in one place
+        let destinations = attached.learned.iter().map(|(pair, _)| pair.destination).collect();
         for destination in self.in_connectome_order(destinations) {
             for (pair, report) in attached.learned.iter().filter(|(pair, _)| pair.destination == destination) {
                 let Some(learned) = self.learned_mappings.get(pair).cloned() else { continue };
@@ -583,12 +582,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     self.request_edit(ConnectomeEditLearningSwitch { target, is_frozen: true }.into()).await?;
                 }
             }
-            for entry in attached.entries.iter_mut().filter(|entry| entry.mapping.destination == destination) {
-                let data = copy_of(if is_old_size { &entry.old } else { &entry.new });
-                let (source_index, destination_index) = (self.index_of(&entry.mapping.source), self.index_of(&destination));
-                entry.bundle = self.add_mapping_entry_to_connectome(source_index, destination_index, data.into(), entry.delay).await?;
-                added.bundles.push(entry.bundle);
-            }
+        }
+        let mappings = attached.entries.iter().map(|entry| VoxelToVoxelMappingEntry {
+            source_index: self.index_of(&entry.mapping.source),
+            destination_index: self.index_of(&entry.mapping.destination),
+            synaptogenesis: copy_of(if is_old_size { &entry.old } else { &entry.new }).into(),
+            delay: entry.delay,
+        });
+        let bundles = self.add_mapping_entries_to_connectome(mappings.collect()).await?;
+        for (entry, bundle) in attached.entries.iter_mut().zip(bundles) {
+            entry.bundle = bundle;
         }
         Ok(())
     }

@@ -93,8 +93,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 #[cfg(feature = "allow-reshape-edits")]
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// The axon bundle slot the next axon bundle takes, if one is free
+    #[cfg(test)]
     pub(super) fn next_free_axon_bundle(&self) -> Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> {
         self.axon_bundle_indexes_free.last().copied()
+    }
+
+    /// How many axon bundles the next ones can take the slot of
+    pub(super) fn number_free_axon_bundles(&self) -> usize {
+        self.axon_bundle_indexes_free.len()
     }
 
     pub(super) fn take_free_axon_bundle(&mut self) -> Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> {
@@ -124,8 +130,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 
     /// The same for its data in a synapse model
-    pub(super) fn has_free_model_bundle_slot(&self, definition: SMV2VDefinition) -> bool {
-        self.axon_bundle_model_free_slots.iter().any(|(known, free)| *known == definition && !free.is_empty())
+    pub(super) fn number_free_model_bundle_slots(&self, definition: SMV2VDefinition) -> usize {
+        self.axon_bundle_model_free_slots.iter().find(|(known, _)| *known == definition).map_or(0, |(_, free)| free.len())
     }
 
     /// Frees the slot of an area, and its slot among the cortical level data of its neuron model

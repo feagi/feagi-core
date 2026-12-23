@@ -3,7 +3,7 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
@@ -161,12 +161,12 @@ fn connect(engine: &mut Engine, source: EngineCorticalIndex<u16>, destination: E
         .unwrap()
         .into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
         source_index: source,
         destination_index: destination,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
         delay: SynapticDelay::SHORTEST,
-    };
+    }] };
     assert!(block_on_thread(engine.run_connectome_edit(add.into())).is_ok());
 }
 

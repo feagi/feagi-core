@@ -202,8 +202,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheck
 
 #[cfg(feature = "allow-reshape-edits")]
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-    /// Bounds every add of the edit: all held, plus all that is added, with nothing taken off for what goes. Holds if only what was
-    /// taken out comes back, with the inputs of one area in a row: the slot array then grows by `input_slots` at the most
+    /// Bounds every add: all held plus all added, nothing taken off. Holds if only what was taken out comes back: first the learned
+    /// mappings, area by area, into areas with no entries at that time, then all mapping entries in one step
     fn check_room(&self, edit: &ConnectomeEditCheckRoom<FIQ>, data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
         use crate::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, with_synapse_model, RayonPhase3Visualization};
         use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
@@ -249,7 +249,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 }
             }
 
-            new_slots = new_slots.saturating_add(input_slots);
+            // Learned slots are laid out, and then again with the entries after other areas took the room behind them
+            let grows = input_slots.saturating_add(details.learned_incoming.len().saturating_mul(neurons));
+            new_slots = new_slots.saturating_add(grows);
             let number_slots = data.neuron_input_slots.len_of(level).ok_or(ConnectomeReshapeError::UnknownFailure)?;
             if !fits::<FIQ::SynapseIndexCountQuant>(number_slots, new_slots) {
                 return Err(ConnectomeReshapeError::TooManySynapses);
@@ -259,7 +261,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 .delayed_inputs
                 .ring_length_of(data.table_cortical.cortical_lookups.get(room.area).and_then(|area| area.delayed_inputs));
             let rings = bytes_of_new_rings(level, neurons, input_slots, edit.longest_delay, old_ring);
-            needed = needed.items(input_slots, bytes_per_input_slot(level)).bytes(rings).bytes(rings);
+            needed = needed.items(grows, bytes_per_input_slot(level)).bytes(rings).bytes(rings);
 
             for bundle in &details.incoming_axon_bundles {
                 let table = data
@@ -308,6 +310,7 @@ mod tests {
     use burst_basis::connectome_editing::{AreaRoom, ConnectomeEditEnum};
     use connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
     use feagi_basis::neurons::CorticalAreaNeuronCount;
+    use crate::parallel_burst_engines::rayon_engine::mapping_allocator::tests::add;
     use burst_basis::connectome_reshaping::{ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputRemove};
     use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
     use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
@@ -319,6 +322,9 @@ mod tests {
     const MEMORY: usize = 4;
     const TWIN: usize = 5;
     const SPARE: usize = 6;
+    /// Listed, and so laid out, before the resized area
+    const EARLIER: usize = 0;
+    const SECOND_MEMORY: usize = 7;
 
     fn ask(brain: &mut Brain, question: &ConnectomeEditCheckRoom<FeagiIndexQuantizationLegacy>, most_bytes: u64) -> Result<(), Error> {
         brain.engine.connectome_allocator.set_most_bytes(most_bytes);
@@ -353,7 +359,14 @@ mod tests {
         brain.learn(RESIZED, OTHER);
         brain.link(RESIZED, RESIZED);
         brain.link(RESIZED, SPARE);
+        brain.add(EARLIER, 5, Kind::Relay, 1.0);
+        brain.link(EARLIER, RESIZED);
+        brain.link(RESIZED, EARLIER);
+        brain.add_memory(SECOND_MEMORY, 2);
+        brain.add_memory_input(SECOND_MEMORY, INPUT);
+        // Learned mappings into the resized area, with the delay and without one
         try_learned(&mut brain, MEMORY, RESIZED, learned.clone(), delay, None).unwrap();
+        try_learned(&mut brain, SECOND_MEMORY, RESIZED, learned.clone(), SynapticDelay::SHORTEST, None).unwrap();
         // Leaves input slots and a bundle index free in front
         brain.remove_bundle_of_link(usize::from(has_twin));
         brain.run(20);
@@ -375,7 +388,7 @@ mod tests {
                 affected.push(*to);
             }
         }
-        let areas = affected
+        let areas: Vec<_> = affected
             .iter()
             .map(|id| {
                 let area = brain.area(*id);
@@ -394,6 +407,9 @@ mod tests {
             })
             .collect();
         let new_synapses = detached.iter().map(|(to, _, from, ..)| size(&brain, *from) * size(&brain, *to)).sum();
+        // What the engine counts the input slot array to grow by: the slots of each area, and the learned ones of the resized area again
+        let learned_again = brain.engine.connectome_allocator.area_details(&brain.area(RESIZED)).unwrap().learned_incoming.len() * neurons;
+        let counted = areas.iter().map(|room| room.input_slots.quant_to_usize()).sum::<usize>() + learned_again;
         let question = ConnectomeEditCheckRoom {
             areas,
             new_synapses: SynapseCount::quant_from_usize_unchecked(new_synapses),
@@ -415,15 +431,11 @@ mod tests {
         for (_, bundle, ..) in detached.iter().rev() {
             brain.try_remove_bundle(*bundle).unwrap();
         }
+        let slots_before = brain.engine.rayon_data.neuron_input_slots.float_32.len();
         let (memory, area) = (brain.area(MEMORY), brain.area(RESIZED));
-        edit(
-            &mut brain.engine,
-            ConnectomeReshapeStepLearnedMappingRemove {
-                source_index: memory,
-                destination_index: area,
-            }
-            .into(),
-        );
+        for source_index in [memory, brain.area(SECOND_MEMORY)] {
+            edit(&mut brain.engine, ConnectomeReshapeStepLearnedMappingRemove { source_index, destination_index: area }.into());
+        }
         edit(
             &mut brain.engine,
             ConnectomeReshapeStepMemoryInputRemove {
@@ -437,21 +449,22 @@ mod tests {
             brain.try_resize_detached(step, *id, neurons).unwrap();
         }
         // Each add panics if it is refused
-        brain.inputs.clear();
+        brain.inputs.retain(|(_, source)| *source != RESIZED);
         brain.twins.clear();
         brain.add_memory_input(MEMORY, RESIZED);
         if has_twin {
             brain.play_back_into(TWIN, RESIZED, MEMORY);
         }
-        try_learned(&mut brain, MEMORY, RESIZED, learned, delay, None).unwrap();
-        for (to, bundle, from, delay, is_plastic) in detached {
-            if is_plastic {
-                brain.learn_delayed(from, to, delay);
-            } else {
-                brain.link_delayed(from, to, delay);
-            }
-            assert_eq!(brain.links.last().unwrap().bundle, bundle, "each gets its old index");
+        // As the genome adds them: the learned mappings, then every mapping entry in one step
+        try_learned(&mut brain, MEMORY, RESIZED, learned.clone(), delay, None).unwrap();
+        try_learned(&mut brain, SECOND_MEMORY, RESIZED, learned, SynapticDelay::SHORTEST, None).unwrap();
+        let entries: Vec<_> = detached.iter().map(|&(to, _, from, delay, is_plastic)| (from, to, delay.bursts(), is_plastic)).collect();
+        add(&mut brain, &entries).unwrap();
+        for (link, (_, bundle, ..)) in brain.links[brain.links.len() - detached.len()..].iter().zip(&detached) {
+            assert_eq!(link.bundle, *bundle, "each gets its old index");
         }
+        let grown = brain.engine.rayon_data.neuron_input_slots.float_32.len() - slots_before;
+        assert!(grown <= counted, "the input slots grew by {grown}, {counted} counted");
         brain.check_integrity();
         let held = brain.engine.rayon_data.estimate_held().needed();
         assert!(held <= answer, "{held} bytes held, {answer} answered");
@@ -460,7 +473,7 @@ mod tests {
 
     #[test]
     fn a_resize_fits_in_what_the_engine_answers_for_it() {
-        for (neurons, delay, has_twin) in [(1, 1, false), (4, 3, false), (40, 1, false), (2, 5, true), (90, 1, true), (300, 8, true)] {
+        for (neurons, delay, has_twin) in [(1, 1, false), (4, 3, false), (40, 1, false), (2, 5, true), (90, 1, true), (300, 1, false), (300, 8, true)] {
             resize_by_steps(neurons, delay, has_twin);
         }
     }
