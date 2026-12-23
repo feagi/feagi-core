@@ -190,8 +190,8 @@ pub enum VoxelToVoxelSynaptogenesisValidationError {
     #[error("The stored synapse data holds {actual} synapses, but the connectivity rule produces {expected}!")]
     StorageSizeMismatch {
         /// Number of synapses the connectivity rule produces
-        expected: usize,
+        expected: u64,
         /// Number of synapses the stored data holds
-        actual: usize,
+        actual: u64,
     },
 }

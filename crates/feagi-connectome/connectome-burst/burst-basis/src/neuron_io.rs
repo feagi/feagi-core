@@ -117,7 +117,7 @@ pub struct WatchedArea<FIQ: FeagiIndexQuantization> {
 #[derive(Debug, Clone, Copy)]
 pub struct BurstInputArea<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub number_signals: usize,
+    pub number_signals: u64,
     /// In a burst nothing new came for, the area gets the same once more
     pub is_held_for_a_burst: bool,
     /// The neurons fire in the next burst whatever their model says. If the burst loop is paused, that is the first one
@@ -163,7 +163,7 @@ pub struct BurstOutput<FIQ: FeagiIndexQuantization> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BurstOutputArea<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub number_fired: usize,
+    pub number_fired: u64,
     pub has_charges: bool,
 }
 

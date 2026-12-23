@@ -513,7 +513,7 @@ impl WriteRefusal<DeleteModulatorError> for OldFormats {
 #[derive(Serialize)]
 struct PatternData {
     axis: PatternAxis,
-    pair: usize,
+    pair: u32,
     reason: PatternTextElementError,
     side: MappingEnd,
 }

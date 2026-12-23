@@ -29,7 +29,7 @@ impl Parts {
     fn grow(&mut self, by: usize) {
         let old = self.links.len();
         self.links.resize(old + by, LearnedLink::EMPTY);
-        self.store().link_new_links(old);
+        self.store().link_new_links(old as u32);
     }
 }
 
@@ -238,7 +238,7 @@ fn a_random_run_matches_plain_vectors() {
                 assert_eq!(parts.sources[source as usize].count() as usize, model[source as usize].len());
             }
             let live: usize = model.iter().map(Vec::len).sum();
-            assert_eq!(parts.store().free_links(), capacity - live);
+            assert_eq!(parts.store().free_links() as usize, capacity - live);
         }
     }
     assert!(refused > 0, "the run must fill the store at least once");

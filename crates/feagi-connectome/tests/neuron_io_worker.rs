@@ -196,7 +196,7 @@ impl Rig {
             if let Ok(output) = self.io.output.try_recv_ref() {
                 let mut neurons = output.fired.as_slice();
                 let fired = output.areas.iter().map(|area| {
-                    let (of_area, rest) = neurons.split_at(area.number_fired);
+                    let (of_area, rest) = neurons.split_at(usize::try_from(area.number_fired).expect("fits this host"));
                     neurons = rest;
                     of_area.iter().map(|neuron| neuron.quant_to_usize()).collect()
                 });

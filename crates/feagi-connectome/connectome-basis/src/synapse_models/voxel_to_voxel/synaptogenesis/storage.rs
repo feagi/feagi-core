@@ -97,7 +97,7 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
         let expected = self.connectivity_rule_generator.number_of_neuron_pairs().quant_to_usize();
         let actual = self.parameters.synapse_internal_data.0.len();
         if expected != actual {
-            return Err(VoxelToVoxelSynaptogenesisValidationError::StorageSizeMismatch { expected, actual });
+            return Err(VoxelToVoxelSynaptogenesisValidationError::StorageSizeMismatch { expected: expected as u64, actual: actual as u64 });
         }
         Ok(())
     }
