@@ -1,25 +1,20 @@
-//! The life of a memory neuron in this engine: created for a new pattern, grown when seen again, long-term, expired or removed to
-//! make room. What is kept of a neuron and of its area is in `connectome_basis`
-//!
-//! Plain functions over borrowed slices, without heap or locks.
-//! The rules are those of the previous engine, except that each area has its own room, and that ties are always settled the same way.
+//! The life of a memory neuron in this engine, as functions over borrowed slices without heap or locks. As in the previous
+//! engine, except that each area has its own room and ties are always settled the same way
 
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{
     MemoryCounters, MemoryNeuron, MemoryNeuronState, MemorySettings,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingTrait};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryTrait};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use core::marker::PhantomData;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 
-/// How many bursts after the burst of a pattern (`t`) its memory neuron fires: `t + 2`. The previous engine does this when it has time
-/// to finish, as its recordings show (58 of 58 twin fires, 3 bursts after the source). The memory step of burst `t` runs at the start of burst
-/// `t + 1`, so a caller that calls it there passes `MEMORY_FIRE_DELAY_BURSTS - 1` to [`MemoryNeuronDynamics::schedule_fire`], and calls
-/// [`MemoryNeuronDynamics::take_due_fire`] after the step in every burst
+/// A memory neuron fires this many bursts after the burst of its pattern, as in the previous engine. The memory step runs one
+/// burst later, so it passes one less to [`MemoryNeuronDynamics::schedule_fire`] and calls [`MemoryNeuronDynamics::take_due_fire`] every burst
 pub const MEMORY_FIRE_DELAY_BURSTS: u8 = 2;
 
 /// What a memory neuron does with its pending fires
@@ -32,7 +27,7 @@ pub trait MemoryNeuronDynamics {
     fn take_due_fire(&mut self) -> bool;
 }
 
-impl<NM: NMMemoryFireHashingTrait> MemoryNeuronDynamics for MemoryNeuron<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> MemoryNeuronDynamics for MemoryNeuron<NM> {
     /// Makes the neuron fire in `bursts_ahead` bursts (0: in the burst whose `take_due_fire` comes next). Several can be pending. A
     /// value of 8 or more does nothing, because 8 bits is all that is kept
     #[inline]
@@ -58,7 +53,7 @@ pub trait MemoryRecallDynamics {
     fn reset_recall(&mut self);
 }
 
-impl<NM: NMMemoryFireHashingTrait> MemoryRecallDynamics for NMMemoryFireHashingDataNeuronInternal<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> MemoryRecallDynamics for NMFeagiLegacyMemoryDataNeuronInternal<NM> {
     #[inline]
     fn reset_recall(&mut self) {
         self.charge = CorticalAreaNeuronPotential::QUANT_ZERO;
@@ -112,7 +107,7 @@ pub enum MemoryStepOutcome<FIQ: FeagiIndexQuantization> {
 }
 
 /// Where the neurons of an area are kept. The CPU engine keeps a neuron inside its own data, a chip may keep a plain array
-pub trait MemoryNeuronSlots<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> {
+pub trait MemoryNeuronSlots<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> {
     /// The number of slots
     fn len(&self) -> usize;
     /// A slot. Slots are below `len`
@@ -125,7 +120,7 @@ pub trait MemoryNeuronSlots<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashing
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> MemoryNeuronSlots<FIQ, NM> for [MemoryNeuron<NM>] {
+impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> MemoryNeuronSlots<FIQ, NM> for [MemoryNeuron<NM>] {
     fn len(&self) -> usize {
         <[MemoryNeuron<NM>]>::len(self)
     }
@@ -140,7 +135,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> MemoryNeuronSlot
 }
 
 /// The memory of one area, borrowed from wherever an engine keeps it
-pub struct MemoryArea<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeuronSlots<FIQ, NM> + ?Sized> {
+pub struct MemoryArea<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeuronSlots<FIQ, NM> + ?Sized> {
     neurons: &'a mut S,
     index: PatternIndex<'a, FIQ>,
     /// Slots of the short-term neurons. The first `short_term_listed` entries count. Order doesn't matter
@@ -149,7 +144,7 @@ pub struct MemoryArea<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTr
     model: PhantomData<NM>,
 }
 
-impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeuronSlots<FIQ, NM> + ?Sized> MemoryArea<'a, FIQ, NM, S> {
+impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeuronSlots<FIQ, NM> + ?Sized> MemoryArea<'a, FIQ, NM, S> {
     /// The most slots an area can have: every slot needs an index below the one that marks a free table entry, and the counters are `u32`
     pub const MOST_SLOTS: usize = {
         let index = <FIQ::NeuronIndexCountQuant as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE;

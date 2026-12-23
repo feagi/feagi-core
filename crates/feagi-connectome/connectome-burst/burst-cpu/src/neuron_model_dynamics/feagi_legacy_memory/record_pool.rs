@@ -1,8 +1,5 @@
-//! A pool of fixed size records with a free list, over a borrowed slice
-//!
-//! The records link to each other by index, so the pool needs no heap. The caller owns the slice and may give a longer one later, where
-//! the target has room to grow. A chip gives a slice that never changes. Used for what an engine keeps in blocks while a brain runs,
-//! such as stored windows for replay and links made by learning.
+//! A pool of fixed size records, linked by index in a free list, over a slice the caller owns.
+//! The caller may give a longer slice later and link the new records in
 
 /// What a record holds when there is no next record, and what a list holds when it is empty
 pub(crate) const NO_RECORD: u32 = u32::MAX;

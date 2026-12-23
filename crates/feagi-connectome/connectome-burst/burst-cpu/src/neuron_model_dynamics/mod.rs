@@ -3,7 +3,7 @@ pub mod exclusive_power;
 pub mod feagi_advanced;
 pub mod feagi_legacy;
 pub mod feagi_simple;
-pub mod memory_fire_hashing;
+pub mod feagi_legacy_memory;
 
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::{BurstDelta, BurstIndex};

@@ -2,8 +2,8 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{PatternWindow, PatternWindowPosition};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{PatternWindow, PatternWindowPosition};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use serde::Deserialize;
 use support::burst_of;
 

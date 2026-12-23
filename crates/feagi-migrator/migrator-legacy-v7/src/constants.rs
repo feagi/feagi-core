@@ -17,7 +17,7 @@ pub type ProcessingNeuronModel = NMFeagiLegacyQuantStandard32Bit;
 
 /// Neuron model of the Power area (`dev_notes.md`: "the power area has a unique Neuron Model")
 /// The neuron model of memory areas
-pub type MemoryNeuronModel = feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+pub type MemoryNeuronModel = feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 pub type PowerNeuronModel = NMExclusivePowerQuantFloat32;
 
 //endregion

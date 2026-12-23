@@ -59,7 +59,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
     plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleProperties,
 };
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use crate::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
 
 #[path = "../../../../tests/genome_file_support/mod.rs"]
@@ -1434,7 +1434,7 @@ fn every_kind_of_broken_memory_input_is_its_own_error() {
 /// The generator of a saved memory area
 fn saved_memory_generator<'a>(saved: &'a mut GenomeStorageSaved<Fiq>, id: CorticalIdentifier) -> &'a mut crate::data::genomes::genome_builder::tests::MemoryGenerator {
     let area = saved.areas.iter_mut().find(|area| area.id == id).unwrap();
-    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(generator)))) =
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(generator)))) =
         &mut area.neurogenesis
     else {
         panic!("not a memory area")
@@ -1469,7 +1469,7 @@ fn a_memory_area_with_no_slots_or_a_potential_that_is_not_finite_in_a_file_is_an
 
 #[test]
 fn a_memory_area_with_a_lifespan_it_cannot_count_in_a_file_is_an_error() {
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::Period;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped::Period;
     let new_memory = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.initial_lifespan = Period::new(0.0));
     let long_term = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.longterm_threshold = Period::new(0.0));
     // 2^24 is the last number up to which `f32` has every whole number
@@ -1707,7 +1707,7 @@ fn a_port_that_names_no_area_is_an_error() {
 
 #[test]
 fn a_memory_area_takes_only_whole_periods_of_0_or_more_from_a_file() {
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::Period;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped::Period;
     for value in [-1.0, 0.5, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
         let refractory = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.refractory_period = Period::new(value));
         let snooze = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.snooze_period = Period::new(value));

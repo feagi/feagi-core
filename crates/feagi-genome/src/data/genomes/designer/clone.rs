@@ -13,7 +13,7 @@ use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIden
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Why an area could not be copied. After each except `Connectome` the genome is as it was

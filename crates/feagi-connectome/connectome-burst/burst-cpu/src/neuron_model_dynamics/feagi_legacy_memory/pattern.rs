@@ -1,7 +1,5 @@
-//! Recognizing which pattern a memory area sees: one number per burst and source, and a window over the last bursts
-//!
-//! Nothing here allocates. The window lives in a slice that the caller owns.
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{PatternId, SourceKey};
+//! Recognizes a memory area's pattern: one number per burst and source, and a window over the last bursts. No allocation
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::{PatternId, SourceKey};
 
 /// The increment of SplitMix64. Added before the finalizer so that the value 0 doesn't map to 0, which would make neuron 0 invisible
 const SPLITMIX_INCREMENT: u64 = 0x9E37_79B9_7F4A_7C15;

@@ -5,18 +5,18 @@ use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::memory::{
     RayonMemoryArea, RayonMemoryInput, RayonMemoryModel, RayonMemoryReplay, RayonMemorySource, RayonMemoryTwin,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryInputRemove, ConnectomeReshapeResultantMemoryReplayAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
     ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
 };
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelCorticalQuantIndex};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
-use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryArea;
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryArea;
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryNeuron;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryNeuron;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -79,7 +79,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         };
         let source = details_of(&step.source_index)?;
         let memory = details_of(&step.memory_index)?;
-        if !matches!(memory.neuron_model, NMKind::MemoryFireHashing(_)) {
+        if !matches!(memory.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::MemoryInputDestinationNotMemory(step.memory_index));
         }
         if step.source_index == step.memory_index {
@@ -103,7 +103,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             None => {
                 let (engine_start, engine_end) = source.occupied_phase_2_engine_neuron_slots;
                 let memory = match source.neuron_model {
-                    NMKind::MemoryFireHashing(kind) => Some((kind, source.occupied_model_neuron_slots.0.quant_to_usize())),
+                    NMKind::FeagiLegacyMemory(kind) => Some((kind, source.occupied_model_neuron_slots.0.quant_to_usize())),
                     _ => None,
                 };
                 memory_areas.sources.push(RayonMemorySource {
@@ -173,7 +173,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                 .ok_or(ConnectomeReshapeError::InvalidCorticalAreaIndex(*index))
         };
         let memory = details_of(&step.memory_index)?;
-        if !matches!(memory.neuron_model, NMKind::MemoryFireHashing(_)) {
+        if !matches!(memory.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::MemoryReplayAreaNotMemory(step.memory_index));
         }
         let memory_areas = &data.memory_areas;
@@ -185,11 +185,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             return Err(ConnectomeReshapeError::MemoryReplaySourceNotInput(step.source_index));
         };
         let source = details_of(&step.source_index)?;
-        if matches!(source.neuron_model, NMKind::MemoryFireHashing(_)) {
+        if matches!(source.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::MemoryReplaySourceIsMemory(step.source_index));
         }
         let twin = details_of(&step.twin_index)?;
-        if matches!(twin.neuron_model, NMKind::MemoryFireHashing(_)) {
+        if matches!(twin.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::MemoryReplayTwinIsMemory(step.twin_index));
         }
         if step.twin_index == step.source_index {

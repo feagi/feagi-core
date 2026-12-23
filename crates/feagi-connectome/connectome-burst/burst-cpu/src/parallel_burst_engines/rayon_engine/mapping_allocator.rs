@@ -78,7 +78,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, ConnectomeReshapeError<FIQ>> {
         synaptogenesis.check_against_rule().map_err(|_| ConnectomeReshapeError::InvalidSynaptogenesis)?;
         // A memory area sends only through learned mappings, so the outgoing count of its neurons has one owner
-        if matches!(self.area_details(&source_index)?.neuron_model, NMKind::MemoryFireHashing(_)) {
+        if matches!(self.area_details(&source_index)?.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::MappingSourceIsMemory(source_index));
         }
         let mapper = synaptogenesis.connectivity_rule().clone();

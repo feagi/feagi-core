@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::NO_RECORD;
+use crate::neuron_model_dynamics::feagi_legacy_memory::record_pool::NO_RECORD;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::plastic_generator_parameters;
 
@@ -37,7 +37,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         //region Checks, which change nothing
         let source = self.area_details(&source_index)?;
         let destination = self.area_details(&destination_index)?;
-        if !matches!(source.neuron_model, NMKind::MemoryFireHashing(_)) {
+        if !matches!(source.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::LearnedMappingSourceNotMemory(source_index));
         }
         if !properties.rule.is_associative {
@@ -52,7 +52,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         let source_slots = data.memory_areas.find(source_index)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?
             .slots;
-        let destination_slots = if matches!(destination.neuron_model, NMKind::MemoryFireHashing(_)) {
+        let destination_slots = if matches!(destination.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             data.memory_areas
                 .find(destination_index)
                 .ok_or(ConnectomeReshapeError::UnknownFailure)?

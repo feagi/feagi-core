@@ -165,7 +165,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if self.area_details(&area)?.neuron_model != kind {
             return Err(ConnectomeReshapeError::ResizeOtherNeuronModel(area));
         }
-        if matches!(kind, NMKind::MemoryFireHashing(_)) || (!may_forget && data.memory_areas.is_source(area)) {
+        if matches!(kind, NMKind::FeagiLegacyMemory(_)) || (!may_forget && data.memory_areas.is_source(area)) {
             return Err(ConnectomeReshapeError::ResizeAreaFeedsMemory(area));
         }
         Ok(())

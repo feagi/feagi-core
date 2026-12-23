@@ -17,22 +17,22 @@ use crate::parallel_burst_engines::rayon_engine::firing::{AreaFires, RayonFiring
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use crate::shared_structs::InverseOutgoingConnectionCount;
 use crate::modulator_dynamics::ModulationLevels;
-use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::{
+use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
     MemoryArea, MemoryGate, MemoryNeuronDynamics, MemoryNeuronRemoved, MemoryNeuronSlots, MemoryRecallDynamics, MemoryStepOutcome,
     MEMORY_FIRE_DELAY_BURSTS,
 };
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use crate::neuron_model_dynamics::memory_fire_hashing::replay::{pack_fired, ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use crate::neuron_model_dynamics::feagi_legacy_memory::replay::{pack_fired, ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::spike_train::SpikeTrain;
 use core::num::NonZeroU16;
@@ -45,7 +45,7 @@ use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, IntoParallel
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
 
 /// The memory model the learned mappings know. They don't take another yet
-pub(super) type MemoryModel = NMMemoryFireHashingQuantStandard32Bit;
+pub(super) type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
 
 /// Neurons of a source one task fingerprints, at the least. Below this, splitting the work takes longer than doing it
 const SOURCE_NEURONS_PER_TASK: usize = 4096;
@@ -68,7 +68,7 @@ pub(super) type MemoryCorticalData<FIQ, NM = MemoryModel> = QuantIndexedVector<
 >;
 
 /// A memory model this engine keeps areas of: where its areas and its neurons are
-pub(super) trait RayonMemoryModel: RayonNeuronModel + NMMemoryFireHashingTrait {
+pub(super) trait RayonMemoryModel: RayonNeuronModel + NMFeagiLegacyMemoryTrait {
     fn areas_mut<FIQ: FeagiIndexQuantization>(areas: &mut RayonMemoryAreas<FIQ>) -> &mut RayonMemoryVector<FIQ, Self>;
     fn neurons<FIQ: FeagiIndexQuantization>(data: &RayonDataNeuronModelCollection<FIQ>) -> &MemoryNeuronData<FIQ, Self>;
     fn neurons_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonDataNeuronModelCollection<FIQ>) -> &mut MemoryNeuronData<FIQ, Self>;
@@ -78,27 +78,27 @@ pub(super) trait RayonMemoryModel: RayonNeuronModel + NMMemoryFireHashingTrait {
     fn cortical_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonDataCorticalModelCollection<FIQ>) -> &mut MemoryCorticalData<FIQ, Self>;
 }
 
-impl RayonMemoryModel for NMMemoryFireHashingQuantStandard32Bit {
+impl RayonMemoryModel for NMFeagiLegacyMemoryQuantStandard32Bit {
     fn areas_mut<FIQ: FeagiIndexQuantization>(areas: &mut RayonMemoryAreas<FIQ>) -> &mut RayonMemoryVector<FIQ, Self> {
         &mut areas.standard_32_bit
     }
 
     fn neurons<FIQ: FeagiIndexQuantization>(data: &RayonDataNeuronModelCollection<FIQ>) -> &MemoryNeuronData<FIQ, Self> {
-        &data.memory_fire_hashing_32_bit
+        &data.feagi_legacy_memory_32_bit
     }
 
     fn neurons_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonDataNeuronModelCollection<FIQ>) -> &mut MemoryNeuronData<FIQ, Self> {
-        &mut data.memory_fire_hashing_32_bit
+        &mut data.feagi_legacy_memory_32_bit
     }
 
     fn potentials_mut<FIQ: FeagiIndexQuantization>(
         data: &mut RayonDataNeuronMembranePotentialsCollection<FIQ>,
     ) -> &mut MemoryPotentialData<FIQ, Self> {
-        &mut data.memory_fire_hashing_32_bit
+        &mut data.feagi_legacy_memory_32_bit
     }
 
     fn cortical_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonDataCorticalModelCollection<FIQ>) -> &mut MemoryCorticalData<FIQ, Self> {
-        &mut data.memory_fire_hashing_32_bit
+        &mut data.feagi_legacy_memory_32_bit
     }
 }
 
@@ -117,12 +117,12 @@ impl SourceTokens for ByPlace {
 }
 
 /// The token of a memory neuron: its birth number, so that a neuron in a reused slot is a new one
-pub(super) struct ByBirth<'a, NM: NMMemoryFireHashingTrait> {
+pub(super) struct ByBirth<'a, NM: NMFeagiLegacyMemoryTrait> {
     /// The neurons of the source
     pub(super) neurons: &'a [RayonDataNeuronModelElement<NM>],
 }
 
-impl<NM: NMMemoryFireHashingTrait> SourceTokens for ByBirth<'_, NM>
+impl<NM: NMFeagiLegacyMemoryTrait> SourceTokens for ByBirth<'_, NM>
 where
     RayonDataNeuronModelElement<NM>: Sync,
 {
@@ -138,12 +138,12 @@ pub struct RayonMemorySource<FIQ: FeagiIndexQuantization> {
     pub(super) engine_neurons: Range<usize>,
     /// If it is a memory area itself: its quantization, and where its neurons start among those of that quantization. Its neurons are
     /// then told apart by birth number, not by place
-    pub(super) memory: Option<(NMMemoryFireHashingQuantKind, usize)>,
+    pub(super) memory: Option<(NMFeagiLegacyMemoryQuantKind, usize)>,
 }
 
 /// If the learning of a memory area is stopped: by the switch saved with the brain, or by a modulator through the list of the area. Phase 1
 /// (the area itself) and phase 5b (the step of learned mappings at either end, which 5c and 5d then follow) both ask this
-pub(super) fn is_learning_frozen<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait>(
+pub(super) fn is_learning_frozen<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
     area: &RayonTableCorticalElement<FIQ>,
     saved: &MemoryCorticalData<FIQ, NM>,
     levels: &ModulationLevels<'_>,
@@ -245,12 +245,12 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryReplay<FIQ> {
 }
 
 /// The memory areas of one quantization, so that they only ever run on the neurons of their own
-pub struct RayonMemoryVector<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> {
+pub struct RayonMemoryVector<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> {
     pub(super) areas: Vec<RayonMemoryArea<FIQ>>,
     model: PhantomData<NM>,
 }
 
-impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> Default for RayonMemoryVector<FIQ, NM> {
+impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> Default for RayonMemoryVector<FIQ, NM> {
     fn default() -> Self {
         Self {
             areas: Vec::new(),
@@ -261,7 +261,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> Default for Rayo
 
 /// Everything the engine keeps for memory areas, besides the neurons themselves
 pub struct RayonMemoryAreas<FIQ: FeagiIndexQuantization> {
-    pub(super) standard_32_bit: RayonMemoryVector<FIQ, NMMemoryFireHashingQuantStandard32Bit>,
+    pub(super) standard_32_bit: RayonMemoryVector<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>,
     /// Each watched area once, whoever watches it
     pub(super) sources: Vec<RayonMemorySource<FIQ>>,
     /// One per source, of the burst before. Always as long as `sources`
@@ -289,10 +289,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let kind = self.memory_areas.kind_of(memory)?;
         let area = self.memory_areas.find(memory)?;
         let (counters, is_frozen) = match kind {
-            NMMemoryFireHashingQuantKind::Standard32Bit(_) => {
+            NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
                 let saved = &self
                     .cortical_model_data
-                    .memory_fire_hashing_32_bit
+                    .feagi_legacy_memory_32_bit
                     .get(area.cortical_quant_index)?
                     .internal;
                 (&saved.counters, saved.is_learning_frozen)
@@ -305,12 +305,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 /// The learning switch saved with a memory area
 pub(super) fn memory_switch_mut<FIQ: FeagiIndexQuantization>(
     data: &mut RayonDataCorticalModelCollection<FIQ>,
-    kind: NMMemoryFireHashingQuantKind,
+    kind: NMFeagiLegacyMemoryQuantKind,
     cortical_quant_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
 ) -> Option<&mut bool> {
     match kind {
-        NMMemoryFireHashingQuantKind::Standard32Bit(_) => {
-            Some(&mut data.memory_fire_hashing_32_bit.get_mut(cortical_quant_index)?.internal.is_learning_frozen)
+        NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
+            Some(&mut data.feagi_legacy_memory_32_bit.get_mut(cortical_quant_index)?.internal.is_learning_frozen)
         }
     }
 }
@@ -321,20 +321,20 @@ pub(super) fn memory_switch_mut<FIQ: FeagiIndexQuantization>(
 
 /// The neurons of one memory area, inside the data of the memory model. One task gets one of these, and the neurons of an area are
 /// written by its task only
-struct SharedMemoryNeurons<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> {
+struct SharedMemoryNeurons<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> {
     neurons: &'a MemoryNeuronData<FIQ, NM>,
     /// Where the area starts among the neurons of the model
     start: usize,
     slots: usize,
 }
 
-impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> SharedMemoryNeurons<'_, FIQ, NM> {
+impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> SharedMemoryNeurons<'_, FIQ, NM> {
     fn model_index(&self, slot: FIQ::NeuronIndexCountQuant) -> NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant> {
         NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(self.start + slot.quant_to_usize())
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> MemoryNeuronSlots<FIQ, NM> for SharedMemoryNeurons<'_, FIQ, NM> {
+impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> MemoryNeuronSlots<FIQ, NM> for SharedMemoryNeurons<'_, FIQ, NM> {
     fn len(&self) -> usize {
         self.slots
     }
@@ -422,7 +422,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     }
 
     /// The inverse of the number of links that leave a neuron, for the neurons of this area
-    fn write_inverse_count<NM: NMMemoryFireHashingTrait>(&self, neurons: &MemoryNeuronData<FIQ, NM>, slot: FIQ::NeuronIndexCountQuant, count: u32) {
+    fn write_inverse_count<NM: NMFeagiLegacyMemoryTrait>(&self, neurons: &MemoryNeuronData<FIQ, NM>, slot: FIQ::NeuronIndexCountQuant, count: u32) {
         let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot.quant_to_usize());
         let inverse = InverseOutgoingConnectionCount::<NM::MembranePotentialQuant>::new_from_count::<FIQ>(FIQ::SynapseIndexCountQuant::quant_from_usize_unchecked(count as usize));
         // SAFETY: as in `clear_slot`: the slot is one of this area's, and only this area's task touches its neurons in phase 1
@@ -430,7 +430,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     }
 
     /// Sets the neuron's slot back to nothing it collected: recall state, and the input waiting for it
-    fn clear_slot<NM: NMMemoryFireHashingTrait>(&self, neurons: &MemoryNeuronData<FIQ, NM>, potentials: &MemoryPotentialData<FIQ, NM>, slot: FIQ::NeuronIndexCountQuant) {
+    fn clear_slot<NM: NMFeagiLegacyMemoryTrait>(&self, neurons: &MemoryNeuronData<FIQ, NM>, potentials: &MemoryPotentialData<FIQ, NM>, slot: FIQ::NeuronIndexCountQuant) {
         let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot.quant_to_usize());
         // SAFETY: the slot is one of this area's. Only this area's task touches its neurons and potentials in phase 1, and phase 2, 5
         // and 6 don't run now
@@ -442,7 +442,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 
     /// Empties what the slot's neuron before it left in the places that look back: its spike train, and the ring of delayed input on its
     /// way. A slot that is reused must not count as having fired, or receive, what the neuron before it did
-    fn forget_history<NM: NMMemoryFireHashingTrait>(
+    fn forget_history<NM: NMFeagiLegacyMemoryTrait>(
         &self,
         fires: &PastFires<'_, FIQ>,
         delayed: &RayonDelayedInputs<FIQ>,
@@ -465,7 +465,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 
     /// The neuron fires in `MEMORY_FIRE_DELAY_BURSTS` bursts after the burst of its pattern. This runs at the start of the burst after
     /// the pattern, so one burst is already gone
-    fn schedule_fire<NM: NMMemoryFireHashingTrait>(&self, neurons: &MemoryNeuronData<FIQ, NM>, slot: FIQ::NeuronIndexCountQuant) {
+    fn schedule_fire<NM: NMFeagiLegacyMemoryTrait>(&self, neurons: &MemoryNeuronData<FIQ, NM>, slot: FIQ::NeuronIndexCountQuant) {
         let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot.quant_to_usize());
         // SAFETY: as in `clear_slot`
         unsafe { neurons.get_mut_par(index).internal.memory.schedule_fire(MEMORY_FIRE_DELAY_BURSTS - 1) };
@@ -473,7 +473,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 
     /// One burst of this area: the pattern of the burst before, found or made, and its fire scheduled
     #[allow(clippy::too_many_arguments)]
-    fn step<NM: NMMemoryFireHashingTrait>(
+    fn step<NM: NMFeagiLegacyMemoryTrait>(
         &mut self,
         fingerprints: &[FiringFingerprint],
         neurons: &MemoryNeuronData<FIQ, NM>,
@@ -575,7 +575,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     }
 
     /// Notes that the memory in `slot` fires by its pattern in the next burst, whose clock is one more than `clock`
-    fn note_pattern_fire<NM: NMMemoryFireHashingTrait>(&mut self, neurons: &MemoryNeuronData<FIQ, NM>, clock: u32, slot: FIQ::NeuronIndexCountQuant) {
+    fn note_pattern_fire<NM: NMFeagiLegacyMemoryTrait>(&mut self, neurons: &MemoryNeuronData<FIQ, NM>, clock: u32, slot: FIQ::NeuronIndexCountQuant) {
         let slots: SharedMemoryNeurons<'_, FIQ, NM> = SharedMemoryNeurons {
             neurons,
             start: self.model_neuron_start,
@@ -591,7 +591,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     /// before the last one plays position `k` of its window. `clock` is the area's own clock before this burst's step, so a fire `k`
     /// bursts back counts for a neuron only if it was made before the clock of that burst: a reused slot must not play the fires of the
     /// neuron before. One item per twin
-    fn replay<Memory: NMMemoryFireHashingTrait>(
+    fn replay<Memory: NMFeagiLegacyMemoryTrait>(
         &mut self,
         ctx: &PhaseOneReads<'_, FIQ>,
         neurons: &MemoryNeuronData<FIQ, Memory>,
@@ -727,7 +727,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     }
 
     /// After a load or an add: the index, the list and the counts from the neurons alone
-    pub(super) fn rebuild<NM: NMMemoryFireHashingTrait>(&mut self, neurons: &MemoryNeuronData<FIQ, NM>, counters: &mut MemoryCounters) {
+    pub(super) fn rebuild<NM: NMFeagiLegacyMemoryTrait>(&mut self, neurons: &MemoryNeuronData<FIQ, NM>, counters: &mut MemoryCounters) {
         let mut slots: SharedMemoryNeurons<'_, FIQ, NM> = SharedMemoryNeurons {
             neurons,
             start: self.model_neuron_start,
@@ -787,7 +787,7 @@ impl<FIQ: FeagiIndexQuantization> PastFires<'_, FIQ> {
 }
 
 /// Plays the windows of the neurons of one memory area that fired, into one twin of neuron model `NM`
-fn play_into_twin<FIQ: FeagiIndexQuantization, Memory: NMMemoryFireHashingTrait, NM: RayonNeuronModel>(
+fn play_into_twin<FIQ: FeagiIndexQuantization, Memory: NMFeagiLegacyMemoryTrait, NM: RayonNeuronModel>(
     pool: &ReplayPool<'_, FIQ>,
     place: u8,
     slots: &SharedMemoryNeurons<'_, FIQ, Memory>,
@@ -833,7 +833,7 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, Memory: NMMemoryFireHashingTrait,
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> RayonMemoryVector<FIQ, NM>
+impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> RayonMemoryVector<FIQ, NM>
 where
     NM::MembranePotentialQuant: RayonInputSlotQuant,
     RayonDataNeuronModelElement<NM>: Send + Sync,
@@ -911,14 +911,14 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
     }
 
     /// The quantization of a memory area, which says where its neurons are
-    pub(super) fn kind_of(&self, memory: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> Option<NMMemoryFireHashingQuantKind> {
+    pub(super) fn kind_of(&self, memory: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> Option<NMFeagiLegacyMemoryQuantKind> {
         let Self {
             standard_32_bit,
             sources: _,
             fingerprints: _,
         } = self;
         let is_standard_32_bit = standard_32_bit.areas.iter().any(|area| area.cortical_index == memory);
-        is_standard_32_bit.then_some(NMMemoryFireHashingQuantKind::Standard32Bit(NMMemoryFireHashingQuantStandard32Bit))
+        is_standard_32_bit.then_some(NMFeagiLegacyMemoryQuantKind::Standard32Bit(NMFeagiLegacyMemoryQuantStandard32Bit))
     }
 
     /// Phase 2c: what fired in this burst, as one number per watched area. Phase 1 of the next burst reads it
@@ -929,13 +929,13 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
     ) {
         let Self { sources, fingerprints, .. } = self;
         let flags = flags.store().as_slice();
-        let standard_32_bit = NMMemoryFireHashingQuantStandard32Bit::neurons(neurons).store().as_slice();
+        let standard_32_bit = NMFeagiLegacyMemoryQuantStandard32Bit::neurons(neurons).store().as_slice();
         sources.par_iter().zip(fingerprints.par_iter_mut()).for_each(|(source, fingerprint)| {
             *fingerprint = match source.memory {
                 None => source.fingerprint(flags, &ByPlace),
-                Some((NMMemoryFireHashingQuantKind::Standard32Bit(_), start)) => source.fingerprint(
+                Some((NMFeagiLegacyMemoryQuantKind::Standard32Bit(_), start)) => source.fingerprint(
                     flags,
-                    &ByBirth::<NMMemoryFireHashingQuantStandard32Bit> {
+                    &ByBirth::<NMFeagiLegacyMemoryQuantStandard32Bit> {
                         neurons: &standard_32_bit[start..],
                     },
                 ),
@@ -974,9 +974,9 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         if !standard_32_bit.areas.is_empty() {
             standard_32_bit.run_phase_1(
                 &reads,
-                NMMemoryFireHashingQuantStandard32Bit::neurons(neurons),
-                NMMemoryFireHashingQuantStandard32Bit::potentials(all_potentials),
-                NMMemoryFireHashingQuantStandard32Bit::cortical_data(cortical),
+                NMFeagiLegacyMemoryQuantStandard32Bit::neurons(neurons),
+                NMFeagiLegacyMemoryQuantStandard32Bit::potentials(all_potentials),
+                NMFeagiLegacyMemoryQuantStandard32Bit::cortical_data(cortical),
                 fingerprints,
                 sources,
             );
@@ -1114,12 +1114,12 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
 
     /// After neurons were cut out: those of the areas behind them are `neurons.len()` earlier now. `model` is where they were among those
     /// of their quantization, if they were of a memory area. Only between bursts
-    pub(super) fn move_places(&mut self, neurons: Range<usize>, model: Option<(NMMemoryFireHashingQuantKind, Range<usize>)>) {
+    pub(super) fn move_places(&mut self, neurons: Range<usize>, model: Option<(NMFeagiLegacyMemoryQuantKind, Range<usize>)>) {
         let moved = neurons.len();
         let Self {
             standard_32_bit, sources, ..
         } = self;
-        let kind = NMMemoryFireHashingQuantKind::Standard32Bit(NMMemoryFireHashingQuantStandard32Bit);
+        let kind = NMFeagiLegacyMemoryQuantKind::Standard32Bit(NMFeagiLegacyMemoryQuantStandard32Bit);
         let cut_of_standard_32_bit = model.as_ref().filter(|(cut, _)| *cut == kind).map(|(_, range)| range);
         standard_32_bit.move_places(&neurons, cut_of_standard_32_bit);
         for source in sources.iter_mut() {
@@ -1136,7 +1136,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
 }
 
 #[cfg(feature = "allow-reshape-edits")]
-impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> RayonMemoryVector<FIQ, NM> {
+impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> RayonMemoryVector<FIQ, NM> {
     /// `cut` is what went among the neurons of this quantization
     fn move_places(&mut self, neurons: &Range<usize>, cut: Option<&Range<usize>>) {
         for memory in self.areas.iter_mut() {

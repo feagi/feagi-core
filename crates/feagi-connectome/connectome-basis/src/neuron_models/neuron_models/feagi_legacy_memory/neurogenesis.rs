@@ -1,11 +1,9 @@
-//! How the scratch and variance data of `MemoryFireHashing` neurons is generated: the
-//! `NeuronModel::NeurogenesisScratchVarianceDefaults` of every quantization level of the model. Its
-//! `NeuronModel::NeurogenesisByGenerator` is the shared `NeurogenesisGeneratorUniformDefault`
+//! Generators of the scratch and variance data of `FeagiLegacyMemory` neurons, for every quantization level
 // TODO these are stubs, fill them in
 
 use crate::neuron_models::model_basis::neurogenesis::scratch_variance_defaults::NeurogenesisScratchVarianceDefaults;
-use crate::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
-use crate::neuron_models::neuron_models::memory_fire_hashing::{NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronVariance};
+use crate::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::neuron_models::neuron_models::feagi_legacy_memory::{NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronVariance};
 use core::marker::PhantomData;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
@@ -14,14 +12,14 @@ use crate::quantization_levels::FeagiIndexQuantization;
 
 //region Scratch Variance Defaults
 
-/// Generates the scratch and variance data of `MemoryFireHashing` neurons
+/// Generates the scratch and variance data of `FeagiLegacyMemory` neurons
 #[derive(Clone, Debug)]
-pub struct MemoryFireHashingScratchVarianceDefaults<FIQ, NM>(PhantomData<fn() -> (FIQ, NM)>);
+pub struct FeagiLegacyMemoryScratchVarianceDefaults<FIQ, NM>(PhantomData<fn() -> (FIQ, NM)>);
 
-impl<FIQ, NM> NeurogenesisScratchVarianceDefaults<FIQ, NM> for MemoryFireHashingScratchVarianceDefaults<FIQ, NM>
+impl<FIQ, NM> NeurogenesisScratchVarianceDefaults<FIQ, NM> for FeagiLegacyMemoryScratchVarianceDefaults<FIQ, NM>
 where
     FIQ: FeagiIndexQuantization,
-    NM: NMMemoryFireHashingTrait,
+    NM: NMFeagiLegacyMemoryTrait,
 {
     fn static_get_cortical_scratch(
         _layout: &NeuronLayoutOf<FIQ, NM>,
@@ -49,13 +47,13 @@ where
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> CorticalDataVarianceSpecification<NM> for NMMemoryFireHashingDataCorticalVariance<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> CorticalDataVarianceSpecification<NM> for NMFeagiLegacyMemoryDataCorticalVariance<NM> {
     fn neuron_variance_at<FIQ: FeagiIndexQuantization>(
         &self,
         _layout: &NeuronLayoutOf<FIQ, NM>,
         _index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
-    ) -> NMMemoryFireHashingDataNeuronVariance<NM> {
-        NMMemoryFireHashingDataNeuronVariance::new()
+    ) -> NMFeagiLegacyMemoryDataNeuronVariance<NM> {
+        NMFeagiLegacyMemoryDataNeuronVariance::new()
     }
 }
 

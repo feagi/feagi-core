@@ -1,14 +1,14 @@
 //! Helpers the memory tests share. Not a test of its own, because it is in a folder
 #![allow(dead_code)]
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryNeuronRemoved};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryCounters;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryNeuronRemoved};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_basis::prelude::QuantizedDecimalTrait;
 use core::num::NonZeroU32;
@@ -28,7 +28,7 @@ pub use stored::*;
 pub type Fiq = FeagiIndexQuantizationLegacy;
 
 /// The quantization most tests use
-pub type Model = NMMemoryFireHashingQuantStandard32Bit;
+pub type Model = NMFeagiLegacyMemoryQuantStandard32Bit;
 pub type MemoryNeuron = lifecycle::MemoryNeuron<Model>;
 pub type MemorySettings = lifecycle::MemorySettings<Model>;
 
@@ -45,7 +45,7 @@ pub fn settings(initial: u32, growth: u32, threshold: u32, most: Option<u32>, ma
 }
 
 /// `settings` for a quantization. The numbers must fit its lifespans, which is not checked
-pub fn settings_of<NM: NMMemoryFireHashingTrait>(
+pub fn settings_of<NM: NMFeagiLegacyMemoryTrait>(
     initial: u32,
     growth: u32,
     threshold: u32,
@@ -64,7 +64,7 @@ pub fn settings_of<NM: NMMemoryFireHashingTrait>(
 
 /// The storage of one area, owned by the test, as the parts of `MemoryArea` borrow it
 #[derive(Clone)]
-pub struct AreaStorage<NM: NMMemoryFireHashingTrait = Model> {
+pub struct AreaStorage<NM: NMFeagiLegacyMemoryTrait = Model> {
     pub neurons: Vec<lifecycle::MemoryNeuron<NM>>,
     pub table: Vec<u32>,
     pub short_term: Vec<u32>,
@@ -77,7 +77,7 @@ impl AreaStorage {
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> AreaStorage<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> AreaStorage<NM> {
     pub fn of(slots: usize) -> Self {
         Self {
             neurons: vec![lifecycle::MemoryNeuron::default(); slots],

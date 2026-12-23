@@ -9,7 +9,7 @@ use crate::spike_train::fired_within;
 use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd};
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -432,13 +432,13 @@ fn an_edit_that_is_refused_changes_nothing() {
 
 /// A memory area that holds one neuron, so a second pattern takes the slot of the first
 fn add_single_neuron_memory(brain: &mut Brain, id: usize, source: usize) {
-    let NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(mut generator))) =
+    let NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(mut generator))) =
         memory_neurogenesis(1)
     else {
         panic!("the memory area of these tests is made by a generator");
     };
     generator.cortical_properties.most_neurons = core::num::NonZeroU32::new(1);
-    let cortical_area_neurogenesis = NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(
+    let cortical_area_neurogenesis = NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
         NeurogenesisStorageOrGenerator::Generator(generator),
     ));
     let area = add_cortical_area(&mut brain.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis });
@@ -468,7 +468,7 @@ fn memory_neuron(brain: &Brain, slot: usize) -> (u32, bool) {
         .unwrap()
         .model_neuron_quant_start
         .quant_to_usize();
-    let neuron = &brain.engine.rayon_data.neuron_model_data.memory_fire_hashing_32_bit.store()[start + slot]
+    let neuron = &brain.engine.rayon_data.neuron_model_data.feagi_legacy_memory_32_bit.store()[start + slot]
         .internal
         .memory;
     (neuron.birth_number, neuron.is_in_use())
@@ -477,7 +477,7 @@ fn memory_neuron(brain: &Brain, slot: usize) -> (u32, bool) {
 fn memory_charge(brain: &Brain, slot: usize) -> (f32, bool) {
     let table = brain.engine.rayon_data.table_cortical.cortical_lookups.get(brain.area(MEMORY)).unwrap();
     let potential =
-        brain.engine.rayon_data.neuron_potentials.memory_fire_hashing_32_bit.store()[table.model_neuron_quant_start.quant_to_usize() + slot].deref();
+        brain.engine.rayon_data.neuron_potentials.feagi_legacy_memory_32_bit.store()[table.model_neuron_quant_start.quant_to_usize() + slot].deref();
     let flags = brain.engine.rayon_data.phase_2_neuron_dynamics.neuron_flags.store()[table.engine_neuron_start.quant_to_usize() + slot];
     (potential, flags.scratch_is_getting_incoming_fire())
 }

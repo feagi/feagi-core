@@ -3,15 +3,15 @@
 use connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
 use connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
 use connectome_basis::neuron_models::model_basis::NeuronModel;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::neurogenesis::MemoryFireHashingScratchVarianceDefaults;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{
-    NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::neurogenesis::FeagiLegacyMemoryScratchVarianceDefaults;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::{
+    NMFeagiLegacyMemoryQuantEnum, NMFeagiLegacyMemoryQuantKind,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalScratch,
-    NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingDataNeuronScratch,
-    NMMemoryFireHashingDataNeuronVariance, NMMemoryFireHashingTrait,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalScratch,
+    NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryDataNeuronScratch,
+    NMFeagiLegacyMemoryDataNeuronVariance, NMFeagiLegacyMemoryTrait,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NeuronModelEnumConversionError;
@@ -26,33 +26,33 @@ impl MembranePotentialQuantization for Small {
     type MembranePotentialQuant = f16;
 }
 
-impl NMMemoryFireHashingTrait for Small {
+impl NMFeagiLegacyMemoryTrait for Small {
     type Period = f16;
 }
 
 impl NeuronModel for Small {
     type NeuronLayoutTag = NeuronLayoutTagLinear;
-    type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = MemoryFireHashingScratchVarianceDefaults<FIQ, Self>;
+    type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = FeagiLegacyMemoryScratchVarianceDefaults<FIQ, Self>;
     type NeurogenesisByGenerator<FIQ: FeagiIndexQuantization> = NeurogenesisGeneratorUniformDefault<FIQ, Self>;
-    type CorticalDataProperties = NMMemoryFireHashingDataCorticalProperties<Self>;
-    type CorticalDataInternal = NMMemoryFireHashingDataCorticalInternal<Self>;
-    type CorticalDataScratch = NMMemoryFireHashingDataCorticalScratch<Self>;
-    type CorticalDataVariance = NMMemoryFireHashingDataCorticalVariance<Self>;
-    type NeuronDataInternal = NMMemoryFireHashingDataNeuronInternal<Self>;
-    type NeuronDataScratch = NMMemoryFireHashingDataNeuronScratch<Self>;
-    type NeuronDataVariance = NMMemoryFireHashingDataNeuronVariance<Self>;
-    type QuantKind = NMMemoryFireHashingQuantKind;
+    type CorticalDataProperties = NMFeagiLegacyMemoryDataCorticalProperties<Self>;
+    type CorticalDataInternal = NMFeagiLegacyMemoryDataCorticalInternal<Self>;
+    type CorticalDataScratch = NMFeagiLegacyMemoryDataCorticalScratch<Self>;
+    type CorticalDataVariance = NMFeagiLegacyMemoryDataCorticalVariance<Self>;
+    type NeuronDataInternal = NMFeagiLegacyMemoryDataNeuronInternal<Self>;
+    type NeuronDataScratch = NMFeagiLegacyMemoryDataNeuronScratch<Self>;
+    type NeuronDataVariance = NMFeagiLegacyMemoryDataNeuronVariance<Self>;
+    type QuantKind = NMFeagiLegacyMemoryQuantKind;
     // Stands in: the enums of the model have no variant for a type that only a test has, and nothing here asks for one
-    const QUANT_KIND: Self::QuantKind = NMMemoryFireHashingQuantKind::Standard32Bit(NMMemoryFireHashingQuantStandard32Bit);
-    type QuantEnum<P: NMPayloadTag> = NMMemoryFireHashingQuantEnum<P>;
+    const QUANT_KIND: Self::QuantKind = NMFeagiLegacyMemoryQuantKind::Standard32Bit(NMFeagiLegacyMemoryQuantStandard32Bit);
+    type QuantEnum<P: NMPayloadTag> = NMFeagiLegacyMemoryQuantEnum<P>;
 
-    fn wrap<P: NMPayloadTag>(_data: P::Of<Self>) -> NMMemoryFireHashingQuantEnum<P> {
+    fn wrap<P: NMPayloadTag>(_data: P::Of<Self>) -> NMFeagiLegacyMemoryQuantEnum<P> {
         unimplemented!()
     }
 
     fn try_unwrap<P: NMPayloadTag>(
-        _quant_enum: NMMemoryFireHashingQuantEnum<P>,
-    ) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMMemoryFireHashingQuantKind>> {
+        _quant_enum: NMFeagiLegacyMemoryQuantEnum<P>,
+    ) -> Result<P::Of<Self>, NeuronModelEnumConversionError<NMFeagiLegacyMemoryQuantKind>> {
         unimplemented!()
     }
 }

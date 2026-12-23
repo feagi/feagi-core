@@ -16,7 +16,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepMemoryInputAdd,
     ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
@@ -27,13 +27,13 @@ use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use crate::neuron_model_dynamics::memory_fire_hashing::replay::ReplayBlock;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
-    NMMemoryFireHashingDataNeuronInternal,
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayBlock;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
+    NMFeagiLegacyMemoryDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
@@ -217,14 +217,14 @@ pub(super) type Neurogenesis = NMEnum<connectome_basis::neuron_models::model_bas
 pub(super) fn memory_neurogenesis(depth: u16) -> Neurogenesis {
     {
         let one = CorticalAreaNeuronPotential::QUANT_ONE;
-        let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMMemoryFireHashingQuantStandard32Bit> {
+        let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMFeagiLegacyMemoryQuantStandard32Bit> {
             universal_properties: NeuronModelUniversalCorticalProperties {
                 cortical_level_psp: one,
                 is_psp_uniform: true,
                 is_psp_using_neuron_potential: false,
             },
             neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(MEMORY_SLOTS)),
-            cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
+            cortical_properties: NMFeagiLegacyMemoryDataCorticalProperties::new(
                 NonZeroU16::new(depth).unwrap(),
                 memory_wrapped::Period::new(1_000.0),
                 memory_wrapped::Period::new(1.0),
@@ -238,11 +238,11 @@ pub(super) fn memory_neurogenesis(depth: u16) -> Neurogenesis {
                 0,
                 memory_wrapped::Period::new(0.0),
             ),
-            cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-            cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-            neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+            cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+            cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+            neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
         };
-        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
+        NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
     }
 }
 
@@ -509,9 +509,9 @@ impl Brain {
                     elements.iter().map(|e| format!("{:?}", e.inversed_outgoing_connection_count)).collect(),
                 )
             }
-            NMKind::MemoryFireHashing(_) => {
-                let potentials = &data.neuron_potentials.memory_fire_hashing_32_bit.store()[model_start..model_start + count];
-                let elements = &data.neuron_model_data.memory_fire_hashing_32_bit.store()[model_start..model_start + count];
+            NMKind::FeagiLegacyMemory(_) => {
+                let potentials = &data.neuron_potentials.feagi_legacy_memory_32_bit.store()[model_start..model_start + count];
+                let elements = &data.neuron_model_data.feagi_legacy_memory_32_bit.store()[model_start..model_start + count];
                 (
                     potentials.iter().map(|charge| charge.deref().to_bits()).collect(),
                     elements
@@ -611,8 +611,8 @@ impl Brain {
             data.phase_6_consolidator_dynamics.neuron_inputs.len(),
             data.neuron_model_data.feagi_legacy_32_bit.len(),
             data.neuron_potentials.feagi_legacy_32_bit.len(),
-            data.neuron_model_data.memory_fire_hashing_32_bit.len(),
-            data.neuron_potentials.memory_fire_hashing_32_bit.len(),
+            data.neuron_model_data.feagi_legacy_memory_32_bit.len(),
+            data.neuron_potentials.feagi_legacy_memory_32_bit.len(),
             data.phase_5_synapse_dynamics.synapses.len(),
             data.synapse_model_data.voxel_multiplier_float_32.len(),
             data.synapse_model_data.voxel_plastic_float_32.len(),
@@ -650,10 +650,10 @@ impl Brain {
         assert_eq!(data.phase_2_neuron_dynamics.neuron_flags.len(), next);
         assert_eq!(data.phase_6_consolidator_dynamics.neuron_inputs.len(), next);
         // The neurons of each neuron model follow each other too
-        for (is_memory, length) in [(false, data.neuron_model_data.feagi_legacy_32_bit.len()), (true, data.neuron_model_data.memory_fire_hashing_32_bit.len())] {
+        for (is_memory, length) in [(false, data.neuron_model_data.feagi_legacy_32_bit.len()), (true, data.neuron_model_data.feagi_legacy_memory_32_bit.len())] {
             let mut ranges: Vec<(usize, usize)> = live
                 .iter()
-                .filter(|(_, details)| matches!(details.neuron_model, NMKind::MemoryFireHashing(_)) == is_memory)
+                .filter(|(_, details)| matches!(details.neuron_model, NMKind::FeagiLegacyMemory(_)) == is_memory)
                 .map(|(_, details)| (details.occupied_model_neuron_slots.0.quant_to_usize(), details.occupied_model_neuron_slots.1.quant_to_usize()))
                 .collect();
             ranges.sort();
@@ -665,7 +665,7 @@ impl Brain {
             assert_eq!(next, length, "length of the neurons of a neuron model");
         }
         assert_eq!(data.neuron_potentials.feagi_legacy_32_bit.len(), data.neuron_model_data.feagi_legacy_32_bit.len());
-        assert_eq!(data.neuron_potentials.memory_fire_hashing_32_bit.len(), data.neuron_model_data.memory_fire_hashing_32_bit.len());
+        assert_eq!(data.neuron_potentials.feagi_legacy_memory_32_bit.len(), data.neuron_model_data.feagi_legacy_memory_32_bit.len());
         //endregion
 
         //region Axon bundles and synapses
