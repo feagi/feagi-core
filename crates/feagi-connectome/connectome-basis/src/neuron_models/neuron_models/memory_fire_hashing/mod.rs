@@ -28,4 +28,9 @@ pub trait NMMemoryFireHashingTrait:
     QuantKind = NMMemoryFireHashingQuantKind,
 >
 {
+    #[doc = " For handling timing"]
+    type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+
+    #[doc = " For how long a memory lasts, in bursts. Whole numbers, so that taking 1 off always shortens it"]
+    type Lifespan: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 }

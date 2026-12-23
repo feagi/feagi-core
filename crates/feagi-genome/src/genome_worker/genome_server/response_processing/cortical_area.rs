@@ -38,6 +38,7 @@ use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait}
 use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
@@ -1429,7 +1430,8 @@ fn apply_memory_changes(
         value.is_finite().then(|| CorticalAreaNeuronPotential::new(value)).ok_or(Error::InvalidInput)
     };
     let bursts = |value: u32| u16::try_from(value).map_err(|_| Error::InvalidInput);
-    let at_least_1 = |value: u32| NonZeroU32::new(value).ok_or(Error::InvalidInput);
+    let rest = |value: u32| bursts(value).map(|value| memory_wrapped::Period::new(f32::from(value)));
+    let at_least_1 = |value: u32| (value != 0).then(|| memory_wrapped::Lifespan::new(value)).ok_or(Error::InvalidInput);
 
     let NeuronModelEditableCorticalProperties { universal_properties: universal, cortical_properties: model, .. } = properties;
     if let Some(psp) = changes.neuron_post_synaptic_potential {
@@ -1449,20 +1451,20 @@ fn apply_memory_changes(
         model.recall_threshold_limit = potential(limit)?;
     }
     if let Some(period) = changes.neuron_refractory_period {
-        model.refractory_period = bursts(period)?;
+        model.refractory_period = rest(period)?;
     }
     if let Some(count) = changes.neuron_consecutive_fire_count {
         model.consecutive_fire_limit = bursts(count)?;
     }
     if let Some(period) = changes.neuron_snooze_period {
-        model.snooze_period = bursts(period)?;
+        model.snooze_period = rest(period)?;
     }
 
     if let Some(lifespan) = changes.neuron_init_lifespan {
         model.initial_lifespan = at_least_1(lifespan)?;
     }
     if let Some(growth) = changes.neuron_lifespan_growth_rate {
-        model.lifespan_growth = growth;
+        model.lifespan_growth = memory_wrapped::Lifespan::new(growth);
     }
     if let Some(threshold) = changes.neuron_longterm_mem_threshold {
         model.longterm_threshold = at_least_1(threshold)?;
@@ -1711,11 +1713,11 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
             .unwrap_or(0),
         neuron_snooze_period: model
             .map(|p| p.snooze_period.quant_to_f64() as u32)
-            .or(memory_model.map(|p| u32::from(p.snooze_period)))
+            .or(memory_model.map(|p| p.snooze_period.quant_to_f64() as u32))
             .unwrap_or(0),
         neuron_refractory_period: model
             .map(|p| p.refractory_period.quant_to_f64() as u32)
-            .or(memory_model.map(|p| u32::from(p.refractory_period)))
+            .or(memory_model.map(|p| p.refractory_period.quant_to_f64() as u32))
             .unwrap_or(0),
         neuron_leak_coefficient: potential(model.map(|p| p.leak_coefficient)),
         neuron_leak_variability: potential(model.map(|p| p.leak_variability)),
@@ -1723,9 +1725,9 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         neuron_excitability: potential(model.map(|p| p.excitability)),
         neuron_burst_engine_active: true,
         // Memory areas only
-        neuron_init_lifespan: memory_model.map_or(0, |p| p.initial_lifespan.get()),
-        neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| f64::from(p.lifespan_growth)),
-        neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.get()),
+        neuron_init_lifespan: memory_model.map_or(0, |p| p.initial_lifespan.deref()),
+        neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| f64::from(p.lifespan_growth.deref())),
+        neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.deref()),
         temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
         memory_neuron_cap: memory_model.map(|p| p.most_neurons.map_or(0, NonZeroU32::get)),
         ltm_eviction: memory_model.map(|p| if p.makes_room { LongTermEviction::LeastRecentlyUsed } else { LongTermEviction::Never }),

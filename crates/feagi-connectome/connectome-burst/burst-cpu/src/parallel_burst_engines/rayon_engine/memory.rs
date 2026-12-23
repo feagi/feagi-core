@@ -201,19 +201,19 @@ impl<FIQ: FeagiIndexQuantization> SharedMemoryNeurons<'_, FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> MemoryNeuronSlots<FIQ> for SharedMemoryNeurons<'_, FIQ> {
+impl<FIQ: FeagiIndexQuantization> MemoryNeuronSlots<FIQ, MemoryModel> for SharedMemoryNeurons<'_, FIQ> {
     fn len(&self) -> usize {
         self.slots
     }
 
-    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron {
+    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron<MemoryModel> {
         debug_assert!(slot.quant_to_usize() < self.slots);
         // SAFETY: the slot is one of this area's (slots are below `len`). Only the task of this area writes the neurons of its slots,
         // and it is the one holding `self`, so nothing writes this element while the reference lives
         unsafe { &self.neurons.get_par(self.model_index(slot)).internal.memory }
     }
 
-    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron {
+    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron<MemoryModel> {
         debug_assert!(slot.quant_to_usize() < self.slots);
         // SAFETY: the slot is one of this area's. Areas have slots of their own (the allocator gives every area its own range of the
         // model's neurons), phase 2 does not run during phase 1, and `&mut self` means this task holds no other reference to the element

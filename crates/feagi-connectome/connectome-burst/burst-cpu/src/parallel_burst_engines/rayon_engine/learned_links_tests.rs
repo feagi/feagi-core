@@ -14,6 +14,7 @@ use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUnivers
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
     NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
     NMMemoryFireHashingDataNeuronInternal,
@@ -77,17 +78,17 @@ pub(super) fn add_memory_with(brain: &mut Brain, id: usize, spec: MemorySpec) {
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(spec.slots)),
         cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
             NonZeroU16::new(spec.depth).unwrap(),
-            NonZeroU32::new(spec.lifespan).unwrap(),
-            1,
-            NonZeroU32::new(spec.threshold).unwrap(),
+            memory_wrapped::Lifespan::new(spec.lifespan),
+            memory_wrapped::Lifespan::new(1),
+            memory_wrapped::Lifespan::new(spec.threshold),
             None,
             true,
             one,
             one,
             CorticalAreaNeuronPotential::QUANT_ZERO,
-            0,
+            memory_wrapped::Period::new(0.0),
             if spec.damped { 2 } else { 0 },
-            if spec.damped { 3 } else { 0 },
+            memory_wrapped::Period::new(if spec.damped { 3.0 } else { 0.0 }),
         ),
         cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
         cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),

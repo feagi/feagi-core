@@ -112,7 +112,7 @@ fn run(s: &Settings) -> Vec<Row> {
             let number = patterns.iter().position(|&known| known == pattern).expect("a presented pattern");
             let area = area_of(number);
             if let Some(slot) = areas[area].slot_of(ids[number]) {
-                let would_convert = areas[area].neurons[slot as usize].lifespan >= s.longterm_threshold;
+                let would_convert = areas[area].neurons[slot as usize].lifespan.deref() >= s.longterm_threshold;
                 if areas[area].area().promote(slot) && !would_convert {
                     reward_events.push(event(pattern, "promoted_reward"));
                     rewarded.push(pattern);
@@ -185,7 +185,7 @@ fn run(s: &Settings) -> Vec<Row> {
                 let neuron = storage.neurons[storage.slot_of(ids[number])? as usize];
                 Some(NeuronState {
                     pattern: patterns[number],
-                    lifespan: neuron.lifespan,
+                    lifespan: neuron.lifespan.deref(),
                     long_term: neuron.is_long_term(),
                     activations: neuron.matches,
                 })
@@ -259,5 +259,5 @@ fn promote_before_step_matches_the_old_order() {
     assert!(area.area().promote(0));
     area.area().step(None, &below, MemoryGate::default(), |_| {});
     assert!(area.neurons[0].is_long_term());
-    assert_eq!(area.neurons[0].lifespan, 5);
+    assert_eq!(area.neurons[0].lifespan.deref(), 5);
 }

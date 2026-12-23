@@ -2,22 +2,18 @@
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate, MemoryStepOutcome};
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryCounters;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationMini as Mini;
-use core::num::NonZeroU32;
+
+mod memory_support;
+use memory_support::{settings, MemoryNeuron};
 
 const SLOTS: usize = 2;
 
 #[test]
 fn an_area_with_16_bit_indexes_learns_recalls_makes_room_and_replays() {
-    let settings = MemorySettings {
-        initial_lifespan: NonZeroU32::new(10).unwrap(),
-        lifespan_growth: 1,
-        longterm_threshold: NonZeroU32::new(1_000).unwrap(),
-        most_neurons: None,
-        makes_room: true,
-    };
+    let settings = settings(10, 1, 1_000, None, true);
     let mut neurons = [MemoryNeuron::default(); SLOTS];
     let mut table = [PatternIndex::<Mini>::EMPTY; PatternIndex::<Mini>::table_length(SLOTS)];
     let mut short_term = [0u16; SLOTS];

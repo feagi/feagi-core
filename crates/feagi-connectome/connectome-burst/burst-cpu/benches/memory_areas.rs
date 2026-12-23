@@ -18,6 +18,7 @@ use burst_basis::connectome_reshaping::{
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -163,17 +164,17 @@ fn power_to_feagi_legacy() -> (Engine, CorticalIndex) {
 fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
     NMMemoryFireHashingDataCorticalProperties::new(
         core::num::NonZeroU16::new(depth).unwrap(),
-        core::num::NonZeroU32::new(100).unwrap(),
-        1,
-        core::num::NonZeroU32::new(1).unwrap(),
+        memory_wrapped::Lifespan::new(100),
+        memory_wrapped::Lifespan::new(1),
+        memory_wrapped::Lifespan::new(1),
         None,
         true,
         CorticalAreaNeuronPotential::QUANT_ONE,
         CorticalAreaNeuronPotential::QUANT_ONE,
         CorticalAreaNeuronPotential::QUANT_ZERO,
+        memory_wrapped::Period::new(0.0),
         0,
-        0,
-        0,
+        memory_wrapped::Period::new(0.0),
     )
 }
 
@@ -204,7 +205,7 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
 
 /// The neurons of a full area: every slot holds a long-term neuron of a pattern no source will make. Made by the lifecycle itself
 fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>> {
-    let mut neurons = vec![MemoryNeuron::default(); MEMORY_SLOTS];
+    let mut neurons = vec![MemoryNeuron::<MemoryModel>::default(); MEMORY_SLOTS];
     let mut table = vec![PatternIndex::<FIQ>::EMPTY; PatternIndex::<FIQ>::table_length(MEMORY_SLOTS)];
     let mut short_term = vec![0u32; MEMORY_SLOTS];
     let mut counters = MemoryCounters::default();
@@ -212,9 +213,9 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
     let mut position = PatternWindowPosition::default();
     // Any short-term neuron with a lifespan of 1 or more becomes long-term at the start of the next step
     let settings = MemorySettings {
-        initial_lifespan: core::num::NonZeroU32::new(100).unwrap(),
-        lifespan_growth: 1,
-        longterm_threshold: core::num::NonZeroU32::new(1).unwrap(),
+        initial_lifespan: memory_wrapped::Lifespan::new(100),
+        lifespan_growth: memory_wrapped::Lifespan::new(1),
+        longterm_threshold: memory_wrapped::Lifespan::new(1),
         most_neurons: None,
         makes_room: false,
     };
@@ -237,7 +238,9 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
     assert_eq!(counters.long_term as usize, MEMORY_SLOTS);
     neurons
         .into_iter()
-        .map(|memory| NMMemoryFireHashingDataNeuronInternal::new(memory, CorticalAreaNeuronPotential::QUANT_ZERO, 0, 0))
+        .map(|memory| {
+            NMMemoryFireHashingDataNeuronInternal::new(memory, CorticalAreaNeuronPotential::QUANT_ZERO, memory_wrapped::Period::new(0.0), 0)
+        })
         .collect()
 }
 

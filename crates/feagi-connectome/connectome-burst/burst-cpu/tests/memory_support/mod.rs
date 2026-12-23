@@ -3,8 +3,11 @@
 
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryNeuronRemoved};
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryCounters;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use core::num::NonZeroU32;
 
@@ -17,15 +20,24 @@ pub use stored::*;
 /// The index quantization most tests use
 pub type Fiq = FeagiIndexQuantizationLegacy;
 
+/// The quantization most tests use
+pub type Model = NMMemoryFireHashingQuantStandard32Bit;
+pub type MemoryNeuron = lifecycle::MemoryNeuron<Model>;
+pub type MemorySettings = lifecycle::MemorySettings<Model>;
+
+pub fn lifespan(bursts: u32) -> wrapped::Lifespan<u32> {
+    wrapped::Lifespan::new(bursts)
+}
+
 pub fn non_zero(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).expect("a non-zero number")
 }
 
 pub fn settings(initial: u32, growth: u32, threshold: u32, most: Option<u32>, makes_room: bool) -> MemorySettings {
     MemorySettings {
-        initial_lifespan: non_zero(initial),
-        lifespan_growth: growth,
-        longterm_threshold: non_zero(threshold),
+        initial_lifespan: lifespan(non_zero(initial).get()),
+        lifespan_growth: lifespan(growth),
+        longterm_threshold: lifespan(non_zero(threshold).get()),
         most_neurons: most.map(non_zero),
         makes_room,
     }
@@ -50,7 +62,7 @@ impl AreaStorage {
         }
     }
 
-    pub fn area(&mut self) -> MemoryArea<'_, Fiq, [MemoryNeuron]> {
+    pub fn area(&mut self) -> MemoryArea<'_, Fiq, Model, [MemoryNeuron]> {
         MemoryArea::new(
             &mut self.neurons[..],
             PatternIndex::new(&mut self.table).expect("a power of two"),

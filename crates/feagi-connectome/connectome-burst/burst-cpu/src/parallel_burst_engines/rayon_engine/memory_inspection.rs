@@ -4,7 +4,7 @@ use crate::neuron_model_dynamics::memory_fire_hashing::replay::ReplayPool;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::learned_pieces::LearnedPiece;
-use crate::parallel_burst_engines::rayon_engine::memory::{RayonMemoryArea, RayonMemoryReplay};
+use crate::parallel_burst_engines::rayon_engine::memory::{MemoryModel, RayonMemoryArea, RayonMemoryReplay};
 use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditStep};
 use burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
@@ -65,7 +65,7 @@ impl<'a, FIQ: FeagiIndexQuantization> Memories<'a, FIQ> {
     }
 
     /// The memory in a slot, if it holds one
-    fn in_slot(&self, slot: u32) -> Option<&'a MemoryNeuron> {
+    fn in_slot(&self, slot: u32) -> Option<&'a MemoryNeuron<MemoryModel>> {
         if slot >= self.slots_used() {
             return None;
         }
@@ -74,12 +74,12 @@ impl<'a, FIQ: FeagiIndexQuantization> Memories<'a, FIQ> {
         memory.is_in_use().then_some(memory)
     }
 
-    fn all(&self) -> impl Iterator<Item = (u32, &'a MemoryNeuron)> + '_ {
+    fn all(&self) -> impl Iterator<Item = (u32, &'a MemoryNeuron<MemoryModel>)> + '_ {
         (0..self.slots_used()).filter_map(|slot| Some((slot, self.in_slot(slot)?)))
     }
 
     /// The slot and the memory with a birth number, whichever slot it is in
-    fn find(&self, birth_number: u32) -> MemoryAnswer<(u32, &'a MemoryNeuron)> {
+    fn find(&self, birth_number: u32) -> MemoryAnswer<(u32, &'a MemoryNeuron<MemoryModel>)> {
         match self.all().find(|(_, memory)| memory.birth_number == birth_number) {
             Some(found) => MemoryAnswer::Found(found),
             None if birth_number < self.counters.next_birth_number => MemoryAnswer::Forgotten,
@@ -92,7 +92,7 @@ impl<'a, FIQ: FeagiIndexQuantization> Memories<'a, FIQ> {
         self.counters.clock.wrapping_sub(then)
     }
 
-    fn report(&self, memory: &MemoryNeuron) -> MemoryReport {
+    fn report(&self, memory: &MemoryNeuron<MemoryModel>) -> MemoryReport {
         // The burst that formed it counts as its first match
         let recalls = memory.matches.saturating_sub(1);
         MemoryReport {
@@ -100,7 +100,7 @@ impl<'a, FIQ: FeagiIndexQuantization> Memories<'a, FIQ> {
             recalls,
             since_last_recall: (recalls > 0).then(|| self.since(memory.last_match)),
             since_formed: self.since(memory.created),
-            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan),
+            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan.deref()),
         }
     }
 }

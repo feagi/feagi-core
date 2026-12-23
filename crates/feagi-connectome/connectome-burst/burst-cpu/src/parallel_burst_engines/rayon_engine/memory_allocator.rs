@@ -3,7 +3,7 @@
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::memory::{
-    RayonMemoryArea, RayonMemoryInput, RayonMemoryReplay, RayonMemorySource, RayonMemoryTwin,
+    MemoryModel, RayonMemoryArea, RayonMemoryInput, RayonMemoryReplay, RayonMemorySource, RayonMemoryTwin,
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::MOST_REPLAY_TWINS;
 use burst_basis::connectome_reshaping::{
@@ -34,7 +34,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         slots: usize,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        if slots > MemoryArea::<FIQ, [MemoryNeuron]>::MOST_SLOTS {
+        if slots > MemoryArea::<FIQ, MemoryModel, [MemoryNeuron<MemoryModel>]>::MOST_SLOTS {
             return Err(ConnectomeReshapeError::ExceedsIndexQuantization);
         }
         let RayonConnectome {

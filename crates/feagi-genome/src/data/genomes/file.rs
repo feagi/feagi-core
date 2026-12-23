@@ -56,7 +56,7 @@ pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
 
 /// The schema number of the layout of the saved form. Files are made again from their originals
 /// when it changes, until the first launch
-pub const GENOME_FILE_SCHEMA: u16 = 9;
+pub const GENOME_FILE_SCHEMA: u16 = 10;
 
 /// The kind byte of a genome that holds generators only
 const GENOME_FILE_KIND_LITE: u8 = 0;

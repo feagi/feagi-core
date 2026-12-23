@@ -238,7 +238,7 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
                     "m{} long_term={} lifespan={} activations={}",
                     neuron.birth_number + 1,
                     neuron.is_long_term(),
-                    neuron.lifespan,
+                    neuron.lifespan.deref(),
                     neuron.matches
                 )
             })

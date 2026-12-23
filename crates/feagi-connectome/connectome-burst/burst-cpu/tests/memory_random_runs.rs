@@ -7,9 +7,8 @@ mod support;
 
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryNeuron, MemorySettings};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use support::{pattern_of, settings, AreaStorage, Fiq, Removed, TestRng};
+use support::{lifespan, pattern_of, settings, AreaStorage, Fiq, MemoryNeuron, MemorySettings, Removed, TestRng};
 
 const BURSTS: usize = 10_000;
 /// How often a rebuild is compared
@@ -119,7 +118,7 @@ impl Naive {
         let now = self.clock;
         if !gate.is_frozen {
             for neuron in self.slots.iter_mut().flatten() {
-                if !neuron.long_term && neuron.lifespan >= config.longterm_threshold.get() {
+                if !neuron.long_term && neuron.lifespan >= config.longterm_threshold.deref() {
                     neuron.long_term = true;
                 }
             }
@@ -217,12 +216,12 @@ impl Naive {
         self.slots[slot] = Some(NaiveNeuron {
             pattern,
             birth: self.next_birth,
-            lifespan: config.initial_lifespan.get(),
+            lifespan: config.initial_lifespan.deref(),
             last_match: now,
             matches: 1,
             created: now,
-            growth: config.lifespan_growth,
-            initial: config.initial_lifespan.get(),
+            growth: config.lifespan_growth.deref(),
+            initial: config.initial_lifespan.deref(),
             long_term: false,
         });
         self.next_birth = self.next_birth.wrapping_add(1);
@@ -341,12 +340,12 @@ fn compare_state(burst: usize, storage: &AreaStorage, model: &Naive, ids: &[Patt
                 neuron.is_in_use()
                     && neuron.pattern == ids[n.pattern]
                     && neuron.birth_number == n.birth
-                    && neuron.lifespan == n.lifespan
+                    && neuron.lifespan == lifespan(n.lifespan)
                     && neuron.last_match == n.last_match
                     && neuron.matches == n.matches
                     && neuron.created == n.created
-                    && neuron.lifespan_growth == n.growth
-                    && neuron.initial_lifespan == n.initial
+                    && neuron.lifespan_growth == lifespan(n.growth)
+                    && neuron.initial_lifespan == lifespan(n.initial)
                     && neuron.is_long_term() == n.long_term
             }
         };

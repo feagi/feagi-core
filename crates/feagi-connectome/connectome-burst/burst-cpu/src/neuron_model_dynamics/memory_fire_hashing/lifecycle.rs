@@ -9,8 +9,9 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecyc
     MemoryCounters, MemoryNeuron, MemoryNeuronState, MemorySettings,
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingTrait};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingTrait};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use core::marker::PhantomData;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -30,7 +31,7 @@ pub trait MemoryNeuronDynamics {
     fn take_due_fire(&mut self) -> bool;
 }
 
-impl MemoryNeuronDynamics for MemoryNeuron {
+impl<NM: NMMemoryFireHashingTrait> MemoryNeuronDynamics for MemoryNeuron<NM> {
     /// Makes the neuron fire in `bursts_ahead` bursts (0: in the burst whose `take_due_fire` comes next). Several can be pending. A
     /// value of 8 or more does nothing, because 8 bits is all that is kept
     #[inline]
@@ -60,7 +61,7 @@ impl<NM: NMMemoryFireHashingTrait> MemoryRecallDynamics for NMMemoryFireHashingD
     #[inline]
     fn reset_recall(&mut self) {
         self.charge = CorticalAreaNeuronPotential::QUANT_ZERO;
-        self.refractory_countdown = 0;
+        self.refractory_countdown = wrapped::Period::QUANT_ZERO;
         self.consecutive_fires = 0;
     }
 }
@@ -110,43 +111,44 @@ pub enum MemoryStepOutcome<FIQ: FeagiIndexQuantization> {
 }
 
 /// Where the neurons of an area are kept. The CPU engine keeps a neuron inside its own data, a chip may keep a plain array
-pub trait MemoryNeuronSlots<FIQ: FeagiIndexQuantization> {
+pub trait MemoryNeuronSlots<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> {
     /// The number of slots
     fn len(&self) -> usize;
     /// A slot. Slots are below `len`
-    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron;
+    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron<NM>;
     /// A slot, to change
-    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron;
+    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron<NM>;
     /// True if there are no slots
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> MemoryNeuronSlots<FIQ> for [MemoryNeuron] {
+impl<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait> MemoryNeuronSlots<FIQ, NM> for [MemoryNeuron<NM>] {
     fn len(&self) -> usize {
-        <[MemoryNeuron]>::len(self)
+        <[MemoryNeuron<NM>]>::len(self)
     }
 
-    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron {
+    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron<NM> {
         &self[slot.quant_to_usize()]
     }
 
-    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron {
+    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron<NM> {
         &mut self[slot.quant_to_usize()]
     }
 }
 
 /// The memory of one area, borrowed from wherever an engine keeps it
-pub struct MemoryArea<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> {
+pub struct MemoryArea<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeuronSlots<FIQ, NM> + ?Sized> {
     neurons: &'a mut S,
     index: PatternIndex<'a, FIQ>,
     /// Slots of the short-term neurons. The first `short_term_listed` entries count. Order doesn't matter
     short_term: &'a mut [FIQ::NeuronIndexCountQuant],
     counters: &'a mut MemoryCounters,
+    model: PhantomData<NM>,
 }
 
-impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> MemoryArea<'a, FIQ, S> {
+impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeuronSlots<FIQ, NM> + ?Sized> MemoryArea<'a, FIQ, NM, S> {
     /// The most slots an area can have: every slot needs an index below the one that marks a free table entry, and the counters are `u32`
     pub const MOST_SLOTS: usize = {
         let index = <FIQ::NeuronIndexCountQuant as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE;
@@ -174,6 +176,7 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
             index,
             short_term,
             counters,
+            model: PhantomData,
         })
     }
 
@@ -182,14 +185,14 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
     pub fn step(
         &mut self,
         pattern: Option<PatternId>,
-        settings: &MemorySettings,
+        settings: &MemorySettings<NM>,
         gate: MemoryGate,
         mut on_removed: impl FnMut(MemoryNeuronRemoved<FIQ>),
     ) -> MemoryStepOutcome<FIQ> {
         self.counters.clock = self.counters.clock.wrapping_add(1);
         let now = self.counters.clock;
         if !gate.is_frozen {
-            self.convert_to_long_term(settings.longterm_threshold.get());
+            self.convert_to_long_term(settings.longterm_threshold);
         }
         let outcome = match pattern {
             None => MemoryStepOutcome::NoPattern,
@@ -258,7 +261,7 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
 
     /// Makes every listed short-term neuron with enough lifespan long-term, and takes it off the list
     #[allow(clippy::needless_range_loop)] // the list is read and compacted in place, which an iterator can't do
-    fn convert_to_long_term(&mut self, threshold: u32) {
+    fn convert_to_long_term(&mut self, threshold: wrapped::Lifespan<NM::Lifespan>) {
         let listed = self.counters.short_term_listed as usize;
         let mut kept = 0;
         for place in 0..listed {
@@ -278,7 +281,7 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
     fn see_pattern(
         &mut self,
         pattern: PatternId,
-        settings: &MemorySettings,
+        settings: &MemorySettings<NM>,
         gate: MemoryGate,
         now: u32,
         on_removed: &mut impl FnMut(MemoryNeuronRemoved<FIQ>),
@@ -293,7 +296,13 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
                     neuron.last_match = now;
                     neuron.matches = neuron.matches.saturating_add(1);
                     if neuron.state == MemoryNeuronState::ShortTerm {
-                        neuron.lifespan = neuron.lifespan.saturating_add(neuron.lifespan_growth);
+                        // The integer trait has no add that stops at the highest number
+                        let room = wrapped::Lifespan::QUANT_MAX - neuron.lifespan;
+                        neuron.lifespan = if neuron.lifespan_growth < room {
+                            neuron.lifespan + neuron.lifespan_growth
+                        } else {
+                            wrapped::Lifespan::QUANT_MAX
+                        };
                     }
                 }
                 MemoryStepOutcome::Matched(slot)
@@ -309,7 +318,7 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
     fn create(
         &mut self,
         pattern: PatternId,
-        settings: &MemorySettings,
+        settings: &MemorySettings<NM>,
         now: u32,
         on_removed: &mut impl FnMut(MemoryNeuronRemoved<FIQ>),
     ) -> MemoryStepOutcome<FIQ> {
@@ -343,12 +352,12 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
         *self.neurons.neuron_mut(slot) = MemoryNeuron {
             pattern,
             birth_number: self.counters.next_birth_number,
-            lifespan: settings.initial_lifespan.get(),
+            lifespan: settings.initial_lifespan,
             last_match: now,
             matches: 1,
             created: now,
             lifespan_growth: settings.lifespan_growth,
-            initial_lifespan: settings.initial_lifespan.get(),
+            initial_lifespan: settings.initial_lifespan,
             state: MemoryNeuronState::ShortTerm,
             due_fires: 0,
         };
@@ -367,7 +376,7 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
     /// longest ago (lowest birth number among equals). Never one that matched in this step
     fn pick_victim(&self, now: u32) -> Option<FIQ::NeuronIndexCountQuant> {
         let listed = self.counters.short_term_listed as usize;
-        let mut best_short: Option<(u32, u32, FIQ::NeuronIndexCountQuant)> = None;
+        let mut best_short: Option<(wrapped::Lifespan<NM::Lifespan>, u32, FIQ::NeuronIndexCountQuant)> = None;
         for &slot in &self.short_term[..listed] {
             let neuron = self.neurons.neuron(slot);
             if neuron.last_match == now {
@@ -464,8 +473,10 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
         for place in 0..listed {
             let neuron = self.neurons.neuron_mut(self.short_term[place]);
             if neuron.last_match != now {
-                neuron.lifespan = neuron.lifespan.saturating_sub(1);
-                any_expired |= neuron.lifespan == 0;
+                if !neuron.lifespan.is_zero() {
+                    neuron.lifespan -= wrapped::Lifespan::QUANT_ONE;
+                }
+                any_expired |= neuron.lifespan.is_zero();
             }
         }
         if !any_expired {
@@ -478,7 +489,7 @@ impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> Memory
             let mut first: Option<(u32, FIQ::NeuronIndexCountQuant)> = None;
             for &slot in &self.short_term[..listed] {
                 let neuron = self.neurons.neuron(slot);
-                if neuron.lifespan == 0 && first.is_none_or(|(birth, _)| neuron.birth_number < birth) {
+                if neuron.lifespan.is_zero() && first.is_none_or(|(birth, _)| neuron.birth_number < birth) {
                     first = Some((neuron.birth_number, slot));
                 }
             }
