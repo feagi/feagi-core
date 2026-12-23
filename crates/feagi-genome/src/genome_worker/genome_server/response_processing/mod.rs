@@ -1,4 +1,5 @@
 pub mod agent;
+pub(crate) mod amalgamation;
 mod area_parameters;
 pub mod burst_engine;
 pub mod connectome;

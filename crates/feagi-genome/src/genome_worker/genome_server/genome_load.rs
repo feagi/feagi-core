@@ -127,8 +127,8 @@ impl GenomeGate {
 }
 
 /// A genome that passed the checks
-struct Checked<FIQ: FeagiIndexQuantization> {
-    genome: GenomeStorageLiteOrFull<FIQ>,
+pub(crate) struct Checked<FIQ: FeagiIndexQuantization> {
+    pub(crate) genome: GenomeStorageLiteOrFull<FIQ>,
     loaded: GenomeLoaded,
 }
 
@@ -183,7 +183,7 @@ pub(crate) fn start_loader<FIQ: FeagiIndexQuantization>(
     Ok(Loader { messages, go })
 }
 
-fn check<FIQ: FeagiIndexQuantization>(input: LoaderInput<FIQ>, built_ins: &BuiltInGenomes) -> Result<Checked<FIQ>, GenomeLoadError> {
+pub(crate) fn check<FIQ: FeagiIndexQuantization>(input: LoaderInput<FIQ>, built_ins: &BuiltInGenomes) -> Result<Checked<FIQ>, GenomeLoadError> {
     let built_in = |genome: Option<&'static [u8]>| read_file(genome.ok_or(GenomeLoadError::BuiltInGenomeMissing)?);
     let genome = match input {
         LoaderInput::Genome(genome) => genome,

@@ -14,6 +14,7 @@ use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::agent::agent_response;
+use crate::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::connectome::connectome_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
@@ -91,6 +92,8 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     /// Where that is told to the REST server
     gate: Option<&'static GenomeGate>,
     files: GenomeFiles,
+    /// The block that waits to be placed, and the history of those before it
+    amalgamations: Amalgamations,
     /// How many brains have run
     genome_num: i32,
 }
@@ -129,6 +132,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             None => EngineState::Paused,
         };
         BrainSummary {
+            amalgamation_pending: brain.and_then(|_| self.amalgamations.waiting().cloned()),
             genome_state,
             engine_state,
             genome_num: (gate != GateState::Replacing && (self.genome_num > 0 || gate == GateState::NoBrain)).then_some(self.genome_num),
@@ -244,6 +248,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             return self.fail(load, GenomeLoadError::BuildFailed { part: "start" });
         }
         self.genome_num = self.genome_num.saturating_add(1);
+        // A block that waits belongs to the brain before
+        self.amalgamations.drop_waiting();
         self.brain = Some(Brain { designer, burst_metrics, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
         self.files.set_file_name(load.file_name.unwrap_or_default());
         self.set_state(GateState::Running);
@@ -299,6 +305,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         state: GateState::Replacing,
         gate,
         files: GenomeFiles::new(genome_files),
+        amalgamations: Amalgamations::new(),
         genome_num: 0,
     };
     manager.set_state(GateState::Replacing);
@@ -327,11 +334,15 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
                 busy = true;
                 manager.start_load(LoaderInput::Source(source), Some(reply), file_name);
             }
+            Asked::Queue { source, reply } => {
+                busy = true;
+                reply.send(manager.amalgamations.queue_file::<FIQ>(source, &manager.built_in_genomes));
+            }
         }
 
         let is_telling_bodies = matches!(manager.load.as_ref().map(|load| &load.stage), Some(LoadStage::TellingBodies { .. }));
         if is_open {
-            let GenomeManager { brain, unit_areas, files, .. } = &mut manager;
+            let GenomeManager { brain, unit_areas, files, amalgamations, .. } = &mut manager;
             let Some(Brain { designer, burst_metrics, learned_mapping_log, .. }) = brain else { continue };
             // Looking is not work, or the loop would never sleep
             burst_metrics.look(std::time::Instant::now(), designer.get_target_frequency().duration_between_ticks());
@@ -347,10 +358,10 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= connectome_response(&connectome, designer).await;
             busy |= cortical_area_response(&cortical_area, designer).await;
             busy |= cortical_mapping_response(&cortical_mapping, designer).await;
-            busy |= genome_response(&genome, designer, files.file_name()).await;
+            busy |= genome_response(&genome, designer, amalgamations, files.file_name()).await;
             busy |= modulator_response(&modulator, designer).await;
             busy |= morphology_response(&morphology, designer).await;
-            busy |= region_response(&region, designer).await;
+            busy |= region_response(&region, designer, amalgamations).await;
             busy |= evolution_response(&evolution).await;
             busy |= feagi_genome_response(&feagi_genome).await;
             busy |= neuroplasticity_response(&neuroplasticity).await;
@@ -410,6 +421,7 @@ mod tests {
             state: GateState::NoBrain,
             gate: None,
             files: GenomeFiles::new(None),
+            amalgamations: Amalgamations::new(),
             genome_num: 0,
         };
         assert!(tell.send(LoaderMessage::Checked(Err(GenomeLoadError::FileTooLarge))).is_ok());

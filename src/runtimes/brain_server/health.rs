@@ -1,6 +1,6 @@
 //! Answers the health check. Programs also use it to see whether FEAGI is alive, so it never waits long for the brain
 
-use crate::runtimes::brain_server::request_system::ReadHealthCheckFeagiRequestMessageResponse;
+use crate::runtimes::brain_server::request_system::{AmalgamationPending, ReadHealthCheckFeagiRequestMessageResponse};
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_genome::genome_worker::genome_server::brain_summary::{
@@ -54,7 +54,7 @@ impl HealthReporter {
     pub(crate) fn report(&mut self) -> ReadHealthCheckFeagiRequestMessageResponse {
         self.refresh();
         // A genome manager that is gone, or one that never answered
-        let summary = self.newest.filter(|_| !self.genome_manager_is_gone);
+        let summary = self.newest.as_ref().filter(|_| !self.genome_manager_is_gone);
         let state = match summary {
             _ if self.genome_manager_is_gone => GenomeState::Error,
             None => GenomeState::Loading,
@@ -88,7 +88,13 @@ impl HealthReporter {
             genome_timestamp: brain.map(|brain| to_i64(since_epoch(brain.genome_loaded_at).as_secs())),
             simulation_timestep: brain.map(|brain| brain.simulation_timestep.as_secs_f64()),
             memory_area_stats: None,
-            amalgamation_pending: None,
+            amalgamation_pending: summary
+                .and_then(|summary| summary.amalgamation_pending.as_ref())
+                .map(|waiting| AmalgamationPending {
+                    amalgamation_id: waiting.amalgamation_id.clone(),
+                    genome_title: waiting.genome_title.clone(),
+                    circuit_size: waiting.circuit_size.map(|size| u32::try_from(size).unwrap_or(0)),
+                }),
             brain_regions_hash: brain.map(|brain| brain.change_hashes.brain_regions),
             cortical_areas_hash: brain.map(|brain| brain.change_hashes.cortical_areas),
             brain_geometry_hash: brain.map(|brain| brain.change_hashes.brain_geometry),
@@ -167,6 +173,7 @@ mod tests {
             engine_state: EngineState::Running,
             genome_num: Some(1),
             brain: Some(brain),
+            amalgamation_pending: None,
         }
     }
 

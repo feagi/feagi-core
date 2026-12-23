@@ -354,6 +354,27 @@ pub enum UnsupportedRegionField {
     Other,
 }
 
+/// Why a brain region was not cloned. Written by hand
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum CreateCloneFeagiRequestMessageError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("source_region_id required")]
+    SourceRegionRequired,
+    #[error("region_name required")]
+    RegionNameRequired,
+    #[error("No brain region has that ID")]
+    RegionNotFound,
+    #[error("Root region cannot be cloned. Only non-root regions are cloneable.")]
+    RootRegionNotCloneable,
+    #[error("Amalgamation already pending; cancel it first via /v1/genome/amalgamation_cancellation")]
+    AmalgamationAlreadyPending,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCloneFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 /// Why a brain region could not be made, changed, moved or deleted. Written by hand, as all of these calls share it
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditRegionError {
@@ -504,19 +525,17 @@ define_request_message_category! {
             description: "Clone a non-root brain region; queues an amalgamation of the exported region",
             alloc_only: true,
             payload: {
-                source_region_id: String, "ID of the region to clone (alias: region_id)",
-                region_name: String, "Title for the clone (alias: title)",
+                source_region_id: Option<String>, "ID of the region to clone",
+                region_id: Option<String>, "Read if source_region_id is not given",
+                region_name: Option<String>, "Title for the clone",
+                title: Option<String>, "Read if region_name is not given",
             },
             response: {
                 message: String,
                 amalgamation_id: String, "ID of the queued amalgamation",
                 circuit_size: [i32; 3], "Size of the cloned circuit",
             },
-            error: {
-                RegionNotFound: "No brain region has that ID",
-                RootRegionNotCloneable: "The root region cannot be cloned",
-                AmalgamationAlreadyPending: "An amalgamation is already pending; cancel it first",
-            },
+            error: CreateCloneFeagiRequestMessageError,
         },
     },
     edit: {

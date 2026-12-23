@@ -23,6 +23,8 @@ pub enum GenomeFileRequest {
         /// What the sender calls the file
         file_name: Option<String>,
     },
+    /// Lets a genome wait, to be added to the running brain as a block
+    Queue { source: GenomeSource },
     /// The running genome as a genome file
     Give,
     /// One region of the running genome as a genome file
@@ -41,6 +43,7 @@ pub enum GenomeFileAnswer {
     Loaded(GenomeLoaded),
     NotLoaded(GenomeLoadError),
     File(Vec<u8>),
+    Queued { amalgamation_id: String },
     Saved { file_path: String },
     Failed(GenomeFileError),
 }
@@ -64,6 +67,8 @@ pub enum GenomeFileError {
     GenomeLoading,
     RegionIdMissing,
     UnknownRegion,
+    /// A block waits already
+    AmalgamationPending,
 }
 
 pub struct GenomeFileQuestion {

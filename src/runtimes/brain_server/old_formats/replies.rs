@@ -137,6 +137,7 @@ impl OldCalls for GenomeRequestCategory {
     fn write(response: GenomeResponses) -> RestReply<GenomeResponses> {
         let body = match &response {
             GenomeResponses::ReadCircuits(Ok(reply)) => bare(&reply.circuits),
+            GenomeResponses::ReadAmalgamationHistory(Ok(reply)) => bare(&reply.history),
             _ => None,
         };
         written(body, response)

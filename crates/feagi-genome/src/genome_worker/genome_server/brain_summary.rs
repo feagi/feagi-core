@@ -5,6 +5,7 @@ use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::change_hashes::ChangeHashes;
+use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
 use crate::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
@@ -41,7 +42,7 @@ pub enum EngineState {
 }
 
 /// Answered in every state
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrainSummary {
     pub genome_state: GenomeState,
     pub engine_state: EngineState,
@@ -49,6 +50,8 @@ pub struct BrainSummary {
     pub genome_num: Option<i32>,
     /// None without a brain
     pub brain: Option<BrainNumbers>,
+    /// The block that waits to be placed
+    pub amalgamation_pending: Option<AmalgamationPendingSummary>,
 }
 
 /// The size and state of a brain. The counts are totals over all areas, so u64 at every index level
@@ -81,6 +84,7 @@ impl Recyclable for BrainSummary {
             engine_state: EngineState::Waiting,
             genome_num: None,
             brain: None,
+            amalgamation_pending: None,
         }
     }
 }

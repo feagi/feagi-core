@@ -463,6 +463,8 @@ fn every_refusal() -> Vec<Refused> {
     add("t47", "region::EditRegionError::ModulatorUsedOutside", RefusalsResponses::ReadT47(Err(region::EditRegionError::ModulatorUsedOutside { area: id(), users: 2 })));
     add("t48", "region::ReadRegionFeagiRequestMessageError::RegionNotFound", RefusalsResponses::ReadT48(Err(region::ReadRegionFeagiRequestMessageError::RegionNotFound)));
     add("t48", "region::ReadRegionFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT48(Err(region::ReadRegionFeagiRequestMessageError::NotImplemented)));
+    add("t49", "region::CreateCloneFeagiRequestMessageError::SourceRegionRequired", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::SourceRegionRequired)));
+    add("t49", "region::CreateCloneFeagiRequestMessageError::RegionNameRequired", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::RegionNameRequired)));
     add("t49", "region::CreateCloneFeagiRequestMessageError::RegionNotFound", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::RegionNotFound)));
     add("t49", "region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable)));
     add("t49", "region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending)));

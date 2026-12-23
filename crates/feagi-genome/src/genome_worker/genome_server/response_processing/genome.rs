@@ -6,6 +6,7 @@ use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::requests::categories::genome::CreateCloneFeagiRequestMessageResponse;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
+use crate::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -13,6 +14,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     designer: &GenomeDesigner<FIQ>,
+    amalgamations: &mut Amalgamations,
     // Of the last upload or save, empty before one
     file_name: &str,
 ) -> bool {
@@ -49,6 +51,20 @@ pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
             GenomeRequests::ReadName(_) => GenomeResponses::ReadName(Ok(ReadNameFeagiRequestMessageResponse {
                 name: designer.get_root_brain_region().0.get_metadata().name.clone(),
             })),
+            GenomeRequests::ReadAmalgamation(_) => GenomeResponses::ReadAmalgamation(Ok(ReadAmalgamationFeagiRequestMessageResponse {
+                pending: amalgamations.waiting().cloned(),
+            })),
+            GenomeRequests::ReadAmalgamationHistory(_) => {
+                GenomeResponses::ReadAmalgamationHistory(Ok(ReadAmalgamationHistoryFeagiRequestMessageResponse {
+                    history: amalgamations.history().to_vec(),
+                }))
+            }
+            GenomeRequests::DeleteAmalgamationCancellation(_) => {
+                amalgamations.cancel();
+                GenomeResponses::DeleteAmalgamationCancellation(Ok(DeleteAmalgamationCancellationFeagiRequestMessageResponse {
+                    message: "Amalgamation cancelled".to_string(),
+                }))
+            }
             _ => GenomeRequestCategory::not_implemented_response(&request),
         })
         .await

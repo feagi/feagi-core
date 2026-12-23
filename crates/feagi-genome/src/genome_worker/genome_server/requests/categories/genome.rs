@@ -6,7 +6,7 @@ use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Summary of an amalgamation that is waiting for a destination
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AmalgamationPendingSummary {
     /// ID of the pending amalgamation
     pub amalgamation_id: String,

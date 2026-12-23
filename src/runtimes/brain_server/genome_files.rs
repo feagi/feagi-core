@@ -104,6 +104,24 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
                 body: FileBody::Ignored,
                 handle: essential,
             },
+            FileRoute {
+                method: "POST",
+                path: "/v1/genome/amalgamation_by_payload",
+                body: genome,
+                handle: queue_body,
+            },
+            FileRoute {
+                method: "POST",
+                path: "/v1/genome/amalgamation_by_upload",
+                body: genome_or_form,
+                handle: queue_body,
+            },
+            FileRoute {
+                method: "POST",
+                path: "/v1/genome/amalgamation_by_filename",
+                body: small,
+                handle: queue_named,
+            },
         ],
         gate: refuse_by_state,
         refused,
@@ -128,13 +146,9 @@ fn refuse_by_state(routes: &GenomeRoutes, method: &str, path: &str) -> Option<Fi
 }
 
 fn upload(routes: &GenomeRoutes, query: &str, body: Vec<u8>) -> FileResponse {
-    let (file, conversion, report) = if body.starts_with(&GENOME_FILE_MARKER) {
-        (body, None, None)
-    } else {
-        match convert(&body) {
-            Ok(converted) => (converted.file, Some(converted.summary), Some(converted.report)),
-            Err(error) => return conversion_failure(error),
-        }
+    let ReadBody { file, conversion, report } = match read_body(body) {
+        Ok(read) => read,
+        Err(refusal) => return refusal,
     };
     let loaded = match load(routes, GenomeSource::Bytes(file), query) {
         Ok(loaded) => loaded,
@@ -151,6 +165,85 @@ fn upload(routes: &GenomeRoutes, query: &str, body: Vec<u8>) -> FileResponse {
             report: report.filter(|_| query_value(query, "report").is_some_and(|report| report == "full")),
         },
     )
+}
+
+/// A sent genome as the bytes of a genome file, with what its conversion gave if it was an old one
+struct ReadBody {
+    file: Vec<u8>,
+    conversion: Option<ConversionSummary>,
+    report: Option<ConversionReport>,
+}
+
+fn read_body(body: Vec<u8>) -> Result<ReadBody, FileResponse> {
+    if body.starts_with(&GENOME_FILE_MARKER) {
+        return Ok(ReadBody {
+            file: body,
+            conversion: None,
+            report: None,
+        });
+    }
+    let converted = convert(&body).map_err(conversion_failure)?;
+    Ok(ReadBody {
+        file: converted.file,
+        conversion: Some(converted.summary),
+        report: Some(converted.report),
+    })
+}
+
+/// Queues the block that is the body
+fn queue_body(routes: &GenomeRoutes, _query: &str, body: Vec<u8>) -> FileResponse {
+    match read_body(body) {
+        Ok(read) => queue(routes, GenomeSource::Bytes(read.file)),
+        Err(refusal) => refusal,
+    }
+}
+
+/// The first of these that is given names the genome
+#[derive(serde::Deserialize)]
+struct NamedRequest {
+    file_name: Option<String>,
+    filename: Option<String>,
+    genome_file_name: Option<String>,
+}
+
+/// Queues a genome that is part of the program
+fn queue_named(routes: &GenomeRoutes, _query: &str, body: Vec<u8>) -> FileResponse {
+    let Ok(request) = serde_json::from_slice::<NamedRequest>(&body) else {
+        return unreadable();
+    };
+    let Some(name) = request.file_name.or(request.filename).or(request.genome_file_name) else {
+        return error_reply(400, "FileNameRequired", "file_name required");
+    };
+    match name.as_str() {
+        "barebones" => queue(routes, GenomeSource::Barebones),
+        "essential" => queue(routes, GenomeSource::Essential),
+        other => error_reply(
+            400,
+            "UnsupportedFileName",
+            &format!("Unsupported file_name '{other}'. Use /v1/genome/amalgamation_by_payload for arbitrary genomes."),
+        ),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct QueuedReply {
+    message: &'static str,
+    amalgamation_id: String,
+}
+
+fn queue(routes: &GenomeRoutes, source: GenomeSource) -> FileResponse {
+    match routes.genome_files.ask(GenomeFileRequest::Queue { source }) {
+        GenomeFileAnswer::Queued { amalgamation_id } => json(
+            200,
+            &QueuedReply {
+                message: "Amalgamation queued",
+                amalgamation_id,
+            },
+        ),
+        GenomeFileAnswer::NotLoaded(error) => load_failure(error),
+        GenomeFileAnswer::Failed(error) => failure(error),
+        GenomeFileAnswer::File(_) | GenomeFileAnswer::Saved { .. } | GenomeFileAnswer::Loaded(_) => failure(GenomeFileError::EngineGone),
+    }
 }
 
 fn barebones(routes: &GenomeRoutes, query: &str, _body: Vec<u8>) -> FileResponse {
@@ -184,7 +277,7 @@ fn load(routes: &GenomeRoutes, source: GenomeSource, query: &str) -> Result<Geno
         GenomeFileAnswer::Loaded(loaded) => Ok(loaded),
         GenomeFileAnswer::NotLoaded(error) => Err(load_failure(error)),
         GenomeFileAnswer::Failed(error) => Err(failure(error)),
-        GenomeFileAnswer::File(_) | GenomeFileAnswer::Saved { .. } => Err(failure(GenomeFileError::EngineGone)),
+        GenomeFileAnswer::File(_) | GenomeFileAnswer::Saved { .. } | GenomeFileAnswer::Queued { .. } => Err(failure(GenomeFileError::EngineGone)),
     }
 }
 
@@ -235,7 +328,9 @@ fn genome_file(routes: &GenomeRoutes, request: GenomeFileRequest, header: Option
             body: bytes,
         },
         GenomeFileAnswer::Failed(error) => failure(error),
-        GenomeFileAnswer::Saved { .. } | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => failure(GenomeFileError::EngineGone),
+        GenomeFileAnswer::Saved { .. } | GenomeFileAnswer::Queued { .. } | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => {
+            failure(GenomeFileError::EngineGone)
+        }
     }
 }
 
@@ -265,12 +360,7 @@ fn save(routes: &GenomeRoutes, _query: &str, body: Vec<u8>) -> FileResponse {
         genome_id,
     }) = request
     else {
-        return FileResponse {
-            status: 400,
-            content_type: "text/plain; charset=utf-8",
-            header: None,
-            body: b"Request payload could not be parsed\r\n".to_vec(),
-        };
+        return unreadable();
     };
     match routes.genome_files.ask(GenomeFileRequest::Save {
         file_path,
@@ -285,7 +375,19 @@ fn save(routes: &GenomeRoutes, _query: &str, body: Vec<u8>) -> FileResponse {
             },
         ),
         GenomeFileAnswer::Failed(error) => failure(error),
-        GenomeFileAnswer::File(_) | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => failure(GenomeFileError::EngineGone),
+        GenomeFileAnswer::File(_) | GenomeFileAnswer::Queued { .. } | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => {
+            failure(GenomeFileError::EngineGone)
+        }
+    }
+}
+
+/// A JSON body that can't be read
+fn unreadable() -> FileResponse {
+    FileResponse {
+        status: 400,
+        content_type: "text/plain; charset=utf-8",
+        header: None,
+        body: b"Request payload could not be parsed\r\n".to_vec(),
     }
 }
 
@@ -351,6 +453,11 @@ fn failure(error: GenomeFileError) -> FileResponse {
             400,
             "UnknownRegion",
             "The brain has no region with this region_id. The brain is unchanged",
+        ),
+        GenomeFileError::AmalgamationPending => (
+            400,
+            "AmalgamationAlreadyPending",
+            "Amalgamation already pending; cancel it first via /v1/genome/amalgamation_cancellation",
         ),
     };
     error_reply(status, name, message)

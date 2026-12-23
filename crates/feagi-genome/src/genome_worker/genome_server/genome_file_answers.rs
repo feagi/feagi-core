@@ -31,6 +31,11 @@ pub(crate) enum Asked {
         file_name: Option<String>,
         reply: GenomeFileReply,
     },
+    /// For the genome manager, which has a brain, to carry out
+    Queue {
+        source: GenomeSource,
+        reply: GenomeFileReply,
+    },
 }
 
 impl GenomeFiles {
@@ -72,6 +77,7 @@ impl GenomeFiles {
         let (request, reply) = question.into_parts();
         let (request, designer) = match (request, designer) {
             (GenomeFileRequest::Load { source, file_name }, _) => return Asked::Load { source, file_name, reply },
+            (GenomeFileRequest::Queue { source }, Ok(_)) => return Asked::Queue { source, reply },
             (request, Ok(designer)) => (request, designer),
             (_, Err(error)) => {
                 reply.send(GenomeFileAnswer::Failed(error));
@@ -80,7 +86,7 @@ impl GenomeFiles {
         };
         match request {
             // Handled above
-            GenomeFileRequest::Load { .. } => {}
+            GenomeFileRequest::Load { .. } | GenomeFileRequest::Queue { .. } => {}
             GenomeFileRequest::Give => give(designer.to_storage(), None, reply),
             GenomeFileRequest::GiveRegion { region } => give(designer.to_storage(), Some(region), reply),
             GenomeFileRequest::Save {
