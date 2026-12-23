@@ -48,13 +48,13 @@ fn hz(frequency: f64) -> TargetFrequency {
 }
 
 fn set_timestep(requester: &mut Requester, simulation_timestep: f64) -> Result<CreateSimulationTimestepFeagiRequestMessageResponse, CreateSimulationTimestepFeagiRequestMessageError> {
-    let request = BurstEngineRequests::CreateSimulationTimestep(CreateSimulationTimestepFeagiRequestMessage { simulation_timestep });
+    let request = BurstEngineRequests::CreateSimulationTimestep(CreateSimulationTimestepFeagiRequestMessage { change_agent_id: None, simulation_timestep });
     let BurstEngineResponses::CreateSimulationTimestep(response) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
     response
 }
 
 fn edit_config(requester: &mut Requester, burst_frequency_hz: Option<f64>) -> Result<EditConfigFeagiRequestMessageResponse, EditConfigFeagiRequestMessageError> {
-    let request = BurstEngineRequests::EditConfig(EditConfigFeagiRequestMessage { burst_frequency_hz });
+    let request = BurstEngineRequests::EditConfig(EditConfigFeagiRequestMessage { change_agent_id: None, burst_frequency_hz });
     let BurstEngineResponses::EditConfig(response) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
     response
 }

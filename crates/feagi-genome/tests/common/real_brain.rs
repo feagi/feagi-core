@@ -428,7 +428,7 @@ impl RealBrain {
         let mut inputs = reply.regions[&region_id].designated_inputs.clone();
         inputs.push(area.to_string());
         let edit = serde_json::from_value(serde_json::json!({"region_id": region_id, "designated_inputs": inputs})).unwrap();
-        let request = RegionRequests::EditRegion(EditRegionFeagiRequestMessage { edit });
+        let request = RegionRequests::EditRegion(EditRegionFeagiRequestMessage { author: Default::default(), edit });
         let RegionResponses::EditRegion(Ok(_)) = block_on_thread(self.requesters.region.make_request(request)).unwrap() else { panic!("the port could not be marked") };
     }
 
@@ -472,7 +472,7 @@ impl RealBrain {
 /// The calls, answered as JSON: what the reply holds, or the name of the error
 impl RealBrain {
     pub fn create(&mut self, region: &BrainRegionID, dimensions: [u32; 3], sub_group: Option<&str>) -> Result<serde_json::Value, serde_json::Value> {
-        let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage {
+        let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage { change_agent_id: None,
             cortical_name: "Created".to_string(),
             cortical_dimensions: dimensions,
             coordinates_3d: [1, 2, 3],
@@ -493,7 +493,7 @@ impl RealBrain {
         let mut body = changes;
         body["cortical_id"] = serde_json::Value::String(id.to_string());
         let edit = serde_json::from_value(body).unwrap();
-        let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit });
+        let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { author: Default::default(), edit });
         let CorticalAreaResponses::EditCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)
     }
@@ -501,14 +501,14 @@ impl RealBrain {
     /// `body` is the body of the call
     pub fn edit_multi(&mut self, body: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
         let edit = serde_json::from_value(body).unwrap();
-        let request = CorticalAreaRequests::EditMultiCorticalArea(EditMultiCorticalAreaFeagiRequestMessage { edit });
+        let request = CorticalAreaRequests::EditMultiCorticalArea(EditMultiCorticalAreaFeagiRequestMessage { author: Default::default(), edit });
         let CorticalAreaResponses::EditMultiCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)
     }
 
     /// Moves areas to groups, with the list of moves as JSON
     pub fn move_groups(&mut self, moves: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
-        let request = CorticalAreaRequests::CreateMoveGroups(CreateMoveGroupsFeagiRequestMessage {
+        let request = CorticalAreaRequests::CreateMoveGroups(CreateMoveGroupsFeagiRequestMessage { change_agent_id: None,
             moves: serde_json::from_value(moves).unwrap(),
             requester_agent_id: None,
         });
@@ -518,14 +518,14 @@ impl RealBrain {
 
     pub fn delete(&mut self, id: &str) -> Result<serde_json::Value, serde_json::Value> {
         let cortical_id = id.parse::<CorticalIdentifierBase64>().unwrap();
-        let request = CorticalAreaRequests::DeleteCorticalArea(DeleteCorticalAreaFeagiRequestMessage { cortical_id });
+        let request = CorticalAreaRequests::DeleteCorticalArea(DeleteCorticalAreaFeagiRequestMessage { change_agent_id: None, cortical_id });
         let CorticalAreaResponses::DeleteCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)
     }
 
     pub fn delete_many(&mut self, ids: &[&str]) -> Result<serde_json::Value, serde_json::Value> {
         let cortical_ids = ids.iter().map(|id| id.parse::<CorticalIdentifierBase64>().unwrap()).collect();
-        let request = CorticalAreaRequests::DeleteMultiCorticalArea(DeleteMultiCorticalAreaFeagiRequestMessage { cortical_ids });
+        let request = CorticalAreaRequests::DeleteMultiCorticalArea(DeleteMultiCorticalAreaFeagiRequestMessage { change_agent_id: None, cortical_ids });
         let CorticalAreaResponses::DeleteMultiCorticalArea(result) = block_on_thread(self.requesters.cortical_area.make_request(request)).unwrap() else { panic!("wrong response") };
         as_json(result)
     }
@@ -572,7 +572,7 @@ impl RealBrain {
 impl RealBrain {
     /// Deletes the mapping between two areas, by their base 64 IDs
     pub fn delete_mapping(&mut self, from: &str, to: &str) -> Result<serde_json::Value, serde_json::Value> {
-        let request = CorticalMappingRequests::DeleteMapping(DeleteMappingFeagiRequestMessage {
+        let request = CorticalMappingRequests::DeleteMapping(DeleteMappingFeagiRequestMessage { change_agent_id: None,
             src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
             dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
         });
@@ -584,7 +584,7 @@ impl RealBrain {
 impl RealBrain {
     /// Replaces the rules of the mapping between two areas, by their base 64 IDs. `rules` is the list of rules of the body of the call
     pub fn edit_mapping_properties(&mut self, from: &str, to: &str, rules: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
-        let request = CorticalMappingRequests::EditMappingProperties(EditMappingPropertiesFeagiRequestMessage {
+        let request = CorticalMappingRequests::EditMappingProperties(EditMappingPropertiesFeagiRequestMessage { change_agent_id: None,
             src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
             dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
             mapping_string: serde_json::from_value(rules).unwrap(),
@@ -597,7 +597,7 @@ impl RealBrain {
 impl RealBrain {
     /// [`Self::edit_mapping_properties`] with the rules as JSON text, as they arrive from Brain Visualizer
     pub fn edit_mapping_properties_text(&mut self, from: &str, to: &str, rules_text: &str) -> Result<serde_json::Value, serde_json::Value> {
-        let request = CorticalMappingRequests::EditMappingProperties(EditMappingPropertiesFeagiRequestMessage {
+        let request = CorticalMappingRequests::EditMappingProperties(EditMappingPropertiesFeagiRequestMessage { change_agent_id: None,
             src_cortical_area: from.parse::<CorticalIdentifierBase64>().unwrap(),
             dst_cortical_area: to.parse::<CorticalIdentifierBase64>().unwrap(),
             mapping_string: serde_json::from_str(rules_text).unwrap(),
@@ -675,7 +675,7 @@ impl RealBrain {
 
 /// A request for a unit with this many channels, with nothing given that need not be. `codings` are pairs of an area and its number
 pub fn unit_message(key: &str, cortical_type: &str, channels: u32, codings: &[(u8, u16)]) -> CreateCorticalAreaFeagiRequestMessage {
-    CreateCorticalAreaFeagiRequestMessage {
+    CreateCorticalAreaFeagiRequestMessage { change_agent_id: None,
         cortical_id: key.to_string(),
         cortical_type: cortical_type.to_string(),
         device_count: WrittenNumber(channels),

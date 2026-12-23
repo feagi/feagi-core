@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 fn create(brain: &mut RealBrain, layout: &Layout, width: u32, at: [i32; 3]) -> String {
-    let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage {
+    let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage { change_agent_id: None,
         cortical_name: "Placed".to_string(),
         cortical_dimensions: [width, 1, 1],
         coordinates_3d: at,
@@ -59,7 +59,7 @@ fn a_new_area_on_a_taken_position_moves_along_x() {
     let source = base_64(&layout.areas[0].0).as_str().to_string();
     let at = position(&mut brain, &source);
     let request = CorticalAreaRequests::CreateClone(
-        feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CreateCloneFeagiRequestMessage {
+        feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CreateCloneFeagiRequestMessage { change_agent_id: None,
             source_area_id: source.parse().unwrap(),
             new_name: "Copy".to_string(),
             coordinates_3d: serde_json::from_value(at.clone()).unwrap(),

@@ -2,6 +2,7 @@
 //! fire ledger and sampler configuration of the neural processing loop.
 //! Converted from the old `burst_engine` endpoints (reference only).
 
+use crate::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
@@ -141,6 +142,7 @@ define_request_message_category! {
             description: "Set the simulation timestep in seconds (converted to burst frequency)",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 simulation_timestep: f64, "New simulation timestep in seconds",
             },
             response: {
@@ -202,6 +204,7 @@ define_request_message_category! {
             path: "config",
             description: "Update burst engine configuration; returns the updated configuration",
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 burst_frequency_hz: Option<f64>, "New burst frequency in Hz (must be positive)",
             },
             response: {

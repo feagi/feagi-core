@@ -151,7 +151,7 @@ fn create_and_record<FIQ: FeagiIndexQuantization>(
     graph.connectivity_rules.insert(identifier, (container, Default::default()));
     if let Some((morphology, after)) = recorded_rule(graph, &request.morphology_name) {
         let operation = GenomeChangeOperation::CreateMorphology { morphology_id: request.morphology_name.clone(), morphology };
-        changes.record(operation, None, Some(ChangeSnapshot::Morphology(after)));
+        changes.record(request.change_agent_id.as_ref(), None, operation, None, Some(ChangeSnapshot::Morphology(after)));
     }
     Ok(CreateMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
 }
@@ -166,7 +166,7 @@ fn rename_and_record<FIQ: FeagiIndexQuantization>(
     let after = find_morphology_definition(graph, &renamed.new_morphology_id).map(ChangeSnapshot::Morphology);
     let operation =
         GenomeChangeOperation::RenameMorphology { old_id: renamed.old_morphology_id.clone(), new_id: renamed.new_morphology_id.clone() };
-    changes.record(operation, before, after);
+    changes.record(request.change_agent_id.as_ref(), None, operation, before, after);
     Ok(renamed)
 }
 
@@ -177,7 +177,8 @@ fn delete_and_record<FIQ: FeagiIndexQuantization>(
 ) -> Result<DeleteMorphologyFeagiRequestMessageResponse, DeleteMorphologyFeagiRequestMessageError> {
     let before = find_morphology_definition(graph, &request.morphology_name).map(ChangeSnapshot::Morphology);
     let deleted = delete_morphology(graph, &request.morphology_name)?;
-    changes.record(GenomeChangeOperation::DeleteMorphology { morphology_id: request.morphology_name.clone() }, before, None);
+    let operation = GenomeChangeOperation::DeleteMorphology { morphology_id: request.morphology_name.clone() };
+    changes.record(request.change_agent_id.as_ref(), None, operation, before, None);
     Ok(deleted)
 }
 
@@ -302,7 +303,7 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
     })?;
     if let Some((morphology, after)) = recorded_rule(graph, &request.morphology_name) {
         let operation = GenomeChangeOperation::UpdateMorphology { morphology_id: request.morphology_name.clone(), morphology };
-        changes.record(operation, before, Some(ChangeSnapshot::Morphology(after)));
+        changes.record(request.change_agent_id.as_ref(), None, operation, before, Some(ChangeSnapshot::Morphology(after)));
     }
     Ok(EditMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
 }

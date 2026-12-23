@@ -1,6 +1,7 @@
 //! What the brain server reads and writes as the old interface did, so that its programs go on working. Nothing else
 //! depends on it: the REST server reads and answers as the messages say if it is not given [`OldFormats`]
 
+mod authors;
 mod body_and_query;
 mod refusals;
 mod replies;
@@ -8,6 +9,7 @@ mod requests;
 
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};
+use feagi_genome::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use feagi_interop::transport::rest::server::server_basis::{ReadError, RestForm, RestReply, SentRequest};
 use serde::de::DeserializeOwned;
 
@@ -24,11 +26,21 @@ pub trait OldCalls: FeagiRequestCategory {
     fn write(response: Self::ResponseEnum) -> RestReply<Self::ResponseEnum> {
         RestReply::AsMessage(response)
     }
+
+    /// Says who asks, in the calls that change the genome
+    fn set_author(_request: &mut Self::RequestEnum, _author: Option<ChangeAuthorId>) {}
 }
 
 impl<Category: OldCalls> RestForm<Category> for OldFormats {
     fn read(call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
-        <Category as OldCalls>::read(call, sent)
+        // One that can't be an ID is refused, whatever the call
+        let author = match sent.agent_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => Some(ChangeAuthorId::new(id).ok_or(ReadError::Unreadable)?),
+            None => None,
+        };
+        let mut request = <Category as OldCalls>::read(call, sent)?;
+        Category::set_author(&mut request, author);
+        Ok(request)
     }
 
     fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum> {

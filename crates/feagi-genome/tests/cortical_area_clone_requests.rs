@@ -20,7 +20,7 @@ fn brain() -> (RealBrain, Layout) {
 
 /// The call, answered as JSON: what the reply holds, or the name of the error
 fn clone(brain: &mut RealBrain, source: &str, region: Option<String>, with_mappings: bool) -> Value {
-    let request = CorticalAreaRequests::CreateClone(CreateCloneFeagiRequestMessage {
+    let request = CorticalAreaRequests::CreateClone(CreateCloneFeagiRequestMessage { change_agent_id: None,
         source_area_id: source.parse().unwrap(),
         new_name: "Clone".to_string(),
         coordinates_3d: POSITION,

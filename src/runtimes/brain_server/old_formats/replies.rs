@@ -1,10 +1,12 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
+use super::authors;
+use feagi_genome::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use super::OldCalls;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
-use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
+use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineRequests, BurstEngineResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
@@ -12,8 +14,8 @@ use feagi_genome::genome_worker::genome_server::requests::categories::evolution:
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{FeagiGenomeRequestCategory, GenomeRequestCategory, GenomeResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityResponses;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
-    AgentRequestCategory, CorticalMappingRequestCategory, CorticalMappingResponses, ModulatorRequestCategory, ModulatorResponses,
-    MorphologyResponses, RegionRequestCategory, RegionResponses,
+    AgentRequestCategory, CorticalMappingRequestCategory, CorticalMappingRequests, CorticalMappingResponses, ModulatorRequestCategory,
+    ModulatorRequests, ModulatorResponses, MorphologyResponses, RegionRequestCategory, RegionRequests, RegionResponses,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::RestReply;
@@ -97,6 +99,10 @@ pub(super) fn morphology(response: MorphologyResponses) -> RestReply<MorphologyR
 }
 
 impl OldCalls for BurstEngineRequestCategory {
+    fn set_author(request: &mut BurstEngineRequests, author: Option<ChangeAuthorId>) {
+        authors::burst_engine(request, author);
+    }
+
     fn write(response: BurstEngineResponses) -> RestReply<BurstEngineResponses> {
         use BurstEngineResponses::*;
         let body = match &response {
@@ -122,6 +128,10 @@ impl OldCalls for ConnectomeRequestCategory {
 }
 
 impl OldCalls for CorticalMappingRequestCategory {
+    fn set_author(request: &mut CorticalMappingRequests, author: Option<ChangeAuthorId>) {
+        authors::cortical_mapping(request, author);
+    }
+
     fn write(response: CorticalMappingResponses) -> RestReply<CorticalMappingResponses> {
         use CorticalMappingResponses::*;
         let body = match &response {
@@ -144,6 +154,10 @@ impl OldCalls for GenomeRequestCategory {
 }
 
 impl OldCalls for ModulatorRequestCategory {
+    fn set_author(request: &mut ModulatorRequests, author: Option<ChangeAuthorId>) {
+        authors::modulator(request, author);
+    }
+
     fn write(response: ModulatorResponses) -> RestReply<ModulatorResponses> {
         use ModulatorResponses::*;
         let body = match &response {
@@ -156,6 +170,10 @@ impl OldCalls for ModulatorRequestCategory {
 }
 
 impl OldCalls for RegionRequestCategory {
+    fn set_author(request: &mut RegionRequests, author: Option<ChangeAuthorId>) {
+        authors::region(request, author);
+    }
+
     fn write(response: RegionResponses) -> RestReply<RegionResponses> {
         use RegionResponses::*;
         let body = match &response {

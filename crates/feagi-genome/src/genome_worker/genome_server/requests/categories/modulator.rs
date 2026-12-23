@@ -1,6 +1,7 @@
 //! Modulators: signals that change how areas and connections work while an area they watch fires. Converted from the old `modulator`
 //! endpoints, which name a modulator by its `modulator_id`: its name, which users pick
 
+use crate::genome_worker::genome_server::requests::change_author::{ChangeAuthorId, ChangeAuthor};
 use super::cortical_area::ModulatorUserInfo;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
@@ -212,6 +213,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 name: ModulatorName, "Its name, as modulator_id",
                 settings: ModulatorInfo, "What reading a modulator gives",
             },
@@ -228,6 +230,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 name: ModulatorName, "Its name, as modulator_id",
                 settings: ModulatorInfo, "What reading a modulator gives",
             },
@@ -241,6 +244,7 @@ define_request_message_category! {
             description: "Rename a modulator. Everything that uses it goes on using it",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 old_modulator_id: String, "Current name",
                 new_modulator_id: String, "New name",
             },
@@ -258,6 +262,7 @@ define_request_message_category! {
             description: "Delete a modulator that nothing uses, and the area it made to start it. An area that was there before stays",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 modulator_id: String, "Name of the modulator",
                 force: Option<bool>, "Accepted from older programs, without effect: one in use is never deleted",
             },

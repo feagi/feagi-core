@@ -41,7 +41,7 @@ fn create(requesters: &mut Requesters, brain_region_id: String, cortical_dimensi
 }
 
 fn create_at(requesters: &mut Requesters, brain_region_id: String, cortical_dimensions: [u32; 3], coordinates_2d: Option<[Option<i32>; 2]>) -> CreateResult {
-    let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage {
+    let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage { change_agent_id: None,
         cortical_name: "Custom".to_string(),
         cortical_dimensions,
         coordinates_3d: [4, -5, 6],
@@ -91,7 +91,7 @@ fn custom_area_is_created_in_the_genome_and_the_connectome() {
 #[test]
 fn custom_area_keeps_the_sub_group_it_was_created_with() {
     asked_by(|requesters, _, inner| {
-        let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage {
+        let request = CorticalAreaRequests::CreateCustomCorticalArea(CreateCustomCorticalAreaFeagiRequestMessage { change_agent_id: None,
             cortical_name: "Custom".to_string(),
             cortical_dimensions: [1, 1, 1],
             coordinates_3d: [4, -5, 6],

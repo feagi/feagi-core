@@ -1,6 +1,7 @@
 //! Cortical mappings: the synaptic connection rules between a source and a destination cortical
 //! area. Converted from the old `cortical_mapping` endpoints.
 
+use crate::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
@@ -359,6 +360,7 @@ define_request_message_category! {
             description: "Replace the connection rules from one cortical area to another and regenerate synapses",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
                 dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
                 mapping_string: Vec<MappingRule>, "New connection rules; empty removes the mapping",
@@ -425,6 +427,7 @@ define_request_message_category! {
             description: "Delete the mapping from one cortical area to another, pruning its synapses",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 src_cortical_area: CorticalIdentifierBase64, "Source cortical area ID",
                 dst_cortical_area: CorticalIdentifierBase64, "Destination cortical area ID",
             },

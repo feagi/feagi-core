@@ -56,7 +56,7 @@ fn read(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64) -> Va
 fn edit(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64, body: Value) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let OwnCorticalAreaChanges { changes, read_only, unknown } = serde_json::from_value(body).unwrap();
     let edit = CorticalAreaEdit { cortical_id: cortical_id.clone(), changes, read_only, unknown };
-    let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit });
+    let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { author: Default::default(), edit });
     let CorticalAreaResponses::EditCorticalArea(result) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
     result.map(|response| response.result)
 }
@@ -70,7 +70,7 @@ fn edit_multiple(
     body["cortical_id_list"] = json!([]);
     let mut edit: MultiCorticalAreaEdit = serde_json::from_value(body).unwrap();
     edit.cortical_id_list = cortical_ids.iter().map(|id| (*id).clone()).collect();
-    let request = CorticalAreaRequests::EditMultiCorticalArea(EditMultiCorticalAreaFeagiRequestMessage { edit });
+    let request = CorticalAreaRequests::EditMultiCorticalArea(EditMultiCorticalAreaFeagiRequestMessage { author: Default::default(), edit });
     let CorticalAreaResponses::EditMultiCorticalArea(result) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
     result.map(|response| response.result)
 }

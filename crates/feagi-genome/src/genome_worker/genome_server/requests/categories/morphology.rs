@@ -1,6 +1,7 @@
 //! Morphologies: named connection patterns (vectors, patterns, functions, composite) used by
 //! cortical mappings. Converted from the old `morphology` endpoints.
 
+use crate::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
@@ -248,6 +249,7 @@ define_request_message_category! {
             description: "Create a new morphology",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 morphology_name: String, "Name of the new morphology",
                 morphology_type: String, "vectors, patterns or randomizer. Functions are built in, composite is not implemented",
                 morphology_parameters: MorphologyParameters, "Type specific parameters",
@@ -299,6 +301,7 @@ define_request_message_category! {
             description: "Change what a morphology connects, and connect every mapping that uses it anew. What those mappings learned is lost",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 morphology_name: String, "Name of the morphology to update",
                 morphology_type: String, "vectors, patterns or randomizer. Functions are built in, composite is not implemented",
                 morphology_parameters: MorphologyParameters, "Type specific parameters",
@@ -313,6 +316,7 @@ define_request_message_category! {
             description: "Rename a morphology and update all references to it in the genome",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 old_morphology_id: String, "Current name",
                 new_morphology_id: String, "New name",
             },
@@ -338,6 +342,7 @@ define_request_message_category! {
             description: "Delete a morphology that no mapping uses",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 morphology_name: String,
             },
             response: {

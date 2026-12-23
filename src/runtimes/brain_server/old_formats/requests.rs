@@ -1,5 +1,7 @@
 //! The other forms of a body that the old interface took. A body not in the old form is read as the message says
 
+use super::authors;
+use feagi_genome::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use super::{as_sent, replies, OldCalls};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
@@ -16,11 +18,15 @@ use feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply,
 use serde::{Deserialize, Deserializer};
 
 impl OldCalls for CorticalAreaRequestCategory {
+    fn set_author(request: &mut CorticalAreaRequests, author: Option<ChangeAuthorId>) {
+        authors::cortical_area(request, author);
+    }
+
     fn read(call: CorticalAreaPathMatch, sent: SentRequest<'_>) -> Result<CorticalAreaRequests, ReadError<CorticalAreaResponses>> {
         // A bare list of IDs
         match (&call, sent.body_as::<Vec<CorticalIdentifierBase64>>()) {
             (CorticalAreaPathMatch::DeleteMultiCorticalArea(_), Some(cortical_ids)) => {
-                Ok(DeleteMultiCorticalAreaFeagiRequestMessage::new(cortical_ids).into())
+                Ok(DeleteMultiCorticalAreaFeagiRequestMessage::new(None, cortical_ids).into())
             }
             (CorticalAreaPathMatch::CreateMultiCorticalAreaProperties(_), Some(cortical_id_list)) => {
                 Ok(CreateMultiCorticalAreaPropertiesFeagiRequestMessage::new(CorticalAreaIdList { cortical_id_list }).into())
@@ -67,13 +73,21 @@ fn given<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D
 }
 
 impl OldCalls for MorphologyRequestCategory {
+    fn set_author(request: &mut MorphologyRequests, author: Option<ChangeAuthorId>) {
+        authors::morphology(request, author);
+    }
+
     fn read(call: MorphologyPathMatch, sent: SentRequest<'_>) -> Result<MorphologyRequests, ReadError<MorphologyResponses>> {
         if matches!(call, MorphologyPathMatch::EditRename(_)) {
+            // A bare pair, old name first. In the message the author stands before the names
+            if let Some((old, new)) = sent.body_as::<(String, String)>() {
+                return Ok(EditRenameFeagiRequestMessage::new(None, old, new).into());
+            }
             if let Some(names) = sent.body_as::<OldRename>() {
                 let old = names.old_morphology_id.or(names.old_morphology_name);
                 let new = names.new_morphology_id.or(names.new_morphology_name);
                 if let (Some(old), Some(new)) = (old, new) {
-                    return Ok(EditRenameFeagiRequestMessage::new(old, new).into());
+                    return Ok(EditRenameFeagiRequestMessage::new(None, old, new).into());
                 }
             }
         }

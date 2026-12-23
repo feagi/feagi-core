@@ -100,12 +100,16 @@ fn start_server(genome: StorageGenome) -> (DesignerBrainServerWorker, SocketAddr
 fn a_morphology_edit_is_listed_with_its_shape() {
     let (_server, address) = start_server(start_genome());
     let made = json!({"morphology_name": "v", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[0, 0, 0]]}});
-    let (status, reply) = call(address, "POST", "/v1/morphology/morphology", Some(&made), None);
+    let (status, reply) = call(address, "POST", "/v1/morphology/morphology", Some(&made), Some("tool-1"));
     assert_eq!(status, 200, "{reply}");
     let (status, page) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
     assert_eq!(status, 200, "{page}");
+    println!("{page}");
     assert_eq!(page["latest_sequence"], 1, "{page}");
     assert_eq!(page["changes"][0]["operation"]["kind"], "create_morphology", "{page}");
+    assert_eq!(page["changes"][0]["agent_id"], "tool-1", "{page}");
+    let (status, reply) = call(address, "POST", "/v1/morphology/morphology", Some(&made), Some(&"a".repeat(129)));
+    assert_eq!(status, 400, "{reply}");
 }
 
 /// A server with one recorded change, and its start genome as a file

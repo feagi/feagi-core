@@ -3,6 +3,7 @@
 //!
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
+use crate::genome_worker::genome_server::requests::change_author::{ChangeAuthorId, ChangeAuthor};
 use crate::basis::error_words::ErrorWords;
 use super::cortical_mapping::{MappingRule, MappingRuleFieldType, PlasticityNumber};
 use super::stub_errors::LegacyStubError;
@@ -1565,6 +1566,7 @@ define_request_message_category! {
             description: "Create the cortical areas of an IPU (sensory) or OPU (motor) cortical unit in the root brain region, one per sub-unit, with the unit's default topology. An area of the same group and data type that exists already keeps its name, place and settings. If it has another size or device count than asked for, it is resized as by editing it (refused if memory areas would forget, unless forget_memories is given), and the missing areas of the unit are created. Asking twice changes nothing the second time. If an area fails after others were resized, the reply is that error alone: those stay resized, what was forgotten for them stays forgotten, and neither is listed",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 cortical_id: String, "IPU/OPU type key, e.g. 'isvi' or 'omot'",
                 cortical_type: String, "'IPU' or 'OPU'",
                 device_count: WrittenNumber, "Number of devices; scales X of each sub-unit. A number or text",
@@ -1597,6 +1599,7 @@ define_request_message_category! {
             description: "Create a custom cortical area, or a memory area (sub_group_id MEMORY), inside a brain region. A memory area gets the default settings, which an edit can change",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 cortical_name: String, "Name of the new area",
                 cortical_dimensions: [u32; 3], "Dimensions [x, y, z]",
                 coordinates_3d: [i32; 3], "Position [x, y, z]",
@@ -1620,6 +1623,7 @@ define_request_message_category! {
             description: "Clone a custom cortical area, optionally with its incoming and outgoing mappings. What those learned is not cloned. Memory areas are refused for now",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 source_area_id: CorticalIdentifierBase64, "Base64 ID of the area to clone",
                 new_name: String, "Name of the clone",
                 coordinates_3d: [i32; 3], "3D position of the clone",
@@ -1638,6 +1642,7 @@ define_request_message_category! {
             description: "Move areas of sensor and motor units to other groups, all or none. All move at once, so two areas can swap. IDs, neurons and mappings stay",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 moves: Vec<GroupMove>, "The areas, each with its new group (non-empty)",
                 requester_agent_id: Option<String>, "Accepted for older programs, and changes nothing. An area in use can't move, whoever asks",
             },
@@ -1682,6 +1687,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 edit: CorticalAreaEdit, "`cortical_id`, and whichever properties to change",
             },
             response: {
@@ -1695,6 +1701,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 edit: MultiCorticalAreaEdit, "`cortical_id_list`, the changes to all of them, and under the ID of any of them the changes to only it",
             },
             response: {
@@ -1766,6 +1773,7 @@ define_request_message_category! {
             description: "Delete a cortical area with all its neurons and synapses",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 cortical_id: CorticalIdentifierBase64, "Base64 ID of the area to delete",
             },
             response: {
@@ -1779,6 +1787,7 @@ define_request_message_category! {
             description: "Delete several cortical areas. All are checked first, so one that can't be deleted refuses all",
             alloc_only: true,
             payload: {
+                change_agent_id: Option<ChangeAuthorId>, "Who asks. Over REST the X-FEAGI-Agent-Id header",
                 cortical_ids: Vec<CorticalIdentifierBase64>, "IDs of the areas to delete (non-empty)",
             },
             response: {

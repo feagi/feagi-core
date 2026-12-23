@@ -26,7 +26,7 @@ fn parameters_of(parameters: Value) -> MorphologyParameters {
 fn create(brain: &mut RealBrain, name: &str, vectors: Value) -> Value {
     ask(
         brain,
-        MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage {
+        MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage { change_agent_id: None,
             morphology_name: name.to_string(),
             morphology_type: "vectors".to_string(),
             morphology_parameters: parameters_of(json!({"vectors": vectors})),
@@ -37,7 +37,7 @@ fn create(brain: &mut RealBrain, name: &str, vectors: Value) -> Value {
 fn edit(brain: &mut RealBrain, name: &str, kind: &str, parameters: Value) -> Value {
     ask(
         brain,
-        MorphologyRequests::EditMorphology(EditMorphologyFeagiRequestMessage {
+        MorphologyRequests::EditMorphology(EditMorphologyFeagiRequestMessage { change_agent_id: None,
             morphology_name: name.to_string(),
             morphology_type: kind.to_string(),
             morphology_parameters: parameters_of(parameters),
@@ -48,7 +48,7 @@ fn edit(brain: &mut RealBrain, name: &str, kind: &str, parameters: Value) -> Val
 fn rename(brain: &mut RealBrain, from: &str, to: &str) -> Value {
     ask(
         brain,
-        MorphologyRequests::EditRename(EditRenameFeagiRequestMessage {
+        MorphologyRequests::EditRename(EditRenameFeagiRequestMessage { change_agent_id: None,
             old_morphology_id: from.to_string(),
             new_morphology_id: to.to_string(),
         }),
@@ -58,7 +58,7 @@ fn rename(brain: &mut RealBrain, from: &str, to: &str) -> Value {
 fn delete(brain: &mut RealBrain, name: &str) -> Value {
     ask(
         brain,
-        MorphologyRequests::DeleteMorphology(DeleteMorphologyFeagiRequestMessage {
+        MorphologyRequests::DeleteMorphology(DeleteMorphologyFeagiRequestMessage { change_agent_id: None,
             morphology_name: name.to_string(),
         }),
     )

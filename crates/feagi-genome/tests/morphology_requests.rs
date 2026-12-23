@@ -34,7 +34,7 @@ fn responses_to(requests: Vec<MorphologyRequests>) -> Vec<Value> {
 }
 
 fn create(name: &str, morphology_type: &str, morphology_parameters: Value) -> MorphologyRequests {
-    MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage {
+    MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage { change_agent_id: None,
         morphology_name: name.to_string(),
         morphology_type: morphology_type.to_string(),
         morphology_parameters: serde_json::from_value(morphology_parameters).unwrap(),

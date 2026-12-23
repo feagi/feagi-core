@@ -2,6 +2,7 @@
 //! Field names and `kind` tags are those of the old core, so its readers keep working.
 
 use crate::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinition;
+use crate::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
 use feagi_basis::feagi_error;
 use feagi_basis::observability::component;
@@ -169,6 +170,8 @@ impl ChangeLog {
         self.entries.clear();
         self.bytes = 0;
         self.record(
+            None,
+            None,
             GenomeChangeOperation::GenomeLoaded {
                 genome_id: String::new(),
                 genome_title: genome_title.to_string(),
@@ -178,8 +181,15 @@ impl ChangeLog {
         );
     }
 
-    /// Records an edit that was made
-    pub fn record(&mut self, operation: GenomeChangeOperation, before: Option<ChangeSnapshot>, after: Option<ChangeSnapshot>) {
+    /// Records an edit that was made. `group_id` is shared by the changes of one request, none for a request with one change
+    pub fn record(
+        &mut self,
+        agent_id: Option<&ChangeAuthorId>,
+        group_id: Option<&str>,
+        operation: GenomeChangeOperation,
+        before: Option<ChangeSnapshot>,
+        after: Option<ChangeSnapshot>,
+    ) {
         let sequence = self.latest_sequence + 1;
         let change_id = uuid::Uuid::now_v7().to_string();
         let now = SystemTime::now()
@@ -187,11 +197,11 @@ impl ChangeLog {
             .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
         let mut change = GenomeChange {
             sequence,
-            group_id: change_id.clone(),
+            group_id: group_id.map_or_else(|| change_id.clone(), str::to_string),
             change_id,
             timestamp_ms: now,
             recorded_at_ms: now,
-            agent_id: None,
+            agent_id: agent_id.map(|id| id.as_str().to_string()),
             origin: ChangeOrigin::Local,
             source: ChangeSource::Request,
             replayable: !matches!(operation, GenomeChangeOperation::GenomeLoaded { .. }),
@@ -273,7 +283,7 @@ mod tests {
         let mut log = ChangeLog::default();
         assert!(!log.since(0, 1).gap);
         for _ in 0..20_000 {
-            log.record(deleted("v".to_string()), None, None);
+            log.record(None, None, deleted("v".to_string()), None, None);
         }
         assert!(log.entries.len() <= MAX_ENTRIES && log.bytes <= MAX_BYTES);
         assert_eq!(log.bytes, log.entries.iter().map(|change| change.text.len()).sum::<usize>());
@@ -289,6 +299,8 @@ mod tests {
 
         // Too large for one entry, so it is kept without its snapshots
         log.record(
+            None,
+            None,
             deleted("v".to_string()),
             None,
             Some(definition(MorphologyDefinitionParameters::Vectors(vec![[1, 1, 1]; 200_000]))),
@@ -333,7 +345,7 @@ mod tests {
         ];
         let mut log = ChangeLog::default();
         for (operation, snapshot) in cases {
-            log.record(operation, Some(snapshot.clone()), Some(snapshot));
+            log.record(None, None, operation, Some(snapshot.clone()), Some(snapshot));
         }
         let page = log.since(0, MAX_ENTRIES);
         assert_eq!(page.changes.len(), log.entries.len());

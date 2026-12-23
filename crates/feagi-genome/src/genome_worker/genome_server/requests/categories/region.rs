@@ -1,6 +1,7 @@
 //! Brain regions: hierarchical groupings of cortical areas (and child regions), with their
 //! layout coordinates and IO designations. Converted from the old `region` endpoints.
 
+use crate::genome_worker::genome_server::requests::change_author::ChangeAuthor;
 use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
@@ -492,6 +493,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 region: NewRegion, "The new region, each field at the top level",
             },
             response: {
@@ -526,6 +528,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 edit: RegionEdit, "region_id and the properties to change, each at the top level",
             },
             response: {
@@ -539,6 +542,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 relocations: RegionRelocations, "Where each goes, by ID. At the top level, or in a field named regions",
             },
             response: {
@@ -552,6 +556,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 change: RegionParentChange, "region_id (or id) and parent_region_id (or new_parent_region_id, new_parent_id)",
             },
             response: {
@@ -565,6 +570,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 change: AreaRegionChange, "cortical_area_id (or cortical_id, area_id, id) and region_id (or new_region_id, parent_region_id)",
             },
             response: {
@@ -580,6 +586,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 region: RegionIdOnly, "ID of the region to delete, as region_id or id",
             },
             response: {
@@ -593,6 +600,7 @@ define_request_message_category! {
             alloc_only: true,
             flatten: true,
             payload: {
+                author: ChangeAuthor, "change_agent_id: who asks. Over REST the X-FEAGI-Agent-Id header",
                 region: RegionIdOnly, "ID of the region to delete, as region_id or id",
             },
             response: {

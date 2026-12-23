@@ -41,6 +41,8 @@ pub struct SentRequest<'a> {
     pub query: UrlEncodedString<'a>,
     /// None if no body was sent. The body of a Read message is not taken
     pub body: Option<&'a [u8]>,
+    /// The header `X-FEAGI-Agent-Id` as sent. Holds a control character if it is not text
+    pub agent_id: Option<&'a str>,
 }
 
 impl SentRequest<'_> {
@@ -263,6 +265,8 @@ pub mod routing {
     use picoserve::ResponseSent;
     use super::{AsMessages, MessageRefusals, ReadError, Refusal, RestForm, RestReply, SentRequest};
     use core::marker::PhantomData;
+    /// Request header with the ID of the program or agent that asks
+    const AGENT_ID_HEADER: &str = "X-FEAGI-Agent-Id";
     /// Most segments a request path may have. Longer paths are answered with 404
     pub const MAX_PATH_SEGMENTS: usize = 16;
     /// Longest a decoded path segment may be. Paths with longer segments are answered with 404
@@ -469,8 +473,10 @@ pub mod routing {
         #[cfg(feature = "alloc")]
         let mut long_body = alloc::vec::Vec::new();
 
+        // Who asks, for the record of changes
+        let agent_id = request.parts.headers().get(AGENT_ID_HEADER).map(|value| value.as_str().unwrap_or("\0"));
         let read = if method == FeagiMessageEnum::Read || request.body_connection.content_length() == 0 {
-            Some(Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None }))
+            Some(Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None, agent_id }))
         } else {
             let body = request.body_connection.body();
             #[cfg(feature = "alloc")]
@@ -482,7 +488,7 @@ pub mod routing {
             };
             #[cfg(not(feature = "alloc"))]
             let body = body.read_all().await.ok().map(|body| &*body);
-            body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body) }))
+            body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body), agent_id }))
         };
         let response = match read {
             // A clone has its own reply channel, so concurrent requests to the same category do not
