@@ -1,11 +1,15 @@
 //! The most bytes the arrays of the engine may hold. The estimate is the length of every array times the size of what it stores, so it
 //! walks no neurons. It leaves out what memory areas fill while running, which is not limited
 
+use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::{
     RayonConnectome, RayonDataNeuronModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
     RayonTableAxonBundleElement, RayonTableCorticalElement,
 };
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
+use burst_basis::connectome_editing::{
+    ConnectomeEditCheckRoom, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditResultantCheckRoom, ConnectomeEditStep,
+};
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
@@ -175,6 +179,101 @@ pub(super) fn bytes_of_bundle_table_element<FIQ: FeagiIndexQuantization>() -> us
     core::mem::size_of::<RayonTableAxonBundleElement<FIQ>>()
 }
 
+/// Answers if there is room for an edit. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheckRoom<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+    async fn handle_edit(
+        &mut self,
+        edit: ConnectomeEditCheckRoom<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeEditCheckRoom<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        #[cfg(feature = "allow-reshape-edits")]
+        return match self.check_room(&edit, data) {
+            Ok(()) => Ok(ConnectomeEditResultantCheckRoom),
+            Err(error) => Err(ConnectomeEditError::ConnectomeReshapingError(error)),
+        };
+        // Areas can only be added by reshaping, so without it there is no edit to make room for
+        #[cfg(not(feature = "allow-reshape-edits"))]
+        {
+            let _ = (edit, data);
+            Err(ConnectomeEditError::ConnectomeEditingNotAllowed)
+        }
+    }
+}
+
+#[cfg(feature = "allow-reshape-edits")]
+impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
+    /// Bounds every add of the edit: all held, plus all that is added, with nothing taken off for what goes. Holds if only what was
+    /// taken out comes back, with the inputs of one area in a row: the slot array then grows by `input_slots` at the most
+    fn check_room(&self, edit: &ConnectomeEditCheckRoom<FIQ>, data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        use crate::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, with_synapse_model, RayonPhase3Visualization};
+        use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
+        use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
+        use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, fits, number_neurons};
+        use connectome_basis::quantization_levels::MembranePotentialQuantization;
+
+        let new_synapses = edit.new_synapses.quant_to_usize();
+        if !fits::<FIQ::SynapseIndexCountQuant>(data.phase_5_synapse_dynamics.synapses.len(), new_synapses) {
+            return Err(ConnectomeReshapeError::TooManySynapses);
+        }
+        let mut needed = data.estimate_held();
+        let mut new_slots = 0usize;
+        // The largest of the synapse models that enter the named areas, so of those that come back
+        let mut synapse_bytes = 0;
+        for room in &edit.areas {
+            let details = self.area_details(&room.area)?;
+            let (level, neuron_bytes) = with_neuron_model!(
+                details.neuron_model,
+                NM => (<NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL, bytes_per_neuron::<FIQ, NM>()),
+                _ => return Err(ConnectomeReshapeError::UnknownFailure)
+            );
+            let new_neurons = room.new_neurons.quant_to_usize();
+            let input_slots = room.input_slots.quant_to_usize();
+            let neurons = if new_neurons > 0 { new_neurons } else { number_neurons(details) };
+            if new_neurons > 0 {
+                needed = needed
+                    .items(neurons, neuron_bytes)
+                    .items(neurons, bytes_per_spike_train(data.firing.spike_train_bursts(&room.area)))
+                    .bytes(RayonFiring::<FIQ>::bytes_of_groups(neurons))
+                    .bytes(RayonPhase3Visualization::<FIQ>::bytes_of_area(
+                        neurons,
+                        Self::visualization_kind(details.neuron_model),
+                    ));
+                // Not a memory area, as those have no size to change
+                for mapping in data.learned_mappings.mappings.iter().filter(|mapping| mapping.destination == room.area) {
+                    needed = needed.bytes(RayonLearnedMapping::<FIQ>::bytes_always(
+                        mapping.source_slots,
+                        0,
+                        neurons,
+                        mapping.most_links,
+                    ));
+                }
+            }
+
+            new_slots = new_slots.saturating_add(input_slots);
+            let number_slots = data.neuron_input_slots.len_of(level).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            if !fits::<FIQ::SynapseIndexCountQuant>(number_slots, new_slots) {
+                return Err(ConnectomeReshapeError::TooManySynapses);
+            }
+            // Twice, as the rings of an add before are still held while the next makes its own
+            let old_ring = data
+                .delayed_inputs
+                .ring_length_of(data.table_cortical.cortical_lookups.get(room.area).and_then(|area| area.delayed_inputs));
+            let rings = bytes_of_new_rings(level, neurons, input_slots, edit.longest_delay, old_ring);
+            needed = needed.items(input_slots, bytes_per_input_slot(level)).bytes(rings).bytes(rings);
+
+            for bundle in &details.incoming_axon_bundles {
+                let table = data
+                    .table_axon_bundle
+                    .axon_bundle_lookups
+                    .get(*bundle)
+                    .ok_or(ConnectomeReshapeError::UnknownFailure)?;
+                synapse_bytes = synapse_bytes.max(with_synapse_model!(table.synapse_model_quant_identifier, SM => bytes_per_synapse::<FIQ, SM>()));
+            }
+        }
+        needed.items(new_synapses, synapse_bytes).check::<FIQ>(self.most_bytes())
+    }
+}
+
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod tests {
     use super::*;
@@ -198,5 +297,169 @@ mod tests {
         let sum = Estimate::of(10).items(3, 5);
         assert!(sum.check::<FeagiIndexQuantizationLegacy>(25).is_ok());
         assert!(matches!(sum.check::<FeagiIndexQuantizationLegacy>(24), Err(Error::WouldExceedMemory { needed_bytes: 25, most_bytes: 24 })));
+    }
+
+    //region Room for an edit
+
+    use crate::parallel_burst_engines::rayon_engine::area_removal_tests::{Brain, Kind};
+    use crate::parallel_burst_engines::rayon_engine::combined_tests::edit;
+    use crate::parallel_burst_engines::rayon_engine::learned_links_tests::{props, try_learned};
+    use burst_basis::burst_engine::BurstEngine;
+    use burst_basis::connectome_editing::{AreaRoom, ConnectomeEditEnum};
+    use connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
+    use feagi_basis::neurons::CorticalAreaNeuronCount;
+    use burst_basis::connectome_reshaping::{ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputRemove};
+    use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+    use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+    use feagi_basis::parallelism::block_on_thread;
+
+    const INPUT: usize = 1;
+    const RESIZED: usize = 2;
+    const OTHER: usize = 3;
+    const MEMORY: usize = 4;
+    const TWIN: usize = 5;
+    const SPARE: usize = 6;
+
+    fn ask(brain: &mut Brain, question: &ConnectomeEditCheckRoom<FeagiIndexQuantizationLegacy>, most_bytes: u64) -> Result<(), Error> {
+        brain.engine.connectome_allocator.set_most_bytes(most_bytes);
+        let edit: ConnectomeEditEnum<FeagiIndexQuantizationLegacy> = question.clone().into();
+        assert!(!edit.pauses_bursting());
+        match block_on_thread(brain.engine.run_connectome_edit(edit)) {
+            Ok(_) => Ok(()),
+            Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
+            Err(other) => panic!("another error: {other}"),
+        }
+    }
+
+    /// Resizes as the genome will: everything off, the areas removed and added at their new size, everything back with the adds into one
+    /// area in a row. Asks for room first, and then does it all with exactly that as the limit
+    fn resize_by_steps(neurons: usize, delay: u8, has_twin: bool) {
+        let delay = SynapticDelay::new(delay).unwrap();
+        let learned = props(3, 1, 1, 1, PlasticityMode::CoFiring);
+        let mut brain = Brain::without_chance();
+        brain.add(INPUT, 3, Kind::Input, 1.0);
+        brain.add(SPARE, 5, Kind::Relay, 1.0);
+        brain.add(RESIZED, 4, Kind::Relay, 1.0);
+        brain.add(OTHER, 6, Kind::Relay, 1.0);
+        brain.add_memory(MEMORY, 2);
+        brain.add_memory_input(MEMORY, RESIZED);
+        if has_twin {
+            brain.add_twin(TWIN, RESIZED, MEMORY);
+            brain.link(TWIN, OTHER);
+        }
+        brain.link(INPUT, SPARE);
+        brain.link(INPUT, OTHER);
+        brain.link_delayed(INPUT, RESIZED, delay);
+        brain.learn(RESIZED, OTHER);
+        brain.link(RESIZED, RESIZED);
+        brain.link(RESIZED, SPARE);
+        try_learned(&mut brain, MEMORY, RESIZED, learned.clone(), delay, None).unwrap();
+        // Leaves input slots and a bundle index free in front
+        brain.remove_bundle_of_link(usize::from(has_twin));
+        brain.run(20);
+
+        let resized = if has_twin { vec![RESIZED, TWIN] } else { vec![RESIZED] };
+        let size = |brain: &Brain, id: usize| if resized.contains(&id) { neurons } else { brain.placed(id).neurons };
+        let mut detached: Vec<_> = brain
+            .links
+            .iter()
+            .filter(|link| resized.contains(&link.from) || resized.contains(&link.to))
+            .map(|link| (link.to, link.bundle, link.from, link.delay, link.plastic.is_some()))
+            .collect();
+        // The order they come back in: by destination, and there by index
+        detached.sort_by_key(|(to, bundle, ..)| (*to, bundle.quant_to_usize()));
+
+        let mut affected = resized.clone();
+        for (to, ..) in &detached {
+            if !affected.contains(to) {
+                affected.push(*to);
+            }
+        }
+        let areas = affected
+            .iter()
+            .map(|id| {
+                let area = brain.area(*id);
+                let learned_into = brain.engine.connectome_allocator.area_details(&area).unwrap().learned_incoming.len();
+                let synapses: usize = brain
+                    .links
+                    .iter()
+                    .filter(|link| link.to == *id)
+                    .map(|link| size(&brain, link.from) * size(&brain, *id))
+                    .sum();
+                AreaRoom {
+                    area,
+                    new_neurons: CorticalAreaNeuronCount::quant_from_usize_unchecked(if resized.contains(id) { neurons } else { 0 }),
+                    input_slots: SynapseCount::quant_from_usize_unchecked(synapses + learned_into * size(&brain, *id)),
+                }
+            })
+            .collect();
+        let new_synapses = detached.iter().map(|(to, _, from, ..)| size(&brain, *from) * size(&brain, *to)).sum();
+        let question = ConnectomeEditCheckRoom {
+            areas,
+            new_synapses: SynapseCount::quant_from_usize_unchecked(new_synapses),
+            longest_delay: delay,
+        };
+
+        let before = (brain.state(), brain.lengths(), brain.engine.rayon_data.estimate_held().needed());
+        let Err(Error::WouldExceedMemory { needed_bytes: answer, .. }) = ask(&mut brain, &question, 0) else {
+            panic!("there is no room in 0 bytes")
+        };
+        assert!(matches!(ask(&mut brain, &question, answer - 1), Err(Error::WouldExceedMemory { .. })));
+        assert!(ask(&mut brain, &question, answer).is_ok());
+        assert_eq!(
+            (brain.state(), brain.lengths(), brain.engine.rayon_data.estimate_held().needed()),
+            before,
+            "asking changes nothing"
+        );
+
+        for (_, bundle, ..) in detached.iter().rev() {
+            brain.try_remove_bundle(*bundle).unwrap();
+        }
+        let (memory, area) = (brain.area(MEMORY), brain.area(RESIZED));
+        edit(
+            &mut brain.engine,
+            ConnectomeReshapeStepLearnedMappingRemove {
+                source_index: memory,
+                destination_index: area,
+            }
+            .into(),
+        );
+        edit(
+            &mut brain.engine,
+            ConnectomeReshapeStepMemoryInputRemove {
+                source_index: area,
+                memory_index: memory,
+            }
+            .into(),
+        );
+        for id in resized.iter().rev() {
+            brain.remove(*id);
+        }
+        // Each add panics if it is refused
+        brain.add(RESIZED, neurons, Kind::Relay, 1.0);
+        brain.add_memory_input(MEMORY, RESIZED);
+        if has_twin {
+            brain.add_twin(TWIN, RESIZED, MEMORY);
+        }
+        try_learned(&mut brain, MEMORY, RESIZED, learned, delay, None).unwrap();
+        for (to, bundle, from, delay, is_plastic) in detached {
+            if is_plastic {
+                brain.learn_delayed(from, to, delay);
+            } else {
+                brain.link_delayed(from, to, delay);
+            }
+            assert_eq!(brain.links.last().unwrap().bundle, bundle, "each gets its old index");
+        }
+        brain.check_integrity();
+        let held = brain.engine.rayon_data.estimate_held().needed();
+        assert!(held <= answer, "{held} bytes held, {answer} answered");
+        brain.run(20);
+    }
+
+    #[test]
+    fn a_resize_in_steps_fits_in_what_the_engine_answers_for_it() {
+        for (neurons, delay, has_twin) in [(1, 1, false), (4, 3, false), (40, 1, false), (2, 5, true), (90, 1, true), (300, 8, true)] {
+            resize_by_steps(neurons, delay, has_twin);
+        }
     }
 }

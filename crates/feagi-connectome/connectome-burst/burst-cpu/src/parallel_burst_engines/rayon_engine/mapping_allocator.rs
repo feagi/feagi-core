@@ -135,7 +135,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             data,
         )?;
         self.area_details_mut(&source_index)?.outgoing_axon_bundles.push(axon_bundle);
-        self.area_details_mut(&destination_index)?.incoming_axon_bundles.push(axon_bundle);
+        // By index, so a mapping added again under its old index gets its old place among the inputs
+        let incoming = &mut self.area_details_mut(&destination_index)?.incoming_axon_bundles;
+        let place = incoming.partition_point(|listed| listed.quant_to_usize() < axon_bundle.quant_to_usize());
+        incoming.insert(place, axon_bundle);
 
         self.lay_out_input_slots(&destination_index, input_slots_plan, data)?;
         self.recount_outgoing_connections(&source_index, data)?;
@@ -535,4 +538,54 @@ pub(super) fn take_first_fit_or_end(free: &mut Vec<Range<usize>>, count: usize, 
         _ => length,
     };
     start..start + count
+}
+
+//region Tests
+
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod tests {
+    use crate::parallel_burst_engines::rayon_engine::area_removal_tests::{Brain, Kind};
+    use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+
+    /// The input slot of every synapse, mapping by mapping in the order given
+    fn input_slots(brain: &Brain, mappings: [usize; 3]) -> Vec<Vec<usize>> {
+        let data = &brain.engine.rayon_data;
+        mappings
+            .map(|from| {
+                let table = data.table_axon_bundle.axon_bundle_lookups.get(brain.bundle_of(from, 4)).unwrap();
+                let start = table.engine_synapse_start.quant_to_usize();
+                let synapses = &data.phase_5_synapse_dynamics.synapses.store()[start..start + table.number_synapses.quant_to_usize()];
+                synapses.iter().map(|synapse| synapse.output_slot.quant_to_usize()).collect()
+            })
+            .into()
+    }
+
+    #[test]
+    fn a_mapping_added_again_under_its_old_index_gets_its_old_place_among_the_inputs() {
+        let mut brain = Brain::without_chance();
+        for (id, neurons) in [(1, 2), (2, 3), (3, 4), (4, 3)] {
+            brain.add(id, neurons, Kind::Relay, 1.0);
+        }
+        let sources = [1, 2, 3];
+        for from in sources {
+            brain.link(from, 4);
+        }
+        let listed = |brain: &Brain| {
+            brain
+                .engine
+                .connectome_allocator
+                .area_details(&brain.area(4))
+                .unwrap()
+                .incoming_axon_bundles
+                .clone()
+        };
+        let before = (listed(&brain), input_slots(&brain, sources));
+        for from in sources {
+            let bundle = brain.bundle_of(from, 4);
+            brain.try_remove_bundle(bundle).unwrap();
+            brain.link(from, 4);
+            assert_eq!(brain.bundle_of(from, 4), bundle);
+            assert_eq!((listed(&brain), input_slots(&brain, sources)), before, "from area {from}");
+        }
+    }
 }
