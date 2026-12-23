@@ -9,14 +9,7 @@ pub struct BurstIndex(u16);
 impl BurstIndex {
     /// Burst index starts counting at the half way point of u16
     pub const HALF_WAY: BurstIndex = BurstIndex(u16::MAX / 2);
-
-    /// Stands for something that has not happened. Every burst that runs has at least the index
-    /// [`Self::HALF_WAY`], so this is at least that many bursts ago
-    pub const NEVER: BurstIndex = BurstIndex(0);
-
-    /// How many bursts run from one rollover to the next
-    const BURSTS_PER_ROUND: u16 = u16::MAX - u16::MAX / 2 + 1;
-
+    
     pub fn get_u16(&self) -> &u16 {
         &self.0
     }
@@ -31,13 +24,6 @@ impl BurstIndex {
             self.0 += 1;
             false
         }
-    }
-
-    /// Must run on every stored index when [`Self::increment_with_rollover`] gave true for the current
-    /// one, so that the number of bursts between them stays right. Anything too long ago for that
-    /// becomes [`Self::NEVER`]
-    pub fn shift_back_after_rollover(&mut self) {
-        self.0 = self.0.saturating_sub(Self::BURSTS_PER_ROUND);
     }
 }
 
@@ -68,45 +54,5 @@ impl BurstDelta {
 
     pub fn get_u16(&self) -> &u16 {
         &self.0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn distances_stay_right_over_a_rollover() {
-        let mut now = BurstIndex::HALF_WAY;
-        while now.0 < u16::MAX - 2 {
-            assert!(!now.increment_with_rollover());
-        }
-        let mut stored = now;
-        let mut never = BurstIndex::NEVER;
-        for bursts_ago in 1..=10 {
-            if now.increment_with_rollover() {
-                stored.shift_back_after_rollover();
-                never.shift_back_after_rollover();
-            }
-            assert_eq!(*BurstDelta::from_burst_indexes(&now, &stored).get_u16(), bursts_ago);
-            assert!(*BurstDelta::from_burst_indexes(&now, &never).get_u16() >= BurstIndex::HALF_WAY.0);
-        }
-        assert_eq!(never, BurstIndex::NEVER);
-    }
-
-    #[test]
-    fn a_round_is_as_long_as_the_constant_says() {
-        let mut now = BurstIndex::HALF_WAY;
-        let mut bursts = 1;
-        while !now.increment_with_rollover() {
-            bursts += 1;
-        }
-        assert_eq!(bursts, u32::from(BurstIndex::BURSTS_PER_ROUND));
-        assert_eq!(now, BurstIndex::HALF_WAY);
-
-        // The first burst of a round is too long ago at the start of the next one
-        let mut first = BurstIndex::HALF_WAY;
-        first.shift_back_after_rollover();
-        assert_eq!(first, BurstIndex::NEVER);
     }
 }
