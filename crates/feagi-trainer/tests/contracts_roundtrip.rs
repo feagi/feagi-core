@@ -1,8 +1,4 @@
-//! Integration tests for the public contracts.
-//!
-//! These exercise the crate as an external consumer would: build each v1 contract from the
-//! public API, serialize to JSON, deserialize, and assert structural equality and that the
-//! `schema_version` is preserved on the wire.
+//! Each v1 contract round trips through JSON and keeps its `schema_version`.
 
 use std::collections::BTreeMap;
 

@@ -1,7 +1,4 @@
-//! Raw event-window preview for an ingested analog corpus.
-//!
-//! Returns physical-unit samples around the first events. This is a view of the
-//! source, not the normalized encoder features.
+//! Physical-unit samples around the first events: a view of the source, not encoder features.
 
 use serde::{Deserialize, Serialize};
 

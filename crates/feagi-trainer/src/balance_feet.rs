@@ -1,11 +1,5 @@
-//! Balance-on-feet co-agent loop.
-//!
-//! The embodiment controller knows no robot and no task: it offers generic physics
-//! primitives (`get_model_info`, `reset_episode`, body springs, body pulses, `measure`).
-//! This module owns every balance decision: spring gain sizing, the support level
-//! schedule, settling, perturbation pulses, support need and effort, and scoring of torso
-//! tilt plus all contact bodies on the floor. Death and a misc reset end the attempt. The
-//! session continues until the phase seeds are done.
+//! Balance-on-feet loop: the Trainer decides support, perturbations and scoring with generic controller primitives.
+//! Death and a misc reset end the attempt.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -239,13 +233,11 @@ pub enum AssistMode {
     /// The stepwise [`SupportSchedule`]: one level per block of attempts.
     #[default]
     Ladder,
-    /// Continuous assist that fades slowly while the robot copes and rises fast on overshoot
-    /// ([`AdaptiveAssist`]). Attempts end on a fall, on a lost stance, or at `attempt_cap_s` (a success when
-    /// the robot stood for `standing_fraction_for_success` of it).
+    /// Assist that fades slowly while coping and rises fast on overshoot ([`AdaptiveAssist`]). Attempts end on fall, lost stance or
+    /// `attempt_cap_s` (success if standing for `standing_fraction_for_success` of it).
     Adaptive,
-    /// The body starts hanging from a vertical spring on the torso and is lowered a step at a
-    /// time, only after it has held upright with its legs carrying the current load
-    /// ([`HarnessRun`]). The test and rules phases run at support 0 with the harness off.
+    /// The body hangs from a vertical spring and is lowered stepwise once it holds its load upright ([`HarnessRun`]).
+    /// Test and rules phases run at support 0, harness off.
     LoweringHarness,
 }
 
@@ -293,13 +285,8 @@ fn default_walk_heading_tolerance_deg() -> f64 {
     30.0
 }
 
-/// The walking goal of a session: forward progress at a pace along a heading. Everything is in SI
-/// units or dimensionless; the torso and foot bodies come from the criterion.
-///
-/// Forward is the unit horizontal vector at the heading in the world frame (degrees from +X toward
-/// +Y). With `forward_heading_deg` set that is a constant of the experiment. Left unset, each
-/// attempt reads the torso's forward axis from the controller's `measure` reply (`heading`) at the
-/// reset pose, so the goal follows the model.
+/// Walking goal: forward progress at a pace along a heading (SI or dimensionless); degrees from world +X toward +Y.
+/// Without `forward_heading_deg`, the torso's heading at reset is read per attempt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WalkGoal {
     /// Target forward speed, m/s (> 0).
@@ -350,9 +337,7 @@ impl WalkGoal {
         [heading.cos(), heading.sin()]
     }
 
-    /// The heading this attempt scores along, degrees: the explicit `forward_heading_deg`, else
-    /// the torso's measured yaw at the reset pose. A reply without a heading is an error, never
-    /// a silent 0.
+    /// The scored heading in degrees: `forward_heading_deg`, else the torso yaw at reset; a reply without one is an error.
     pub fn resolve_heading_deg(&self, torso: &str, reading: &BodyMeasure) -> Result<f64, TrainerError> {
         if let Some(explicit) = self.forward_heading_deg {
             return Ok(explicit);
@@ -392,9 +377,8 @@ impl WalkGoal {
         Ok(())
     }
 
-    /// Rejects a goal that heading cannot be judged for: the net displacement that completes the
-    /// attempt must reach `WALK_MIN_HEADING_DISPLACEMENT_HEIGHTS` torso heights, else the heading
-    /// stays undefined and no attempt can succeed. `reset_height_m` is runtime-only.
+    /// Rejects a goal whose completing displacement is under `WALK_MIN_HEADING_DISPLACEMENT_HEIGHTS` torso heights.
+    /// `reset_height_m` is runtime-only.
     pub fn check_feasible(&self, hold_s: f64, reset_height_m: f64) -> Result<(), TrainerError> {
         let needed = WALK_MIN_HEADING_DISPLACEMENT_HEIGHTS * reset_height_m;
         let (reach, what) = match self.distance_m {
@@ -415,40 +399,16 @@ impl WalkGoal {
     }
 }
 
-/// Operator criterion for one balance-on-feet session.
-///
-/// The controller knows no robot and no task: this struct owns every decision. All durations
-/// are in seconds of simulated time and are converted to bursts with the live burst period
-/// (`burst_period_s`, set by the caller from the running FEAGI burst rate). Spring gains are
-/// sized by the Trainer from the model (see [`size_spring_gains`]); each `support_*` gain
-/// override that is `Some` wins over the sized value. The harness is an anti-tilt torque on
-/// the torso body plus a constant upward force of `level * bws_max_fraction * m_total * g`
-/// (partial body-weight support); it has no position springs, so the legs bear the rest.
-///
-/// Every field after `attempt_cap_s` is optional on the wire and has a default, but Rust
-/// struct literals must name them all: use [`BalanceFeetCriterion::new`] and override fields.
+/// One balance-on-feet session. Seconds of simulated time, converted with `burst_period_s`; `support_*` gains override sized ones.
+/// Harness: anti-tilt torque plus `level * bws_max_fraction * m_total * g` upward. Fields after `attempt_cap_s` default; use `new`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BalanceFeetCriterion {
     /// Body whose +Z axis is compared with world up and which carries the support harness.
     pub torso_body: String,
     /// Bodies that must touch the world (any count). Upright needs every one down.
     pub contact_bodies: Vec<String>,
-    /// The body that has to stay over the feet for the robot to count as upright (for example
-    /// the head). Required, no default; distinct from every contact body. Upright is "head over
-    /// feet": the posture line runs from the support centre (mean CoM position of the contact
-    /// bodies touching now; all contact bodies when none touch) to this body's CoM. The scored
-    /// posture tilt is the angle between that line and the same line on the attempt's first
-    /// sample (the reset pose), turned by the heading change, so a stand pose that does not stack
-    /// the top body over the feet is not counted as lean. The torso tilt stays reported as
-    /// `tilt`, the absolute posture tilt as `posture_tilt`.
-    ///
-    /// The scored posture tilt drives the tolerance cone, the lean and success windows, the learned
-    /// stance-loss tilt, and the fall and upright checks (`max_tilt_deg`, `fall_tilt_deg`). It is
-    /// scored only: the support spring is never steered toward it, so the support resists
-    /// falling past the cone and the brain must learn to bring the head over the feet.
-    /// Sizing (`h0`) stays on the torso's own geometry; `support_need` reads the torso's lean from
-    /// its own reset orientation. Absent in
-    /// an old setup it is empty and `validate` rejects the criterion.
+    /// Body kept over the feet to count as upright (e.g. head), required, not a contact body. Posture tilt is from the support centre to its CoM,
+    /// relative to the reset pose; it drives all tilt rules but never steers the spring. Sizing and `support_need` use the torso.
     #[serde(default)]
     pub posture_top_body: String,
     /// Keyframe the controller resets to at the start of each attempt; empty = model default.
@@ -468,9 +428,7 @@ pub struct BalanceFeetCriterion {
     /// `Fell`. Default 0.25.
     #[serde(default = "default_fall_confirm_s")]
     pub fall_confirm_s: f64,
-    /// During the train phase, one unassisted probe attempt runs after every `probe_every`
-    /// completed training attempts (support 0, no perturbation, no reward, learning frozen).
-    /// 0 turns probes off. Default 5.
+    /// In training, an unassisted probe (support 0, no perturbation or reward, frozen) after every N attempts; 0 off, default 5.
     #[serde(default = "default_probe_every")]
     pub probe_every: u32,
     /// Support level of the first train block (0..1). Default 1.0.
@@ -514,9 +472,7 @@ pub struct BalanceFeetCriterion {
     /// Windows and settle band of the `pushes` table (one row per applied pulse).
     #[serde(default)]
     pub push_tracking: PushTrackingConfig,
-    /// Graduation by time balanced: when `Some`, a support level passes when the MEDIAN
-    /// `balanced_s` over that level's attempts is >= this value (seconds), instead of the
-    /// success rate. `None` keeps the `graduate_success_rate` rule.
+    /// When set, a support level passes on a MEDIAN `balanced_s` of at least this (s), instead of the success rate.
     #[serde(default)]
     pub graduate_balanced_s: Option<f64>,
     /// Override: torso CoM height above the mean contact point used for sizing, m.
@@ -528,21 +484,13 @@ pub struct BalanceFeetCriterion {
     /// Override: rotational damping d_rot, N*m*s/rad.
     #[serde(default)]
     pub support_rot_damping_nm_s_per_rad: Option<f64>,
-    /// Fraction of the whole body's weight the support carries at support level 1 (partial
-    /// body-weight support). The upward force on the torso body is
-    /// `level * bws_max_fraction * m_total * g`. In [0, 0.5]; default 0.5.
+    /// Body weight share the support carries at level 1: upward force `level * bws_max_fraction * m_total * g`. 0 to 0.5, default 0.5.
     #[serde(default = "default_bws_max_fraction")]
     pub bws_max_fraction: f64,
-    /// Standing means only the contact bodies touch the world. When true, a sample counts as
-    /// upright only if no other body (descendants and the world excluded) touches the world.
-    /// Default true. Asks the controller for one extra contact set (`a_except`), scoped with
-    /// `a_within` to the torso's free-joint root so free scene objects never count. A
-    /// controller pack that does not echo `within` in that set's reply fails setup.
+    /// When true (default), upright needs no non-contact body touching the world. The controller must echo `within`, else setup fails.
     #[serde(default = "default_only_contacts_touch")]
     pub only_contacts_touch: bool,
-    /// Standing means staying tall. A sample counts as upright only if the torso body's height
-    /// (CoM z above world z) is at least this fraction of its height on the first sample after
-    /// the reset. 0 turns the check off; otherwise in (0, 1]. Default 0.8.
+    /// Upright needs torso CoM z of at least this fraction of the first sample's after reset; 0 off, else (0, 1], default 0.8.
     #[serde(default = "default_min_height_fraction")]
     pub min_height_fraction: f64,
     /// A sample whose torso is higher than `reset height * (1 + lift_tolerance)` counts as
@@ -575,9 +523,7 @@ pub struct BalanceFeetCriterion {
     /// default 2.
     #[serde(default = "default_cone_min_deg")]
     pub cone_min_deg: f64,
-    /// Adaptive: how far inside this body's measured stance-loss angle the cone may widen. The
-    /// cone limit is `min(max_tilt_deg, learned_loss_tilt * (1 - loss_margin_fraction))`. In
-    /// [0, 1); default 0.2.
+    /// Adaptive cone limit `min(max_tilt_deg, learned_loss_tilt * (1 - this))`. [0, 1), default 0.2.
     #[serde(default = "default_loss_margin_fraction")]
     pub loss_margin_fraction: f64,
     /// Adaptive: how much each fall or lost stance tightens the assist
@@ -614,9 +560,7 @@ pub struct BalanceFeetCriterion {
     /// before the assist tightens (`a_slow += (1 - a_slow) * fail_tighten`). > 0; default 2.
     #[serde(default = "default_lean_grace_s")]
     pub lean_grace_s: f64,
-    /// Adaptive: how little the support may push while the robot still counts as standing by
-    /// itself: a success window needs the support effort at or below this fraction (0.05 = 5% of
-    /// the weight torque). In [0, 1]; default 0.05.
+    /// A success window needs support effort at or below this fraction of the weight torque. [0, 1], default 0.05.
     #[serde(default = "default_idle_fraction")]
     pub idle_fraction: f64,
     /// Adaptive: seconds without a standing stance (see [`sample_is_upright`]) that end the
@@ -638,9 +582,7 @@ pub struct BalanceFeetCriterion {
     /// one contact body down (feet lift in a gait) and success is forward progress at a pace.
     #[serde(default)]
     pub walk: Option<WalkGoal>,
-    /// Episode source only: seconds the controller keeps an ended episode held while it waits for
-    /// the next call from the Trainer; past it the controller releases the hold and resets the
-    /// environment itself. > 0; default 30.
+    /// Episode source only: seconds the controller holds an ended episode before resetting itself. > 0, default 30.
     #[serde(default = "default_episode_hold_timeout_s", alias = "episodeHoldTimeoutS")]
     pub episode_hold_timeout_s: f64,
     /// Lowering harness: load step added to the load target after each earned hold, as a share
@@ -651,14 +593,10 @@ pub struct BalanceFeetCriterion {
     /// as holding. In [0, 1); default 0.05.
     #[serde(default = "default_harness_load_tol")]
     pub harness_load_tol: f64,
-    /// Lowering harness: the anchor freezes when the average foot load over the last this many
-    /// seconds reaches `load target - harness_load_tol`; a shorter spike does not freeze it.
-    /// > 0; default 0.25.
+    /// Lowering harness: freeze the anchor when mean foot load over this many seconds reaches `load target - harness_load_tol`. > 0, default 0.25.
     #[serde(default = "default_harness_freeze_s")]
     pub harness_freeze_s: f64,
-    /// Lowering harness: a step is earned when the average foot load over the last this many
-    /// seconds is at least `load target - harness_load_tol`, with no sag and the tilt within
-    /// the limit throughout. > 0; default 2.
+    /// Lowering harness: a step needs mean foot load `load target - harness_load_tol` for this many seconds, no sag, tilt in limit. > 0, default 2.
     #[serde(default = "default_harness_hold_s")]
     pub harness_hold_s: f64,
     /// Lowering harness: the torso counts as sagging when it is lower than
@@ -692,24 +630,17 @@ pub struct BalanceFeetCriterion {
     /// default 0.5.
     #[serde(default = "default_harness_settle_s")]
     pub harness_settle_s: f64,
-    /// Lowering harness: the load target starts at no less than this share of the body weight;
-    /// lowering down to it pays nothing (below it passive joints can hold a limp body). In
-    /// [0, 1); default 0.2.
+    /// Lowering harness: minimum load target as a body weight share; lowering to it pays nothing. [0, 1), default 0.2.
     #[serde(default = "default_harness_reward_floor")]
     pub harness_reward_floor: f64,
     /// Lowering harness: the body the harness hangs from (the spring attaches here). Empty means
     /// `torso_body`. Sag, tilt and the standing height are still measured on `torso_body`.
     #[serde(default)]
     pub harness_body: String,
-    /// Lowering harness: the feet count as crossed when the stance width, as a share of the reset
-    /// stance width, falls below this. While crossed the anchor pauses lowering, the hold window
-    /// restarts and Pain is paid. `None` (default) turns the check off; `Some(0.0)` means crossed
-    /// only when the feet have swapped sides. In [0, 1).
+    /// Lowering harness: stance width under this share of reset counts as crossed (pause, Pain). `None` off; `Some(0.0)` only when swapped. [0, 1).
     #[serde(default)]
     pub harness_stance_min_fraction: Option<f64>,
-    /// Lowering harness: Pleasure paid once per sag episode when the torso is back above the sag
-    /// line for `harness_freeze_s` (scaled by the deepest drop of the sag). 0 (default) turns it
-    /// off. In [0, 1).
+    /// Lowering harness: Pleasure once per sag episode after recovering for `harness_freeze_s`, scaled by the deepest drop. 0 off, [0, 1).
     #[serde(default)]
     pub harness_relief_pleasure: f64,
 }
@@ -839,9 +770,7 @@ impl BalanceFeetCriterion {
         }
     }
 
-    /// What the posture tilt (and so the saved stance-loss tilts) is measured against: the top
-    /// body and the contact bodies that set the support centre. Changing it makes the saved loss
-    /// history meaningless.
+    /// What posture tilts are measured against (top body and contact bodies); changing it voids saved loss history.
     pub fn posture_definition(&self) -> String {
         let mut contacts: Vec<&str> = self.contact_bodies.iter().map(|n| n.trim()).collect();
         contacts.sort_unstable();
@@ -1221,10 +1150,7 @@ impl SupportSchedule {
         }
     }
 
-    /// Continue at `level`, clamped to `[config.min, config.start]`.
-    ///
-    /// `config.start` stays the ceiling, so later failed blocks can still
-    /// raise the grip back toward a full hold. Block counters start empty.
+    /// Continue at `level`, clamped to `[config.min, config.start]`; block counters start empty.
     pub fn resume(config: SupportConfig, level: f64) -> Self {
         let mut schedule = Self::new(config);
         if level.is_finite() {
@@ -1275,9 +1201,7 @@ impl SupportSchedule {
         self.record_attempt(outcome, 0.0);
     }
 
-    /// Fold one finished attempt (outcome and its `balanced_s`) into the current block. With
-    /// `graduate_balanced_s` set, the block passes on its median `balanced_s`; otherwise on
-    /// its success rate.
+    /// Folds one finished attempt into the block, which passes on median `balanced_s` if `graduate_balanced_s` is set, else success rate.
     pub fn record_attempt(&mut self, outcome: BalanceAttemptOutcome, balanced_s: f64) {
         self.block_attempts += 1;
         self.block_balanced_s.push(balanced_s);
@@ -1339,9 +1263,7 @@ pub struct HarnessState {
     /// again and lifts, so it is not restored. 0 means none yet.
     #[serde(default)]
     pub anchor_up_m: f64,
-    /// Key of the body the harness hung from when this state was earned (see
-    /// [`harness_body_key`]). 0 means a state saved before the harness body was a setting; it
-    /// was hung from the torso.
+    /// The harness body this state was earned with ([`harness_body_key`]); 0 (old states) means the torso.
     #[serde(default)]
     pub body_key: u64,
 }
@@ -1357,10 +1279,7 @@ impl HarnessState {
         }
     }
 
-    /// This state for a harness hanging from `criterion`'s harness body. What was earned hanging
-    /// from another body does not carry over: a different body resets the load target to the
-    /// floor (and the standing height is measured again). A state saved before the setting
-    /// existed counts as hung from the torso.
+    /// This state for `criterion`'s harness body; another body resets the load target to the floor and remeasures standing height.
     pub fn for_body(self, criterion: &BalanceFeetCriterion) -> Self {
         let key = harness_body_key(criterion.harness_body_name());
         let legacy_ok = self.body_key == 0 && criterion.harness_body_name() == criterion.torso_body.trim();
@@ -1426,9 +1345,7 @@ pub struct HarnessSizing {
     pub h_reset_m: f64,
     /// Whole-body mass, kg.
     pub mass_kg: f64,
-    /// Height of the harness body at first touchdown, m: the anchor's own standing height. It
-    /// sizes the sag length and the lift and seek distances. Equals `h_stand_m` when the harness
-    /// hangs from the torso.
+    /// Harness body height at first touchdown (m), sizing sag length and lift and seek distances; `h_stand_m` for the torso.
     pub hook_stand_m: f64,
     /// Horizontal hold stiffness, N/m: a lateral force of `HARNESS_HORIZ_FORCE_FRACTION` of the
     /// weight moves the hold point `HARNESS_HORIZ_MAX_OFFSET_M`.
@@ -1440,9 +1357,7 @@ pub struct HarnessSizing {
     pub effective_mass_kg: Option<f64>,
 }
 
-/// Size the harness: `sag_len = harness_sag_fraction * h_stand`, `k_up = m g / sag_len`, `d_up`
-/// critically damped against `m`. Every reset hooks the body at full weight: the anchor starts
-/// at `h_reset + m g / k_up` (see [`HarnessSizing::hook_anchor_up_m`]).
+/// Sizes the harness: `sag_len = harness_sag_fraction * h_stand`, `k_up = m g / sag_len`, critical `d_up`; resets hook at full weight.
 pub fn size_harness(inputs: &SizingInputs, h_stand_m: f64, h_reset_m: f64, criterion: &BalanceFeetCriterion) -> Result<HarnessSizing, TrainerError> {
     size_harness_on(inputs, h_stand_m, h_stand_m, h_reset_m, criterion)
 }
@@ -1455,10 +1370,7 @@ pub const HARNESS_HORIZ_MAX_OFFSET_M: f64 = 0.01;
 /// a babbling body moved the hold point 1.9 cm at 1x and 0.98 cm at 3x.
 pub const HARNESS_HORIZ_STIFFNESS_FACTOR: f64 = 3.0;
 
-/// [`size_harness`] for a harness that hangs from a body other than the torso: `h_stand_m` is the
-/// torso's standing height (sag is measured on it), `hook_stand_m` the harness body's own height
-/// at touchdown (sag length and anchor travel use it) and `h_reset_m` the harness body's height
-/// at the reset pose (the hook anchor).
+/// [`size_harness`] for a non-torso harness body: sag on torso `h_stand_m`, travel on `hook_stand_m`, hook at `h_reset_m`.
 pub fn size_harness_on(
     inputs: &SizingInputs,
     h_stand_m: f64,
@@ -1496,10 +1408,7 @@ pub fn size_harness_on(
 }
 
 impl HarnessSizing {
-    /// Size `d_up` critically against the effective vertical mass the controller reports (the
-    /// chain the spring really drags), not the whole-body mass: the spring's implicit step sees
-    /// only that share. The mass is kept within `(0, mass_kg]`. A reading that is not a finite
-    /// positive number changes nothing.
+    /// Sizes `d_up` against the controller's effective vertical mass, kept in `(0, mass_kg]`; non-finite or non-positive is ignored.
     pub fn with_effective_mass(mut self, effective_mass_kg: f64) -> Self {
         if effective_mass_kg.is_finite() && effective_mass_kg > 0.0 {
             let m = effective_mass_kg.min(self.mass_kg);
@@ -1533,10 +1442,7 @@ impl HarnessSizing {
     }
 }
 
-/// The two sides of the contact bodies across the torso's lateral axis, fixed at the reset pose.
-/// Lateral is up x the torso's forward projected on the horizontal plane (up is +z, like the
-/// torso height the Trainer reads); a body's side is the sign of its offset from the torso along
-/// it. The stance width is the mean lateral of side A minus that of side B.
+/// The contact bodies' two sides across the torso's lateral axis (+z up), fixed at reset; stance width is side A mean minus side B mean.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StanceSides {
     side_a: Vec<String>,
@@ -1759,10 +1665,8 @@ pub struct HarnessRun {
     uncross_window: LoadWindow,
 }
 
-/// The anchor's course in one attempt: hooked at full weight by the reset, lifted once so the
-/// feet hang free, a pause, then lowered (never raised) at most `harness_seek_rate * h_stand` per
-/// second, only while the torso is not sagging, until the foot load first reaches the target; then
-/// frozen until a hold earns the next target.
+/// The anchor in one attempt: hooked by reset, lifted once, pause, lowered only (at most `harness_seek_rate * h_stand`/s, not while sagging)
+/// to the load target, then frozen until a hold earns the next.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum HarnessSeek {
     /// The anchor rises by `harness_lift_fraction * h_stand` over `harness_lift_s` on a smooth
@@ -1834,13 +1738,8 @@ impl HarnessRun {
         (1.0 - self.state.load_target).clamp(0.0, 1.0)
     }
 
-    /// Fold one counted burst of `dt_s` seconds. The anchor: lift, wait, lower, freeze (see
-    /// [`HarnessSeek`]). Lowering down to the first target pays nothing. At the frozen anchor, a
-    /// hold earns a step: foot load at least `load_target - harness_load_tol`, torso height at
-    /// least `h_stand * (1 - harness_sag_tol)` and tilt within `max_tilt_deg`, all for
-    /// `harness_hold_s`. The target then rises one step (capped at 1) and lowering resumes. While
-    /// the torso sags the lowering pauses and the hold clock restarts. `foot_force_n` is the
-    /// summed normal force of the foot contact sets.
+    /// Folds one counted burst of `dt_s` seconds ([`HarnessSeek`]). A full `harness_hold_s` of load, height and tilt raises the target (max 1).
+    /// A sag pauses lowering and restarts the hold; `foot_force_n` sums the foot contact normal forces.
     pub fn step(
         &mut self,
         sizing: &HarnessSizing,
@@ -1853,12 +1752,8 @@ impl HarnessRun {
         self.step_with_stance(sizing, criterion, dt_s, torso_height_m, tilt_deg, foot_force_n, None)
     }
 
-    /// [`step`](Self::step) with the stance width over the reset stance width (`n_width`), when
-    /// it could be measured. With `harness_stance_min_fraction` above 0 and `n_width` below it
-    /// the feet are crossed: the lowering pauses (the anchor never rises), the hold window
-    /// restarts and the sample carries `cross_frac`. With `harness_relief_pleasure` above 0, a
-    /// sag episode pays one relief once the torso has stood above the sag line, uncrossed, for
-    /// `harness_freeze_s`; the anchor stays paused until then.
+    /// [`step`](Self::step) with `n_width` (stance width over reset). Crossed feet pause lowering and restart the hold.
+    /// With relief on, a sag pays once after `harness_freeze_s` upright and uncrossed.
     #[allow(clippy::too_many_arguments)]
     pub fn step_with_stance(
         &mut self,
@@ -2146,18 +2041,13 @@ pub struct AdaptiveAssistState {
     /// `loss_window` kept). Older saved states have none.
     #[serde(default)]
     pub loss_tilts_deg: Vec<f64>,
-    /// What those tilts were measured against (`BalanceFeetCriterion::posture_definition`: the
-    /// posture top body and the contact bodies). When the running criterion's definition
-    /// differs, or an older state has none, the loss history is dropped on resume, because
-    /// tilts of another definition say nothing about this one.
+    /// What those tilts were measured against; if it differs or is missing, loss history is dropped on resume.
     #[serde(default)]
     pub posture_definition: Option<String>,
 }
 
 impl BalanceFeetCriterion {
-    /// The support is idle: its effort (0..1 of the weight torque) is at or below
-    /// `idle_fraction`. An absent effort reading is not idle. The one test behind success
-    /// windows and every number that reports them.
+    /// True when effort (0..1 of weight torque) is at or below `idle_fraction`; absent is not idle.
     pub fn support_is_idle(&self, effort: Option<f64>) -> bool {
         effort.is_some_and(|e| e <= self.idle_fraction + 1.0e-12)
     }
@@ -2190,25 +2080,8 @@ pub struct AdaptiveStep {
     pub catch: bool,
 }
 
-/// Continuous "patient parent" assist. It fades slowly while the robot copes (`a` decays with
-/// `fade_tau_s`), rises fast when the predicted tilt overshoots a tolerance cone (time
-/// constant `catch_tau_s`), pauses the fade for `hold_after_catch_s` after a catch, and widens
-/// the cone as the slow level `a_slow` falls.
-///
-/// Teaching method: start at a very low allowed angle (`cone_min_deg`) and widen only as the
-/// robot itself succeeds. `a_slow` does not follow `a` over time: it steps toward `a` only per
-/// success window (`success_window`: `hold_s` seconds inside the cone with the support idle),
-/// so a passive lean never widens the cone. A lean past the cone for longer than
-/// `lean_grace_s` tightens it again (`lean_retighten`), as does each fall or lost stance. The
-/// one cone from `cone_deg` is both the spring's dead band and the scored cone. The cone widens toward an effective
-/// maximum `min(max_tilt_deg, learned_loss_tilt * (1 - loss_margin_fraction))`, where the
-/// learned loss tilt is the 25th percentile of the tilts at which the last `loss_window` falls
-/// or lost stances began (no limit from losses before the first loss). Each fall or lost
-/// stance also moves `a_slow` back toward 1 by `fail_tighten` and lifts `a` to it, and the next
-/// attempt starts there. `max_tilt_deg` itself is unchanged: it still defines upright, success
-/// and the support need. Every time constant is in seconds and meets the burst rate only
-/// through `burst_period_s`, so it means the same at any burst rate. Metrics observe the level
-/// and the cone; only losses and the tilt overshoot feed back into them.
+/// Continuous assist: fades while coping, rises fast on cone overshoot; the cone widens on success windows and tightens on falls and leans.
+/// Times are seconds. The cone is at most `min(max_tilt_deg, learned loss tilt * (1 - loss_margin_fraction))`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptiveAssist {
     a: f64,
@@ -2330,9 +2203,7 @@ impl AdaptiveAssist {
             .map(|loss| loss * (1.0 - criterion.loss_margin_fraction))
     }
 
-    /// Effective maximum of the cone, degrees: `max_tilt_deg` until the first loss, then
-    /// `min(max_tilt_deg, learned_loss_tilt * (1 - loss_margin_fraction))`, never below
-    /// `cone_min_deg`.
+    /// The cone's maximum in degrees: `max_tilt_deg` until the first loss, then capped by the learned loss tilt, never below `cone_min_deg`.
     pub fn effective_max_deg(&self, criterion: &BalanceFeetCriterion) -> f64 {
         let max = criterion.max_tilt_deg;
         let limit = self.effective_max_raw(criterion).map_or(max, |raw| raw.min(max));
@@ -2364,10 +2235,7 @@ impl AdaptiveAssist {
         self.hold_left_s = 0.0;
     }
 
-    /// Apply the end of an attempt. A fall or a lost stance records the tilt at which the
-    /// stance went (`loss_tilt_deg`, when known) and tightens the assist: `a_slow` moves toward
-    /// 1 by `fail_tighten`, `a` rises to it, and the next attempt starts there. Other outcomes
-    /// change nothing.
+    /// A fall or lost stance records `loss_tilt_deg` and tightens (`a_slow` toward 1, `a` rises to it); other outcomes change nothing.
     pub fn record_attempt_end(&mut self, criterion: &BalanceFeetCriterion, outcome: BalanceAttemptOutcome, loss_tilt_deg: Option<f64>) {
         if !matches!(outcome, BalanceAttemptOutcome::Fell | BalanceAttemptOutcome::LostStance) {
             return;
@@ -2424,14 +2292,8 @@ impl AdaptiveAssist {
     }
 }
 
-/// Predicted tilt in degrees (the support-need prediction, not clamped).
-///
-/// With the signed tilt vector `r = (rx, ry)` (see `TiltComponentsDeg`) the lean is predicted
-/// along its own direction: `|r + lookahead * dr/dt|`. The controller reports `omega` in the
-/// world frame and the tilt vector is `up x z`, so for small tilt `dr/dt = (-wx, -wy)`; a body
-/// swinging back toward upright therefore predicts less than its current tilt and one tipping
-/// further predicts more. Without the tilt vector (older controllers) it falls back to
-/// `tilt + lookahead * |omega_xy|`, which counts the swing in any direction as tipping.
+/// Predicted tilt in degrees (unclamped): `|r + lookahead * dr/dt|` with `dr/dt = (-wx, -wy)`, world `omega`.
+/// Without the tilt vector, `tilt + lookahead * |omega_xy|`.
 pub fn predicted_tilt_deg(tilt_rad: f64, tilt_vec: Option<[f64; 2]>, ang_vel: [f64; 3], lookahead_s: f64) -> f64 {
     match tilt_vec.filter(|r| r.iter().all(|v| v.is_finite())) {
         Some([rx, ry]) => (rx - lookahead_s * ang_vel[0]).hypot(ry - lookahead_s * ang_vel[1]).to_degrees(),
@@ -2479,9 +2341,7 @@ pub struct AssistPoint {
     pub harness: Option<HarnessPoint>,
 }
 
-/// Lowering-harness numbers of one timeline point (one second of scored time). The marks are the
-/// rewards the Trainer actually delivered in that second, the same signals the event log rows
-/// record, not a re-derivation.
+/// Lowering harness numbers of one timeline point (a second); marks are the rewards actually delivered.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct HarnessPoint {
     /// Share of the body weight on the legs at the end of the second, 0 to 1.
@@ -2722,10 +2582,7 @@ pub struct SpringApplied {
     pub hold_limit_reached: bool,
 }
 
-/// Body measures of one observed attempt, in units that carry across bodies: angles are
-/// fractions of the allowed angle (`max_tilt_deg`), times are seconds from the start of scoring.
-/// Only the torso's own tilt, angular velocity and the contact readings feed them; no simulator
-/// centre-of-mass reading is involved.
+/// Body measures of one observed attempt: angles as fractions of `max_tilt_deg`, seconds from scoring start; no simulator CoM.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ObserveBodyMeasures {
     /// The allowed angle the fractions are taken against, degrees.
@@ -2753,9 +2610,7 @@ pub struct ObserveBodyMeasures {
     pub fall_direction_deg: Option<f64>,
 }
 
-/// Which way and how far an attempt leaned at its last scored sample, against the allowed angle.
-/// Present only when that sample was past the allowed angle. One computation, shared by the
-/// observe table and the attempts table.
+/// Lean direction and amount at the last scored sample; only when past the allowed angle.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct FallLean {
     /// Lean toward the torso's forward as a fraction of the allowed angle (negative leans back).
@@ -2845,9 +2700,7 @@ pub struct BalanceAttemptRecord {
     pub bursts: u32,
     /// Posture tilt at the terminal burst, in degrees (the tilt the upright and fall rules score).
     pub final_tilt_deg: f64,
-    /// Absolute posture lean on the attempt's first sample (the reset pose), degrees, from world
-    /// vertical. `final_tilt_deg` and every tilt rule are measured from this pose. Absent when no
-    /// posture line was read.
+    /// Posture lean of the reset pose from world vertical (deg), which tilts are measured from; absent without a posture line.
     #[serde(default)]
     pub reset_tilt_deg: Option<f64>,
     /// Scheduled support level of the attempt. The opening settle spring is not recorded here.
@@ -2884,18 +2737,14 @@ pub struct BalanceAttemptRecord {
     /// result can say why balance broke.
     #[serde(default)]
     pub non_upright: NonUprightCounts,
-    /// Share of non-settling samples (support > 0 only) where the support held the body up: a
-    /// contact body off the floor while the torso is not under `min_height_fraction`, or the
-    /// torso above `reset height * (1 + lift_tolerance)`. 0 for an unassisted attempt.
+    /// Share of scored samples with support where it held the body up (a foot off without sinking, or lifted above tolerance).
     #[serde(default)]
     pub carried_fraction: f64,
     /// Share of non-settling samples (support > 0 only) where the support effort exceeded the
     /// predicted need by more than `over_assist_margin`. 0 for an unassisted attempt.
     #[serde(default)]
     pub over_assist_fraction: f64,
-    /// Non-settling bursts elapsed when the body was first confirmed collapsed: not upright
-    /// (see [`non_upright_reasons`]) continuously for `fall_confirm_s`. Independent of
-    /// `fall_tilt_deg`, so it is set even when the fall rule is off. Absent if never collapsed.
+    /// Non-settling bursts when first not upright for `fall_confirm_s` straight; set even with the fall rule off.
     #[serde(default)]
     pub collapsed_at_bursts: Option<u32>,
     /// `collapsed_at_bursts` times `burst_period_s`: seconds from the end of settling.
@@ -2909,14 +2758,10 @@ pub struct BalanceAttemptRecord {
     /// Lower is steadier. Absent when no such burst was measured.
     #[serde(default)]
     pub tilt_sway_deg: Option<f64>,
-    /// RMS horizontal deviation of the subtree CoM from its mean over the same bursts, as a
-    /// fraction of the reset torso height. Lower is steadier. Absent when no burst was measured
-    /// or the reset height is unknown.
+    /// RMS horizontal CoM sway as a fraction of reset torso height; absent if unmeasured.
     #[serde(default)]
     pub com_sway_fraction: Option<f64>,
-    /// Posture tilt, degrees, on the first burst of the stance loss that was still going on when
-    /// the attempt ended (the first not-standing burst of the final off-stance run). Absent when
-    /// the stance was standing at the end.
+    /// Posture tilt (deg) at the start of the stance loss still going on at attempt end; absent if it ended standing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stance_lost_tilt_deg: Option<f64>,
     /// Adaptive-assist numbers. Absent for a ladder attempt and for probes.
@@ -2983,9 +2828,7 @@ impl SupportUseCounts {
     }
 }
 
-/// Whether the support carried the body and whether it over-assisted at one sample, as
-/// `(carried, over_assist)`. `None` when the sample is not scored: settling, or no support.
-/// `level` is the effective support level.
+/// `(carried, over_assist)` for one sample at the effective support level; `None` if unscored (settling or no support).
 pub fn support_use_flags(sample: &BalanceSample, criterion: &BalanceFeetCriterion, reset_height_m: Option<f64>, level: f64) -> Option<(bool, bool)> {
     if sample.settling || level.is_nan() || level <= 0.0 {
         return None;
@@ -3270,22 +3113,12 @@ pub struct SpringGains {
     pub k_rot: f64,
     /// Rotational damping, N*m*s/rad.
     pub d_rot: f64,
-    /// Fraction of the whole body's weight carried by the constant upward force on the torso
-    /// body at support level 1 (sent to the controller as `gravity_comp`). There are no
-    /// position springs: `k_lin` and `d_lin` are not sent.
+    /// Weight share of the upward force at support level 1, sent as `gravity_comp`; no position springs.
     pub gravity_comp: f64,
 }
 
-/// Size the support harness (documented formulas):
-///
-/// anti-tilt torque `k_rot = 3 m g h0 / 0.087` (so `k_rot * 0.087 = 3 m g h0`: a 5 degree tilt
-/// costs about a third of the weight torque), `d_rot = 0.8 sqrt(k_rot I_tilt)`. `I_tilt` comes
-/// from the torso root's subtree inertia. The simulator applies the rotational torque
-/// implicitly (backward Euler against the body's operational-space inertia), so any `k_rot` and
-/// `d_rot` are stable and no cap by the timestep or the torso's own inertia is needed. There are
-/// no linear position springs. Weight support is a constant upward force
-/// `level * bws_max_fraction * m_total * g` on the torso body, with `m_total` the whole robot's
-/// mass; here `gravity_comp` is the default fraction 0.5.
+/// Sizes the harness: `k_rot = 3 m g h0 / 0.087`, `d_rot = 0.8 sqrt(k_rot I_tilt)`, stable at any value.
+/// No position springs; weight support is `level * bws_max_fraction * m_total * g` upward, fraction default 0.5.
 pub fn size_spring_gains(inputs: &SizingInputs) -> SpringGains {
     let weight = inputs.mass_kg * inputs.gravity;
     let k_rot = 3.0 * weight * inputs.h0_m / 0.087;
@@ -3322,9 +3155,7 @@ pub fn gains_for(inputs: &SizingInputs, criterion: &BalanceFeetCriterion) -> Spr
     gains
 }
 
-/// Sizing inputs from the model and the measured CoM height `h0_m`. Every quantity must be
-/// positive; the error names the one that is not. Only the inputs the sizing formulas use are
-/// checked; `i_min` and `i_own_min` are recorded as measured (a massless torso is allowed).
+/// Sizing inputs from the model and measured CoM height `h0_m`; the used ones must be positive (errors name it). A massless torso is allowed.
 pub fn sizing_inputs(info: &ModelInfo, torso_body: &str, h0_m: f64) -> Result<SizingInputs, TrainerError> {
     let torso = info
         .body(torso_body)
@@ -3367,13 +3198,9 @@ pub struct MeasureRequest {
     pub bodies: Vec<String>,
     /// One contact set per entry: touching between these bodies and the world.
     pub contacts: Vec<Vec<String>>,
-    /// Extra contact sets after `contacts`: each entry is a body list to EXCLUDE (their
-    /// descendants and the world are excluded too); the set is every other body touching the
-    /// world. Sent as `{"a_except": [...], "a_within": contacts_within, "b": "world"}`.
+    /// Extra contact sets: every body touching the world except each listed one (and descendants).
     pub contacts_except: Vec<Vec<String>>,
-    /// Bodies whose subtrees bound the `contacts_except` sets (`a_within`): the torso's
-    /// free-joint root, so free scene objects outside the robot are not "other bodies".
-    /// Sent only when `contacts_except` is non-empty.
+    /// Subtrees bounding `contacts_except` sets (`a_within`), so free scene objects don't count; sent only with those sets.
     pub contacts_within: Vec<String>,
     /// Also report every actuator's command. Sent only when true.
     pub actuators: bool,
@@ -3824,14 +3651,8 @@ pub struct StabilitySample {
     pub yaw_rad: Option<f64>,
 }
 
-/// Signed lean of one burst: `(x, y)` are the components of the tilt vector on the controller's
-/// two horizontal axes (world X, Y for z-up) and `(forward, left)` the same lean in the torso
-/// frame, positive leaning toward the torso's forward or left. All degrees.
-///
-/// The tilt vector is the rotation that takes the torso's up axis back onto world up, so leaning
-/// toward +X gives `(0, -theta)` and leaning toward +Y gives `(theta, 0)`. With forward
-/// `f = (cos yaw, sin yaw)` and left `l = (-sin yaw, cos yaw)`: `left = r . f`,
-/// `forward = -(r . l)`.
+/// Signed lean of one burst in degrees, world `(x, y)` tilt vector and torso frame `(forward, left)`.
+/// The vector rotates torso up onto world up: toward +X is `(0, -theta)`; `left = r . f`, `forward = -(r . l)`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TiltComponentsDeg {
     pub x: Option<f64>,
@@ -3892,9 +3713,7 @@ pub struct LiveContact {
     pub touching: Option<bool>,
 }
 
-/// What the setup panel shows for one `measure` reply, from the same posture code the runner
-/// scores with. Missing positions leave the tilt fields `None`; the rows that exist are still
-/// returned.
+/// The setup panel's view of a `measure` reply, scored like the runner; missing positions leave tilts `None`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveBalanceReading {
@@ -3975,9 +3794,7 @@ pub struct PostureReading {
     pub unit: [f64; 3],
 }
 
-/// An upright axis (the posture line, or the torso's up axis) with the heading it was read at.
-/// Latched on an attempt's first sample as the reset pose: the tilt that is scored is measured
-/// from it, so a stand pose that is not vertical is not counted as lean.
+/// The reset pose's upright axis and heading, latched on the first sample; scored tilt is measured from it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LeanReference {
     /// Unit vector of the axis, world frame, z up.
@@ -4075,9 +3892,7 @@ pub struct PostureSample {
     /// Absolute posture tilt, degrees: the angle of the line from the support centre to the top
     /// body against world vertical. Reported; the scored tilt is `relative_tilt_deg`.
     pub tilt_deg: f64,
-    /// Posture tilt from the attempt's reset pose, degrees: the angle between the line now and
-    /// the reset line turned by the heading change. Absent until the Trainer has latched a reset
-    /// line (then the absolute `tilt_deg` is scored).
+    /// Posture tilt from the reset line, turned by heading change; absent until latched (then `tilt_deg` is scored).
     #[serde(default)]
     pub relative_tilt_deg: Option<f64>,
     /// This burst's own line and heading, which the attempt latches on its first sample.
@@ -4090,9 +3905,7 @@ pub struct PostureSample {
     pub left_deg: Option<f64>,
 }
 
-/// Support centre: the mean of the positions of the contact bodies touching now; when none
-/// touch, the mean of all of them (the stance is judged from where the feet are). `None` for no
-/// positions. `touching[i]` belongs to `positions[i]`.
+/// Mean position of touching contact bodies, or of all if none touch; `None` for no positions. `touching[i]` matches `positions[i]`.
 pub fn support_centre(positions: &[[f64; 3]], touching: &[bool]) -> Option<[f64; 3]> {
     let mean = |keep: &dyn Fn(usize) -> bool| {
         let mut sum = [0.0; 3];
@@ -4177,9 +3990,7 @@ impl StabilitySample {
     }
 }
 
-/// Running stability statistics of one attempt, weighted by elapsed bursts. Means and variances
-/// use the weighted Welford update, so long attempts stay numerically stable. Each metric keeps
-/// its own weight: it counts only bursts that carried its reading.
+/// Burst-weighted running stability statistics of one attempt; each metric counts only bursts with its reading.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct StabilityAccum {
     wobble_weight: f64,
@@ -4243,9 +4054,7 @@ impl StabilityAccum {
 }
 
 impl BalanceSample {
-    /// The tilt every scoring rule uses (upright, lean and success windows, fall, stance loss):
-    /// the posture tilt from the reset pose, the absolute posture tilt before a reset line is
-    /// latched, or the torso tilt for a sample that carries no posture.
+    /// The tilt all scoring uses: posture tilt from reset, else absolute posture tilt, else torso tilt.
     pub fn scored_tilt_deg(&self) -> f64 {
         self.posture.map_or(self.tilt_deg, |p| p.relative_tilt_deg.unwrap_or(p.tilt_deg))
     }
@@ -4273,16 +4082,12 @@ impl BalanceSample {
     }
 }
 
-/// Predicted tilt fraction `min(1, predicted_tilt / max_tilt)`, with the prediction of
-/// [`predicted_tilt_deg`] (along the lean when `tilt_vec` is given, else the old
-/// `tilt + lookahead * |omega_xy|`), so need and the cone test agree.
+/// `min(1, predicted_tilt / max_tilt)` using [`predicted_tilt_deg`], so need and cone agree.
 pub fn support_need(tilt_rad: f64, tilt_vec: Option<[f64; 2]>, ang_vel: [f64; 3], max_tilt_deg: f64, lookahead_s: f64) -> f64 {
     (predicted_tilt_deg(tilt_rad, tilt_vec, ang_vel, lookahead_s) / max_tilt_deg).clamp(0.0, 1.0)
 }
 
-/// Mean of the clipped torque and force shares of the weight-tipping budget:
-/// `(min(1, |tau| / (m g h0)) + min(1, |F_restoring| / (m g))) / 2`. The controller reports
-/// the restoring force without the gravity-compensation share.
+/// `(min(1, |tau| / (m g h0)) + min(1, |F| / (m g))) / 2`; `F` excludes gravity compensation.
 pub fn support_effort(wrench: SpringMeasure, sizing: &SizingInputs) -> f64 {
     let weight = (sizing.mass_kg * sizing.gravity).max(1.0e-9);
     let torque_share = (wrench.wrench_norm_torque / (weight * sizing.h0_m.max(1.0e-9))).min(1.0);
@@ -4356,10 +4161,7 @@ pub struct OpenBalanceAttempt {
     pub stability: StabilityAccum,
     /// Walk readings so far; untouched without a walking goal.
     pub walk: WalkAccum,
-    /// The environment's signals at the latest sample, set by the runner before each sample is
-    /// folded in. `Some` means the environment owns the attempt's ending: only its end, a lost
-    /// controller episode or the burst cap finish the attempt, and the Trainer's own hold, fall
-    /// and stance rules only label steps. `None` on a body the Trainer resets itself.
+    /// `Some` means the environment alone ends attempts (or a lost episode, or the cap); Trainer rules only label. `None` if the Trainer resets.
     pub env: Option<EpisodeAttemptStats>,
 }
 
@@ -4424,12 +4226,8 @@ pub fn upright_goal_features() -> [f64; 3] {
     [0.5, 0.5, 1.0]
 }
 
-/// The upright tests a sample fails. `reset_height_m` is the torso height on the attempt's
-/// first sample; without it (or at 0 or below) the height test passes.
-///
-/// Upright (standing) needs all of: tilt inside `max_tilt_deg`; every contact body down; when
-/// `only_contacts_touch`, no other body touching the world; when `min_height_fraction > 0`, torso
-/// height (CoM z above world z) at least `min_height_fraction * reset_height_m`.
+/// The upright tests failed: tilt in `max_tilt_deg`, contacts down, nothing else touching, height at least `min_height_fraction` of reset.
+/// Without a reset height the height test passes.
 pub fn non_upright_reasons(sample: &BalanceSample, criterion: &BalanceFeetCriterion, reset_height_m: Option<f64>) -> NonUprightReasons {
     let too_low = match (sample.torso_height_m, reset_height_m) {
         (Some(now), Some(reset)) if criterion.min_height_fraction > 0.0 && reset > 0.0 => now < criterion.min_height_fraction * reset,
@@ -4443,12 +4241,7 @@ pub fn non_upright_reasons(sample: &BalanceSample, criterion: &BalanceFeetCriter
     }
 }
 
-/// Goal deviation of one sample, in `[0, 1]`: how far the body is from the standing goal.
-///
-/// 1.0 when the sample is not in a standing stance for a reason other than tilt (a contact body
-/// is off the floor, another body is touching, or the torso is below `min_height_fraction` of
-/// the reset height; see [`non_upright_reasons`]). Otherwise `tilt_deg / max_tilt_deg`, clamped
-/// to `[0, 1]`.
+/// 0 to 1: 1 when not standing for a reason other than tilt, else `tilt_deg / max_tilt_deg` clamped.
 pub fn goal_deviation(sample: &BalanceSample, criterion: &BalanceFeetCriterion, reset_height_m: Option<f64>) -> f64 {
     let reasons = non_upright_reasons(sample, criterion, reset_height_m);
     if reasons.contact || reasons.other_body_contact || reasons.height {
@@ -4460,31 +4253,21 @@ pub fn goal_deviation(sample: &BalanceSample, criterion: &BalanceFeetCriterion, 
     (sample.scored_tilt_deg() / criterion.max_tilt_deg).clamp(0.0, 1.0)
 }
 
-/// Standing: tilt inside the limit, every contact body down, no other body on the world (when
-/// `only_contacts_touch`) and the torso above its height fraction (when `min_height_fraction`
-/// is on). Uses the sample's own reset height.
+/// Standing: tilt inside the limit, contacts down, no other body touching and height above fraction, as configured.
 pub fn sample_is_upright(sample: &BalanceSample, criterion: &BalanceFeetCriterion) -> bool {
     let reset = sample.reset_height_m.or(sample.torso_height_m);
     !non_upright_reasons(sample, criterion, reset).any()
 }
 
-/// Torso height as a fraction of its reset height (1 = at the reset pose). Uses the sample's own
-/// reset height, falling back to the sample's height; `None` when the height is unknown or the
-/// reset height is not positive.
+/// Torso height over its reset height (else the sample's); `None` if unknown or not positive.
 pub fn sample_height_fraction(sample: &BalanceSample) -> Option<f64> {
     let height = sample.torso_height_m?;
     let reset = sample.reset_height_m.or(sample.torso_height_m)?;
     (reset > 0.0).then(|| height / reset)
 }
 
-/// Fold one controller sample into the attempt.
-///
-/// `seq` is the controller's physics-step counter. With N steps per burst
-/// (`burst_period_s / timestep_s`, not necessarily whole), `k = floor((seq - last_burst_seq) / N)`
-/// new bursts have elapsed since the last counted burst; `last_burst_seq` advances by `k * N` and
-/// `bursts` by `k`, so a late reading does not undercount. A sample with `k >= 1` is one counted
-/// observation for hold and reward purposes (the first sample always counts as one burst). Terminal samples are always processed. Samples with `settling == true`
-/// never advance the hold counter and never count toward `attempt_burst_cap`.
+/// Folds one controller sample: `seq` counts physics steps, so late readings credit all elapsed bursts. Terminal samples always count.
+/// `settling` samples never advance the hold or count toward `attempt_burst_cap`.
 pub fn observe_balance_sample(
     open: &OpenBalanceAttempt,
     sample: &BalanceSample,
@@ -4770,9 +4553,7 @@ pub fn observe_balance_sample(
     }))
 }
 
-/// Latch the first burst at which the body has been continuously not upright for at least
-/// `fall_confirm_s` (`off_run` bursts, at least one). Uses the upright rule only, so it does
-/// not depend on `fall_tilt_deg`.
+/// Latches the first burst of being not upright for `fall_confirm_s` (at least one burst), regardless of `fall_tilt_deg`.
 fn collapse_confirmed_at(latched: Option<u32>, off_run: u32, bursts: u32, criterion: &BalanceFeetCriterion) -> Option<u32> {
     latched.or_else(|| (off_run > 0 && off_run >= criterion.fall_confirm_bursts()).then_some(bursts))
 }
@@ -4826,14 +4607,8 @@ fn upright_fraction(upright_bursts: u32, bursts: u32) -> f64 {
     }
 }
 
-/// Affect events for one balance attempt. Create one per attempt and feed it each decimated
-/// burst (see [`OpenBalanceAttempt::counted_burst`]).
-///
-/// Rules: tilt crossing up through `max_tilt/2` -> Pain 0.5; through `max_tilt` -> Pain 1.0;
-/// Death -> Pain 1.0 (once per burst); tilt back below `max_tilt/2` after exceeding it ->
-/// Pleasure 0.5; Success -> Pleasure 1.0; each other upright burst at `support_level == 0`
-/// -> Pleasure 0.1. Every Pleasure is scaled by `1 - support_level` (sample's level, else the
-/// attempt's) and dropped below 0.05; Pain is unscaled. Settling bursts emit nothing, except a Death terminal.
+/// Affect per attempt: Pain at half and full `max_tilt` and Death; Pleasure on recovery, success and unassisted upright bursts.
+/// Pleasure is scaled by `1 - support_level`, dropped below 0.05; settling emits nothing except Death.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BalanceAffectReward {
     previous_tilt_deg: f64,
@@ -4975,16 +4750,8 @@ impl BalanceRewardPolicy {
     }
 }
 
-/// Assist-as-needed affect for one balance attempt, driven by the harness `support_need`
-/// (falls back to `min(1, tilt / max_tilt)` when absent). Per counted, non-settling burst:
-/// Death -> Pain 1.0; tilt rising through `max_tilt` -> Pain `min(1, tilt / max_tilt)`;
-/// falling need -> Pleasure `min(1, ASSIST_FALL_GAIN * drop)`; a burst that meets the success
-/// rule (tilt at or under `max_tilt` and every contact body down) -> Pleasure
-/// `ASSIST_HOLD_PLEASURE`; Success -> Pleasure 1.0. Holding pleasure uses that success rule,
-/// so a stance inside the limit is reinforced and a wobble that stays inside it is not Pain.
-/// When several Pleasures apply in one burst the largest is emitted. Never scaled by support
-/// level. Pleasure below `ASSIST_MIN_PLEASURE` is dropped. Settling bursts emit nothing,
-/// including a Death; their need and tilt still seed the next burst.
+/// Assist-as-needed affect from `support_need`: Pain on Death and crossing `max_tilt`, Pleasure on falling need, holding and success.
+/// Largest Pleasure only, unscaled by support; settling emits nothing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BalanceAssistReward {
     previous_need: Option<f64>,
@@ -5056,22 +4823,8 @@ impl BalanceAssistReward {
     }
 }
 
-/// Reward for what the robot does itself, not for being held. Per counted, non-settling burst,
-/// with `a` the sample's `support_level` (the assist level):
-/// Death or fall -> Pain 1.0; an assist increase since the previous burst (`assist_rise`) ->
-/// Pain `min(1, rise / catch_threshold) * 0.5` (a catch, the rise above the threshold, pays the
-/// full 0.5; a smaller rise pays a share of it); need below the previous burst's ->
-/// Pleasure `min(1 - a, ASSIST_FALL_GAIN * credit)`, where `credit` is the net need reduction
-/// since the last payment, each burst's change weighted by `(1 - a)` when it happens (falls add,
-/// rises subtract, never below 0, zeroed on bursts where the robot is not standing). A recovery
-/// too slow to cross `ASSIST_MIN_PLEASURE` in one burst therefore still pays once its net gain
-/// adds up, at any assist level including 0, and a wobble that nets to zero pays nothing; an
-/// attempt that ends in Success ->
-/// Pleasure `1 - a_slow` (`assist_slow`, else `a`); an attempt that ends in `LostStance` ->
-/// Pain 0.5. Pleasure (recovery and the cap) is paid only on bursts where the robot is standing
-/// ([`sample_is_upright`]). Being upright, or being held, pays nothing by itself.
-/// Works with the ladder, where `a` is the constant level. Pleasure below
-/// `ASSIST_MIN_PLEASURE` is dropped. Settling bursts emit nothing but seed the previous need.
+/// Rewards what the robot does itself: Pain on Death, fall, assist rise, lost stance; Pleasure for need reduction while standing and success,
+/// weighted by `1 - a` (`a` = assist). Being held pays nothing; settling emits nothing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BalanceContributionReward {
     previous_need: Option<f64>,
@@ -5168,11 +4921,8 @@ impl BalanceContributionReward {
 /// Smallest growth of the sag signal that pays Pain again while the body stays sagged.
 pub const HARNESS_PAIN_REPEAT_STEP: f64 = 0.1;
 
-/// Reward of the lowering harness. It reads the sample's harness fields; being held pays
-/// nothing. Per counted, non-settling burst: a sample with `step_earned` -> Pleasure 1.0; a sag
-/// (`drop_frac` above 0) -> Pain `min(1, drop_frac)` at its onset, and again only when the drop
-/// has grown by at least [`HARNESS_PAIN_REPEAT_STEP`] since the last Pain (so a body that stays
-/// sagged does not saturate); Death -> Pain 1.0. Settling bursts emit nothing.
+/// Harness reward: Pleasure 1 on `step_earned`; Pain `min(1, drop_frac)` at sag onset and each [`HARNESS_PAIN_REPEAT_STEP`] deeper.
+/// Death is Pain 1; settling emits nothing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BalanceHarnessReward {
     /// `drop_frac` at the last Pain of the current sag; `None` while not sagging.
@@ -5248,9 +4998,7 @@ pub struct RewardHistoryState {
     /// `own_average_window` kept).
     #[serde(default)]
     pub own_share_s: Vec<f64>,
-    /// What those times were measured against (`BalanceFeetCriterion::own_share_definition`).
-    /// When the running criterion's definition differs, or a state has none, the history is
-    /// dropped on resume, because times of another definition say nothing about this one.
+    /// What the times were measured against (`own_share_definition`); if different or missing, history is dropped on resume.
     #[serde(default)]
     pub definition: Option<String>,
 }
@@ -5301,9 +5049,7 @@ impl RewardHistoryState {
         }
     }
 
-    /// The baseline: the mean of the window, or its `baseline_percentile` (linear interpolation)
-    /// when `baseline_statistic` is `percentile`. `None` until `own_average_warmup` attempts are
-    /// stored.
+    /// Mean or `baseline_percentile` of the window; `None` until `own_average_warmup` attempts are stored.
     pub fn baseline_s(&self, criterion: &BalanceFeetCriterion) -> Option<f64> {
         if self.own_share_s.is_empty() || self.own_share_s.len() < criterion.own_average_warmup as usize {
             return None;
@@ -5320,14 +5066,8 @@ impl RewardHistoryState {
     }
 }
 
-/// "Beat own average": Pleasure `own_average_pleasure` once per attempt, on the burst where the
-/// attempt's running own-share held time first exceeds the baseline (the
-/// mean, or the `baseline_percentile`, of the last `own_average_window` attempts). Own-share held time is
-/// `sum((1 - support_level) * dt)` over the bursts whose torso height is at least
-/// `min_height_fraction` of the attempt's reset height (a missing height or a fraction of 0 counts
-/// every burst). Nothing is paid per burst, nothing before `own_average_warmup` attempts are
-/// stored, and Pain comes only from the shared terminal step. The finished attempt's statistic
-/// goes to the history through [`AttemptReward::own_share_s`].
+/// One Pleasure per attempt when own-share held time (`sum((1 - support_level) * dt)` while tall enough) first beats the baseline.
+/// Nothing before warmup; Pain only from the terminal step.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BalanceOwnAverageReward {
     /// The baseline in force for this attempt (fixed at its start). `None` while warming up.
@@ -5382,11 +5122,8 @@ impl BalanceOwnAverageReward {
     }
 }
 
-/// The one terminal step every policy shares, for a body whose environment owns the ending:
-/// Pain 1.0 when the environment ended the attempt by itself (not at its time limit) before the
-/// attempt reached the criterion's `hold_s` and before the success key latched; Pleasure 1.0
-/// (scaled by `1 - support_level`) once, on the burst `hold_s` is reached or the success key first
-/// latches. Reads only the episode block of the measure reply; a body without one pays nothing.
+/// Shared terminal step where the environment ends attempts: Pain 1 on an early end without success; Pleasure `1 - support_level` once
+/// at `hold_s` or first success. Reads only the episode block.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct EnvTerminalReward {
     success_paid: bool,
@@ -5602,9 +5339,7 @@ pub struct BalancePhaseReport {
     /// train run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reward_history_next: Option<RewardHistoryState>,
-    /// Adaptive: at some point `cone_min_deg` was above the learned limit
-    /// `learned_loss_tilt * (1 - loss_margin_fraction)`, so the limit was held at `cone_min_deg`
-    /// (this body lost its stance at a smaller angle than the cone's floor).
+    /// Adaptive: `cone_min_deg` was above the learned limit at some point, so the limit was held at it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cone_min_above_loss_tilt: bool,
     /// Attempts thrown away because the controller's FEAGI link (or a call to it) failed. Each
@@ -5904,12 +5639,8 @@ impl BalancePhaseReport {
         })
     }
 
-    /// Fill `support_use_by_support` and `over_support_levels` from the criterion's thresholds.
-    /// A level is flagged when its mean carried or over-assist fraction exceeds
-    /// `over_support_flag_fraction`, or when its train success rate reaches
-    /// `graduate_success_rate` while the unassisted probes judged against it (those run during
-    /// the level, else the nearest after) balance under `hold_s` on median. Flags only; the
-    /// schedule and the success rules are untouched.
+    /// Fills `support_use_by_support` and flags `over_support_levels` (over the flag fraction, or graduating while probes fail `hold_s`).
+    /// Flags only.
     pub fn assess_over_support(&mut self, criterion: &BalanceFeetCriterion) {
         let train: Vec<&BalanceAttemptRecord> = self.attempts.iter().filter(|a| !a.probe).collect();
         let adaptive = !train.is_empty() && train.iter().all(|a| a.adaptive.is_some());
@@ -5999,11 +5730,7 @@ fn median_u32(values: &[u32]) -> f64 {
     }
 }
 
-/// Named metrics for one finished phase. Optional values are omitted when undefined.
-/// Per-level rates are `success_rate_at_support_<level>` with the level as `{:.2}`;
-/// `graduated` is 1.0 or 0.0. Time balanced (longest upright run per attempt) is reported as
-/// `balanced_bursts_{mean,median,max}` and `balanced_s_{mean,median,max}`, overall and per
-/// level with the suffix `_at_support_<level>`.
+/// Named phase metrics, undefined ones omitted: `success_rate_at_support_<level:.2>`, `graduated` 1/0, `balanced_{bursts,s}_{mean,median,max}`.
 pub fn balance_phase_metrics(phase: &BalancePhaseReport) -> BTreeMap<String, f64> {
     let mut metrics = BTreeMap::new();
     metrics.insert("success_rate".to_string(), phase.success_rate);
@@ -6052,9 +5779,7 @@ pub fn balance_phase_metrics(phase: &BalancePhaseReport) -> BTreeMap<String, f64
     metrics
 }
 
-/// Mean walk numbers over the scored attempts that carry them: `mean_forward_m`,
-/// `mean_speed_m_s`, `mean_heading_error_deg` (attempts where it is defined), `mean_step_rate_hz`,
-/// `mean_alternation_fraction`. Omitted for a standing phase.
+/// Means of walk numbers over the attempts that carry them; omitted for a standing phase.
 fn insert_walk_metrics(metrics: &mut BTreeMap<String, f64>, phase: &BalancePhaseReport) {
     let walks: Vec<WalkAttemptStats> = phase.attempts.iter().filter(|a| !a.probe).filter_map(|a| a.walk).collect();
     if walks.is_empty() {
@@ -6087,11 +5812,7 @@ fn insert_balanced_metrics(metrics: &mut BTreeMap<String, f64>, suffix: &str, st
     }
 }
 
-/// Pass verdict of one balance phase (stand or walk: the attempt's own `Success` outcome decides).
-///
-/// Judged only on a brain-only test phase (`brain_only` present: no support, no reward, no
-/// perturbation). With no `request`, the bar comes from the task's own settings
-/// (`graduate_success_rate`, `attempts_per_level`), source `trainer_settings`, `is_default` false.
+/// Verdict of a brain-only test phase (the attempt's `Success` decides); without `request`, the bar comes from the task's settings.
 pub fn balance_phase_verdict(
     phase: &BalancePhaseReport,
     criterion: &BalanceFeetCriterion,
@@ -6188,9 +5909,7 @@ fn balance_phase_metadata(phase: &BalancePhaseReport) -> BTreeMap<String, Metada
     metadata
 }
 
-/// Controller side of one balance session: the generic physics primitives of the controller
-/// contract. The controller knows no robot and no task; every balance decision is made by the
-/// Trainer from these calls.
+/// The controller's generic physics primitives for a balance session; the Trainer makes every balance decision.
 pub trait BalanceController {
     /// `get_model_info`: timestep, gravity, bodies, keyframes.
     fn model_info(&mut self) -> Result<ModelInfo, TrainerError>;
@@ -6199,21 +5918,15 @@ pub trait BalanceController {
     /// start a new episode. Returns the episode id and the controller's FEAGI link.
     fn reset_episode(&mut self, keyframe: Option<&str>) -> Result<ResetReply, TrainerError>;
 
-    /// `reset_episode` on a body whose environment drives the physics: reset the environment with
-    /// `seed`, and hold it when it ends (it stays ended, unstepped, until the next reset, or until
-    /// `hold_timeout_s` passes with no call from the Trainer). `support` is sent in the same
-    /// command: the controller arms the spring from the reset pose before the first environment
-    /// step (only a controller that declares `support_forces` accepts it). A controller without
-    /// an episode source does not support it.
+    /// `reset_episode` with `seed` and hold the ended episode until the next reset or `hold_timeout_s`; `support` arms before the first step.
+    /// Needs an episode source (and `support_forces` for support).
     fn reset_environment_episode(&mut self, _seed: u64, _hold_timeout_s: f64, _support: Option<&EnvSupportArm>) -> Result<ResetReply, TrainerError> {
         Err(TrainerError::Runtime(
             "this controller does not run an environment episode source".to_string(),
         ))
     }
 
-    /// Release the hold an environment episode left (`reset_episode` with `hold_on_end` false).
-    /// The controller resets its environment without a seed and resumes its own resets when an
-    /// episode ends.
+    /// Releases a held episode; the controller resets without a seed and resumes its own resets.
     fn release_episode_hold(&mut self) -> Result<(), TrainerError> {
         Ok(())
     }
@@ -6221,13 +5934,8 @@ pub trait BalanceController {
     /// `set_body_spring`: capture the body's current pose as the reference and apply the spring.
     fn set_body_spring(&mut self, body: &str, gains: &SpringGains, level: f64, deadband_rad: f64) -> Result<(), TrainerError>;
 
-    /// `update_body_spring`: change the level of a running spring and, when `deadband_rad` is
-    /// `Some`, its tilt deadband, when `gravity_comp` is `Some`, its weight-support fraction and,
-    /// when `ref_up_world` is `Some`, the world direction the body's up axis is driven toward
-    /// (the deadband is measured from it). The Trainer never sends `ref_up_world`: the spring
-    /// keeps the reference captured at the reset, so the support only resists falling past the
-    /// cone and the brain must learn the posture. The field stays as a generic controller
-    /// primitive.
+    /// Changes a running spring's level and optionally dead band, weight support and `ref_up_world`.
+    /// The Trainer never sends `ref_up_world`, so support only resists falling past the cone.
     fn update_body_spring(
         &mut self,
         body: &str,
@@ -6283,17 +5991,8 @@ pub trait BalanceController {
 /// Callback that delivers affect signals into the brain (e.g. `runtime.submit_reward`).
 pub type DeliverReward<'a> = &'a mut (dyn FnMut(&[RewardSignal]) -> Result<(), TrainerError> + 'a);
 
-/// Engine state a paused balance phase exports in [`ResumeExport::engine_state`].
-///
-/// Restored: the support schedule (level and block counters), the adaptive assist (level, slow
-/// average, loss history, hold timer, cone flag) and the clocks of its timelines, the attempt
-/// count including probes (attempt indices and progress continue), and the probe cadence (it
-/// follows `first_index`, the training attempts done), the timelines' points and the open
-/// second of the deviation timeline, and the discarded attempts (so the last segment's report
-/// holds every segment's, in order, like an unsplit run's). Reset: the spring gains (sized
-/// again from the first reset of the segment). The perturbation generator derives from each attempt's seed.
-/// Scheduled events are per attempt (they fire after settle, once per attempt, and a new
-/// attempt ends any stimulation hold the last one left), so no schedule cursor is carried.
+/// State a paused balance phase exports: support and assist state, clocks, attempt count, probe cadence, timelines and discards.
+/// Spring gains are sized again.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BalanceResumeState {
     /// Attempts run so far, probes included.
@@ -6400,16 +6099,8 @@ struct BalanceSession {
 /// The phase kinds a balance session runs.
 pub const BALANCE_PHASES: [&str; 3] = ["train", "test", "observe"];
 
-/// Run one phase (`train`, `test` or `observe`) and emit its progress.
-///
-/// An `observe` phase is a `test` phase that also writes the `observe` table (body measures as
-/// fractions of the allowed angle) and refuses to run when learning cannot be frozen: it
-/// watches the brain without teaching or changing it.
-///
-/// A `test` phase measures the brain alone: support 0 for the whole attempt (the spring is set
-/// with zero gains at level 0, settle included), no perturbation pulses, no reward, and
-/// plasticity frozen through `run.plasticity`, restored on every exit path. The reset to the
-/// start keyframe stays. Configuration that would interfere is refused or overridden.
+/// Runs a `train`, `test` or `observe` phase. Test and observe are brain only: no support, pulses or reward, plasticity frozen and restored.
+/// Observe also writes its table and refuses if learning can't be frozen.
 pub fn run_balance_phase(
     run: &mut BalancePhaseRun<'_>,
     controller: &mut dyn BalanceController,
@@ -6420,14 +6111,8 @@ pub fn run_balance_phase(
     run_balance_phase_from(run, &ResumeFrom::default(), controller, present_goal, events, cancel).map(|(report, _)| report)
 }
 
-/// [`run_balance_phase`] continuing from `resume` ("pause and save, resume later").
-///
-/// The unit is the training attempt (a seed, with the probe that follows it): the segment runs
-/// `run.seeds[first_index..]`. `resume.engine_state` holds a [`BalanceResumeState`] exported by
-/// the earlier segment. With `resume.boundary_stop` a skip waits for the probe due after the
-/// current attempt, so the probe cadence stays aligned. Returns this segment's report (its
-/// attempts only; merge the segments' attempts for the whole phase) and the export for the next
-/// segment, `partial` when a skip ended the segment early.
+/// [`run_balance_phase`] continuing from `resume`, over `run.seeds[first_index..]`; `boundary_stop` lets the probe due run first.
+/// Returns this segment's attempts and the next export (`partial` if skipped early).
 pub fn run_balance_phase_from(
     run: &mut BalancePhaseRun<'_>,
     resume: &ResumeFrom,
@@ -7056,10 +6741,7 @@ pub const EPISODE_SOURCE_SUPPORT_REFUSAL: &str = "Support is off for this robot:
      training support\" in the embodiment settings to use support in training runs, or set \
      support to 0. Pushes are always off: remove them.";
 
-/// A body whose environment drives the physics takes no keyframe, pulse or push, and a support
-/// spring only on a training phase when its controller declares `support_forces` (the
-/// embodiment's "Allow training support"): refuse a run that asks for more before any reset.
-/// A brain-only phase (test, observe, probes) always runs at support 0.
+/// Refuses, before any reset, what an environment-driven body can't take: keyframes, pulses, pushes, or support without `support_forces`.
 fn check_episode_source_run(
     criterion: &BalanceFeetCriterion,
     support: &SupportConfig,
@@ -7224,10 +6906,7 @@ impl SplitMix {
     }
 }
 
-/// Repeatable random torque pulses, indexed by seconds after settling. The first pulse starts
-/// after `interval_s` jittered by +-50%; each later pulse starts a jittered interval after the
-/// previous start (never before the previous pulse ends). Each pulse lasts `duration_s` about
-/// world X or Y with a random sign.
+/// Repeatable random torque pulses after settling: intervals jittered +-50%, never overlapping, `duration_s` about world X or Y.
 #[derive(Debug, Clone)]
 pub struct PerturbPlan {
     rng: SplitMix,
@@ -7279,10 +6958,7 @@ impl PerturbPlan {
     }
 }
 
-/// The settle window an attempt really uses. The single place this is decided: a supported
-/// attempt settles for `settle_s` under a full grip; an unsupported one (`brain_only`: test
-/// phase and probes) has no grip to settle under, so it skips the window and scores from the
-/// reset sample.
+/// The settle window used: `settle_s` when supported, none when `brain_only`.
 fn applied_settle_s(criterion: &BalanceFeetCriterion, brain_only: bool) -> f64 {
     if brain_only {
         0.0
@@ -7311,9 +6987,7 @@ fn hold_limit_cycles(burst_period_s: f64) -> u32 {
     bursts_for_seconds(HOLD_LIMIT_S, burst_period_s).max(2 * hold_window_cycles(burst_period_s))
 }
 
-/// Range of every actuator channel the quiet check can use: its command range when the model
-/// limits it, else the range of the joint it drives when that is limited. A channel with
-/// neither is left out.
+/// Range per actuator channel: its limited command range, else its limited joint range, else left out.
 fn actuator_ranges(info: &ModelInfo) -> BTreeMap<String, f64> {
     let width = |range: [f64; 2]| {
         let w = range[1] - range[0];
@@ -7405,9 +7079,7 @@ impl ResetHold {
     }
 }
 
-/// Adaptive assist state of one phase: the assist itself (kept across attempts), the 1 Hz
-/// timeline and the scored time that places its points. Cloned before an attempt so a
-/// discarded attempt leaves no trace in it.
+/// One phase's adaptive assist, 1 Hz timeline and scored time; cloned so a discarded attempt leaves no trace.
 #[derive(Clone)]
 struct AdaptiveRun {
     assist: AdaptiveAssist,
@@ -7488,10 +7160,7 @@ impl AdaptiveAttemptTally {
         self.min_a = Some(self.min_a.map_or(level, |m| m.min(level)));
     }
 
-    /// Share of the scored time the success windows cover: the completed `hold_s` windows, plus
-    /// the trailing partial window when it continues unbroken from a completed one (so a cap that
-    /// is not a whole number of windows is not penalised for its remainder). 0 without a
-    /// completed window.
+    /// Share of scored time in success windows, with an unbroken trailing partial one; 0 without a completed window.
     fn window_cover_fraction(&self, burst_period_s: f64) -> f64 {
         let seconds = self.bursts * burst_period_s;
         if seconds <= 0.0 || self.success_windows == 0 {
@@ -8242,10 +7911,7 @@ impl WalkRun {
     }
 }
 
-/// Whether a phase can ever apply support above 0: the one test behind every support spring
-/// that exists only to carry support (an environment attempt's spring and its sizing). False for
-/// a brain-only phase, a fixed level of 0 and a schedule whose ceiling (`support.start`) is 0;
-/// the adaptive assist counts as possible because it can raise its own level.
+/// Whether a phase can ever apply support above 0 (adaptive can; brain only, fixed 0 and a 0 ceiling can't).
 fn support_can_exceed_zero(mode: &SupportMode, support: &SupportConfig, brain_only: bool, adaptive_on: bool) -> bool {
     if brain_only {
         return false;
@@ -8271,12 +7937,7 @@ fn has_contact_points(reading: &Measurement) -> bool {
     reading.mean_contact_height().is_some()
 }
 
-/// The reading the spring is sized from. A reading with contact points is returned unchanged
-/// (no further measure). A body that starts in the air has none: measure again until a reading
-/// has contacts, sim time passes `first.sim_time_s + limit_s`, or `timeout_s` of wall clock
-/// passes. The loop adds no sleep: each `measure` call is the pacing, as in the attempt's own
-/// stepping loop. Returns the reading and the sim seconds waited (0 when none was needed). When
-/// no contact appears, the last reading is returned and `ensure_sizing` reports the error.
+/// The sizing reading; without contacts, measures until contacts, sim `limit_s` or wall `timeout_s`. Returns it and sim seconds waited.
 fn reading_for_sizing(
     first: Measurement,
     limit_s: f64,
@@ -8376,11 +8037,7 @@ struct QuietHold {
     limit_reached: bool,
 }
 
-/// Before an attempt: reset, hold the body at the reset pose with the full-level spring and let
-/// the brain's motor output settle (or reach the limit), so the previous attempt's last commands
-/// do not carry into this one. Its measures belong to no attempt: nothing is scored, recorded or
-/// latched, and a fall or death reading here is ignored because the body is held and the attempt
-/// resets again right after. Only link and transport errors matter.
+/// Before an attempt: resets and holds at full level until motor output settles or the limit. Nothing is scored; only link errors matter.
 #[allow(clippy::too_many_arguments)]
 fn quiet_hold_before_attempt(
     criterion: &BalanceFeetCriterion,
@@ -9374,9 +9031,7 @@ pub fn reset_episode_request(keyframe: Option<&str>) -> serde_json::Value {
     body
 }
 
-/// JSON body of `reset_episode` for a body whose environment drives the physics. With
-/// `hold_timeout_s` the ended episode is held (`hold_on_end` true); without it the hold is
-/// released.
+/// `reset_episode` body: with `hold_timeout_s` the ended episode is held, without it the hold is released.
 pub fn reset_environment_episode_request(seed: Option<u64>, hold_timeout_s: Option<f64>, support: Option<&EnvSupportArm>) -> serde_json::Value {
     let mut body = serde_json::json!({"action": "reset_episode"});
     if let Some(seed) = seed {
@@ -9404,9 +9059,7 @@ pub fn reset_environment_episode_request(seed: Option<u64>, hold_timeout_s: Opti
     body
 }
 
-/// JSON body of `set_body_spring`. Only the anti-tilt torque gains and the weight-support
-/// fraction (`gravity_comp`) are sent; `k_lin` and `d_lin` are omitted, so the controller
-/// applies no position spring.
+/// `set_body_spring` body with torque gains and `gravity_comp` only, so no position spring.
 pub fn set_body_spring_request(body: &str, gains: &SpringGains, level: f64, deadband_rad: f64) -> serde_json::Value {
     serde_json::json!({
         "action": "set_body_spring",
@@ -9420,9 +9073,7 @@ pub fn set_body_spring_request(body: &str, gains: &SpringGains, level: f64, dead
     })
 }
 
-/// JSON body of `set_body_spring` with the harness's vertical spring: the anti-tilt fields of
-/// [`set_body_spring_request`] plus `k_up`, `d_up`, `anchor_up_m` and `up_tension_only` (true:
-/// the harness only pulls up).
+/// [`set_body_spring_request`] plus `k_up`, `d_up`, `anchor_up_m` and `up_tension_only`.
 pub fn set_body_spring_harness_request(body: &str, gains: &SpringGains, level: f64, deadband_rad: f64, harness: &HarnessSpring) -> serde_json::Value {
     let mut request = set_body_spring_request(body, gains, level, deadband_rad);
     request["k_up"] = serde_json::json!(harness.k_up);
@@ -10941,9 +10592,7 @@ mod tests {
         env_foreign_id_at: Option<u32>,
         /// Episode source: times the hold was released.
         env_releases: u32,
-        /// The link the controller reports: `(kind, n)` with kind `reset`, `measure` or
-        /// `status` and `n` the 0-based count of calls of that kind. A feed that returns `None`
-        /// (or no feed) reports `linked` at epoch 1.
+        /// The reported link: `(kind, n)`, kind `reset`, `measure` or `status`, `n` 0-based. `None` reports `linked` at epoch 1.
         link_feed: Option<LinkFeed>,
         /// Fails a call when it returns an error: `(kind, n)` as for `link_feed`.
         failures: Option<Failures>,
@@ -17072,9 +16721,7 @@ mod tests {
 
     // ---- pause and resume ----
 
-    /// One segment of a split run. `pause_at_attempt_start` asks for the pause-stop (a skip in
-    /// boundary mode) when the n-th attempt of the segment starts. Returns the report, the
-    /// export, the scheduled events applied and the attempt-table indices.
+    /// One segment of a split run; `pause_at_attempt_start` asks for the pause at the n-th attempt.
     fn balance_segment(
         c: &BalanceFeetCriterion,
         seeds: &[u64],
@@ -17152,9 +16799,7 @@ mod tests {
         assert_balance_split_with_fault(c, pause_at, Some(expected_units), None);
     }
 
-    /// `assert_balance_split_equals_unsplit` with a link fault in the first segment (and in the
-    /// unsplit run): the last segment's report must hold the discards, the assist timeline and
-    /// the deviation timeline of the whole run.
+    /// The split-equals-unsplit check with a link fault in the first segment.
     fn assert_balance_split_with_fault(c: &BalanceFeetCriterion, pause_at: usize, expected_units: Option<u64>, fault: Option<usize>) {
         use crate::resume::ResumeFrom;
         let seeds: Vec<u64> = (1..=6).collect();

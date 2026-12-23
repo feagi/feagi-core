@@ -1,18 +1,5 @@
-//! Arrangement-copy turn-taking engine.
-//!
-//! The engine plays the demonstrator: each turn it adds one object to, or removes one object
-//! from, the demonstrator region (a seeded placement through the controller's `set_body_pose`
-//! physics action), then waits until the copier region matches or the turn time limit passes,
-//! scores the turn and writes pain or pleasure at the turn end. The copier objects are never
-//! moved by the engine after the attempt begins. The engine reads simulator poses only to
-//! score; it writes only rewards and events. It never feeds a pose to a brain input.
-//!
-//! Assumptions about the scene, stated in the config rather than guessed: the world up axis is
-//! +z, an object lies flat at the identity orientation (plus a yaw about +z), and each object's
-//! `forward_axis_local` is horizontal at that orientation.
-//!
-//! Names are neutral: "object", "region", "cell". All values (regions, objects, tolerances,
-//! times) come from the experiment config; defaults are degrees or seconds.
+//! Arrangement-copy engine: adds or removes a demonstrator object per turn, scores the copier, rewards; poses never feed the brain.
+//! Scene: world up +z, flat objects at identity with horizontal `forward_axis_local`. Defaults are degrees or seconds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -554,10 +541,7 @@ pub fn default_pass_bar(level: MatchLevel) -> VerdictBar {
     }
 }
 
-/// Pass verdict of one arrangement phase, judged over its judged turns only (turns that needed
-/// the copier to act; a turn is a success when the copier matched in time). `None` unless
-/// `is_test_phase`, a `request` is given and at least one turn was judged. The bar's rate
-/// applies to the judged turns whatever their number (see [`Verdict::evaluate_units`]).
+/// Verdict over turns that needed the copier to act; `None` unless `is_test_phase`, `request` given and a turn judged.
 pub fn arrangement_phase_verdict(phase: &ArrangementPhaseReport, is_test_phase: bool, request: Option<&VerdictRequest>) -> Option<Verdict> {
     let request = request?;
     let turns = phase.attempts.iter().flat_map(|a| &a.turns).filter(|t| t.judged);

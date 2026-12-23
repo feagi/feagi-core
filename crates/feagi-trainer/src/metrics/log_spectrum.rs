@@ -1,10 +1,4 @@
-//! Splits a recording into log-frequency magnitudes, frame by frame.
-//!
-//! Every hop, the last window of samples is weighted with a Hann window and goes through an FFT.
-//! Each band sums the energy of the FFT bins whose center frequency falls in it. A band narrower
-//! than one bin holds no bin center, so it takes the whole bin nearest its own center. Bins are
-//! assigned to bands, never interpolated. A band's magnitude runs from 0 at the floor to 1 at the
-//! ceiling.
+//! Log-frequency magnitudes per hop (Hann window, FFT), band energy 0 (floor) to 1 (ceiling); narrow bands take the nearest bin.
 
 use std::collections::VecDeque;
 use std::f64::consts::PI;

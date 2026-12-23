@@ -1,16 +1,5 @@
-//! `RunSpec` v1 — the immutable specification of a train/evaluate/benchmark run.
-//!
-//! A `RunSpec` is created and frozen at validation time (design Section 5.7). It captures
-//! every determinant of a run's result so the run is reproducible and comparable:
-//! dataset + split, the four plugin axes, the pinned reward policy, the evaluation protocol
-//! version, the pinned connectome under test, and the execution backend.
-//!
-//! Reproducibility model (ADR-003): benchmark mode pins a serialized connectome
-//! (`connectome_hash`) as the brain under test, sidestepping the unseeded development RNG.
-//! CPU is the deterministic baseline; GPU is fingerprinted only.
-//!
-//! Comparability (Appendix D.2/D.3): `(evaluation_protocol_version, reward_policy.version)`
-//! is part of the run comparability key — runs differing on either are not comparable.
+//! `RunSpec` v1: immutable, frozen run definition with a pinned connectome.
+//! `(evaluation_protocol_version, reward_policy.version)` is part of the comparability key.
 
 use serde::{Deserialize, Serialize};
 
@@ -30,10 +19,7 @@ pub const AUDIO_IMITATION_EVALUATION_PROTOCOL: &str = "audio-imitation-v1";
 pub enum ExecutionMode {
     /// In-process, tick-locked FEAGI engine (preferred for benchmark determinism).
     Embedded,
-    /// Drive an existing FEAGI runtime over a transport (interactive/non-benchmark).
-    ///
-    /// Endpoint/timeout configuration is resolved via `feagi-config` at execution time and
-    /// is intentionally not stored here, to avoid hardcoded endpoints in provenance.
+    /// Drive an existing FEAGI over a transport; endpoints come from `feagi-config` and are not stored here.
     Remote,
 }
 
@@ -46,12 +32,7 @@ pub struct SamplerBinding {
     pub seed: u64,
 }
 
-/// One resolved-and-pinned coder binding (encoder or decoder side).
-///
-/// Encoder/decoder plugins are thin binding *selectors* over FEAGI's existing coders; this
-/// records the concrete selection (the `WrappedIOType` identifier, the chosen coder, the
-/// target/source cortical area, and the frozen coder JSON properties) so the binding is
-/// reproducible without this crate depending on the coder library (choice locked in review).
+/// One pinned coder selection (type, coder, cortical area, frozen properties), without depending on the coder library.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoderBinding {
     /// FEAGI `WrappedIOType` identifier the `OutputType` resolved to.
@@ -64,10 +45,7 @@ pub struct CoderBinding {
     pub properties: serde_json::Value,
 }
 
-/// The single concrete binding the run is pinned to (Appendix D.1).
-///
-/// `OutputType -> WrappedIOType` is many-to-many at the registry level but must resolve to
-/// exactly one encoder + decoder binding per run, frozen here.
+/// The single encoder and decoder binding the run is pinned to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PinnedBinding {
     /// Sensory-side (IR -> FEAGI) binding.
@@ -76,10 +54,7 @@ pub struct PinnedBinding {
     pub decoder: CoderBinding,
 }
 
-/// The pinned, versioned reward policy (first-class fifth axis — Appendix D.2).
-///
-/// Maps label/correctness/outcome to a reward signal delivered into FEAGI's native affect
-/// channels (Pain/Pleasure/Fear/Hope). Its `version` is part of the comparability key.
+/// The pinned, versioned reward policy; `version` is part of the comparability key.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RewardPolicyBinding {
     /// Selected reward-policy plugin.
@@ -117,24 +92,8 @@ pub struct RunSpec {
     pub connectome_hash: ConnectomeHash,
     /// Optional source-genome lineage reference.
     pub genome_version_id: Option<GenomeVersionId>,
-    /// Genome schema version the pinned identity (`connectome_hash` / `genome_version_id`)
-    /// was authored under.
-    ///
-    /// The genome is a *versioned* structure: its serialized form — and therefore its
-    /// signature hashes — changes across schema versions and across load-time migration
-    /// (`vN -> vLatest`). A bare hash is only unambiguous when paired with the schema version
-    /// it was computed under, so it is recorded here alongside the pinned identity.
-    ///
-    /// As-authored vs as-executed policy: this records the **as-authored** genome schema
-    /// version — the durable artifact a verifier reloads — sourced from the genome metadata's
-    /// `genome_schema_version` and authoritatively resolved by the genome library's
-    /// `detect_schema_version` (never by branching on the raw field). The **as-executed**
-    /// schema version (after any migration the runtime applied at load time) is identifiable
-    /// via `BackendFingerprint::feagi_core_version`; when the two imply different schema
-    /// versions, migration occurred and the runtime executed a migrated structure.
-    ///
-    /// Optional + additive (ADR-006): genomes/run specs that pre-date this field still
-    /// deserialize, and single runs that cannot resolve it omit it from the wire form.
+    /// As-authored genome schema version of the pinned identity (from `detect_schema_version`); a hash is ambiguous without it.
+    /// Optional and additive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genome_schema_version: Option<u32>,
     /// FEAGI execution mode.

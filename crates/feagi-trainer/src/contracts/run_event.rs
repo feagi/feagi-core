@@ -1,15 +1,5 @@
-//! `RunEvent` v1 — the normalized, versioned event stream a run emits while executing.
-//!
-//! `RunEvent` is the public seam between the engine and any observer (the closed-source desktop
-//! app, a headless CI logger, a test). The engine emits a flat sequence of these through a sink
-//! (see [`RunEventSink`](crate::control::RunEventSink)); the observer renders them. Per ADR-005 the
-//! stream is **normalized**: it carries lifecycle, progress, and metric summaries — never raw
-//! FEAGI motor/sensory frames. Per ADR-011 it is a public contract owned by the open crate, so the
-//! desktop consumes it one-way.
-//!
-//! Determinism: the engine never stamps wall-clock time (it leaves `timestamp = None`); a host
-//! that needs timestamps fills them at the transport boundary, keeping unit tests reproducible
-//! (consistent with the executor's no-I/O contract).
+//! `RunEvent` v1: the public event stream of a run (lifecycle, progress, metrics, no raw frames).
+//! The engine leaves `timestamp = None` for the host to fill.
 
 use std::collections::BTreeMap;
 

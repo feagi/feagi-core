@@ -1,9 +1,4 @@
-//! SVHN cropped digits, MAT v5 numeric arrays.
-//!
-//! `train_32x32.mat` and `test_32x32.mat` hold `X` as 32×32×3×N and `y` as labels 1 through 10.
-//! Label 10 is digit 0. MATLAB stores `X` column-major. Compressed MAT arrays and MATLAB itself
-//! are not used: the pixel payload must be an uncompressed numeric element so one frame can be read
-//! by seeking.
+//! SVHN MAT v5: `X` is 32x32x3xN column-major, `y` 1 to 10 (10 is digit 0). Pixel data must be uncompressed.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

@@ -1,11 +1,4 @@
-//! Shared attempt loop for the closed-loop skill engines (reach-and-hold, grasp-and-hold).
-//!
-//! An engine supplies the rules for one kind of attempt through [`AttemptRules`]: how to begin
-//! it, how to poll a controller sample, how one sample advances the attempt and what reward it
-//! earns. This module owns the parts every such engine repeats: the seed phase loop with its
-//! pause, skip, cancel and resume handling, the attempt skeleton (begin, step, poll, record,
-//! reward, finish), the controller HTTP client and the seconds-to-bursts conversion. It holds
-//! no knowledge of any body, object or task.
+//! Attempt loop shared by closed-loop skill engines, which supply [`AttemptRules`]; knows no body, object or task.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -20,11 +13,7 @@ use crate::error::TrainerError;
 use crate::resume::{ResumeExport, ResumeFrom};
 use crate::run_data::{EventTime, RunDataSink, RunDataValue, TableSpec};
 
-/// Bursts that cover `seconds` at the live FEAGI burst frequency.
-///
-/// One burst lasts `1 / frequency_hz` seconds, so the duration is
-/// `seconds * frequency_hz`. The product must already be a whole burst.
-/// `label` is the operator-facing name used in the error, such as `hold`.
+/// Bursts covering `seconds` at `frequency_hz`; `seconds * frequency_hz` must be whole. `label` names it in errors.
 pub fn seconds_to_whole_bursts(label: &str, seconds: f64, frequency_hz: f64) -> Result<u32, TrainerError> {
     if !seconds.is_finite() || seconds <= 0.0 {
         return Err(TrainerError::Config(format!("{label} must be a finite value > 0 seconds")));
@@ -206,11 +195,7 @@ pub struct PhaseOutcome<Record> {
     pub export: ResumeExport,
 }
 
-/// Run the seeds of one phase from `resume.first_index`.
-///
-/// `attempt` runs one seed (given the attempt index and its data context). `attempt_row` is the
-/// `attempts` table row of a finished one. The caller builds the phase report and emits its
-/// metric update from the returned attempts.
+/// Runs a phase's seeds from `resume.first_index`; the caller builds the report from the attempts.
 pub fn run_phase_loop<Record>(
     spec: &PhaseSpec<'_>,
     resume: &ResumeFrom,
@@ -290,9 +275,7 @@ pub fn run_phase_loop<Record>(
     Ok(PhaseOutcome { attempts, skipped, export })
 }
 
-/// HTTP client for the neutral actions of a controller control server.
-///
-/// `label` names the engine in every error text, such as `reach control`.
+/// HTTP client for controller control server actions; `label` names the engine in errors.
 pub struct HttpControl {
     host: String,
     port: u16,

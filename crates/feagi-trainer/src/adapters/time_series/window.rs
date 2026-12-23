@@ -19,10 +19,7 @@ pub struct EpisodeScale {
     pub flat_skips: u64,
 }
 
-/// Cuts one event-centered sample from an episode.
-///
-/// A sample whose normalization range is flat (zero span) is left out and counted in
-/// `scale.flat_skips`; it is never an error.
+/// Cuts one event-centered sample. A flat normalization range is skipped and counted in `scale.flat_skips`, never an error.
 pub fn window_event(
     episode: &AnalogEpisode,
     event: &AnalogEvent,

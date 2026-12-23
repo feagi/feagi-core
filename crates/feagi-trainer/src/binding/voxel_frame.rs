@@ -1,8 +1,4 @@
-//! The voxels one frame carries, area by area.
-//!
-//! Encoders fill a [`VoxelFrame`] with the strength of every sensor voxel, and decoders read one
-//! with the motor voxels that fired. An area is named by the place it has in its unit, not by a
-//! genome's cortical ID, so the same frame serves a live brain, a recording and a test.
+//! The voxels of one frame, area by area, areas named by place in their unit rather than cortical ID.
 
 use feagi_io_units::{Unit, Voxel};
 

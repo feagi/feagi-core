@@ -1,16 +1,4 @@
-//! `MetricStat` v1 — the distribution of a single metric across N-seed repeats.
-//!
-//! Publication-credible scoring reports a metric not as a single number but as a distribution
-//! over independent repeats (ADR-012 verification-by-re-run, extended to N seeds). Each repeat
-//! re-plans the sampler order with a derived seed and runs the full train+eval against the same
-//! pinned connectome; because reward-modulated plasticity makes the learning trajectory
-//! order-dependent (ADR-003: the runtime itself is deterministic), the spread across repeats is
-//! the genuine run-to-run variance a peer reviewer expects to see quantified.
-//!
-//! A `MetricStat` is descriptive provenance: it carries the sample size `n`, the mean, the
-//! sample standard deviation, and a two-sided confidence interval at `confidence_level`. The
-//! interval uses the Student's t-distribution (correct for the small `n` typical of seed
-//! repeats); for `n == 1` the interval collapses to the point estimate.
+//! `MetricStat` v1: one metric over N seed repeats: `n`, mean, sample std dev and Student t interval (point estimate for `n == 1`).
 
 use serde::{Deserialize, Serialize};
 

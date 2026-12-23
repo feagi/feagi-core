@@ -1,9 +1,4 @@
-//! ILSVRC2012 classification layout.
-//!
-//! Prepared copies already use class folders (`train/<wnid>`, `val/<wnid>`) and the folder reader.
-//! This module is the official validation tar: flat `val/*.JPEG` plus
-//! `ILSVRC2012_validation_ground_truth.txt`. Each line is an ILSVRC2012_ID, 1 through 1000,
-//! in sorted filename order. The id is not the alphabetical WordNet order.
+//! ILSVRC2012 validation tar: flat `val/*.JPEG` plus ground truth ids 1 to 1000 in filename order (not alphabetical WordNet).
 
 use std::path::{Path, PathBuf};
 

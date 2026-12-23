@@ -1,24 +1,10 @@
-//! Deterministic in-process [`FeagiRuntime`] for testing the run executor and binding seam.
-//!
-//! This stub implements the runtime contract with a fixed, side-effect-free transform so the
-//! executor (and binding) can be unit-tested without a live FEAGI (per the plan's Phase 1
-//! test strategy: "an integration test driving a stub `FeagiRuntime` (deterministic)").
-//!
-//! It is **not** a FEAGI simulation: `collect_motor` returns a pure function of the most
-//! recently submitted sensory frame, and `step` only advances an internal burst counter. It
-//! records submitted reward and target-motor signals so tests can assert the loop sequenced
-//! them correctly. Because it is mocking a collaborator *outside* the unit under test (the
-//! runtime), not the subject itself, it complies with the project's mocking policy.
+//! Deterministic test [`FeagiRuntime`], not a FEAGI simulation: motor output is a pure function of the last input, submits are recorded.
 
 use crate::binding::reward::RewardSignal;
 use crate::binding::runtime::FeagiRuntime;
 use crate::error::TrainerError;
 
-/// A deterministic, in-process runtime used to test the executor/binding loop.
-///
-/// `SensoryFrame` and `MotorFrame` are simple `Vec<f64>` channel vectors so tests can assert
-/// exact values without a neuron-voxel representation. The motor output is produced by
-/// applying [`StubFeagiRuntime::transform`] to the last submitted sensory frame.
+/// In-process test runtime with `Vec<f64>` frames; motor output is [`StubFeagiRuntime::transform`] of the last input.
 #[derive(Debug, Clone)]
 pub struct StubFeagiRuntime {
     transform: fn(&[f64]) -> Vec<f64>,
@@ -33,12 +19,7 @@ pub struct StubFeagiRuntime {
 }
 
 impl StubFeagiRuntime {
-    /// Creates a stub whose motor output is `transform(last_sensory)`.
-    ///
-    /// `teaching_supported` controls whether [`FeagiRuntime::submit_target_motor`] is honored
-    /// (records the target) or left to the trait default (returns
-    /// [`TrainerError::Unsupported`]) — letting tests exercise both the reserved-seam default
-    /// and an opt-in imitation-capable runtime.
+    /// Motor output is `transform(last_sensory)`; without `teaching_supported`, `submit_target_motor` returns [`TrainerError::Unsupported`].
     pub fn new(transform: fn(&[f64]) -> Vec<f64>, teaching_supported: bool) -> Self {
         Self {
             transform,

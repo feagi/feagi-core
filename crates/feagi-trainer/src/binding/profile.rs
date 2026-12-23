@@ -1,9 +1,4 @@
-//! Binding profiles — the resolved, pinned mapping between a dataset's I/O and FEAGI areas.
-//!
-//! A profile names the cortical area(s) a selector targets plus the scheme/shape used. It is
-//! produced when a run's binding is resolved and is recorded in provenance so a benchmark is
-//! reproducible. The concrete cortical-area identifiers come from the pinned genome/connectome
-//! (a design artifact), not from the Trainer.
+//! The cortical areas and scheme a selector targets, from the pinned genome, recorded in provenance.
 
 use serde::{Deserialize, Serialize};
 
@@ -141,9 +136,7 @@ impl SegmentedVisionBinding {
     }
 }
 
-/// Mask teacher IPU for image segmentation (`iseg`, W×H×1).
-///
-/// Each labeled pixel carries potential `(class_id + 1) / class_count`.
+/// Mask teacher IPU for segmentation (`iseg`, W×H×1), potential `(class_id + 1) / class_count`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SegmentationTeacherBinding {
     /// Provenance id for the iseg area (genome-owned circuit still maps it).
@@ -195,9 +188,8 @@ pub struct EncoderBindingProfile {
     /// Operator-visible genome title applied when Trainer creates this IPU.
     #[serde(default)]
     pub cortical_name: Option<String>,
-    /// The unit whose area takes the features or pictures. 0, unless the brain already has an area with the name of
-    /// this run's input. The host finds that for each run, so it isn't saved. A streamed run has
-    /// [`StreamBinding::amplitude_unit`] instead.
+    /// The unit taking the input: 0 unless an area with this run's input name exists (found per run, not saved).
+    /// Streamed runs use [`StreamBinding::amplitude_unit`].
     #[serde(skip)]
     pub input_unit: u16,
     /// Number of channels (e.g. one per scalar feature, or `1` for a single vision channel).

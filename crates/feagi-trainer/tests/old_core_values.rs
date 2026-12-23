@@ -1,7 +1,4 @@
-//! The encoders, decoders and the audio score give the same values as in the old core, bit by bit.
-//!
-//! `old_core_values/values.json` was written by the old core from the inputs of
-//! `old_core_values/cases.rs`.
+//! Encoders, decoders and audio score match the old core bit for bit (`values.json`, written by the old core from `cases.rs`).
 
 #[path = "old_core_values/cases.rs"]
 mod cases;

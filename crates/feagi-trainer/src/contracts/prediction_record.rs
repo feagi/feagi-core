@@ -1,9 +1,4 @@
-//! `PredictionRecord` v1 — one decoded model output linked to its source sample.
-//!
-//! Prediction records are the persisted, per-sample evidence the evaluation engine consumes
-//! (design Section 5.8/5.9). For FEAGI a "prediction" is the decoded motor/OPU output for an
-//! encoded sample; this contract is transport/engine-agnostic so it is produced identically
-//! by the remote and embedded runtime paths.
+//! `PredictionRecord` v1: one decoded output linked to its source sample, the same for remote and embedded runtimes.
 
 use serde::{Deserialize, Serialize};
 
@@ -39,11 +34,7 @@ impl ClassReadout {
     }
 }
 
-/// A typed prediction, selected by `OutputType`.
-///
-/// Mirrors `TypedTarget` but carries prediction-specific detail (e.g. per-class scores).
-/// Structured predictions (segmentation/pose/keypoints/bbox) are added additively with
-/// their decoders and metric packs.
+/// A typed prediction, selected by `OutputType`, like `TypedTarget` with extra detail.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TypedPrediction {

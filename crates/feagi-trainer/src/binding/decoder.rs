@@ -5,10 +5,7 @@ use crate::contracts::common::PluginRef;
 use crate::contracts::prediction_record::{ClassReadout, TypedPrediction};
 use crate::error::TrainerError;
 
-/// The readout of a class score vector: the highest score, which must be above 0.
-///
-/// No score above 0 (or an empty slice) is [`ClassReadout::NoAnswer`]. A top score shared by two
-/// or more classes (exact `f64` equality) is [`ClassReadout::Tied`]; otherwise the winning class.
+/// The highest score above 0; none is [`ClassReadout::NoAnswer`], an exact tie is [`ClassReadout::Tied`].
 pub fn class_from_scores(scores: &[f64]) -> ClassReadout {
     let mut best: Option<(usize, f64)> = None;
     let mut tied = false;

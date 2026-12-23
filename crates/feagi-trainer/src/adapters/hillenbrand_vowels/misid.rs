@@ -1,8 +1,4 @@
-//! Parser for `misid.dat`.
-//!
-//! The file lists tokens whose majority listener vote was not the vowel the talker intended.
-//! The first field is the stem plus a short suffix (`m04eh.w`). Those stems are excluded
-//! unless the caller sets `include_misidentified`.
+//! Parser for `misid.dat`, tokens most listeners misheard; excluded unless `include_misidentified`.
 
 /// Stems listed as misidentified, plus rows that could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]

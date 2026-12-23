@@ -1,12 +1,4 @@
-//! Spike-cost metric pack — network-wide hardware-level cost aggregates.
-//!
-//! Computes hardware-level cost metrics from a collected [`SpikeCostObservation`]: total
-//! spikes, mean spikes per burst, and mean spike density (the fraction of the network firing
-//! per burst). Pure and deterministic; the observation is sourced from runtime counters by the
-//! collector, not read here.
-//!
-//! Metric keys are namespaced under `cost.` so they merge into a scorecard alongside a primary
-//! (classification / episodic-control) pack without colliding.
+//! Spike cost metrics (`cost.` prefix): total spikes, mean spikes and mean spike density per burst.
 
 use std::collections::BTreeMap;
 

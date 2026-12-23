@@ -1,7 +1,4 @@
-//! Sequential sampler — visits samples in their natural order.
-//!
-//! The simplest deterministic sampler: the plan is `0..sample_count` regardless of seed.
-//! This is the benchmark-friendly baseline ordering.
+//! Sequential sampler: `0..sample_count` regardless of seed.
 
 use crate::contracts::common::{PluginId, PluginRef};
 use crate::plugins::SamplerPlugin;

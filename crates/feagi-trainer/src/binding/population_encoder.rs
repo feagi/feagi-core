@@ -1,10 +1,5 @@
-//! Snapshot encoder onto Miscellaneous IPU.
-//!
-//! Population scheme: each `[0, 1]` feature fires one voxel at
-//! `(x = feature, y = 0, z = bin)` with P = 1.0. Value scheme writes each analog
-//! feature as graded P at `(x, 0, 0)` without clamping. ECG snapshot also holds
-//! the class on Misc B (unit from `encoder_profile.teacher`, `1 × 1 × C`, class on Z)
-//! during Train only. Val/test write a silent teacher so the class IPU stays empty.
+//! Snapshot encoder onto Misc IPU: population fires `(feature, 0, bin)`, value writes `(feature, 0, 0)` unclamped.
+//! The class teacher is written on Train only.
 
 use feagi_io_units::{SensorUnit, Unit, Voxel};
 
@@ -104,11 +99,7 @@ impl PopulationEncoder {
         Ok(voxels)
     }
 
-    /// Encodes features onto one Miscellaneous IPU unit.
-    ///
-    /// Value scheme writes each feature as graded P at `(x, 0, 0)`. Population scheme
-    /// maps `[0, 1]` onto Z and writes P = 1.0. Snapshot training uses unit 0.
-    /// Balance and pole goals use the unit reserved for that area name.
+    /// Encodes features onto one Misc IPU unit (value or population); snapshot training uses unit 0, balance and pole goals their own.
     pub fn encode_features_on_unit(&self, features: &[f64], profile: &EncoderBindingProfile, unit: u16) -> Result<VoxelFrame, TrainerError> {
         if features.len() != profile.channels as usize {
             return Err(TrainerError::Config(format!(

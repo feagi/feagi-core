@@ -1,7 +1,4 @@
-//! Paired image + colorized-mask preview for an ingested segmentation corpus.
-//!
-//! Returns resized RGB and label frames for the Trainer source step. This is a
-//! view of the source pairs, not a second ingest path.
+//! Resized RGB and label frame preview of source pairs for the Trainer; not a second ingest path.
 
 use image::{ImageFormat, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
