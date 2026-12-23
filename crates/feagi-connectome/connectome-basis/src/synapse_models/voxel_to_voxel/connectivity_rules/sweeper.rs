@@ -2,7 +2,7 @@ use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, voxel_count};
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
-    block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
+    block_synapses, checked_pair_count, known_size_and_density, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
@@ -21,11 +21,11 @@ pub struct ConnectivityRuleMapperSweeper<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperSweeper<FIQ> {
     /// Validates that the number of neuron pairs fits the synapse index quantization
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
-        let (source_size, source_density) = voxel_size_and_density(&source_layout);
-        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
+        let (source_size, source_density) = voxel_size_and_density(&source_layout)?;
+        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout)?;
         let voxel_pairs = number_voxel_pairs(source_size, destination_size).ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
         // Every neuron of a source voxel connects to every neuron of its destination voxels
-        let number_pairs = checked_pair_count::<FIQ>(&[voxel_pairs, source_density, destination_density])?;
+        let number_pairs = checked_pair_count::<FIQ>(&[voxel_pairs, u64::from(source_density), u64::from(destination_density)])?;
 
         Ok(Self { source_layout, destination_layout, number_pairs })
     }
@@ -70,8 +70,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
-        let (source_size, _) = voxel_size_and_density(&self.source_layout);
-        let (destination_size, _) = voxel_size_and_density(&self.destination_layout);
+        let (source_size, _) = known_size_and_density(&self.source_layout);
+        let (destination_size, _) = known_size_and_density(&self.destination_layout);
         // One block at most per source voxel, so nothing can be connected twice. Without any destination voxel there
         // are no pairs, and no block is ever asked for
         let blocks = every_voxel(source_size)
@@ -82,8 +82,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 
 //region Internal
 
-/// None if there are more than fit a usize
-fn number_voxel_pairs(source_size: [usize; 3], destination_size: [usize; 3]) -> Option<usize> {
+/// None if there are more than fit 64 bits
+fn number_voxel_pairs(source_size: [u32; 3], destination_size: [u32; 3]) -> Option<u64> {
     if source_size.contains(&0) || destination_size.contains(&0) {
         return Some(0);
     }
@@ -94,7 +94,7 @@ fn number_voxel_pairs(source_size: [usize; 3], destination_size: [usize; 3]) -> 
 
 /// The voxel after the given one in an area of the given size, going along X first, then Y, then Z. A
 /// position past the end of an axis counts as being at its end. None after the last voxel
-fn next_voxel(voxel: [usize; 3], size: [usize; 3]) -> Option<[usize; 3]> {
+fn next_voxel(voxel: [u32; 3], size: [u32; 3]) -> Option<[u32; 3]> {
     let [x, y, z] = [0, 1, 2].map(|axis| voxel[axis].min(size[axis] - 1));
     if x + 1 < size[0] {
         Some([x + 1, y, z])

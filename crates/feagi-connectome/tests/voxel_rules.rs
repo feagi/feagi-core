@@ -167,3 +167,10 @@ fn huge_areas_connect_at_once() {
     assert_eq!(pairs_of(&mapper(Rule::FirstToLast, huge, huge)), BTreeSet::from([(0, last)]));
     assert_eq!(mapper(Rule::Sweeper, huge, huge).number_of_neuron_pairs().quant_to_usize(), last);
 }
+
+/// 2 to the 32 neuron pairs, which would wrap to none in 32 bits
+#[test]
+fn a_product_above_32_bits_is_refused_and_not_cut() {
+    let refused = try_mapper::<Fiq>(Rule::Tile, layout([1, 1, 1], 65_536), layout([1, 1, 1], 65_536));
+    assert_eq!(refused.unwrap_err(), ConnectivityRuleMapperInitError::TooManySynapses);
+}
