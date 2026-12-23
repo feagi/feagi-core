@@ -1,5 +1,6 @@
 //! The self-tuning leak of the legacy model in the engine: what each neuron keeps of it is in the neuron's own data
 
+use super::area_removal_tests::{Brain, Kind};
 use super::connectome::RayonConnectome;
 use super::firing::NEURONS_PER_GROUP;
 use super::memory_limit::bytes_per_spike_train;
@@ -19,6 +20,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulatio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyDataCorticalProperties;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -214,6 +216,243 @@ fn a_burst_held_silent_pauses_the_homeostat_of_the_neuron() {
     // One burst behind from then on
     run_burst(&mut engine);
     assert_eq!(in_data(&engine, area, 0), other);
+}
+
+//endregion
+
+//region Edits
+
+/// FNV-1a of the text of a value, in which two decimals only look the same if their bits are
+fn add_to(fingerprint: &mut u64, value: &impl core::fmt::Debug) {
+    for byte in format!("{value:?}").bytes() {
+        *fingerprint = (*fingerprint ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+/// An input area and two areas with a homeostat behind it, each with its own set point
+fn edited_brain() -> Brain {
+    let mut brain = Brain::without_chance();
+    brain.add(1, 4, Kind::Input, 1.0);
+    for (id, set_point) in [(2, LeakSetPoint::Area), (3, LeakSetPoint::PerNeuron)] {
+        brain.add_leaking(id, 64, Kind::Relay, 1.0, 0.1);
+        brain.link(1, id);
+        change_properties(&mut brain, id, |properties| properties.homeostat = Some(LeakHomeostatSettings { set_point, ..homeostat_settings() }));
+    }
+    brain
+}
+
+/// An edit of the area that changes only what `change` does
+fn change_properties(brain: &mut Brain, id: usize, change: impl Fn(&mut NMFeagiLegacyDataCorticalProperties<Model>)) {
+    let area = brain.area(id);
+    let data = &brain.engine.rayon_data;
+    let table = data.table_cortical.cortical_lookups.get(area).unwrap();
+    let element = data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap();
+    let mut edit = leak_edit(data, area, element.properties.constant_leak.deref(), element.properties.homeostat);
+    let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = &mut edit.new_properties else { panic!("an area of the legacy model") };
+    change(&mut properties.cortical_properties);
+    block_on_thread(brain.engine.run_connectome_edit(edit.into())).expect("the engine takes the edit");
+}
+
+/// Of every fire and of all the areas with a homeostat hold, in each of the bursts
+fn record(brain: &mut Brain, bursts: usize, fingerprint: &mut u64) -> usize {
+    let mut fired = 0;
+    for _ in 0..bursts {
+        let fires = brain.run(1);
+        fired += fires[0].iter().filter(|(area, _)| *area != 1).map(|(_, neurons)| neurons.len()).sum::<usize>();
+        add_to(fingerprint, &fires);
+        let state = brain.state();
+        add_to(fingerprint, &state.areas);
+    }
+    fired
+}
+
+/// The fingerprint of the bursts after what `edits` does to a brain that ran, the same on 1 and 4 threads
+fn after_edit(edits: impl Fn(&mut Brain) + Sync) -> u64 {
+    let [one, four] = [1, 4].map(|threads| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        pool.install(|| {
+            let mut brain = edited_brain();
+            brain.run(60);
+            edits(&mut brain);
+            let mut fingerprint = 0xcbf2_9ce4_8422_2325;
+            let fired = record(&mut brain, 80, &mut fingerprint);
+            assert!(fired > 100, "the circuit does something: {fired} fires");
+            fingerprint
+        })
+    });
+    assert_eq!(one, four, "1 and 4 threads");
+    one
+}
+
+// The numbers were written down while an edit of the settings started the neurons over from the engine's edit code
+
+#[test]
+fn an_edit_of_the_homeostat_gives_what_it_gave_before() {
+    let found = after_edit(|brain| {
+        for id in [2, 3] {
+            change_properties(brain, id, |properties| properties.homeostat.as_mut().unwrap().gain = 0.1);
+        }
+    });
+    assert_eq!(found, 0xed1c_8ea4_0811_910d, "{found:#018x}");
+}
+
+#[test]
+fn a_homeostat_taken_away_and_given_back_gives_what_it_gave_before() {
+    let found = after_edit(|brain| {
+        let settings = [2, 3].map(|id| {
+            let area = brain.area(id);
+            let data = &brain.engine.rayon_data;
+            let table = data.table_cortical.cortical_lookups.get(area).unwrap();
+            let settings = data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().properties.homeostat;
+            change_properties(brain, id, |properties| properties.homeostat = None);
+            settings
+        });
+        brain.run(10);
+        for (id, settings) in [2, 3].into_iter().zip(settings) {
+            change_properties(brain, id, |properties| properties.homeostat = settings);
+        }
+    });
+    assert_eq!(found, 0xd495_d930_f00f_1e77, "{found:#018x}");
+}
+
+#[test]
+fn an_edit_of_the_leak_share_gives_what_it_gave_before() {
+    let found = after_edit(|brain| {
+        for id in [2, 3] {
+            change_properties(brain, id, |properties| properties.leak_coefficient = CorticalAreaNeuronPotential::new(0.3));
+        }
+    });
+    assert_eq!(found, 0x7c69_7759_bda6_6a95, "{found:#018x}");
+}
+
+#[test]
+fn an_edit_of_another_property_gives_what_it_gave_before() {
+    let found = after_edit(|brain| {
+        for id in [2, 3] {
+            change_properties(brain, id, |properties| properties.firing_threshold = CorticalAreaNeuronPotential::new(2.5));
+        }
+    });
+    assert_eq!(found, 0x23fc_8c9c_3493_4d35, "{found:#018x}");
+}
+
+//endregion
+
+//region Bad settings
+
+// The engine takes the leak settings unchecked, as it takes every other property of the model. The genome builder refuses bad ones
+
+/// The names of the numbers of a homeostat, with a way to set each
+const NUMBERS: [(&str, fn(&mut LeakHomeostatSettings<Model>, f32)); 11] = [
+    ("target_firing_per_burst", |settings, value| settings.target_firing_per_burst = value),
+    ("rate_ema_tau_bursts", |settings, value| settings.rate_ema_tau_bursts = value),
+    ("gain", |settings, value| settings.gain = value),
+    ("min", |settings, value| settings.min = value),
+    ("max", |settings, value| settings.max = value),
+    ("update_every_n_bursts", |settings, value| settings.update_every_n_bursts = value),
+    ("arm_bursts", |settings, value| settings.arm_bursts = value),
+    ("arm_tau_bursts", |settings, value| settings.arm_tau_bursts = Some(value)),
+    ("min_target_firing_per_burst", |settings, value| settings.min_target_firing_per_burst = value),
+    ("leak_levels", |settings, value| settings.leak_levels = value),
+    ("counter_timeout_bursts", |settings, value| settings.counter_timeout_bursts = value),
+];
+const BAD: [f32; 4] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0];
+
+/// The leak of an area: its share, its constant leak and its homeostat
+type Leak = (f32, f32, Option<LeakHomeostatSettings<Model>>);
+
+/// Every bad share and constant leak, and every bad number in a homeostat of each rule
+fn bad_leak_settings() -> Vec<(String, Leak)> {
+    let mut all = Vec::new();
+    for value in BAD {
+        all.push((format!("constant_leak {value}"), (BASE_LEAK, value, None)));
+        all.push((format!("share {value}"), (value, 0.0, None)));
+        all.push((format!("share {value}, constant leak"), (value, 0.01, None)));
+        for target in [LeakTarget::Coefficient, LeakTarget::Current] {
+            all.push((format!("share {value}, {target:?} homeostat"), (value, 0.0, Some(LeakHomeostatSettings { target, ..homeostat_settings() }))));
+        }
+    }
+    for rule in [LeakRule::Proportional, LeakRule::Counter] {
+        for (name, set) in NUMBERS {
+            for value in BAD {
+                let mut settings = LeakHomeostatSettings { rule, set_point: LeakSetPoint::PerNeuron, ..homeostat_settings() };
+                set(&mut settings, value);
+                all.push((format!("{rule:?} {name} {value}"), (BASE_LEAK, 0.0, Some(settings))));
+            }
+        }
+    }
+    all
+}
+
+/// An input area and an accumulating area behind it with these leak settings from the start
+fn brain_with_leak(leak: Leak) -> Brain {
+    let mut brain = Brain::without_chance();
+    brain.add(1, 4, Kind::Input, 1.0);
+    brain.add_leaking(2, 8, Kind::Relay, 1.0, 0.1);
+    brain.link(1, 2);
+    set_leak_of(&mut brain, leak);
+    brain
+}
+
+fn set_leak_of(brain: &mut Brain, (share, constant_leak, homeostat): Leak) {
+    change_properties(brain, 2, |properties| {
+        properties.leak_coefficient = CorticalAreaNeuronPotential::new(share);
+        properties.constant_leak = CorticalAreaNeuronPotential::new(constant_leak);
+        properties.homeostat = homeostat;
+    });
+}
+
+fn assert_charges_are_numbers(brain: &mut Brain, what: &str) {
+    for burst in 0..30 {
+        brain.run(1);
+        let state = brain.state();
+        for (id, area) in &state.areas {
+            assert!(area.charges.iter().all(|bits| !f32::from_bits(*bits).is_nan()), "{what}: area {id}, burst {burst}");
+        }
+    }
+}
+
+#[test]
+fn bad_leak_settings_set_by_an_edit_give_no_panic_and_no_charge_that_is_not_a_number() {
+    for (what, leak) in bad_leak_settings() {
+        // From a brain that never ran, and in one that did with good settings
+        assert_charges_are_numbers(&mut brain_with_leak(leak), &what);
+        let mut brain = brain_with_leak((BASE_LEAK, 0.0, Some(homeostat_settings())));
+        brain.run(30);
+        set_leak_of(&mut brain, leak);
+        assert_charges_are_numbers(&mut brain, &what);
+    }
+}
+
+#[test]
+fn bad_leak_settings_of_a_new_or_resized_area_give_no_panic_and_no_charge_that_is_not_a_number() {
+    for (what, (share, constant_leak, homeostat)) in bad_leak_settings() {
+        let mut engine = new_engine();
+        let bad = |properties: &mut NMFeagiLegacyDataCorticalProperties<Model>| {
+            properties.is_accumulating_charge = true;
+            properties.leak_coefficient = CorticalAreaNeuronPotential::new(share);
+            properties.constant_leak = CorticalAreaNeuronPotential::new(constant_leak);
+            properties.homeostat = homeostat;
+        };
+        let area = add_area_with(&mut engine, 4, 1.0, bad);
+        (0..5).for_each(|_| run_burst(&mut engine));
+        let resize = ConnectomeReshapeStepCorticalAreaResize {
+            areas: vec![(area, area_neurogenesis_with(6, 1.0, bad))],
+            mappings: vec![],
+            memories: ResizeMemories::Refuse,
+        };
+        block_on_thread(engine.run_connectome_edit(resize.into())).unwrap_or_else(|error| panic!("{what}: {error}"));
+        (0..5).for_each(|_| run_burst(&mut engine));
+    }
+}
+
+#[test]
+fn a_setting_that_is_not_a_number_does_not_start_the_homeostat_over_in_every_burst() {
+    // Levels are only read by the counter rule, so a proportional homeostat runs with any
+    let mut brain = brain_with_leak((BASE_LEAK, 0.0, Some(LeakHomeostatSettings { leak_levels: f32::NAN, ..homeostat_settings() })));
+    brain.run(30);
+    let data = &brain.engine.rayon_data;
+    let table = data.table_cortical.cortical_lookups.get(brain.area(2)).unwrap();
+    assert_eq!(data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().internal.leak_bursts, 30);
 }
 
 //endregion

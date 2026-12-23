@@ -102,9 +102,11 @@ pub struct NMFeagiLegacyDataCorticalInternal<NM: NMFeagiLegacyTrait> {
     /// Bursts the homeostat of the area has set the leak of: a running total, so of a fixed width. Not saved
     #[serde(skip)]
     pub leak_bursts: u64,
-    /// The leak share of the area changed, so each neuron restarts its leak from it
-    #[serde(skip)]
-    pub restart_leak: bool,
+    /// The homeostat settings and the leak share of the last burst, by which the area notices an edit. Not saved
+    #[serde(skip, default = "Option::default")]
+    pub homeostat_used: Option<LeakHomeostatSettings<NM>>,
+    #[serde(skip, default = "Option::default")]
+    pub leak_share_used: Option<CorticalAreaNeuronPotential<NM::MembranePotentialQuant>>,
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -121,7 +123,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalInternal<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalInternal<NM> {
     fn default() -> Self {
-        Self { leak_bursts: 0, restart_leak: false, _p: Default::default() }
+        Self { leak_bursts: 0, homeostat_used: None, leak_share_used: None, _p: Default::default() }
     }
 }
 

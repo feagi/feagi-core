@@ -90,15 +90,63 @@ pub fn restart_from_base<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, state
     state.silent_bursts = Period::QUANT_ZERO;
 }
 
-/// Once per burst and area with a homeostat, before its neurons: says what they take in of the burst before, and what this
-/// burst means to the homeostat
-pub fn step_area_leak<NM: NMFeagiLegacyTrait>(scratch: &mut NM::CorticalDataScratch, internal: &mut NM::CorticalDataInternal) {
+/// Once per burst and area, before its neurons. Notices an edit since the burst before: new homeostat settings start the
+/// homeostat over, and its neurons with it, and a new leak share has each neuron restart its leak from it. Then says what the
+/// neurons of an area with a homeostat take in of the burst before, and what this burst means to the homeostat
+pub fn step_area_leak<NM: NMFeagiLegacyTrait>(
+    properties: &NMFeagiLegacyDataCorticalProperties<NM>,
+    scratch: &mut NM::CorticalDataScratch,
+    internal: &mut NM::CorticalDataInternal,
+) {
+    let share_bits = |share: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>| share.deref().quant_to_f32().to_bits();
+    if !is_same_homeostat(internal.homeostat_used.as_ref(), properties.homeostat.as_ref()) {
+        internal.leak_bursts = 0;
+    }
+    let has_new_share = internal.leak_share_used.map(share_bits) != Some(share_bits(properties.leak_coefficient));
+    internal.homeostat_used = properties.homeostat;
+    internal.leak_share_used = Some(properties.leak_coefficient);
+
     let Some(homeostat) = &scratch.homeostat else { return };
     scratch.leak_take_in = (internal.leak_bursts > 0).then(|| homeostat_burst(homeostat, internal.leak_bursts));
-    scratch.leak_restarts = internal.restart_leak;
-    internal.restart_leak = false;
+    scratch.leak_restarts = has_new_share;
     internal.leak_bursts = internal.leak_bursts.saturating_add(1);
     scratch.homeostat_burst = homeostat_burst(homeostat, internal.leak_bursts);
+}
+
+/// Whether two areas have the homeostat set the same. A setting that is not a number counts as the same as itself, as it
+/// would else start the homeostat over in every burst
+fn is_same_homeostat<NM: NMFeagiLegacyTrait>(one: Option<&LeakHomeostatSettings<NM>>, other: Option<&LeakHomeostatSettings<NM>>) -> bool {
+    fn same<D: QuantizedDecimalTrait>(one: D, other: D) -> bool {
+        let (one, other) = (one.quant_to_f32(), other.quant_to_f32());
+        one == other || (one.is_nan() && other.is_nan())
+    }
+    let (one, other) = match (one, other) {
+        (Some(one), Some(other)) => (one, other),
+        (one, other) => return one.is_none() && other.is_none(),
+    };
+    // Taken apart, so that a new setting can't be forgotten here
+    let LeakHomeostatSettings {
+        rule, target, set_point, silent_neurons, target_firing_per_burst, rate_ema_tau_bursts, gain, min, max,
+        update_every_n_bursts, arm_bursts, arm_tau_bursts, min_target_firing_per_burst, leak_levels, counter_timeout_bursts,
+    } = *one;
+    rule == other.rule
+        && target == other.target
+        && set_point == other.set_point
+        && silent_neurons == other.silent_neurons
+        && same(target_firing_per_burst, other.target_firing_per_burst)
+        && same(rate_ema_tau_bursts, other.rate_ema_tau_bursts)
+        && same(gain, other.gain)
+        && same(min, other.min)
+        && same(max, other.max)
+        && same(update_every_n_bursts, other.update_every_n_bursts)
+        && same(arm_bursts, other.arm_bursts)
+        && match (arm_tau_bursts, other.arm_tau_bursts) {
+            (Some(one), Some(other)) => same(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        }
+        && same(min_target_firing_per_burst, other.min_target_firing_per_burst)
+        && same(leak_levels, other.leak_levels)
+        && same(counter_timeout_bursts, other.counter_timeout_bursts)
 }
 
 /// First thing in the step of every neuron of an area with a homeostat: it takes in whether it fired in the burst before, as
@@ -115,22 +163,6 @@ pub fn take_in_burst<NM: NMFeagiLegacyTrait>(scratch: &NM::CorticalDataScratch, 
     if scratch.leak_restarts {
         restart_from_base(homeostat, state);
     }
-}
-
-/// The homeostat settings of an area were edited: it starts over at once, and each of its neurons with it. Neurons of an area
-/// without a homeostat keep nothing of one
-pub fn restart_homeostat<'a, NM: NMFeagiLegacyTrait + 'a>(
-    properties: &NMFeagiLegacyDataCorticalProperties<NM>,
-    internal: &mut NM::CorticalDataInternal,
-    neurons: impl Iterator<Item = &'a mut NM::NeuronDataInternal>,
-) {
-    internal.leak_bursts = 0;
-    internal.restart_leak = false;
-    // Settings are checked before they are set, so none are refused here
-    let base_leak = properties.leak_coefficient.deref();
-    let homeostat = properties.homeostat.and_then(|settings| leak_homeostat(&settings, base_leak).ok());
-    let start = homeostat.as_ref().map(new_leak_state).unwrap_or_default();
-    neurons.for_each(|neuron| neuron.leak_state = start);
 }
 
 /// The driven leak of a neuron, a share or a current as the area's target says, after its step of `burst`

@@ -612,15 +612,6 @@ impl Brain {
         BrainState { areas, links, memories, fingerprints }
     }
 
-    /// Leaves the neurons of an area as they are before a homeostat starts them
-    pub(super) fn forget_leak_start(&mut self, id: usize) {
-        let table = self.engine.rayon_data.table_cortical.cortical_lookups.get(self.area(id)).unwrap();
-        let start = table.model_neuron_quant_start.quant_to_usize();
-        let neurons = self.areas.iter().find(|placed| placed.id == id).unwrap().neurons;
-        let neurons = &mut self.engine.rayon_data.neuron_model_data.feagi_legacy_32_bit.store_mut()[start..start + neurons];
-        neurons.iter_mut().for_each(|neuron| neuron.internal.leak_state = Default::default());
-    }
-
     /// How long the arrays of neurons and synapses are
     pub(super) fn lengths(&self) -> Vec<usize> {
         let data = &self.engine.rayon_data;

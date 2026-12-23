@@ -1546,16 +1546,11 @@ pub trait RayonNeuronModel: NeuronModel {
     fn spike_train_bursts(_cortical_properties: &Self::CorticalDataProperties) -> usize {
         0
     }
-
-    /// Whether an area of this model can have these properties. Checked before they are set
-    fn accepts_properties(_cortical_properties: &Self::CorticalDataProperties) -> bool {
-        true
-    }
 }
 
-/// `[function]` after a model names what answers `spike_train_bursts` for it, and `{function}` what answers `accepts_properties`
+/// `[function]` after a model names what answers `spike_train_bursts` for it
 macro_rules! impl_rayon_neuron_model {
-    ($($nm:ty => $field:ident $([$spike_train_bursts:path])? $({$accepts_properties:path})?),* $(,)?) => {
+    ($($nm:ty => $field:ident $([$spike_train_bursts:path])?),* $(,)?) => {
         $(
             impl RayonNeuronModel for $nm {
                 fn collections_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) -> RayonNeuronModelCollectionsMut<'_, FIQ, Self> {
@@ -1584,11 +1579,6 @@ macro_rules! impl_rayon_neuron_model {
                     }
                 )?
 
-                $(
-                    fn accepts_properties(cortical_properties: &Self::CorticalDataProperties) -> bool {
-                        $accepts_properties(cortical_properties)
-                    }
-                )?
             }
         )*
     };
@@ -1762,7 +1752,7 @@ impl_rayon_neuron_model!(
     NMExclusivePowerQuantFloat64 => exclusive_power_float_64,
     NMFeagiSimpleQuantStandard32Bit => feagi_simple_32_bit,
     NMFeagiAdvancedQuantStandard32Bit => feagi_advanced_32_bit,
-    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::neuron_model_dynamics::feagi_legacy::spike_train_bursts] {crate::neuron_model_dynamics::feagi_legacy::accepts_properties},
+    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::neuron_model_dynamics::feagi_legacy::spike_train_bursts],
     NMFeagiLegacyMemoryQuantStandard32Bit => feagi_legacy_memory_32_bit,
 );
 

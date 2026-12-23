@@ -175,9 +175,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let kind = neurogenesis.kind();
         with_neurogenesis!(neurogenesis, neurogenesis, NM => {
             let layout = checked_layout(neurogenesis).ok_or(ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
-            if !NM::accepts_properties(properties_of(neurogenesis)) {
-                return Err(ConnectomeReshapeError::ResizeInvalidNeurogenesis(area));
-            }
             Ok(PlannedArea {
                 area,
                 kind,

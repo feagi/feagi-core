@@ -428,8 +428,6 @@ fn what_a_resized_area_remembers_of_its_neurons_starts_fresh() {
     fresh.link(1, 2);
     fresh.learn(2, 2);
     fresh.set_homeostat(2);
-    // An edit of the settings starts the neurons at once, a resize in their first burst
-    fresh.forget_leak_start(2);
     let after = brain.state();
     let reference = fresh.state();
     let (_, resized) = after.areas.iter().find(|(id, _)| *id == 2).unwrap();
@@ -1308,22 +1306,6 @@ fn a_resize_names_each_area_once_and_not_too_many() {
     assert!(matches!(same_after_refusal(&mut brain, step, "too many areas"), ConnectomeReshapeError::ResizeNumberOfAreas));
     let step = brain.resize_areas_step(&[(id::SELF, 2), (id::SELF, 2)], ResizeMemories::Refuse, |link| link.delay).0;
     assert!(matches!(same_after_refusal(&mut brain, step, "named twice"), ConnectomeReshapeError::ResizeAreaNamedTwice(_)));
-}
-
-/// The new neurons come with leak settings, which have to accept the leak coefficient that comes with them
-#[test]
-fn a_leak_that_the_settings_of_the_area_refuse_changes_nothing() {
-    let mut brain = world(false, false);
-    brain.run(30);
-    let position = brain.areas.iter().position(|placed| placed.id == id::HOMEOSTAT_BEFORE).unwrap();
-    let base = brain.areas[position].leak;
-    brain.areas[position].leak = f32::INFINITY;
-    let step = brain.resize_step(id::HOMEOSTAT_BEFORE, 5).0;
-    let error = same_after_refusal(&mut brain, step, "leak");
-    assert!(matches!(error, ConnectomeReshapeError::ResizeInvalidNeurogenesis(_)), "{error}");
-    brain.areas[position].leak = base;
-    brain.resize(id::HOMEOSTAT_BEFORE, 5);
-    brain.check_integrity();
 }
 
 /// Several ordinary areas in one step come out as they do one after the other

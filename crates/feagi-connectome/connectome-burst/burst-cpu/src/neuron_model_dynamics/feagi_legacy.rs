@@ -11,7 +11,7 @@ use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakNeuronState, LeakRegulationSettings, LeakTarget, LeakTerms};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakNeuronState, LeakTarget, LeakTerms};
 use self::leak_regulation::{leak_by_share, leak_charge, leak_homeostat, step_area_leak, step_leak_homeostat, take_in_burst};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
@@ -34,7 +34,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         let base_leak = cortical_properties.leak_coefficient.deref();
         cortical_scratch.homeostat = cortical_properties.homeostat.and_then(|settings| leak_homeostat(&settings, base_leak).ok());
         set_area_terms::<NM>(modulators.signals(), cortical_properties, cortical_scratch);
-        step_area_leak::<NM>(cortical_scratch, cortical_internal);
+        step_area_leak::<NM>(cortical_properties, cortical_scratch, cortical_internal);
     }
 
     const READS_SPIKE_TRAIN: bool = true;
@@ -139,17 +139,6 @@ fn scale_threshold<NM: NMFeagiLegacyTrait>(
     if scaled >= scratch.threshold_floor { scaled } else { scratch.threshold_floor }
 }
 
-/// Whether an area can have these properties: its constant leak and its homeostat are checked
-pub fn accepts_properties<NM: NMFeagiLegacyTrait>(properties: &NMFeagiLegacyDataCorticalProperties<NM>) -> bool {
-    let homeostat = properties.homeostat;
-    // A leak that is only a share is not checked here
-    if properties.constant_leak == CorticalAreaNeuronPotential::QUANT_ZERO && homeostat.is_none() {
-        return true;
-    }
-    let constant_leak = properties.constant_leak.deref();
-    LeakRegulationSettings { constant_leak, homeostat }.check(properties.leak_coefficient.deref()).is_ok()
-}
-
 /// What the neurons of an area read to decide whether to fire and what they keep. As in the previous engine, a value with a modulator
 /// listed is kept within its limits, also while its factor is 1
 fn set_area_terms<NM: NMFeagiLegacyTrait>(
@@ -179,12 +168,17 @@ fn set_area_terms<NM: NMFeagiLegacyTrait>(
     scratch.excitability = number(excitability);
 
     let own_constant = properties.constant_leak.quant_to_f32();
-    // Any of these makes the leak more than the fixed share that `keep_or_clear_charge` takes by itself
-    let is_more_than_a_share = own_constant != 0.0 || scratch.homeostat.is_some() || leak.is_some() || constant.is_some();
+    let own_share = properties.leak_coefficient.quant_to_f32();
+    // Any of these makes the leak more than the fixed share that `keep_or_clear_charge` takes by itself. So does a share that
+    // is not finite, which would leave a charge that is no number
+    let is_more_than_a_share =
+        own_constant != 0.0 || !own_share.is_finite() || scratch.homeostat.is_some() || leak.is_some() || constant.is_some();
     scratch.leak = is_more_than_a_share.then(|| {
         let share_factor = leak.unwrap_or(1.0);
+        let share = own_share * share_factor;
         LeakTerms {
-            share: number((properties.leak_coefficient.quant_to_f32() * share_factor).clamp(0.0, 1.0)),
+            // `clamp` keeps what is not a number
+            share: number(if share.is_nan() { 0.0 } else { share.clamp(0.0, 1.0) }),
             share_factor: number(share_factor),
             constant_leak: number((own_constant * constant.unwrap_or(1.0)).max(0.0)),
         }

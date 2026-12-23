@@ -407,18 +407,6 @@ fn a_new_leak_coefficient_restarts_the_homeostat_and_keeps_the_averages() {
     assert_eq!(average_after.to_bits(), state(&left.0, left.1, 0).unwrap().0.to_bits(), "the running average stays");
 }
 
-#[test]
-fn leak_settings_that_are_refused_change_nothing() {
-    let (mut rig, target) = driven_neuron(0.3, 0.1, 1.0e9);
-    let refused = |result: Result<(), ConnectomeEditError<Fiq>>| matches!(result, Err(ConnectomeEditError::GeneralEngineFailure(_, false)));
-    assert!(refused(set_leak(&mut rig, target, -1.0, None)));
-    let mut broken = defaults();
-    broken.gain = -1.0;
-    assert!(refused(set_leak(&mut rig, target, 0.0, Some(broken))));
-    assert!(!is_regulated(&rig, target));
-    assert_eq!(state(&rig, target, 0), None);
-}
-
 //endregion
 
 //region Threads
