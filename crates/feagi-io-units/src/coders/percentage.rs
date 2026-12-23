@@ -25,9 +25,7 @@ pub const fn half_power(n: u32) -> f32 {
     }
 }
 
-/// What one column adds up while a decoder reads the voxels of a burst. A linear column keeps
-/// the sum of the Z of its voxels; a fractional column keeps the running sum of the weights
-/// (as the bits of a 32-bit number). Both keep how many voxels there were.
+/// A decoder's sum per column: Z for linear, running weight (f32 bits) for fractional, plus the voxel count.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Column {
     sum: u32,
@@ -286,10 +284,8 @@ impl PercentageLayout {
         Ok(())
     }
 
-    /// Reads the voxels of one burst. `columns` is scratch with one entry per column of the
-    /// area. `values` keeps one entry per value of every channel: a silent column leaves its
-    /// value as it is. `changed` has one entry per channel and is set when the channel had
-    /// voxels in this burst (or, for a muscle, in every burst); it is never cleared here.
+    /// Reads one burst; `columns` has one entry per column, silent columns keep their value.
+    /// `changed` is set for channels with voxels (muscles: every burst), never cleared here.
     pub fn decode<'v>(
         &self,
         voxels: impl Iterator<Item = &'v Voxel> + Clone,

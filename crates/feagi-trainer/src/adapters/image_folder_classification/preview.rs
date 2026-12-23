@@ -1,11 +1,4 @@
-//! Sample thumbnails for the Trainer's dataset step.
-//!
-//! One public function, [`preview_image_classification`], pages through the labelled images of a
-//! split, optionally for one class, in a seeded shuffle. It never applies the class keep or the
-//! sample cap of a run: it shows what is on disk.
-//!
-//! The discovered index of one `(root, split)` is cached so paging does not rescan a large
-//! dataset. A rescan ([`super::scan_image_classification_root`]) drops the cache.
+//! Sample thumbnails of what is on disk, ignoring run caps; the `(root, split)` index is cached until a rescan.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -73,11 +66,8 @@ pub(super) fn drop_cache() {
     }
 }
 
-/// Pages through the labelled images of one split.
-///
-/// # Errors
-/// An unknown class label, an unavailable or unlabelled split, an offset past the end of the
-/// filtered list, or an image that cannot be read.
+/// Pages through one split's labelled images.
+/// Errors on an unknown class, unavailable or unlabelled split, offset past the end or unreadable image.
 pub fn preview_image_classification(request: &ImageClassificationPreviewRequest<'_>) -> Result<ImageClassificationPreviewPage, TrainerError> {
     if request.count == 0 {
         return Err(TrainerError::Config("image preview count must be greater than zero".to_string()));

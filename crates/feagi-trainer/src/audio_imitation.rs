@@ -1,12 +1,5 @@
-//! Audio-imitation phase engine.
-//!
-//! One attempt is four phases, in order: target, gap, attempt, rest. Durations are seconds
-//! and become whole bursts through [`seconds_to_whole_bursts`](crate::attempt_loop::seconds_to_whole_bursts).
-//! The same held-out speakers are run twice: a trained arm, then an arm whose plastic
-//! mappings are frozen with [`LearningFreezeScope::MappingsOnly`] so memory areas keep
-//! learning. Reward is off unless the caller turns it on, and then it is one pleasure signal
-//! per trained attempt, magnitude equal to the host's attempt score, delivered to
-//! `reward_modulator_ids`.
+//! Audio-imitation phases per attempt: target, gap, attempt, rest (seconds, whole bursts). A trained then a mappings-frozen arm.
+//! Reward is off unless on: one pleasure per trained attempt, of the score, to `reward_modulator_ids`.
 
 use serde::{Deserialize, Serialize};
 
@@ -174,10 +167,7 @@ pub struct AudioImitationReport {
     pub steps: Vec<AudioPhaseStep>,
 }
 
-/// Runs the trained arm, then the mappings-only frozen arm, on `speakers` in order.
-///
-/// `control` must not already be frozen. The frozen arm restores its switches before this
-/// returns, including when a phase fails.
+/// Runs the trained then the mappings-frozen arm on `speakers`. `control` must not be frozen; switches are restored, also on failure.
 pub fn run_audio_imitation<H: AudioPhaseHost>(
     control: &mut LearningFreeze<H>,
     schedule: &AudioPhaseSchedule,

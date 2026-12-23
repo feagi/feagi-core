@@ -152,15 +152,8 @@ impl PoseLayout {
         self.joints.get() as usize * self.channels.get() as usize
     }
 
-    /// Reads one burst into the joints of the channels, the joints of a channel one after another.
-    /// `voxels` must be able to start again: it is read twice per channel, first for the centres
-    /// and then for the distances, and nothing is copied.
-    ///
-    /// A burst without any voxel changes nothing. A burst with any voxel, also one outside the
-    /// area, sets every joint of every channel anew and marks every channel changed, so a burst
-    /// must come in one piece. A joint is missing when no voxel is in its layer, when the weights
-    /// add up to 0 or less, or when a voxel is farther than 0.15 from the centre; one voxel
-    /// counts as it is. The sums are added in the order the voxels arrive.
+    /// Reads one whole burst; `voxels` is read twice per channel. Empty changes nothing, else all joints are reset. A joint is missing with no
+    /// voxel in its layer, weight sum 0 or less, or a voxel over 0.15 from the centre.
     pub fn decode<'v, I>(&self, voxels: I, scratch: &mut [JointScratch], joints: &mut [Option<Joint>], changed: &mut [bool]) -> Result<(), CoderError>
     where
         I: Iterator<Item = &'v Voxel> + Clone,

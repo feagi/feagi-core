@@ -160,9 +160,7 @@ async fn add_area(engine: &mut InnerEngine, neurogenesis: NMEnum<NMNeurogenesisS
     }
 }
 
-/// A power area mapped all to all onto a Feagi Legacy area, the same as the engine benchmark. Power
-/// fires every burst, with enough potential for every Legacy neuron to fire. Having a refractory
-/// period of 1 burst, they then do every other one
+/// Power mapped all to all onto a Feagi Legacy area, as in the engine benchmark; with refractory 1, Legacy neurons fire every other burst.
 async fn add_power_to_feagi_legacy(engine: &mut InnerEngine, legacy_dimensions: [usize; 4]) {
     let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
 

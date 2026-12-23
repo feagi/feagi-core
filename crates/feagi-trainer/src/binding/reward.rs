@@ -1,10 +1,5 @@
-//! Reward axis — maps a sample outcome onto FEAGI's native affect channels (Appendix D.2).
-//!
-//! Reward is a first-class, versioned plugin axis. A policy converts the comparison of a
-//! prediction against its target into affect-channel signals (Pain/Pleasure/Fear/Hope). The
-//! runtime delivers each channel to the run's [`RewardTargets`](crate::binding::RewardTargets):
-//! the drivers of listed `synaptic.reward` modulators, or the core affect areas when none are
-//! listed. The reward-policy version is part of the run comparability key.
+//! Reward axis: a versioned policy turns prediction against target into Pain, Pleasure, Fear and Hope signals.
+//! They go to the run's [`RewardTargets`](crate::binding::RewardTargets).
 
 use serde::{Deserialize, Serialize};
 
@@ -107,9 +102,7 @@ impl RewardPolicy for PainPleasureReward {
     }
 }
 
-/// Explicit no-affect policy for labeled dataset runs.
-///
-/// The trainer teaches with the class/mask label. Pain/Pleasure stays in the genome.
+/// No-affect policy for labeled dataset runs; Pain and Pleasure stay in the genome.
 pub struct NoAffectReward;
 
 impl NoAffectReward {
@@ -229,36 +222,17 @@ impl RewardPolicy for SegmentationOverlapReward {
     }
 }
 
-/// Converts an environment step outcome into FEAGI affect stimulation for **control** runs.
-///
-/// PARKED (ADR-014/ADR-015): used by the superseded Topology-C executor (`run_control_rollout`).
-/// The live embodied path injects reward via the parallel co-agent from a telemetry/goal-distance
-/// success predicate, not from a Trainer-owned `Environment`. Retained for the trainer-owned,
-/// no-controller sim path only.
-///
-/// Unlike [`RewardPolicy`] (prediction-vs-target), control reward is environment-derived: there
-/// is no per-step target. The policy maps the environment's scalar step reward plus the failure
-/// flag into Pain/Pleasure stimulation, injected after each control step (paradigms doc §2.4 /
-/// §2.1). Like `RewardPolicy` its version is part of the run comparability key.
+/// PARKED (ADR-014/015): maps an environment step to Pain and Pleasure for control runs; not on the live path.
+/// Its version is part of the comparability key.
 pub trait EnvironmentRewardPolicy {
     /// Versioned identity of this reward policy (recorded in provenance; comparability key).
     fn plugin_ref(&self) -> PluginRef;
 
-    /// Produces affect signals for one control step.
-    ///
-    /// `step_reward` is the environment's scalar reward for the step; `terminated` is true when
-    /// the step ended the episode in an MDP-terminal failure (e.g. the pole fell) — distinct
-    /// from a healthy time-limit truncation.
+    /// Affect signals for one step; `terminated` means a failure ending, not a time limit.
     fn reward(&self, step_reward: f64, terminated: bool) -> Result<Vec<RewardSignal>, TrainerError>;
 }
 
-/// Survival reward for balance-style control: Pleasure while progressing, Pain on failure.
-///
-/// - A failure step (`terminated`) emits Pain at `pain_magnitude` (the fall penalty).
-/// - Otherwise a positive `step_reward` emits Pleasure at `pleasure_magnitude`, a negative one
-///   emits Pain at `pain_magnitude`, and a zero reward emits no signal.
-///
-/// A healthy truncation (time cap reached) is *not* a failure and so carries no Pain.
+/// Pain on failure or negative reward, Pleasure on positive, nothing on zero; a healthy truncation gives no Pain.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurvivalReward {
     pleasure_magnitude: f64,

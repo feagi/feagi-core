@@ -1,11 +1,5 @@
-//! What modulators cost the engine, measured in pairs, as other builds make a machine noisy. The engines are built all at once. Then, in
-//! every round, each runs some bursts in turn, so a slow moment of the machine hits all of them. Each engine is reported as the median over
-//! the rounds of its time per burst minus that of its baseline in the same round, and by the difference of the fastest rounds, which other
-//! programs disturb least
-//!
-//! cargo bench --offline -p burst-cpu --bench modulator_cost --features rayon,allow-reshape-edits [-- ROUNDS]
-//!
-//! The circuit is Power into 100 neurons. Engines that are compared hold the same areas, so the difference is the modulators and nothing else
+//! Benchmarks the engine cost of modulators, engines run in turns against a baseline with the same areas.
+//! `cargo bench --offline -p burst-cpu --bench modulator_cost --features rayon,allow-reshape-edits [-- ROUNDS]`
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;

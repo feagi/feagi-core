@@ -1,10 +1,4 @@
-//! Integration test: the run executor drives a full pipeline end-to-end against a
-//! deterministic stub runtime (plan Phase 1 test strategy).
-//!
-//! This exercises the public surface only — adapter -> sampler -> executor(encoder ->
-//! StubFeagiRuntime -> decoder -> reward -> metric pack) -> RunSummary + Scorecard — without a
-//! live FEAGI. The runtime is the only stubbed collaborator; the executor (the subject under
-//! test) is real, per the project's mocking policy.
+//! The executor end to end from CSV to Scorecard on a stub runtime.
 
 use feagi_trainer::adapters::{TabularCsvAdapter, TabularCsvConfig};
 use feagi_trainer::binding::encoding_scheme::{BinSpacing, EncodingScheme};

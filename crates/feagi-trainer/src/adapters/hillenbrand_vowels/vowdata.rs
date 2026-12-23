@@ -1,7 +1,4 @@
-//! Parser for `vowdata.dat`.
-//!
-//! Vowel codes come from this file's own header list (`ei="haid"`, not a mirror readme).
-//! The duration column's declared unit is the unit timedata is checked against.
+//! Parser for `vowdata.dat`: vowel codes and the duration unit timedata is checked against.
 
 use super::timedata::{unit_from_text, TimedataUnit};
 
@@ -81,9 +78,7 @@ pub fn parse_vowdata(text: &str) -> Result<VowdataFile, String> {
     })
 }
 
-/// `|End - Start|` against `duration`, both converted to milliseconds.
-///
-/// Returns the absolute difference in milliseconds. Samples cannot be checked at 1 ms.
+/// `|End - Start|` against `duration` as an absolute difference in milliseconds. Samples can't be checked at 1 ms.
 pub fn duration_delta_ms(end_minus_start: f64, duration: f64, unit: TimedataUnit) -> Result<f64, String> {
     let to_ms = |value: f64| -> Result<f64, String> {
         match unit {
@@ -95,9 +90,7 @@ pub fn duration_delta_ms(end_minus_start: f64, duration: f64, unit: TimedataUnit
     Ok((to_ms(end_minus_start)? - to_ms(duration)?).abs())
 }
 
-/// True when every overlapping token agrees within 1 ms.
-///
-/// `mismatches` is empty on success. A token present on only one side is not a mismatch.
+/// True when all tokens present on both sides agree within 1 ms; `mismatches` is then empty.
 pub fn duration_mismatches(timedata: &[(String, f64, f64)], vowdata: &[VowdataDuration], unit: TimedataUnit) -> Result<Vec<String>, String> {
     let mut mismatches = Vec::new();
     for (token, start, end) in timedata {

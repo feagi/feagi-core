@@ -97,10 +97,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
         &self.modulators
     }
 
-    /// Puts the given records of inner regions (all of one genome's, in any order, `root_id` being its root) in an order
-    /// where every region comes after its parent. Within one depth the given order is kept. The
-    /// first region that cannot be reached from the root, because of a loop or a missing parent,
-    /// is the error
+    /// Orders inner region records parents first, keeping order within a depth; errors on the first region unreachable from `root_id`.
     pub(crate) fn inner_regions_parents_first<'a, Extra>(
         root_id: &BrainRegionID,
         regions: Vec<(Extra, &'a BrainRegionID, &'a BrainRegionContainer<BrainRegionHierarchyContextInner>)>,

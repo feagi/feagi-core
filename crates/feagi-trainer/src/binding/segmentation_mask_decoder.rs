@@ -1,8 +1,4 @@
-//! Segmentation-mask decoder selector over FEAGI's grid coder.
-//!
-//! Selects FEAGI's object-segmentation motor area (`W×H×1`) and decodes each pixel's class from its potential,
-//! `(class_id + 1) / class_count`. Pixels the brain left silent are reported as
-//! [`UNPREDICTED_PIXEL`] and declared as the prediction's `unpredicted_label`.
+//! Decodes each pixel's class from the `W×H×1` segmentation area; silent pixels are [`UNPREDICTED_PIXEL`].
 
 use std::num::NonZeroU16;
 

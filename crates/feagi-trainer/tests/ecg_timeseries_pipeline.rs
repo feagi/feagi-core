@@ -1,6 +1,4 @@
-//! Integration test: WFDB analog ingest windows into classification IR and metrics.
-//!
-//! Uses a synthetic two-channel format-212 record (not a downloaded PhysioNet archive).
+//! WFDB ingest into classification IR and metrics, on a synthetic format-212 record.
 
 use feagi_trainer::adapters::{
     IncompleteWindowPolicy, TimeSeriesNormalize, TimeSeriesPackageAdapter, TimeSeriesPackageConfig, TimeSeriesPresentation, TimeSeriesSourceKind,

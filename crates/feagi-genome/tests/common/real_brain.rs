@@ -349,9 +349,7 @@ impl RealBrain {
         bursts
     }
 
-    /// Waits until at least `count` bursts with learning synapses went by after the last step that [`Self::steps_sent`] counted. Gives the
-    /// weights of all bursts since this was last asked, and from which one on the step counts: an edit takes a while to reach the engine,
-    /// which goes on with bursts until then
+    /// Waits for `count` learning bursts after the last counted step; returns weights since last asked and where the step counts from.
     pub fn weights_around_last_step(&mut self, count: usize) -> (Vec<WeightsOfBurst>, usize) {
         let start = Instant::now();
         let mut bursts = Vec::new();

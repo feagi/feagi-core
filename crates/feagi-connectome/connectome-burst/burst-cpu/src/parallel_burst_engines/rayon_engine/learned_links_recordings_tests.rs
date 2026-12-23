@@ -1,16 +1,5 @@
-//! The recordings of the old core for learned connections, played through the engine. `tests/memory_traces/memory_links.json` holds four rigs
-//! (`memory_links_recording.rs` of the old core made them): a memory area into an ordinary area, with and without reward and punishment,
-//! two memory areas whose memories expire, and an inhibiting mapping. In every burst the recording holds the input, the memories and
-//! neurons that fired, the memories that are alive and long-term, the connections with weight and trace as the bits of an `f32`, and the
-//! charge of the destination neurons.
-//!
-//! What is expected here is read from the recording, never from what the engine did. The differences that are allowed are the ones the
-//! design (`17-memory-design.md`) names, and each is checked for its shape: a difference that is not exactly that one fails the test.
-//!
-//! **The shift of one burst.** The old core makes a memory fire one burst after its pattern and the new core two, so what the old core
-//! shows at the end of burst `b` is what the new engine shows at the end of burst `b + 1`. Patterns are given in the same burst as the old
-//! core got them, and what the old core fired by itself (neurons of the destination, rewards) one burst later, so the whole circuit keeps its
-//! distances
+//! Plays the old core's learned connection recordings (`tests/memory_traces/memory_links.json`) through the engine; expectations come from them.
+//! Memories fire one burst later than in the old core; only differences named in `17-memory-design.md` are allowed, by exact shape.
 
 use super::area_removal_tests::{Brain, Kind, Placed};
 use super::learned_links_tests::{
@@ -486,9 +475,8 @@ fn play(rig: &RigRecording, spoil: Spoil, pieces: Option<usize>) -> Played {
     played
 }
 
-/// Design 25.7, checked for its exact shape. What every destination memory got in this tick must be the sum, over the sources that fired and
-/// have a link to it, of weight x strength / the number of links the source had before the tick. In a burst in which a destination memory
-/// went, that number still counts it, and so a link of the same source to a memory that stayed gets less than it would with the new number
+/// Design 25.7, exact shape: each destination memory got the sum of weight x strength / the source's link count from before the tick,
+/// which still counts a memory that went in that burst.
 fn check_divisor(
     brain: &Brain,
     tick_number: usize,
@@ -536,15 +524,8 @@ fn check_divisor(
 
 //region The differences that are named
 
-/// A memory fires by recall in the last burst of its life: it goes at the end of that burst in the old core, and in phase 1 of the next in the
-/// new engine, which is before neurons fire, so the new engine never lets it fire. **Not a difference the design names**; it is a known
-/// difference (`17-memory-design.md` 26.9), whose cause is the order of the phases, and a fix would change the burst loop. The check accepts
-/// exactly this and nothing that follows from it, because nothing does: the memory is gone at the end of the row in both, so no link, no
-/// memory and no other fire depends on that fire. Shape, all of it:
-/// - the difference is of the fires of memories, and it is the only difference in its row, and the row before has none either;
-/// - what the old core fired and the new engine did not are memories of the destination area, and each is alive at the end of the row before
-///   and gone at the end of this one (it was in its last burst);
-/// - the new engine fired nothing the old core did not
+/// A known difference (design 26.9) not named as allowed: the old core recalls a memory in its last burst, the new engine never does.
+/// Accepted only as a row's sole difference (none before): memory fires of dying destination memories, nothing extra in the new engine.
 fn is_last_fire_of_a_memory_that_goes(difference: &Difference, all: &[Difference], rig: &RigRecording) -> bool {
     if difference.what != "memories fired" || !rig.settings.plan.two_memories || difference.row == 0 {
         return false;

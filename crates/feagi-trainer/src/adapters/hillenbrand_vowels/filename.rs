@@ -1,7 +1,4 @@
-//! Hillenbrand token filenames.
-//!
-//! A token stem is five characters: group letter, two-digit talker number, two-letter vowel.
-//! Gaps in the talker numbers are not an error. The stem is the name without `.wav`.
+//! Hillenbrand token stems (no `.wav`): group letter, two-digit talker number, two-letter vowel. Talker gaps are fine.
 
 use super::config::SpeakerGroup;
 

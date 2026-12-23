@@ -1,21 +1,11 @@
-//! Memory-area counters sampled at attempt boundaries.
-//!
-//! FEAGI publishes per-memory-area lifecycle totals (neurons created, patterns re-matched,
-//! creations that failed, formations suppressed). A phase that is handed a
-//! [`MemoryCounterSource`] samples it before its first attempt and after every attempt, and
-//! writes one row per memory area and attempt to the declared `memory_areas` run-data table:
-//! the running totals, the change over the attempt and the re-match rate. The source is
-//! implemented over the FEAGI REST API by the app and by mocks in tests; this module never
-//! touches the brain, so it cannot change what it measures.
+//! Samples per memory area lifecycle totals before and after each attempt into the `memory_areas` table; reads only.
 
 use crate::run_data::{ColumnSpec, EventTime, RunDataSink, RunDataValue, TableSpec};
 
 /// Name of the run-data table the phase writes.
 pub const MEMORY_AREAS_TABLE: &str = "memory_areas";
 
-/// Lifecycle totals of one memory area since FEAGI started counting.
-///
-/// A counter an older FEAGI does not report is `None`; its delta is then empty too.
+/// Lifecycle totals of one memory area; counters an older FEAGI lacks are `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryAreaCounters {
     /// Area name (the cortical id when the area has no name).
@@ -37,10 +27,8 @@ pub trait MemoryCounterSource {
     fn sample(&mut self) -> Result<Vec<MemoryAreaCounters>, crate::error::TrainerError>;
 }
 
-/// Share of pattern presentations that matched an existing neuron over a window:
-/// `reactivated / (reactivated + created + creation_failed + formation_suppressed)`. Empty
-/// when no presentation was counted or the reactivation or creation counter is missing. The
-/// failure and suppression counters count as 0 when an older FEAGI lacks them.
+/// `reactivated / (reactivated + created + creation_failed + formation_suppressed)`; empty without presentations or those first two.
+/// Missing failure counters count as 0.
 pub fn rematch_rate(reactivated: Option<u64>, created: Option<u64>, creation_failed: Option<u64>, formation_suppressed: Option<u64>) -> Option<f64> {
     let total = reactivated?
         .saturating_add(created?)
@@ -104,9 +92,7 @@ pub fn memory_areas_table_spec() -> TableSpec {
     }
 }
 
-/// Samples a source at attempt boundaries and writes the table. A source that fails once is
-/// dropped for the rest of the phase and the failure is logged as an event, so a missing
-/// reading never fails the run.
+/// Writes memory counters at attempt boundaries; a source that fails once is dropped for the phase and logged.
 pub struct MemoryAreasRecorder<'a> {
     source: &'a mut dyn MemoryCounterSource,
     previous: Option<Vec<MemoryAreaCounters>>,

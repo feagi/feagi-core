@@ -26,10 +26,7 @@ fn every_unit() -> Vec<Unit> {
 
 //region Memory Per Unit
 
-/// The scratch entries and the bytes of kept state a decode of this unit needs for `n` channels.
-/// Kept state is what the caller holds between bursts: the values, the changed flags, and
-/// for pictures the bytes of the pictures. A unit that only writes keeps nothing. The scratch a pose
-/// needs is counted apart, since it is one per joint and not one per channel.
+/// Scratch entries and kept state bytes (values, changed flags, picture bytes) to decode `n` channels; pose joint scratch is counted apart.
 fn memory(unit: Unit, n: u16) -> (usize, usize) {
     let coder = CorticalUnitSpawnRequest::new(unit)
         .with_channels(channels(n))
@@ -67,10 +64,7 @@ fn memory(unit: Unit, n: u16) -> (usize, usize) {
     (coder.scratch_columns(), kept)
 }
 
-/// For one channel of the default size: scratch entries, bytes of kept state, and so the bytes a
-/// channel needs in all, a scratch entry being `size_of::<Column>()` bytes. The percentage numbers
-/// are the ones the design quotes: 13 for one unsigned value, 37 for gaze, 45 for a servo, 40 or 64
-/// for the sliders, 21 to 61 for the pointers.
+/// One default size channel: scratch entries, kept state bytes, total bytes (a scratch entry is `size_of::<Column>()`).
 const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Sensor(SensorUnit::Infrared), 1, 5),
     (Unit::Sensor(SensorUnit::Proximity), 1, 5),

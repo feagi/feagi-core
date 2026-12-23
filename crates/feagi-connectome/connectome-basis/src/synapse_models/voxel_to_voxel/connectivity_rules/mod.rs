@@ -342,9 +342,8 @@ impl<N: QuantizedUnsignedIntegerTrait> ConnectedBlock<N> {
     }
 }
 
-/// The synapses of the given blocks, connecting every neuron of a source voxel to every neuron of each
-/// of its destination voxels. Nothing is checked: the blocks MUST fit the layouts, MUST NOT overlap, and
-/// `number_pairs` MUST be how many neuron pairs they add up to
+/// The synapses of the blocks, all to all per voxel pair. Unchecked: blocks MUST fit the layouts and not overlap,
+/// and `number_pairs` MUST be their total number of neuron pairs.
 fn block_synapses<'a, FIQ: FeagiIndexQuantization>(
     source_layout: &'a NeuronLayoutVoxel<FIQ>,
     destination_layout: &'a NeuronLayoutVoxel<FIQ>,

@@ -1,8 +1,4 @@
-//! The `device_registrations` JSON of the old core, as a bridge to and from requests for units. Nothing else knows this
-//! JSON, so that it can be dropped when the tools that speak it were updated.
-//!
-//! [`LegacyRegistration`] is the JSON itself. Writing out what was read gives the same JSON, also for keys that are not
-//! used here.
+//! Bridge between the old core's `device_registrations` JSON and unit requests; [`LegacyRegistration`] round trips it unchanged.
 
 mod export;
 mod format;

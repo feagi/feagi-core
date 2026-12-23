@@ -1,19 +1,5 @@
-//! Closed-loop environment seam.
-//!
-//! PARKED (ADR-014/ADR-015): this seam was the engine for the superseded "Topology C — Trainer
-//! drives the sim" model. The live embodied path is now the **parallel co-agent** model: the
-//! embodiment controller owns the robot's sensory/motor + physics, and the Trainer is a separate
-//! FEAGI agent injecting training signals on disjoint cortical I/O — it does **not** drive the
-//! environment. This module is retained only for a possible *trainer-owned, no-controller* sim
-//! path and is not on the live embodied path. Do not wire it into `RunConfig`/CLI without a
-//! decision reopening that use case. The episodic-control metric pack + `EpisodeTrajectory`
-//! (which consume `StepOutcome`-shaped results) remain in active use.
-//!
-//! Embodied/control tasks are not driven by a static dataset: the observation at step *t+1* is
-//! the environment state produced by applying the brain's decoded action at step *t*. The
-//! [`Environment`] trait wraps a simulator (e.g. the MuJoCo inverted pendulum). The Trainer
-//! implements no physics — it only sequences `reset` → (`step`)* and reads the
-//! environment-provided reward + termination.
+//! PARKED (ADR-014/015) closed-loop environment seam, not on the live embodied path; don't wire it in without a new decision.
+//! The episodic metrics still use `StepOutcome`.
 
 use crate::error::TrainerError;
 
@@ -23,13 +9,7 @@ pub type Observation = Vec<f64>;
 /// A continuous action vector applied to the environment (e.g. cart force).
 pub type Action = Vec<f64>;
 
-/// The result of applying one action to the environment for one control step.
-///
-/// Failure and time-limit endings are distinguished (standard RL `terminated` vs `truncated`):
-/// a failure (`terminated`) is an MDP-terminal event such as the pole falling, whereas a
-/// `truncated` ending is an external cap (max steps) reached while still healthy. The reward
-/// policy treats them differently (Pain on failure only), and they map to distinct
-/// [`EpisodeOutcome`](crate::plugins::EpisodeOutcome)s.
+/// One control step's result: `terminated` is a failure (Pain), `truncated` an external cap while healthy.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepOutcome {
     /// The observation after the action was applied.
@@ -49,12 +29,7 @@ impl StepOutcome {
     }
 }
 
-/// A closed-loop environment the Trainer drives for embodied/control rollouts.
-///
-/// Implementations own all simulator/transport semantics; the Trainer only sequences
-/// `reset` → (`step`)* and reads the returned reward + `done`. Determinism is the
-/// implementation's responsibility: [`reset`](Self::reset) takes an explicit seed so a run is
-/// reproducible (plan Section 9).
+/// An environment the Trainer drives by `reset` and `step`; `reset` takes a seed so runs are reproducible.
 pub trait Environment {
     /// Resets to an initial state for a new episode and returns the first observation. `seed`
     /// makes the episode reproducible.
@@ -68,13 +43,7 @@ pub trait Environment {
     fn action_bounds(&self) -> (Action, Action);
 }
 
-/// A deterministic, physics-free environment for testing the closed-loop seam.
-///
-/// This is **not** a simulator. It is a minimal 1-D balance toy: a scalar state integrates the
-/// (clamped) applied action each step, the episode survives while `|state| <= fail_threshold`,
-/// truncates at `max_steps`, and emits `+1` reward per surviving step. It lets the closed-loop
-/// executor and episodic metric pack be tested without a MuJoCo dependency (it is a test
-/// collaborator, never the subject under test).
+/// Deterministic 1-D balance toy for tests: survives while `|state| <= fail_threshold`, truncates at `max_steps`, +1 per step.
 #[derive(Debug, Clone)]
 pub struct StubEnvironment {
     state: f64,

@@ -1,6 +1,4 @@
-//! Pictures: a picture is bytes, rows from the top, then columns, then colours, and no other
-//! order. A voxel sits at `(channel * width + column, height - 1 - row, colour)` and fires with the
-//! byte as its strength.
+//! Pictures are bytes by row from the top, column, colour; a voxel is at `(channel * width + column, height - 1 - row, colour)`, strength the byte.
 
 use core::num::{NonZeroU16, NonZeroU32};
 
@@ -123,9 +121,8 @@ pub(crate) fn round_to_byte(value: f32) -> u8 {
     }
 }
 
-/// Writes the voxels of one picture. `byte_at` gives the byte at row, column and colour, which
-/// all lie inside `shape`; `first_x` is the column where the picture of the channel starts.
-/// Every picture writer goes through here, so the order and the limit exist once.
+/// Writes one picture's voxels; `byte_at` gets row, column, colour inside `shape`, `first_x` is the channel's first column.
+/// All picture writers use it.
 pub(crate) fn write_voxels(
     shape: &PictureShape,
     first_x: u32,
@@ -204,14 +201,8 @@ impl PictureLayout {
         first_x(self.channels, self.shape.width, channel)
     }
 
-    /// Reads the voxels of one burst into the pictures of the channels, one after another in
-    /// `pictures`. A voxel outside the area, or of a colour the shape does not have, is skipped;
-    /// a strength of 0 is not. A later voxel wins.
-    ///
-    /// The first voxel that lands in a channel whose flag in `changed` is false sets its whole
-    /// picture to 0 and the flag to true. The flags are never cleared here: the caller clears
-    /// them at the start of a burst, and may hand over one burst in several parts, so a channel
-    /// is cleared once per burst. A channel without voxels keeps its picture.
+    /// Reads voxels into pictures; unknown places skipped, 0 counts, later wins. A channel's first voxel clears its picture and sets `changed`.
+    /// The caller clears `changed` per burst (a burst may come in parts).
     pub fn decode<'v>(&self, voxels: impl Iterator<Item = &'v Voxel>, pictures: &mut [u8], changed: &mut [bool]) -> Result<(), CoderError> {
         let per_picture = self.shape.bytes()?;
         let total = self.bytes_total()?;

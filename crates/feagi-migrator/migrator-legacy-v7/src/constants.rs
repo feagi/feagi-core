@@ -1,6 +1,4 @@
-//! Labels, scales, defaults and skip reasons of the 7 to 8 step. Each says where it comes from.
-//! The legacy index size and the neuron model are named here once, as `dev_notes.md` asks for
-//! everything outside the core.
+//! Labels, scales, defaults and skip reasons of the 7 to 8 step, each with its source.
 
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -226,11 +224,7 @@ pub const NAME_TAKEN_SUFFIX: &str = " (migrated)";
 /// Description of a rule made from an old morphology
 pub const DESCRIPTION_FROM_MORPHOLOGY: &str = "Migrated from the old morphology of this name";
 
-/// The 30 morphology names the old core requires in every genome it loads. If one is missing, the
-/// old core replaces the definitions of all of them with the ones it ships, and adds the missing
-/// ones. Source: `required_morphologies` in `ensure_core_components`,
-/// `feagi-core-origin/staging:crates/feagi-evolutionary/src/templates.rs:378-440`. The definitions
-/// themselves come from the published crate (`feagi_evolutionary::add_core_morphologies`)
+/// The 30 morphology names the old core requires; if any is missing it replaces all of them with its own and adds the missing ones.
 pub const CORE_RULE_NAMES: [&str; 30] = [
     "block_to_block",
     "projector",

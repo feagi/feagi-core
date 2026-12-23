@@ -1,6 +1,4 @@
-//! U3 (decided 2026-12-20): the analog pin sensor is 1 x 1 x 10 by default and its depth goes up to
-//! 1024. The old core made it 8 x 8 x 1, where every value looks the same. This file is the whole
-//! test of that change, so it can be taken out together with the one line in `sensors.rs`.
+//! U3: the analog pin sensor is 1 x 1 x 10 by default, depth up to 1024 (old core: 8 x 8 x 1). Remove with its line in `sensors.rs`.
 
 use core::num::NonZeroU16;
 

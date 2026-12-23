@@ -1,24 +1,5 @@
-//! Recovery of a balance phase from a lost or restarting controller link, or a paused or stalled
-//! FEAGI burst engine.
-//!
-//! The balance loop scores a robot through a controller that is itself linked to FEAGI. When
-//! that link drops, the controller restarts or the burst engine stops, a robot keeps moving with
-//! no brain behind it. Scoring such an attempt would be wrong, and aborting the phase on one
-//! transient error would throw away a long run. This module keeps both from happening:
-//!
-//! - [`AttemptWatch`] judges one attempt. Every response carries the controller's FEAGI link
-//!   (`link: {state, epoch}`, required); it is compared with the first one the attempt saw. A
-//!   state other than `linked`, a different epoch, a burst counter that stops rising for
-//!   `burst_stall_s`, or a [`TrainerError::Transient`] error discards the attempt.
-//! - [`RecoveryState`] handles a discard: it records it ([`DiscardedAttempt`]), waits for the
-//!   link to come back within the caller's [`RecoveryConfig`], and lets the caller re-run the
-//!   SAME seed. A discarded attempt never reaches the scores.
-//! - [`RecoveryState::boundary`] runs between attempts: it parks while the caller's pause is
-//!   set and while the burst engine is paused, the latter within `max_outage_s`.
-//!
-//! FEAGI itself is outside this crate: the caller supplies a [`BurstClock`]. Every limit comes
-//! from the caller's [`RecoveryConfig`]; this module has no defaults. It knows no robot,
-//! simulator or task.
+//! Recovery from a lost controller link or paused or stalled burst engine: [`AttemptWatch`] discards, [`RecoveryState`] reruns the seed.
+//! The caller gives a [`BurstClock`] and all limits.
 
 use std::time::{Duration, Instant};
 
@@ -36,9 +17,7 @@ pub const ATTEMPT_DISCARDED_EVENT: &str = "attempt_discarded";
 /// is never read as a stall. A fixed property of the detector, not a setting.
 pub const BURST_STALL_MIN_POLL_MULTIPLE: f64 = 3.0;
 
-/// The FEAGI burst engine as the balance phase needs to see it. FEAGI is outside this crate, so
-/// the host implements this over whatever reaches it. A failed read is classified by its error:
-/// [`TrainerError::Transient`] for a transport failure that may pass, anything else is fatal.
+/// The burst engine as the balance phase sees it; [`TrainerError::Transient`] marks passing failures, others are fatal.
 pub trait BurstClock {
     /// Bursts FEAGI has run so far. Any change counts as progress.
     fn burst_count(&self) -> Result<u64, TrainerError>;
@@ -93,18 +72,13 @@ pub struct RecoveryConfig {
     /// Interval at which the burst engine is re-read while parked at an attempt boundary,
     /// seconds.
     pub boundary_poll_s: f64,
-    /// A burst counter that does not change for this long during an attempt discards it,
-    /// seconds. At least [`BURST_STALL_MIN_POLL_MULTIPLE`] times each poll interval, and (checked
-    /// by the phase) the same multiple of the criterion's burst period.
+    /// Seconds without a new burst that discard an attempt; at least [`BURST_STALL_MIN_POLL_MULTIPLE`] times each poll interval and burst period.
     pub burst_stall_s: f64,
 }
 
 impl RecoveryConfig {
     /// Builds and validates a config.
-    ///
-    /// # Errors
-    /// [`TrainerError::Config`] when a value is not finite and > 0, or `burst_stall_s` is too
-    /// close to a poll interval.
+    /// Errors with [`TrainerError::Config`] for values not finite and above 0, or `burst_stall_s` too close to a poll interval.
     pub fn new(
         max_outage_s: f64,
         max_discarded_attempts: u32,
@@ -123,10 +97,8 @@ impl RecoveryConfig {
         Ok(config)
     }
 
-    /// Checks every value; a phase calls this before its first attempt.
-    ///
-    /// # Errors
-    /// [`TrainerError::Config`] naming the offending field.
+    /// Checks every value before the first attempt.
+    /// Errors with [`TrainerError::Config`] naming the field.
     pub fn validate(&self) -> Result<(), TrainerError> {
         for (name, value) in [
             ("max_outage_s", self.max_outage_s),
@@ -147,11 +119,7 @@ impl RecoveryConfig {
         self.check_stall_against("boundary_poll_s", self.boundary_poll_s)
     }
 
-    /// Checks `burst_stall_s` against the criterion's burst period: a stall shorter than a few
-    /// bursts would flag a healthy engine.
-    ///
-    /// # Errors
-    /// [`TrainerError::Config`] when `burst_stall_s` is too close to `burst_period_s`.
+    /// Refuses, with [`TrainerError::Config`], a `burst_stall_s` of only a few bursts.
     pub fn validate_for_burst_period(&self, burst_period_s: f64) -> Result<(), TrainerError> {
         self.check_stall_against("the criterion's burst_period_s", burst_period_s)
     }
@@ -279,11 +247,7 @@ impl<'c> AttemptWatch<'c> {
         self.last_burst
     }
 
-    /// Takes one response's link.
-    ///
-    /// # Errors
-    /// [`TrainerError::Transient`] when the state is not `linked` or the epoch differs from the
-    /// baseline; the attempt must end and be discarded.
+    /// Takes one response's link. [`TrainerError::Transient`] when not `linked` or the epoch changed; discard the attempt.
     pub fn observe(&mut self, reading: LinkReading) -> Result<(), TrainerError> {
         self.last = Some(reading);
         let baseline = *self.baseline.get_or_insert(reading);
@@ -302,11 +266,8 @@ impl<'c> AttemptWatch<'c> {
         Ok(())
     }
 
-    /// Reads the burst counter. Call it once per burst of the attempt.
-    ///
-    /// # Errors
-    /// [`TrainerError::Transient`] when the counter has not changed for `burst_stall_s` (the
-    /// attempt must be discarded), or the clock's own error.
+    /// Reads the burst counter; call once per burst.
+    /// Errors with [`TrainerError::Transient`] when unchanged for `burst_stall_s` (discard), or the clock's error.
     pub fn observe_bursts(&mut self) -> Result<(), TrainerError> {
         let count = self.clock.burst_count()?;
         self.last_burst = Some(count);
@@ -367,10 +328,7 @@ pub struct RecoveryState {
 }
 
 impl RecoveryState {
-    /// Starts the bookkeeping for one phase.
-    ///
-    /// # Errors
-    /// [`TrainerError::Config`] when `config` is invalid.
+    /// Starts the bookkeeping for one phase; [`TrainerError::Config`] for an invalid config.
     pub fn new(config: &RecoveryConfig) -> Result<Self, TrainerError> {
         config.validate()?;
         Ok(Self {
@@ -379,11 +337,7 @@ impl RecoveryState {
         })
     }
 
-    /// Starts the bookkeeping for a later segment of a phase: the earlier segments' discards
-    /// count toward `max_discarded_attempts` and stay in the report, like an unsplit run's.
-    ///
-    /// # Errors
-    /// [`TrainerError::Config`] when `config` is invalid.
+    /// Bookkeeping for a later segment; earlier discards count and stay in the report. [`TrainerError::Config`] for an invalid config.
     pub fn resume(config: &RecoveryConfig, discarded: Vec<DiscardedAttempt>) -> Result<Self, TrainerError> {
         let mut state = Self::new(config)?;
         state.discarded = discarded;
@@ -395,15 +349,8 @@ impl RecoveryState {
         AttemptWatch::new(clock, Duration::from_secs_f64(self.config.burst_stall_s))
     }
 
-    /// The attempt boundary: the one place the phase parks. Honors the host's pause (without
-    /// charging it to the budget), then holds while the burst engine is paused, for at most
-    /// `max_outage_s`, polling every `boundary_poll_s`. A transient read failure of the clock
-    /// counts as "not resumed yet".
-    ///
-    /// # Errors
-    /// [`TrainerError::Cancelled`] when the run is cancelled; [`TrainerError::Runtime`] naming
-    /// `burst engine paused` and the observed values when the budget runs out or the clock fails
-    /// for any reason other than a transient one.
+    /// Parks between attempts for the host pause, and up to `max_outage_s` for a paused engine.
+    /// Errors with [`TrainerError::Cancelled`], or [`TrainerError::Runtime`] on budget or a fatal clock error.
     pub fn boundary(&self, clock: &dyn BurstClock, cancel: &CancelToken) -> Result<(), TrainerError> {
         let cancelled = || "balance-on-feet run cancelled".to_string();
         let started = Instant::now();
@@ -438,11 +385,7 @@ impl RecoveryState {
         }
     }
 
-    /// Sorts an attempt result into scored or discarded. Any error other than
-    /// [`TrainerError::Transient`] passes through unchanged and fails the phase.
-    ///
-    /// # Errors
-    /// The attempt's own error when it is not transient.
+    /// Sorts an attempt into scored or discarded; errors other than [`TrainerError::Transient`] pass through.
     pub fn classify<T>(result: Result<T, TrainerError>, watch: &AttemptWatch<'_>, slot: AttemptSlot) -> Result<AttemptVerdict<T>, TrainerError> {
         let message = match result {
             Ok(value) => return Ok(AttemptVerdict::Completed(value)),
@@ -465,12 +408,8 @@ impl RecoveryState {
         }))
     }
 
-    /// Records a discard, then waits for the link so the caller can re-run the same seed.
-    ///
-    /// # Errors
-    /// [`TrainerError::Runtime`] naming the limit that failed (`given_up`,
-    /// `max_discarded_attempts` or `max_outage_s`) and the observed values;
-    /// [`TrainerError::Cancelled`] when the run is cancelled while waiting.
+    /// Records a discard and waits for the link so the same seed can rerun.
+    /// Errors with [`TrainerError::Runtime`] naming the limit hit, or [`TrainerError::Cancelled`].
     pub fn recover(
         &mut self,
         discard: DiscardedAttempt,
@@ -519,9 +458,7 @@ impl RecoveryState {
     }
 }
 
-/// Polls the controller status every `link_poll_s` until its link is `linked`, for at most
-/// `max_outage_s`. A status call that fails with [`TrainerError::Transient`] (the controller
-/// is restarting) counts as "not back yet". Cancellation ends the wait at once.
+/// Polls status every `link_poll_s` until `linked`, at most `max_outage_s`; transient failures keep waiting, cancel ends it.
 fn wait_for_link(controller: &mut dyn BalanceController, config: &RecoveryConfig, cancel: &CancelToken) -> Result<(), TrainerError> {
     let started = Instant::now();
     loop {

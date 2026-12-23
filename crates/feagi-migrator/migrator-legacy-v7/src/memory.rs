@@ -1,7 +1,4 @@
-//! Memory inputs and replay twins of an old genome: which area feeds which memory area, and which
-//! area is the twin of which input. Only reads the old genome. The builder is called in `lib.rs`.
-//!
-//! The old core's rules for twins are in `connectome_manager.rs` (`collect_memory_twin_rebuild_jobs`, `memory_owns_twin`).
+//! Reads an old genome's memory inputs and replay twins; `lib.rs` calls the builder.
 
 use crate::areas::AreaKind;
 use crate::constants::*;

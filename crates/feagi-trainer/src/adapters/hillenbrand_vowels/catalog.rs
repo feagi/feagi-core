@@ -1,12 +1,5 @@
-//! Scan of an unpacked Hillenbrand root.
-//!
-//! Tokens may sit in one folder (`b01ae.wav` beside `timedata.dat`) or in `men/`, `women/`,
-//! and `kids/`. The group is the filename letter either way. A file in a group folder whose
-//! letter does not belong there cannot be placed.
-//!
-//! `vowdata.dat` names the vowel codes and the duration unit. Timedata's `End - Start` must
-//! match that duration for every token that has both, within 1 ms. A disagreement refuses
-//! the load. `misid.dat`, when present, lists tokens excluded unless the caller includes them.
+//! Scan of an unpacked Hillenbrand root, flat or `men/`, `women/`, `kids/`; group is the filename letter.
+//! Timedata durations must match `vowdata.dat` within 1 ms or the load is refused; `misid.dat` tokens are excluded by default.
 
 use std::fs;
 use std::path::{Path, PathBuf};

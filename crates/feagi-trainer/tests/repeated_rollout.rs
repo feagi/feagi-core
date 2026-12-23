@@ -1,12 +1,4 @@
-//! Integration test: the N-seed repeat orchestrator (`stats::run_repeated`) composed with the
-//! real run executor and the stats-aware scorecard assembler.
-//!
-//! This wires the publication-credibility path end-to-end without a live FEAGI: each repeat plans
-//! the sampler order from a derived seed, runs a full rollout against a **freshly reset** stub
-//! runtime (a new `StubFeagiRuntime` per repeat models restoring the pinned connectome), and the
-//! per-repeat metrics are aggregated into the `Scorecard.metric_stats` distribution. The runtime
-//! is the only stubbed collaborator; the orchestrator, executor, and aggregator under test are
-//! real, per the project's mocking policy.
+//! N-seed repeats with a fresh stub runtime each, aggregated into `Scorecard.metric_stats`.
 
 use std::collections::BTreeMap;
 

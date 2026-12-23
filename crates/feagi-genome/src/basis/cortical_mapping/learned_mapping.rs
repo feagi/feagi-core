@@ -1,6 +1,4 @@
-//! Learned mappings: connections from a memory area to another area that start with no links. The engine
-//! makes them while the brain runs, when memories of the source and neurons of the destination fire
-//! together. A learned mapping is no voxel to voxel mapping: it has no connectivity rule and no entries
+//! Learned mappings: from a memory area to another area, without links until the engine makes them; no connectivity rule or entries.
 
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::modulator::ModulatorID;
@@ -29,9 +27,7 @@ impl CorticalMappingLearnedMappingIdentifier {
 /// What a learned mapping holds besides the two areas it names
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CorticalMappingLearnedMapping {
-    /// The settings of a plastic axon bundle. `is_associative` must be on. `start_weight` does nothing for a
-    /// learned mapping, as a new link starts with the size of one learning step, but it is kept and saved as
-    /// typed, like the other numbers. The size of the multipliers stays as typed too
+    /// Plastic bundle settings; `is_associative` must be on. `start_weight` has no effect for learned mappings but is saved as typed.
     pub properties: SMV2VPlasticDataAxonBundleProperties,
     /// When what its links pass on arrives
     pub delay: SynapticDelay,

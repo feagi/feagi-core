@@ -1,17 +1,5 @@
-//! Run configuration bundle + plugin resolution for the CLI (plan Phase 1e).
-//!
-//! A [`RunSpec`] alone cannot drive a run: it is immutable provenance and intentionally omits
-//! the dataset bytes, the encoder/decoder *binding profiles* (cortical-area ids, bins), the
-//! transport endpoints (kept out of provenance — see [`ExecutionMode::Remote`]), and the
-//! locally-unknowable scorecard fields (backend descriptor, `feagi-core` version). [`RunConfig`]
-//! is the operator-supplied bundle that closes those gaps so `main.rs` can load one file and
-//! produce a [`Scorecard`].
-//!
-//! Plugin resolution is by *exact id match* against this crate's built-in plugin set
-//! ([`validate_supported`](RunConfig::validate_supported)); an unknown selector is an explicit
-//! error, never a silent fallback. The offline half of the pipeline (ingest + plan + provenance
-//! derivation) is runtime-independent and unit-tested here; the closed-loop execution is
-//! feature-gated behind `remote-runtime` because the only concrete runtime drives a live FEAGI.
+//! CLI [`RunConfig`] bundle: what [`RunSpec`] omits (data, binding profiles, scorecard fields).
+//! Unknown selectors are errors; execution needs `remote-runtime`.
 
 use serde::{Deserialize, Serialize};
 
@@ -71,11 +59,7 @@ pub struct DatasetInput {
     pub adapter: DatasetAdapterConfig,
 }
 
-/// Scorecard provenance the executor cannot derive locally and the operator must supply.
-///
-/// Dataset asset id/version/content-hash are *not* here — they are derived from the resolved
-/// [`DatasetManifest`]. These fields describe the execution environment, which only the operator
-/// knows for a remote brain.
+/// Operator-supplied scorecard provenance about the execution environment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScorecardInput {
     /// Identity to assign the produced scorecard.
@@ -102,11 +86,8 @@ pub struct RunConfig {
     /// Trainer-injected affect magnitude in `[0.0, 1.0]`. Absent on labeled dataset runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reward_magnitude: Option<f64>,
-    /// `synaptic.reward` modulator instance ids that receive trainer reward. The sign of each
-    /// modulator's magnitude decides its channel: Pleasure stimulates the drivers of positive
-    /// ones, Pain the drivers of negative ones (resolved with
-    /// [`RewardTargets::resolve`](crate::binding::RewardTargets::resolve) at run start). Empty
-    /// keeps the core Pain/Pleasure areas. Labeled dataset runs must leave it empty.
+    /// `synaptic.reward` modulators that get trainer reward, Pleasure to positive, Pain to negative; empty uses core areas.
+    /// Labeled dataset runs MUST leave it empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reward_modulator_ids: Vec<String>,
     /// Mean-IoU threshold for segmentation overlap reward in `[0.0, 1.0]`.
@@ -145,11 +126,7 @@ impl RunConfig {
         Ok(())
     }
 
-    /// Verifies every selector named by the run spec is supported by the CLI's built-in plugin
-    /// set, returning an explicit [`TrainerError::Config`] on the first unsupported selector.
-    ///
-    /// This intentionally does not check the execution mode — planning is runtime-independent;
-    /// the execution path validates the mode separately.
+    /// Errors with [`TrainerError::Config`] on the first unsupported selector; the execution mode is not checked.
     pub fn validate_supported(&self) -> Result<(), TrainerError> {
         let spec = &self.run_spec;
         let check = |label: &str, actual: &str, expected: &str| -> Result<(), TrainerError> {
@@ -323,10 +300,7 @@ impl RunConfig {
         Ok(())
     }
 
-    /// Indexes the dataset and plans the deterministic visit order.
-    ///
-    /// Image-folder plans keep paths only; pixels are decoded on each visit. Tables and ECG
-    /// still materialize the split because those samples are small analog/tabular rows.
+    /// Indexes the dataset and plans the visit order; image folders keep only paths.
     pub fn plan(&self, source: &DatasetSource) -> Result<(DatasetManifest, PlannedSamples), TrainerError> {
         self.plan_with_progress(source, |_, _, _| {})
     }
@@ -408,9 +382,7 @@ impl RunConfig {
         }
     }
 
-    /// Visiting order for `count` samples, from the run spec's sampler plugin and seed.
-    /// `validate_supported` has already rejected unknown ids; an unknown id falls back to file
-    /// order so planning never panics.
+    /// Visit order from the sampler plugin and seed; unknown ids fall back to file order.
     fn sampler_plan(&self, count: usize) -> Vec<usize> {
         let seed = self.run_spec.sampler.seed;
         match self.run_spec.sampler.plugin.id.0.as_str() {
@@ -442,12 +414,7 @@ impl RunConfig {
         Ok((manifest, samples))
     }
 
-    /// Derives the scorecard provenance from the resolved manifest + operator-supplied fields.
-    ///
-    /// Dataset identity/version/content-hash come from `manifest`; the backend fingerprint blends
-    /// the run spec's backend/quantization, this crate's version, and the operator-supplied
-    /// descriptor + `feagi-core` version. Trainer-produced scorecards are always `SelfReported` +
-    /// `Local` (ADR-012).
+    /// Provenance from the manifest and operator fields; scorecards are always `SelfReported` and `Local`.
     pub fn scorecard_provenance(&self, manifest: &DatasetManifest) -> ScorecardProvenance {
         ScorecardProvenance {
             scorecard_id: self.scorecard.scorecard_id.clone(),
@@ -493,11 +460,7 @@ pub struct RemoteConnection {
     pub burst_frequency_hz: f64,
 }
 
-/// Agent registration identity presented to FEAGI by the remote runtime.
-///
-/// Supplied by the host (the agent embedding the library) rather than hardcoded, so each host
-/// registers under its own name/token. Not part of run provenance — purely transport identity,
-/// resolved at execution time alongside [`RemoteConnection`].
+/// Registration identity, supplied by the host; not part of run provenance.
 #[cfg(feature = "remote-runtime")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentIdentity {
@@ -515,9 +478,7 @@ pub struct AgentIdentity {
 #[cfg(feature = "remote-runtime")]
 impl RemoteConnection {
     /// The address in [`registration_endpoint`](Self::registration_endpoint).
-    ///
-    /// # Errors
-    /// Returns [`TrainerError::Config`] when it isn't `ws://` with an IP address and a port.
+    /// [`TrainerError::Config`] unless it is `ws://` with an IP address and port.
     pub fn server(&self) -> Result<std::net::SocketAddr, TrainerError> {
         let endpoint = self.registration_endpoint.trim();
         endpoint
@@ -548,10 +509,7 @@ pub struct RemoteRunOutcome {
 
 #[cfg(feature = "remote-runtime")]
 impl RunConfig {
-    /// Every FEAGI unit the encoder and decoder of this run use.
-    ///
-    /// # Errors
-    /// Returns [`TrainerError::Config`] when a profile can't be turned into units, and
+    /// Every FEAGI unit of this run. [`TrainerError::Config`] for a bad profile,
     /// [`TrainerError::Unsupported`] for an adapter without a remote path.
     pub fn units(&self) -> Result<Vec<feagi_io_units::CorticalUnitSpawnRequest>, TrainerError> {
         use crate::adapters::{ImageFolderSegmentationAdapter, TimeSeriesPackageAdapter};
@@ -582,16 +540,8 @@ impl RunConfig {
         join_units(parts)
     }
 
-    /// Executes the closed-loop rollout against a live FEAGI and assembles the [`Scorecard`].
-    ///
-    /// Resolves the supported selectors to their concrete implementations (population encoder,
-    /// class decoder, pain/pleasure reward, classification metric pack), connects the remote
-    /// runtime, runs the rollout, and (regardless of rollout outcome) deregisters before
-    /// returning. On success the returned summary carries the produced `scorecard_id`.
-    ///
-    /// # Errors
-    /// Returns [`TrainerError::Unsupported`] if the run spec is not `Remote`, and propagates any
-    /// connection, transport, or pipeline error otherwise.
+    /// Runs the rollout on a live FEAGI and assembles the [`Scorecard`], always deregistering.
+    /// [`TrainerError::Unsupported`] unless `Remote`, else any pipeline error.
     pub fn execute_remote(
         &self,
         manifest: &DatasetManifest,
@@ -611,24 +561,8 @@ impl RunConfig {
         self.execute_remote_with_events(manifest, samples, connection, &identity, &mut sink, &crate::control::CancelToken::new())
     }
 
-    /// Executes the closed-loop rollout against a live FEAGI, streaming each [`RunEvent`] through
-    /// `events` and honouring cooperative cancellation via `cancel` (ADR-011 Control API).
-    ///
-    /// Identical assembly to [`execute_remote`] but built on
-    /// [`run_rollout_with_events`](crate::executor::run_rollout_with_events): the host supplies the
-    /// event sink (e.g. a Tauri re-emitter), the cancel token (wired to a UI stop), and the
-    /// [`AgentIdentity`] (so registration is not hardcoded). On success the returned summary
-    /// carries the produced `scorecard_id` and the `Scorecard` is returned to the caller; this
-    /// function performs **no persistence** — where the scorecard is stored is a host policy
-    /// (ADR-012).
-    ///
-    /// The runtime is always deregistered before returning, even if the rollout failed or was
-    /// cancelled; the rollout error is surfaced first.
-    ///
-    /// # Errors
-    /// Returns [`TrainerError::Unsupported`] if the run spec is not `Remote`,
-    /// [`TrainerError::Config`] for a non-positive/non-finite burst frequency, and propagates any
-    /// connection, transport, pipeline, or [`TrainerError::Cancelled`] error otherwise.
+    /// [`execute_remote`] streaming events with cancel and a host [`AgentIdentity`]; nothing is persisted.
+    /// Unsupported unless `Remote`, [`TrainerError::Config`] for a bad burst rate, else any pipeline or cancel error.
     pub fn execute_remote_with_events(
         &self,
         manifest: &DatasetManifest,
@@ -641,12 +575,8 @@ impl RunConfig {
         self.execute_remote_with_data(manifest, samples, connection, identity, events, cancel, None, 0)
     }
 
-    /// Same as [`Self::execute_remote_with_events`], and also writes the run's tables and
-    /// events to `data` when one is given. `repeat` is the zero-based index of this pass over
-    /// the samples; it fills the `repeat` column of the `samples` table.
-    ///
-    /// # Errors
-    /// Same as [`Self::execute_remote_with_events`].
+    /// [`Self::execute_remote_with_events`] also writing tables and events to `data`; `repeat` (from 0) fills that column.
+    /// Same errors.
     #[allow(clippy::too_many_arguments)]
     pub fn execute_remote_with_data(
         &self,
@@ -673,13 +603,8 @@ impl RunConfig {
         .map(|outcome| (outcome.summary, outcome.scorecard))
     }
 
-    /// [`Self::execute_remote_with_data`] continuing from `resume` ("pause and save, resume
-    /// later"). Also returns where the segment ended: `partial` when a skip stopped it before
-    /// every sample (or batch / hold) ran. The summary, metrics and scorecard cover the earlier
-    /// segments' predictions too, so a split run scores like an unsplit one.
-    ///
-    /// # Errors
-    /// Same as [`Self::execute_remote_with_events`], plus a resume point past the last unit.
+    /// [`Self::execute_remote_with_data`] from `resume`; `partial` if skipped early, scored like an unsplit run.
+    /// Errors as [`Self::execute_remote_with_events`], plus a resume point past the last unit.
     #[allow(clippy::too_many_arguments)]
     pub fn execute_remote_with_data_from(
         &self,

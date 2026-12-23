@@ -1,11 +1,5 @@
-//! Optional pass `Verdict` on a [`Scorecard`](super::Scorecard).
-//!
-//! A verdict answers one question: did the brain pass the task's own success rule on the
-//! unassisted test phase, against a stated bar? The task decides each attempt (its own
-//! `Success` outcome); this module only tallies attempts against the bar. Bar values arrive
-//! from run config or the task's own settings, never from a vocabulary file.
-//!
-//! Additive (ADR-006): every field is optional or defaulted, so older scorecards load.
+//! Optional `Verdict` on a [`Scorecard`](super::Scorecard): did the unassisted test pass the stated bar, from config or task settings.
+//! All fields are optional or defaulted.
 
 use serde::{Deserialize, Serialize};
 
@@ -69,11 +63,8 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    /// Tally `successes` of `attempts` against the request's bar.
-    ///
-    /// `None` when the phase is not a test phase, when fewer than `attempts_required`
-    /// attempts ran (unmeasured), or when the bar sets neither `rate_min` nor `successes_min`.
-    /// When both are set, both must hold.
+    /// Tally against the bar; all set bars must hold.
+    /// `None` outside test, below `attempts_required`, or with neither `rate_min` nor `successes_min`.
     pub fn evaluate(request: &VerdictRequest, is_test_phase: bool, attempts: u32, successes: u32, rule_label: &str) -> Option<Self> {
         Self::evaluate_units(request, is_test_phase, attempts, successes, rule_label, "attempts")
     }

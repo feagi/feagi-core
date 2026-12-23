@@ -110,9 +110,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         Ok(())
     }
 
-    /// Does to a neuron what [`Self::burst_phase_6_synapse_consolidation`] did at the end of the last burst, for
-    /// input that came since. Only one case differs from adding up all input first: a neuron that keeps its charge and
-    /// gets more negative input from one side than positive from the other
+    /// Does to a neuron what phase 6 consolidation would have, for input that came since. Differs from adding all input first only for a
+    /// charge-keeping neuron whose added negative input exceeds the positive.
     fn add_checked_neuron_input<NM>(&mut self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, input: &[NeuronSignal<FIQ>])
     where
         NM: RayonNeuronModel,

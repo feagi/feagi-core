@@ -1,7 +1,5 @@
-//! Input slots for learned mappings. A learned mapping is no axon bundle and has no synapses between bursts, so all it takes from an area
-//! is one input slot per neuron. Its entry in `learned_incoming` of the destination area holds the delay of the mapping, and slot `k` of
-//! neuron `n` is `neuron_inputs[n].start + k`, ahead of the slots of the ordinary synapses. Adding and removing an entry lays the area out
-//! again, the way adding or removing an axon bundle does
+//! Input slots for learned mappings: one per destination neuron per entry in `learned_incoming`.
+//! Slot `k` of neuron `n` is `neuron_inputs[n].start + k`, ahead of the ordinary synapse slots.
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;

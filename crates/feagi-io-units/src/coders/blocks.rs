@@ -13,12 +13,8 @@ pub(crate) fn first_x(channels: NonZeroU16, width: NonZeroU32, channel: u16) -> 
     Ok(u32::from(channel) * width.get())
 }
 
-/// Reads the voxels of one burst into the blocks of the channels, one after another in `blocks`
-/// (each `block_len` long). `slot` gets the column inside the channel, Y, Z and the strength of a
-/// voxel, and gives the place in the block and the value to write there, or `None` to skip the
-/// voxel. A voxel outside the columns of all channels is skipped too. A later voxel wins.
-///
-/// Clearing and the `changed` flags work as described at `PictureLayout::decode`.
+/// Reads one burst of voxels into channel blocks of `block_len`; `slot` gives place and value, or `None` to skip. Outside voxels are skipped,
+/// later voxels win; clearing and `changed` as in `PictureLayout::decode`.
 pub(crate) fn decode_blocks<'v, T: Copy + Default>(
     voxels: impl Iterator<Item = &'v Voxel>,
     blocks: &mut [T],

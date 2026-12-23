@@ -1,6 +1,5 @@
-//! Resizing cortical areas: new neurons at the end of the arrays, and new synapses for every axon bundle that enters or leaves them. It is
-//! made of the functions that remove and add. One step can take several areas, as a twin goes with its source. An area keeps its index, and
-//! every axon bundle keeps its index and its place in the lists of both its areas, as the order of inputs decides the last digit of a sum
+//! Resizes cortical areas, several in one step (a twin goes with its source). Areas and bundles keep their indexes and list places,
+//! as input order decides the last digit of a sum.
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{

@@ -1,9 +1,4 @@
-//! `EvaluationSpec` v1 — declares how a run's predictions are scored.
-//!
-//! The evaluation spec names the metric pack, pins the evaluation-protocol semantics, the
-//! split scored, and the tolerance used for local self-verification (re-run-matches). It is
-//! a determinant of comparability: two runs with different `evaluation_protocol_version`s
-//! are not comparable (Appendix D.3).
+//! `EvaluationSpec` v1: metric pack, protocol version, split and tolerance. Runs with different protocol versions aren't comparable.
 
 use serde::{Deserialize, Serialize};
 

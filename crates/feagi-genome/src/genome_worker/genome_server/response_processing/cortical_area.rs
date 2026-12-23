@@ -1317,9 +1317,7 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
     }
 }
 
-/// Applies everything given. What can be known is checked first. Then the neural parameters and the dimensions go, in one step if the area
-/// gets other neurons, so that the connectome takes both or none. Then the modulators,
-/// then the rest, which only the genome knows of
+/// Applies a change: checks first, then neural parameters and dimensions in one step, then modulators, then genome-only fields.
 async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,

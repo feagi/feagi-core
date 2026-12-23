@@ -1,9 +1,4 @@
-//! The modulators of an old genome: what each becomes, and what the lists of areas and connections make of them.
-//!
-//! A driver that a modulator made for itself (an area whose old id starts with `g`) ran the effect in the old core: it fired on for as
-//! long as its fire limit said, and then rested. That is its spike train. Here the modulator counts, so it takes both from the area
-//! (`modulator_engine.rs`), whatever the modulator itself says, as the old core never compares the two. Only an existing area counts
-//! every fire.
+//! Converts old modulators and their lists. A modulator's own `g` driver gives its duration and pause from the area, not from the modulator.
 
 use crate::areas::OwnDriverTiming;
 use crate::constants::*;

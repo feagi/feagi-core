@@ -12,10 +12,7 @@ use crate::contracts::DatasetVersionId;
 use crate::error::TrainerError;
 use crate::plugins::DatasetSource;
 
-/// One window after normalization and population-code binning.
-///
-/// When `skipped_flat` is true the window's scaling range had zero span, so no values exist:
-/// `values01` and `z_bins` are empty, and `range_used` is the flat range.
+/// One normalized and binned window. When `skipped_flat`, `values01` and `z_bins` are empty and `range_used` is flat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EncodedWindowPreview {
     /// Configured streams, in window order.
@@ -42,15 +39,8 @@ pub struct EncodedWindowPreview {
 }
 
 impl TimeSeriesPackageAdapter {
-    /// Previews the eligible window at `frame_index` of the source, encoded with the population
-    /// code. The index counts the same windows, in the same order, as the raw
-    /// [`Self::preview_from`] `frame_offset`, so frame `i` raw and frame `i` encoded are one window.
-    ///
-    /// "Eligible" means the window survives label and edge policies; it is taken before the
-    /// class-keep percentages and the balanced sample draw, so it is not necessarily the first
-    /// sample a run presents. Event windows are used whatever the presentation mode. The range
-    /// setup is shared with ingest. The population code ignores the amplitude offset, so it is
-    /// not applied here. Requires a `[0, 1]` normalization (not `None`).
+    /// Encoded preview of eligible window `frame_index`, matching raw `frame_offset` of [`Self::preview_from`].
+    /// Taken before class keep and sample draw; no amplitude offset. Requires a `[0, 1]` normalization.
     pub fn preview_encoded(&self, source: &DatasetSource, encoder_bins: u32, frame_index: usize) -> Result<EncodedWindowPreview, TrainerError> {
         if self.config.normalize == TimeSeriesNormalize::None {
             return Err(none_error());
@@ -59,9 +49,7 @@ impl TimeSeriesPackageAdapter {
         self.preview_encoded_from(&loaded, encoder_bins, frame_index)
     }
 
-    /// Same as [`Self::preview_encoded`] on a corpus loaded earlier with
-    /// [`Self::load_series`]. Window, normalize and feature settings are read from this adapter's
-    /// config at call time, so one loaded corpus serves different settings.
+    /// [`Self::preview_encoded`] on a corpus from [`Self::load_series`], with the current config.
     pub fn preview_encoded_from(
         &self,
         loaded: &LoadedTimeSeries,

@@ -1,7 +1,4 @@
-//! The log line for a learned mapping that ran full. The engine counts the mappings that were ever full in its metrics, and
-//! the genome manager looks at that number on every pass: only when it changes does it ask the engine, with a query that
-//! changes nothing, which of its learned mappings it is, and writes one warning for each that it did not name yet.
-//! It never asks from inside a burst, and never through the requester of the metrics
+//! Warns once for each learned mapping that ran full, querying the engine only when its count changes, never inside a burst.
 
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
 use crate::data::genomes::designer::GenomeDesigner;
@@ -29,9 +26,7 @@ pub(crate) struct LearnedMappingLog {
 }
 
 impl LearnedMappingLog {
-    /// Call on every pass of the genome manager with `learned_mappings_filled` of the newest metrics, if there are any. Does nothing
-    /// while the number is the one it saw, and writes one warning for each mapping that ran full and was not named yet. Gives
-    /// the mappings it wrote about
+    /// Call on every genome manager pass with `learned_mappings_filled`; warns once per newly full mapping and returns those.
     pub(crate) async fn look<FIQ: FeagiIndexQuantization>(
         &mut self,
         filled: Option<u32>,

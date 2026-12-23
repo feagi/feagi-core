@@ -1,6 +1,4 @@
-//! Removing a cortical area. The check that matters most is that a brain after a removal is the brain of one that never had the area:
-//! the same fires, and every other area with the same charges, neuron values, flags, last fires, weights and memories. Each test builds
-//! its brains from a list of areas and connections, so a brain with an area and a brain without it can be made the same way
+//! Area removal tests: a brain after removal must behave and hold the same as one that never had the area.
 
 use super::combined_tests::{connect_data, edit, fired, learns, modulate, modulator};
 use super::connectome::RayonTableAxonBundleElement;
@@ -901,9 +899,7 @@ pub(super) mod id {
     pub const BLOCK: usize = 13;
 }
 
-/// A brain with plain, learning and self connections, a memory area with two sources and a twin of each, and two modulators on areas
-/// that are none of the others'. `with_x` adds an area that sends nothing (its fires carry 0), is the first of all, and that two
-/// areas are connected to, one by a learning connection. With it removed, the brain is the one without it
+/// Test brain with plain, learning, self, memory and modulator parts. `with_x` adds a removable first area with two connections into it.
 pub(super) fn world(with_x: bool, chance: bool) -> Brain {
     let mut brain = if chance { Brain::new() } else { Brain::without_chance() };
     // One that tunes its leak before the area that goes, and one behind it

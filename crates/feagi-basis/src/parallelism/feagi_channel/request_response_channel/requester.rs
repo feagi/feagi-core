@@ -95,11 +95,8 @@ where
         }
     }
 
-    /// Sends `request` without waiting, and leaves its reply to be taken with `try_take_reply`
-    ///
-    /// Errors, sending nothing and changing nothing, with `RequestAlreadyOpen` while the reply of an earlier request
-    /// is not taken (the reply channel has one slot, and the responder drops a request whose slot is taken), and
-    /// with `RequestNotSent` if the request queue is full or closed
+    /// Sends without waiting; take the reply with `try_take_reply`. Errors and changes nothing with `RequestAlreadyOpen` while an earlier reply
+    /// is not taken, and with `RequestNotSent` if the request queue is full or closed.
     pub fn try_start_request(&mut self, request: Request) -> Result<(), FeagiRequestResponseError> {
         if self.unread_reply_sequence.is_some() {
             return Err(FeagiRequestResponseError::RequestAlreadyOpen);
@@ -119,10 +116,8 @@ where
         Ok(())
     }
 
-    /// Looks for the reply to the request started with `try_start_request`, without waiting. `Ok(None)` while the
-    /// reply has not arrived, and when no request is open. Only the reply with the open request's sequence counts,
-    /// others are thrown away. Taking it closes the request, so another can start, also when the responder dropped
-    /// the request, which errors the same as `make_request` does
+    /// Takes the open request's reply without waiting; `Ok(None)` if not there yet or no request is open. Replies with other sequences are dropped.
+    /// Taking it closes the request, also when the responder dropped it, which errors like `make_request`.
     pub fn try_take_reply(&mut self) -> Result<Option<Response>, FeagiRequestResponseError> {
         let Some(sequence) = self.unread_reply_sequence else {
             return Ok(None);

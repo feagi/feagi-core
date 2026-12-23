@@ -1,9 +1,4 @@
-//! Seeded subset draw for capped splits.
-//!
-//! The same `(len, keep, seed)` selects the same indices on every platform: the generator is
-//! SplitMix64 (pure `u64` arithmetic, no platform RNG, no allocation beyond the index list) and
-//! the shuffle is a partial Fisher-Yates with rejection sampling, so the draw is unbiased.
-//! @cursor:ffi-safe
+//! Seeded subset draw: the same `(len, keep, seed)` picks the same indices on every platform (SplitMix64, unbiased).
 
 /// SplitMix64 generator (Steele, Lea, Flood 2014). Deterministic for a given seed.
 struct SplitMix64 {
@@ -37,10 +32,7 @@ impl SplitMix64 {
     }
 }
 
-/// A uniform random permutation of `0..len` (full Fisher-Yates), fixed by `seed`.
-///
-/// Shares the generator and unbiased bounded draw with [`draw_indices`], so the same
-/// `(len, seed)` gives the same order on every platform.
+/// A seeded uniform permutation of `0..len`, the same on every platform.
 pub fn shuffled_order(len: usize, seed: u64) -> Vec<usize> {
     let mut order: Vec<usize> = (0..len).collect();
     let mut rng = SplitMix64::new(seed);
@@ -52,10 +44,7 @@ pub fn shuffled_order(len: usize, seed: u64) -> Vec<usize> {
     order
 }
 
-/// Indices of `keep` items drawn uniformly without replacement from `0..len`, ascending.
-///
-/// Ascending order keeps the drawn items in their dataset order, so only membership depends
-/// on the seed. `keep >= len` returns every index.
+/// `keep` indices drawn uniformly without replacement from `0..len`, ascending; all if `keep >= len`.
 pub fn draw_indices(len: usize, keep: usize, seed: u64) -> Vec<usize> {
     if keep >= len {
         return (0..len).collect();
@@ -72,13 +61,7 @@ pub fn draw_indices(len: usize, keep: usize, seed: u64) -> Vec<usize> {
     drawn
 }
 
-/// Sample indices for a class-balanced cap.
-///
-/// `groups` is one list of sample indices per class, in the class order chosen by the caller
-/// (lowest class id first). Each class gets as equal a share of `keep` as its size allows.
-/// Leftover slots go one each to the earliest classes that still have unused samples. Within a
-/// class the share is a [`draw_indices`] subset from a seed derived from `seed` and that
-/// class's position, so the same inputs always select the same samples. The result is ascending.
+/// Class-balanced draw from per-class `groups`: equal shares, leftovers to earliest classes; deterministic, ascending.
 pub fn draw_balanced_indices(groups: &[Vec<usize>], keep: usize, seed: u64) -> Vec<usize> {
     if groups.is_empty() || keep == 0 {
         return Vec::new();

@@ -1,7 +1,4 @@
-//! 10,000 random bursts per setting against a naive model written from the rules, with `Vec` and linear search
-//!
-//! Every burst compares the outcome, the neurons that went, every slot and the counters. Every 100 bursts a rebuild of a copy must give
-//! the same index, list and counts.
+//! 10,000 random bursts per setting against a naive model of the rules, comparing all state; a rebuilt copy is checked every 100 bursts.
 #[path = "memory_support/mod.rs"]
 mod support;
 

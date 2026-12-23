@@ -1,8 +1,5 @@
-//! The modulators of the CPU engine: the phase that works out their signals, and the gate and gain of synapses
-//!
-//! Everything that reads the signals reads the ones the phase wrote last. Only [`RayonModulation::step`] and the edit that replaces the
-//! modulators write them, between bursts or as the last phase of one. No locks, no atomics and no allocation per
-//! burst: every buffer is made when the modulators are replaced.
+//! CPU modulators: the signal phase, and synapse gate and gain. Only `RayonModulation::step` and the modulator replace edit write, between
+//! bursts or as a burst's last phase. No locks, atomics or per burst allocation.
 
 #[cfg(feature = "allow-reshape-edits")]
 use super::connectome::RayonConnectome;
@@ -33,9 +30,7 @@ use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUns
 struct Modulator {
     settings: ModulatorSettings,
     state: ModulatorState,
-    /// By its engine index, as areas never move there. None: nothing starts it, and it stays silent
-    ///
-    /// An area that is removed leaves its index to the next new one, so it can't be while a modulator watches it
+    /// The driver by engine index; None: nothing starts it. A watched area can't be removed, as its index would go to the next new area.
     driver: Option<EngineCorticalIndex<u32>>,
     /// Where the neurons of its driver start in `graded`, if it is graded
     graded_start: Option<usize>,

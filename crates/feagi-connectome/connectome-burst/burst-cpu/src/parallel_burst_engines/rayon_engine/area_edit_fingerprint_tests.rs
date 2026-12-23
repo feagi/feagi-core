@@ -1,6 +1,4 @@
-//! Removing and resizing areas gives, bit for bit, what it gave when the numbers here were written down. They were made with the code from
-//! before a resize could take several areas, so they show that a resize of an area that no memory area watches did not change with it.
-//! `state` holds every value of every neuron, synapse, link and memory. A change that is meant to give another result writes them down anew
+//! Area removal and resize must give bit for bit the recorded `state` (from before multi-area resize). Rewrite it only for intended changes.
 
 use super::area_removal_tests::{id, world, Brain, Kind};
 use core::fmt::Debug;

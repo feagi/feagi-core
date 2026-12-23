@@ -1,18 +1,5 @@
-//! Modulators: signals that change how neurons, synapses, learning and memory act
-//!
-//! A modulator is a separate object that watches a driver area. When the driver fires in one
-//! burst, the signal of the modulator acts from the next one on, for a set number of bursts. Then
-//! the modulator pauses, and after that the next fire starts it again. Fires in between count for
-//! nothing, and the modulator never tells its driver anything.
-//!
-//! Once per burst the engine works out the signal of every modulator. After that, everything only
-//! reads them. How it does that is up to the engine. Here is what all of them store.
-//!
-//! A list is a set of modulators that one or more targets share: a mapping entry, the neurons of an
-//! area, or a memory area. Each target holds the index of its list, and goes through it where it
-//! needs the signals. List 0 holds no modulators.
-//!
-//! Everything here is `Copy`, needs only `core` and no heap.
+//! Modulators: a driver area fire starts a signal in the next burst for a set number of bursts, then a pause; fires in between are ignored.
+//! Targets share lists of modulators by list index; list 0 is empty. Everything is `Copy`, `core` only, no heap.
 
 mod firing;
 mod settings;

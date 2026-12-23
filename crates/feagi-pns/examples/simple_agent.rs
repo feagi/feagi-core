@@ -1,9 +1,5 @@
-//! A minimal agent: finds a brain, registers a proximity sensor and a servo, sends changing distances, and prints where
-//! the brain wants the servo to be. Stop and start the brain while it runs to see it connect again.
-//!
-//! cargo run -p feagi-pns --features std --example simple_agent -- [brain address] [agent name]
-//!
-//! Needs a brain with these two areas, such as `cargo run --example sensor_to_motor_brain`
+//! A minimal agent with a proximity sensor and a servo; needs a brain with both, such as `cargo run --example sensor_to_motor_brain`.
+//! `cargo run -p feagi-pns --features std --example simple_agent -- [brain address] [agent name]`
 
 use core::net::AddrParseError;
 use core::time::Duration;

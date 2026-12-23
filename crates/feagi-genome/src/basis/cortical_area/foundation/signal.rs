@@ -1,6 +1,4 @@
-//! The core areas that stand for a signal of the brain: Death, Fatigue, Pain, Pleasure, Fear and Hope.
-//! Each is one ordinary neuron. It fires from its input alone, and the core does nothing when it fires.
-//! Which signal an area stands for is in its ID only
+//! The core signal areas (Death, Fatigue, Pain, Pleasure, Fear, Hope): each one ordinary neuron, told apart by ID only; firing does nothing.
 
 use crate::basis::cortical_area::cortical_identifiers::inner::inner_core_signal::CorticalIdentifierInnerEncoderCoreSignal;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;

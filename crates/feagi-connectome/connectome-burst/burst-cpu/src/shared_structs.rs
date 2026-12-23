@@ -27,12 +27,8 @@ bit_struct_builder! {
 
 //region Chance
 
-/// A random looking number that is not drawn but worked out, from the numbers that say what it is for (such
-/// as a seed, a burst and a neuron). The same ones always give the same number, on every platform and
-/// whatever runs at the same time. Needs no source of random numbers, no state to keep and no memory.
-///
-/// Start with a seed, then add what sets this number apart from all others. The order matters. Not for
-/// anything that has to be secret!
+/// A number computed from a seed and what follows it (order matters): same on every platform, no state.
+/// Not for anything secret!
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SeededRandom(u32);
 

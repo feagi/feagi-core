@@ -1,9 +1,5 @@
-//! The FEAGI units a run needs, read from its encoder and decoder profiles.
-//!
-//! FEAGI wants every unit named when an agent registers, with the size of its areas. Each function
-//! here answers for one encoder or decoder. [`join_units`] puts the answers of a run together.
-//!
-//! A misc unit has one channel that spans its whole area.
+//! The FEAGI units a run needs from its encoder and decoder profiles, named with area sizes at registration.
+//! A misc unit has one channel spanning its area.
 
 use std::num::NonZeroU16;
 
@@ -118,10 +114,7 @@ pub fn image_encoder_units(profile: &EncoderBindingProfile) -> Result<Vec<Cortic
     Ok(units)
 }
 
-/// The units of a decoder that reads `channels` channels of Count Output with `bins` voxels of
-/// depth: a [`ClassDecoder`](crate::binding::ClassDecoder) with a channel per class, or a
-/// [`ContinuousMotorDecoder`](crate::binding::ContinuousMotorDecoder) with its
-/// [`channel_count`](crate::binding::ContinuousMotorDecoder::channel_count).
+/// Units for a decoder reading `channels` Count Output channels of depth `bins`.
 pub fn count_output_units(channels: u32, bins: u32) -> Result<Vec<CorticalUnitSpawnRequest>, TrainerError> {
     let unit = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::CountOutput))
         .with_channels(unit_channels(channels)?)

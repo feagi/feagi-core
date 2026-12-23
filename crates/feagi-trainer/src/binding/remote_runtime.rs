@@ -1,35 +1,5 @@
-//! [`FeagiRuntime`] for a live FEAGI, over the network.
-//!
-//! # Why this is best-effort, not benchmark-grade
-//!
-//! FEAGI runs on its own clock and can't be single-stepped from outside. FEAGI does send a frame
-//! after every burst, and that frame names the newest sensor frame the burst used. So
-//! [`FeagiRuntime::step`] counts real bursts: it ends once `ticks` bursts have used the submitted
-//! frame. What stays uncertain is a burst that passes between two of these, when the computer or
-//! the network is slower than the brain.
-//!
-//! # Transport
-//!
-//! A [`Connection`] of `feagi-pns`, the same one an embodiment uses. It registers the units of
-//! [`RemoteRuntimeConfig::units`], sends sensor frames and receives a brain frame every burst.
-//!
-//! # Rewards
-//!
-//! A reward is extra charge for the areas of [`RemoteRuntimeConfig::reward_targets`], given once.
-//! FEAGI has to know these areas at registration. A reward goes with the next sensor frame.
-//!
-//! If no burst uses that frame, it is sent again as it was, with the same number. FEAGI takes a
-//! number only once, so a frame that was late and not lost can't give its reward twice. No newer
-//! frame is sent before. So a reward that comes late comes at the same place among the samples:
-//! with the first input of the sample it was sent with, which starts just as late.
-//!
-//! After the last step of a run no frame follows, so [`FeagiRuntime::deliver_waiting_rewards`] sends
-//! one of silence for the last reward.
-//!
-//! FEAGI throws input away while it is paused, and doesn't say what. A reward that may have been
-//! among it isn't given again. It counts in [`RemoteFeagiRuntime::rewards_unconfirmed`].
-//!
-//! All addresses and timeouts of a run come from [`RemoteRuntimeConfig`].
+//! [`FeagiRuntime`] over the network, best effort and not benchmark grade: `step` counts bursts that used the sensor frame.
+//! A frame no burst used is resent with the same number, so rewards apply once; lost ones count in `rewards_unconfirmed`.
 
 use std::fmt::Display;
 use std::net::SocketAddr;
@@ -103,9 +73,7 @@ pub struct RemoteRuntimeConfig {
     pub motor_collect_timeout: Duration,
 }
 
-/// Runtime bound to a live FEAGI. Made by [`RemoteFeagiRuntime::connect_and_register`].
-///
-/// Its frames are [`VoxelFrame`]s, the type every encoder and decoder uses.
+/// Runtime bound to a live FEAGI, made by [`RemoteFeagiRuntime::connect_and_register`]; frames are [`VoxelFrame`]s.
 pub struct RemoteFeagiRuntime {
     /// `None` after [`RemoteFeagiRuntime::shutdown`].
     connection: Option<Connection>,
@@ -396,9 +364,7 @@ fn network(server: SocketAddr) -> Result<ZenohConfiguration, TrainerError> {
 }
 
 impl RemoteFeagiRuntime {
-    /// Connects, registers the run's units and waits until FEAGI has accepted them.
-    ///
-    /// Each unit's areas must be in the loaded genome with the size the unit asks for.
+    /// Connects, registers the run's units and waits for acceptance; their areas must be in the genome at the asked size.
     pub fn connect_and_register(config: RemoteRuntimeConfig) -> Result<Self, TrainerError> {
         let agent = FeagiAgentIdentifier::try_new(&config.agent_name)
             .map_err(|error| TrainerError::Config(format!("agent name '{}': {error}", config.agent_name)))?;
@@ -555,10 +521,8 @@ impl RemoteFeagiRuntime {
         Ok(())
     }
 
-    /// Waits until a burst has used sensor frame `sequence`, sending `frame` again if it got lost.
-    /// With a reward it keeps its number, until FEAGI says that it has it. If still no burst uses
-    /// it, FEAGI threw it away, and it is sent as a new one without the reward.
-    /// While FEAGI is paused, one burst period passes instead.
+    /// Waits for a burst to use frame `sequence`, resending if lost; a frame FEAGI threw away goes anew without the reward.
+    /// While paused, one burst period passes.
     fn wait_until_used(&mut self, frame: &VoxelFrame, sequence: u32) -> Result<(), TrainerError> {
         let mut sequence = sequence;
         let mut sent_at = self.watch.bursts_seen();

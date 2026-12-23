@@ -1,8 +1,4 @@
-//! How sensor and motor units are written in the JSON of the REST API: a key of four letters for a unit, such as `isvi`, a number for a
-//! coding, and the texts for each part of a coding. These come from the old core, whose cortical IDs were made of them. Inside the core, a
-//! unit is always a [`Unit`] and a coding an [`AreaCoding`].
-//!
-//! The migrator has a table of the same letters and numbers for reading old IDs. A test of the migrator compares the two
+//! REST JSON codes for sensor and motor units and codings, from the old core's IDs. The migrator's table is compared by its test.
 
 use crate::basis::brain_region_ports::PortKind;
 use crate::basis::cortical_unit::{choices_that_fit, AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit};

@@ -1,6 +1,4 @@
-//! Sound spectra: one column per frequency, and the phase step of a column is its place along Y.
-//! A voxel sits at `(channel * columns + column, phase_step, 0)` and fires with the magnitude,
-//! from 0 to 1.
+//! Sound spectra: a voxel at `(channel * columns + column, phase_step, 0)` fires with the magnitude, 0 to 1.
 
 use core::num::{NonZeroU16, NonZeroU32};
 
@@ -60,10 +58,8 @@ impl SpectrumLayout {
         self.columns.get() as usize * self.channels.get() as usize
     }
 
-    /// The voxels of one channel's spectrum, one for each column that is above 0 and not
-    /// silent. A magnitude above 1 is written as 1, and not-a-number as it is, as the old frame
-    /// kept it. The spectrum must have exactly the columns of the layout, and every phase step,
-    /// also of a silent column, must be inside the layout: nothing is written otherwise.
+    /// Writes columns above 0; magnitudes above 1 as 1, NaN unchanged. Needs exactly the layout's columns and all phase steps inside,
+    /// else nothing is written.
     pub fn encode(&self, channel: u16, spectrum: &[SpectrumColumn], mut write: impl FnMut(Voxel) -> Result<(), SinkFull>) -> Result<(), CoderError> {
         let first_x = first_x(self.channels, self.columns, channel)?;
         if spectrum.len() != self.columns() as usize {
@@ -86,12 +82,8 @@ impl SpectrumLayout {
         Ok(())
     }
 
-    /// Reads the voxels of one burst into the spectra of the channels, one after another in
-    /// `spectra`. Every column of every channel is made silent first and every flag in `changed`
-    /// is set, also when the burst has no voxel at all, so a burst must come in one piece. A voxel
-    /// outside the area, or at a Z above 0, is skipped, and so is a strength of 0 or less.
-    /// Strengths are kept in 0 to 1, the strongest voxel of a column wins and the first of
-    /// equals.
+    /// Reads one whole burst, silencing all first and setting `changed`. Outside, Z above 0 and non-positive voxels are skipped;
+    /// strengths kept in 0 to 1, strongest wins, first of equals.
     pub fn decode<'v>(
         &self,
         voxels: impl Iterator<Item = &'v Voxel>,

@@ -42,9 +42,8 @@ fn side_of(area: &CorticalIdentifier) -> Option<Side> {
     }
 }
 
-/// Drops the listed areas that are no ports any more, the deepest regions first, and the signal types of members that are on no list. Then works out the signal types of the
-/// ports that are members, unless a person stated them. `wires` are the connections from one area to another that carry
-/// a signal: mappings with at least one rule, memory inputs and learned mappings
+/// Drops non-ports from port lists (deepest first) and their signal types, then derives port signal types not stated by a person.
+/// `wires` are signal carrying connections: mappings with rules, memory inputs, learned mappings.
 pub(crate) fn refresh_ports(
     mut regions: Vec<RegionToRefresh<'_>>,
     areas: &HashMap<CorticalIdentifier, AreaToRefresh>,
@@ -124,9 +123,7 @@ pub(crate) fn refresh_ports(
     }
 }
 
-/// What a port carries: its own coding if it is a sensor or motor area, else what the sensor areas wired into an input
-/// port, or the motor areas an output port is wired to, agree on. Areas of the port's own region don't count. None
-/// if there is no such area, or the coding of one isn't known
+/// A port's signal: its own sensor or motor coding, else what wired outside sensor or motor areas agree on; None if unknown.
 fn derived_signal(
     port: CorticalIdentifier,
     side: Side,

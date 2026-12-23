@@ -1,7 +1,4 @@
-//! A constant, modulated and self-tuning leak, through real bursts
-//!
-//! Such an area leaks in phase 6, so that the homeostat of the same burst counts for it. The tests run the
-//! pure code of `leak_regulation` next to the engine and compare every burst bit for bit
+//! Constant, modulated and self-tuning leak through real bursts, compared bit for bit with the `leak_regulation` code.
 
 use super::*;
 use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
@@ -128,9 +125,7 @@ fn load(name: &str) -> Golden {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// Runs the settings of one trace through the engine: the neuron is driven as in the old tests (leak, add the input, fire at 1). It
-/// has to fire as recorded, and to hold every bit of the pure code. That code is compared with the bits of the recording in the tests
-/// of `feagi-connectome`, with the numbers of the platform it was recorded on
+/// Runs one trace's settings through the engine; it must fire as recorded and match the pure code bit for bit.
 fn run_trace(settings: &LeakHomeostatSettings, base: f32, drive: f32, trace: &Trace) {
     let (mut rig, target) = driven_neuron(drive, base, 1.0);
     // Burst 0 puts the input of the first row into the neuron, with no leak settings yet, as the first row does
@@ -212,9 +207,7 @@ fn a_constant_leak_alone_takes_its_charge_once_per_burst() {
     }
 }
 
-/// A modulator of the leak on top of a homeostat and a constant leak: the modulator multiplies the share the homeostat gives
-/// and the constant leak, in the burst after its driver fires, as modulators act everywhere. The old core did so in the
-/// burst of the fire already, and this difference is intended
+/// A leak modulator multiplies homeostat share and constant leak in the burst after its driver fires (intentionally later than the old core).
 #[test]
 fn a_leak_modulator_on_a_homeostat_multiplies_the_leak_of_the_burst_after_its_driver() {
     let mut settings = defaults();
