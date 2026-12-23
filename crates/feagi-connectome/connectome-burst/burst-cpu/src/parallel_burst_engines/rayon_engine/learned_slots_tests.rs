@@ -470,7 +470,7 @@ fn memory_neuron(brain: &Brain, slot: usize) -> (u32, bool) {
     let neuron = &brain.engine.rayon_data.neuron_model_data.memory_fire_hashing_32_bit.store()[start + slot]
         .internal
         .memory;
-    (neuron.birth_number(), neuron.is_in_use())
+    (neuron.birth_number, neuron.is_in_use())
 }
 
 fn memory_charge(brain: &Brain, slot: usize) -> (f32, bool) {

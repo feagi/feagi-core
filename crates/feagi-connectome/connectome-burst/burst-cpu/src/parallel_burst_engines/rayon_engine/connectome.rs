@@ -42,7 +42,7 @@ use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use feagi_basis::{BurstIndex, SeededRandom};
 use crate::parallel_burst_engines::rayon_engine::memory::{is_learning_frozen, RayonMemoryAreas};
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryGate;
+use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryGate;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
@@ -452,7 +452,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     // Slots from the high water mark on never held a neuron, so they have nothing to fire. A neuron's slot is cleared when
                     // it is made, so whatever input they collect meanwhile is not carried over. The mark never goes down while a slot above
                     // it is in use (it only rises when a neuron is made, and `rebuild` sets it from the slots after a load)
-                    if neuron_local_index.quant_to_usize() >= cortical_quant_data.internal.counters.slots_high_water() as usize {
+                    if neuron_local_index.quant_to_usize() >= cortical_quant_data.internal.counters.slots_high_water as usize {
                         return;
                     }
                     let neuron_potential = unsafe { neuron_potentials.memory_fire_hashing_32_bit.get_mut_par(neuron_quant_index) };

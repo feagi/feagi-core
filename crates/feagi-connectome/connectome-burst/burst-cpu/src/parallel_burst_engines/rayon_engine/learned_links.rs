@@ -565,7 +565,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             .expect("a memory area has its cortical data")
             .internal
             .counters
-            .slots_high_water() as usize
+            .slots_high_water as usize
     }
 
     fn temporal_depth(&self, table: &RayonTableCorticalElement<FIQ>) -> u16 {
@@ -643,7 +643,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         for (place, word) in words.iter().enumerate() {
             for bit in bits_of(*word) {
                 let slot = place as u32 * 64 + bit;
-                let birth = self.memory_neuron(table, slot).birth_number();
+                let birth = self.memory_neuron(table, slot).birth_number;
                 found.push(Candidate { key: birth, slot, birth });
             }
         }
@@ -664,7 +664,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             .expect("a memory area has its cortical data")
             .internal
             .counters
-            .clock();
+            .clock;
         // The ring is one longer than the longest window, so every age of the window has its own place
         for age in 0..usize::from(window.bursts()).min(ring.len().saturating_sub(1)) {
             let wanted = clock.wrapping_sub(age as u32);
@@ -673,7 +673,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
                 continue;
             }
             let neuron = self.memory_neuron(table, entry.slot);
-            if neuron.is_in_use() && neuron.birth_number() == entry.birth && self.train(&area, entry.slot as usize).fired_ago(age) {
+            if neuron.is_in_use() && neuron.birth_number == entry.birth && self.train(&area, entry.slot as usize).fired_ago(age) {
                 found.push(Candidate {
                     key: entry.birth,
                     slot: entry.slot,
@@ -908,7 +908,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                     let mut store = LearnedLinkStore::new(links, first_free, sources);
                     let Some(entry) = store.source(slot32).copied() else { continue };
                     // A slot that holds another memory now, or none, lost all its links
-                    if !neuron.is_in_use() || entry.birth() != neuron.birth_number() {
+                    if !neuron.is_in_use() || entry.birth() != neuron.birth_number {
                         *links_in_use -= entry.count();
                         store.free_all(slot32);
                         has_links[place] &= !(1 << bit);
@@ -936,7 +936,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                         // The destination memory is gone: freed before anything is sent to it
                         if burst.destination_is_memory {
                             let target = reads.memory_neuron(self.destination, link.destination);
-                            if !target.is_in_use() || target.birth_number() != link.destination_birth {
+                            if !target.is_in_use() || target.birth_number != link.destination_birth {
                                 *links_in_use -= 1;
                                 set_bit(&mut notes.count_changed, slot32);
                                 return LearnedLinkVisit::Free;
@@ -1002,7 +1002,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                 for neuron in block {
                     if bit_is_set(&self.candidates.destination_words, neuron) {
                         let birth = if by_birth {
-                            reads.memory_neuron(self.destination, neuron as u32).birth_number()
+                            reads.memory_neuron(self.destination, neuron as u32).birth_number
                         } else {
                             0
                         };

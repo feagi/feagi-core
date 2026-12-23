@@ -5,9 +5,8 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
-    MemoryCounters, MemoryGate, MemoryNeuron, MemorySettings, MemoryStepOutcome,
-};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryStepOutcome};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{
     BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey,
 };
@@ -80,7 +79,10 @@ fn fired_list(area: usize, source: usize, burst: usize) -> Vec<u32> {
     if scene == SCENES {
         return Vec::new();
     }
-    (0..NEURONS).filter(|&neuron| fires(area, source, scene, neuron)).map(|neuron| neuron as u32).collect()
+    (0..NEURONS)
+        .filter(|&neuron| fires(area, source, scene, neuron))
+        .map(|neuron| neuron as u32)
+        .collect()
 }
 
 struct Area {
@@ -109,7 +111,10 @@ impl Area {
     fn step(&mut self, index: usize, burst: usize, print: BurstFingerprint, config: &MemorySettings) {
         let pattern = PatternWindow::new(&mut self.ring, &mut self.position).push(print);
         let mut removed = Vec::new();
-        let outcome = self.storage.area().step(pattern, config, MemoryGate::default(), |gone| removed.push(gone));
+        let outcome = self
+            .storage
+            .area()
+            .step(pattern, config, MemoryGate::default(), |gone| removed.push(gone));
         let mut pool = ReplayPool::new(&mut self.blocks, &mut self.first_free, &mut self.first_of_slot);
         for gone in &removed {
             pool.forget(gone.slot);
@@ -150,7 +155,10 @@ fn simulate() -> (Vec<u8>, u64, u64) {
     for burst in 0..BURSTS {
         // Every area's fingerprint is finished before any area steps
         let prints: Vec<BurstFingerprint> = (0..AREAS).into_par_iter().map(|area| burst_fingerprint(area, burst)).collect();
-        areas.par_iter_mut().enumerate().for_each(|(index, area)| area.step(index, burst, prints[index], &config));
+        areas
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(index, area)| area.step(index, burst, prints[index], &config));
     }
     let views: Vec<AreaView<'_>> = areas
         .iter()
@@ -165,8 +173,8 @@ fn simulate() -> (Vec<u8>, u64, u64) {
             first_of_slot: &area.first_of_slot,
         })
         .collect();
-    let matched = areas.iter().map(|area| area.storage.counters.matched()).sum();
-    let in_use = areas.iter().map(|area| u64::from(area.storage.counters.in_use())).sum();
+    let matched = areas.iter().map(|area| area.storage.counters.matched).sum();
+    let in_use = areas.iter().map(|area| u64::from(area.storage.counters.in_use)).sum();
     (serde_json::to_vec(&views).expect("serializable"), matched, in_use)
 }
 
@@ -181,5 +189,10 @@ fn state_is_the_same_for_1_2_and_8_threads() {
     assert!(runs[0].2 > 0, "the areas hold neurons");
     assert_eq!(runs[0].0, runs[1].0, "1 and 2 threads");
     assert_eq!(runs[0].0, runs[2].0, "1 and 8 threads");
-    println!("threads: {AREAS} areas, {BURSTS} bursts, {} bytes of state equal for 1, 2, 8 threads; {} matches, {} neurons", runs[0].0.len(), runs[0].1, runs[0].2);
+    println!(
+        "threads: {AREAS} areas, {BURSTS} bursts, {} bytes of state equal for 1, 2, 8 threads; {} matches, {} neurons",
+        runs[0].0.len(),
+        runs[0].1,
+        runs[0].2
+    );
 }

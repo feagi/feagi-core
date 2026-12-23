@@ -17,13 +17,15 @@ use crate::parallel_burst_engines::rayon_engine::firing::{FiredNeurons, RayonFir
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use crate::shared_structs::InverseOutgoingConnectionCount;
 use crate::modulator_dynamics::ModulationLevels;
+use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::{
+    MemoryArea, MemoryGate, MemoryNeuronDynamics, MemoryNeuronRemoved, MemoryNeuronSlots, MemoryRecallDynamics, MemoryStepOutcome,
+    MEMORY_FIRE_DELAY_BURSTS,
+};
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
-    MemoryArea, MemoryCounters, MemoryGate, MemoryNeuron, MemoryNeuronRemoved, MemoryNeuronSlots, MemoryStepOutcome, MEMORY_FIRE_DELAY_BURSTS,
-};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{
     BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey,
 };
@@ -231,7 +233,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemorySource<FIQ> {
                     if flags.scratch_is_firing() {
                         let local = first + offset;
                         fingerprint.add(match self.memory_neuron_start {
-                            Some(start) => neurons[start + local].internal.memory.birth_number(),
+                            Some(start) => neurons[start + local].internal.memory.birth_number,
                             None => u32::try_from(local).unwrap_or(u32::MAX),
                         });
                     }
@@ -336,7 +338,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         if self.pattern_fires.is_empty() {
             self.count_again = false;
         } else {
-            let high_water = internal.counters.slots_high_water() as usize;
+            let high_water = internal.counters.slots_high_water as usize;
             let everything = core::mem::take(&mut self.count_again);
             learned.for_each_count(self.cortical_index, high_water, everything, |slot, count| self.write_inverse_count(neurons, slot, count));
         }
@@ -364,7 +366,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
             }
             memory.step(pattern, &settings, gate, |gone| removed.push(gone))
         };
-        let clock = internal.counters.clock();
+        let clock = internal.counters.clock;
 
         // A neuron that went takes what was meant for it, and what it collected, with it
         for gone in &self.removed {
@@ -404,7 +406,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     /// Notes that the memory in `slot` fires by its pattern in the next burst, whose clock is one more than `clock`
     fn note_pattern_fire(&mut self, neurons: &MemoryNeuronData<FIQ>, clock: u32, slot: u32) {
         let slots: SharedMemoryNeurons<'_, FIQ> = SharedMemoryNeurons { neurons, start: self.model_neuron_start, slots: self.slots };
-        let birth = slots.neuron(slot).birth_number();
+        let birth = slots.neuron(slot).birth_number;
         let at = clock.wrapping_add(1);
         let length = self.pattern_fires.len();
         self.pattern_fires[at as usize % length] = PatternFire { clock: at, slot, birth };
@@ -422,11 +424,11 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
             return;
         };
         let counters = &element.internal.counters;
-        let high_water = (counters.slots_high_water() as usize).min(self.slots);
+        let high_water = (counters.slots_high_water as usize).min(self.slots);
         if high_water == 0 {
             return;
         }
-        let clock = counters.clock();
+        let clock = counters.clock;
         let depth = self.window.len();
         let slots: SharedMemoryNeurons<'_, FIQ> = SharedMemoryNeurons {
             neurons: ctx.neurons,

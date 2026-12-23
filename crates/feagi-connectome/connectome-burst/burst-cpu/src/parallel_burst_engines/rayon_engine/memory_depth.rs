@@ -77,7 +77,7 @@ fn holds_memories<FIQ: FeagiIndexQuantization>(area: Area<FIQ>, data: &RayonConn
     let memory = data.memory_areas.areas.iter().find(|memory| memory.cortical_index == area);
     memory
         .and_then(|memory| data.cortical_model_data.memory_fire_hashing_32_bit.get(memory.cortical_quant_index))
-        .map(|element| element.internal.counters.in_use() > 0)
+        .map(|element| element.internal.counters.in_use > 0)
         .ok_or(ConnectomeReshapeError::UnknownFailure)
 }
 

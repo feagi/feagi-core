@@ -1,3 +1,4 @@
+use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryNeuronDynamics;
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use connectome_basis::modulation::FiringFactors;
@@ -9,6 +10,8 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantiz
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
+
+pub mod lifecycle;
 
 // Memory areas must run in EVERY burst, whatever input they get, like Power. A neuron whose pattern was seen fires without any input, its
 // pending fires move by one per burst, and its area ages its neurons and moves its window. So this model can't be lazy (skipped until

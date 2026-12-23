@@ -89,7 +89,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             .ok_or(ConnectomeReshapeError::UnknownFailure)?
             .internal
             .counters;
-        let memories = counters.in_use();
+        let memories = counters.in_use;
 
         //region The neurons, and what is known of them
         let own = memory.model_neuron_start..memory.model_neuron_start + memory.slots;
