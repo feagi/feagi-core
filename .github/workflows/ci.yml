@@ -1,20 +1,17 @@
 # Copyright 2025 Neuraville Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-# Checks for the new core: pull requests into `just-enums`, `int2` and `integration`, and pushes to
-# `integration`. A branch with an open pull request is checked once per push, by that pull request.
+# Checks for the new core: every pull request, and by hand.
 
-name: Integration CI
+name: CI
 
 on:
-  push:
-    branches: [integration]
   pull_request:
-    branches: [integration, just-enums, int2]
+  workflow_dispatch:
 
-# A newer push replaces the run of an older one on the same branch or pull request.
+# A newer push replaces the run of an older one on the same pull request or ref.
 concurrency:
-  group: integration-ci-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -64,7 +61,7 @@ jobs:
 
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
-  # run once a night from the default branch, and only if `int2` has new commits (`nightly-windows-int2.yml`).
+  # run once a night from the default branch, and only if its commit has not passed yet (`nightly-windows.yml`).
   # That starts only once the file has reached the default branch; until then Windows gets only this test
   burst-wait-timing:
     name: Wait between bursts (${{ matrix.os }})

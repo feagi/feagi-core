@@ -119,8 +119,8 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Cort
 /// The fire limit of an area: at most `most_fires` fires in a row, `spacing` bursts apart
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FireLimit {
-    pub spacing: usize,
-    pub most_fires: usize,
+    pub spacing: u32,
+    pub most_fires: u32,
 }
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
