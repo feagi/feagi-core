@@ -1,7 +1,8 @@
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::positions_below;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
-    block_synapses, checked_pair_count, known_size_and_density, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
+    block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
@@ -84,12 +85,12 @@ pub(super) fn scaled_pair_count<FIQ: FeagiIndexQuantization>(
     destination_layout: &NeuronLayoutVoxel<FIQ>,
     other_axis: [u8; 3],
 ) -> Result<AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>, ConnectivityRuleMapperInitError> {
-    let (source_size, source_density) = voxel_size_and_density(source_layout)?;
-    let (destination_size, destination_density) = voxel_size_and_density(destination_layout)?;
+    let (source_size, source_density) = voxel_size_and_density(source_layout);
+    let (destination_size, destination_density) = voxel_size_and_density(destination_layout);
     // The axes are independent, so the counts per axis can be multiplied
     let [x, y, z] = [0, 1, 2].map(|axis| number_connected_positions(source_size[axis], destination_size[usize::from(other_axis[axis])]));
     // Every neuron of a source voxel connects to every neuron of its destination voxels
-    checked_pair_count::<FIQ>(&[x, y, z, source_density, destination_density].map(u64::from))
+    checked_pair_count::<FIQ, _>(&[x, y, z, source_density, destination_density])
 }
 
 /// One block per source voxel, so nothing can be connected twice
@@ -97,17 +98,17 @@ pub(super) fn scaled_blocks<FIQ: FeagiIndexQuantization>(
     source_layout: &NeuronLayoutVoxel<FIQ>,
     destination_layout: &NeuronLayoutVoxel<FIQ>,
     other_axis: [u8; 3],
-) -> impl Iterator<Item = ConnectedBlock> + use<FIQ> {
-    let ([source_x, source_y, source_z], _) = known_size_and_density(source_layout);
-    let (destination_size, _) = known_size_and_density(destination_layout);
+) -> impl Iterator<Item = ConnectedBlock<FIQ::NeuronIndexCountQuant>> + use<FIQ> {
+    let ([source_x, source_y, source_z], _) = voxel_size_and_density(source_layout);
+    let (destination_size, _) = voxel_size_and_density(destination_layout);
     let [to_x, to_y, to_z] = other_axis;
 
-    (0..source_z).flat_map(move |z| {
+    positions_below(source_z).flat_map(move |z| {
         let range_z = scaled_positions(z, source_z, destination_size[usize::from(to_z)]);
-        (0..source_y).flat_map(move |y| {
+        positions_below(source_y).flat_map(move |y| {
             let range_y = scaled_positions(y, source_y, destination_size[usize::from(to_y)]);
             let range_z = range_z.clone();
-            (0..source_x).map(move |x| {
+            positions_below(source_x).map(move |x| {
                 let range_x = scaled_positions(x, source_x, destination_size[usize::from(to_x)]);
                 // Swapping 2 axes is its own opposite, so this is also where each destination axis comes from
                 let from = [&range_x, &range_y, &range_z];
@@ -127,39 +128,41 @@ pub(super) fn scaled_blocks<FIQ: FeagiIndexQuantization>(
 /// Every position of the longer one of the two axes belongs to exactly one of the shorter one: its
 /// position times the shorter length, divided by the longer one, rounded down. In whole numbers, so that
 /// it is the same on every platform, and no position can be lost to rounding
-fn scaled_positions(source_position: u32, source_length: u32, destination_length: u32) -> Range<u32> {
-    if destination_length == 0 {
-        0..0
+fn scaled_positions<N: QuantizedUnsignedIntegerTrait>(source_position: N, source_length: N, destination_length: N) -> Range<N> {
+    if destination_length.is_zero() {
+        N::QUANT_ZERO..N::QUANT_ZERO
     } else if source_length >= destination_length {
         let (position, _) = multiply_then_divide(source_position, destination_length, source_length);
-        position..position + 1
+        position..position + N::QUANT_ONE
     } else {
         // All that belong to the source position, from the first that does to the first that belongs to the
         // next one
-        let first_of = |position: u32| {
+        let first_of = |position: N| {
             let (first, remainder) = multiply_then_divide(position, destination_length, source_length);
-            if remainder { first + 1 } else { first }
+            if remainder { first + N::QUANT_ONE } else { first }
         };
-        first_of(source_position)..first_of(source_position + 1)
+        first_of(source_position)..first_of(source_position + N::QUANT_ONE)
     }
 }
 
 /// How many pairs of positions [`scaled_positions`] gives for a whole axis: one for every position of the
 /// longer axis
-fn number_connected_positions(source_length: u32, destination_length: u32) -> u32 {
-    if source_length == 0 || destination_length == 0 { 0 } else { source_length.max(destination_length) }
+fn number_connected_positions<N: QuantizedUnsignedIntegerTrait>(source_length: N, destination_length: N) -> N {
+    if source_length.is_zero() || destination_length.is_zero() { N::QUANT_ZERO } else { source_length.max(destination_length) }
 }
 
-/// `value * factor / divisor` rounded down, and if there was a remainder. The result MUST fit 32 bits.
-/// Only uses 64 bits if the product needs it, as those are slow to divide on small chips
-fn multiply_then_divide(value: u32, factor: u32, divisor: u32) -> (u32, bool) {
-    match value.checked_mul(factor) {
+/// `value * factor / divisor` rounded down, and if there was a remainder. The result MUST fit the type.
+/// Only uses 128 bits if the product needs it
+fn multiply_then_divide<N: QuantizedUnsignedIntegerTrait>(value: N, factor: N, divisor: N) -> (N, bool) {
+    let [value, factor, divisor] = [value, factor, divisor].map(N::quant_to_u64_unchecked);
+    let (quotient, remainder) = match value.checked_mul(factor) {
         Some(product) => (product / divisor, product % divisor != 0),
         None => {
-            let (product, divisor) = (u64::from(value) * u64::from(factor), u64::from(divisor));
-            ((product / divisor) as u32, product % divisor != 0)
+            let (product, divisor) = (u128::from(value) * u128::from(factor), u128::from(divisor));
+            ((product / divisor) as u64, product % divisor != 0)
         }
-    }
+    };
+    (N::from_quantization_unchecked(quotient), remainder)
 }
 
 //endregion

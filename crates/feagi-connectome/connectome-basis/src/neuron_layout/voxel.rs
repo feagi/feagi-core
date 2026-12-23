@@ -28,6 +28,21 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
         }
     }
 
+    /// Dimensions XYZ and density from any integer type, an error instead of a cut where the index level cannot count them.
+    /// [`Self::new_with_writer`] takes sizes that were already checked, as these are
+    pub fn checked_dimensions<Size: QuantizedUnsignedIntegerTrait>(
+        sizes: [Size; 4],
+    ) -> Result<DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>, NeuronLayoutRestrictionVoxelError> {
+        let neurons = sizes.iter().try_fold(1u64, |total, size| total.checked_mul(size.quant_to_u64_unchecked()));
+        neurons
+            .and_then(|count| FIQ::NeuronIndexCountQuant::try_from_quantization(count).ok())
+            .ok_or(NeuronLayoutRestrictionVoxelError::TooManyNeurons)?;
+        // Each size is at most their product, so it fits the type, unless one is zero
+        let sizes: [FIQ::NeuronIndexCountQuant; 4] = sizes.map(FIQ::NeuronIndexCountQuant::from_quantization_clamped);
+        DimensionalCorticalAreaDimensions::new(sizes.map(QuantizedUnsignedIntegerTrait::from_quantization_unchecked))
+            .map_err(|_| NeuronLayoutRestrictionVoxelError::ZeroSize)
+    }
+
     /// If the given voxel lies within the XYZ dimensions of this layout
     pub fn contains_voxel(&self, voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>) -> bool {
         // Zipping stops after XYZ, since voxels have no density axis
@@ -40,9 +55,9 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
     pub fn voxel_neuron_to_index(
         &self,
         voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
-        density_position: u32,
+        density_position: FIQ::NeuronIndexCountQuant,
     ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant> {
-        let [x, y, z] = voxel.as_slice().map(|axis| QuantizedUnsignedIntegerTrait::from_quantization_unchecked(axis));
+        let [x, y, z] = voxel.as_slice().map(QuantizedUnsignedIntegerTrait::from_quantization_unchecked);
         let density_position = QuantizedUnsignedIntegerTrait::from_quantization_unchecked(density_position);
         self.spatial_indexer.coordinate_to_linear_index_unchecked(DimensionalCorticalAreaNeuronCoordinates::new([x, y, z, density_position]))
     }
@@ -101,7 +116,11 @@ impl NeuronLayoutTag for NeuronLayoutTagVoxel {
 #[derive(Debug, thiserror::Error, Clone, Hash, Copy)]
 pub enum NeuronLayoutRestrictionVoxelError {
     #[error("Given Voxel Dimensions exceed stated XYZ Bounds!")]
-    ExceedsXYZBounds
+    ExceedsXYZBounds,
+    #[error("The area has more neurons than the index level of this brain can count")]
+    TooManyNeurons,
+    #[error("An area cannot have a size of zero")]
+    ZeroSize,
 }
 
 

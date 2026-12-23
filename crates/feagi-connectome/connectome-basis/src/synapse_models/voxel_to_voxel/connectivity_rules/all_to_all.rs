@@ -21,7 +21,7 @@ pub struct ConnectivityRuleMapperAllToAll<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperAllToAll<FIQ> {
 
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
-        let number_pairs = checked_pair_count::<FIQ>(&[
+        let number_pairs = checked_pair_count::<FIQ, _>(&[
             source_layout.get_cortical_layout_context().number_contained_elements().quant_to_u64_unchecked(),
             destination_layout
                 .get_cortical_layout_context()
