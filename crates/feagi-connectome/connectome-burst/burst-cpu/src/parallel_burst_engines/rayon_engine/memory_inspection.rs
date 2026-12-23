@@ -351,13 +351,18 @@ fn incoming_links<FIQ: FeagiIndexQuantization>(
 
 /// The links of a memory in one piece, as destination, its birth number and weight. None if they are still those of the memory that was in
 /// the slot before
-fn for_each_link(piece: &mut LearnedPiece, slot: u32, birth_number: u32, mut on_link: impl FnMut(u32, u32, f32)) {
+fn for_each_link<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait>(
+    piece: &mut LearnedPiece<N, S>,
+    slot: u32,
+    birth_number: u32,
+    mut on_link: impl FnMut(u32, u32, f32),
+) {
     let mut store = LearnedLinkStore::new(&mut piece.links, &mut piece.first_free, &mut piece.sources);
     if store.source(slot).is_none_or(|source| source.birth() != birth_number) {
         return;
     }
     store.visit(slot, |link| {
-        on_link(link.destination, link.destination_birth, link.learning.weight);
+        on_link(link.destination.quant_to_u64_unchecked() as u32, link.destination_birth, link.learning.weight);
         LearnedLinkVisit::Keep
     });
 }

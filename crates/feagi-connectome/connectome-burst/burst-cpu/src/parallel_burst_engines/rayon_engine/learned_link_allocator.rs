@@ -12,7 +12,6 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::NO_RECORD;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::plastic_generator_parameters;
 
@@ -61,7 +60,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             0
         };
         let destination_neurons = number_neurons(destination);
-        let most_links = most_links.map_or(DEFAULT_MOST_LEARNED_LINKS, |most| most.get()).min(NO_RECORD - 1);
+        let most_links = most_links.map_or(DEFAULT_MOST_LEARNED_LINKS, |most| most.get()).min(u32::MAX - 1);
         let window = parameters.axon_bundle_properties.rule.window;
         // What it always takes: its slots in the destination, its record, and the spike trains at both ends
         let mut learned = destination.learned_incoming.clone();

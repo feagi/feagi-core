@@ -5,44 +5,44 @@
 //! goes to the end and a walk keeps the order the links were made in. Everything is a borrowed slice, so the same code runs on a chip, where
 //! the slices never change, and on a desktop, where the engine may give a longer slice and link the new records in. How many links a
 //! mapping may hold, and when the slice grows, is for the engine to decide.
-use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::{PoolRecord, RecordPool, NO_RECORD};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::learned_link::{LearnedLink, NO_NEXT_LINK};
+use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::{no_record, PoolRecord, RecordPool};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::learned_link::LearnedLink;
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use connectome_basis::synapse_models::plasticity::SynapseLearning;
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 
-// A link is made with `NO_NEXT_LINK`, and the pool ends its lists with `NO_RECORD`
-const _: () = assert!(NO_NEXT_LINK == NO_RECORD);
+// A link is made without a next one, which is how the pool ends its lists: `LearnedLink::NO_NEXT` is `no_record`
+impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> PoolRecord for LearnedLink<N, S, W> {
+    type Link = S;
 
-impl PoolRecord for LearnedLink {
     const EMPTY: Self = Self::EMPTY;
 
-    fn next(&self) -> u32 {
+    fn next(&self) -> S {
         self.next()
     }
 
-    fn set_next(&mut self, next: u32) {
+    fn set_next(&mut self, next: S) {
         self.set_next(next);
     }
 }
 
-/// The list of one slot of the source area. 16 bytes
+/// The list of one slot of the source area, `S` counting synapses. 16 bytes with 32 bit indexes
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LearnedLinkSource {
-    first: u32,
-    last: u32,
+#[serde(bound = "")] // only the number types are written
+pub struct LearnedLinkSource<S: QuantizedUnsignedIntegerTrait> {
+    first: S,
+    last: S,
     birth: u32,
-    count: u32,
+    count: S,
 }
 
-impl LearnedLinkSource {
+impl<S: QuantizedUnsignedIntegerTrait> LearnedLinkSource<S> {
     /// A slot without links, of the memory with birth number 0
     pub const EMPTY: Self = Self {
-        first: NO_RECORD,
-        last: NO_RECORD,
+        first: S::QUANT_MAX,
+        last: S::QUANT_MAX,
         birth: 0,
-        count: 0,
+        count: S::QUANT_ZERO,
     };
 
     /// The birth number of the memory the links belong to
@@ -51,12 +51,12 @@ impl LearnedLinkSource {
     }
 
     /// How many links the slot has
-    pub const fn count(&self) -> u32 {
+    pub const fn count(&self) -> S {
         self.count
     }
 }
 
-impl Default for LearnedLinkSource {
+impl<S: QuantizedUnsignedIntegerTrait> Default for LearnedLinkSource<S> {
     fn default() -> Self {
         Self::EMPTY
     }
@@ -79,16 +79,16 @@ pub enum LearnedLinkVisit {
     Free,
 }
 
-/// The links of one learned mapping. Every source must start as `LearnedLinkSource::EMPTY`, `first_free` as `NO_RECORD`, and
+/// The links of one learned mapping. Every source must start as `LearnedLinkSource::EMPTY`, `first_free` as `LearnedLink::NO_NEXT`, and
 /// `link_new_links(0)` puts the records into the free list
-pub struct LearnedLinkStore<'a> {
-    pool: RecordPool<'a, LearnedLink>,
-    sources: &'a mut [LearnedLinkSource],
+pub struct LearnedLinkStore<'a, N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> {
+    pool: RecordPool<'a, LearnedLink<N, S, W>>,
+    sources: &'a mut [LearnedLinkSource<S>],
 }
 
-impl<'a> LearnedLinkStore<'a> {
+impl<'a, N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> LearnedLinkStore<'a, N, S, W> {
     /// Borrows the parts of a store
-    pub fn new(links: &'a mut [LearnedLink], first_free: &'a mut u32, sources: &'a mut [LearnedLinkSource]) -> Self {
+    pub fn new(links: &'a mut [LearnedLink<N, S, W>], first_free: &'a mut S, sources: &'a mut [LearnedLinkSource<S>]) -> Self {
         Self {
             pool: RecordPool::new(links, first_free),
             sources,
@@ -98,17 +98,17 @@ impl<'a> LearnedLinkStore<'a> {
     /// Puts the records from `from` to the end into the free list: for the first use (0), and after the caller gave the store a longer
     /// slice (the old length)
     pub fn link_new_links(&mut self, from: usize) {
-        self.pool.link_new_records(from as u32);
+        self.pool.link_new_records(from);
     }
 
     /// How many records are free. Walks the free list, so it is for checks, not for every burst
     #[cfg(test)]
     pub fn free_links(&self) -> usize {
-        self.pool.free_records() as usize
+        self.pool.free_records()
     }
 
     /// The list of a source slot
-    pub fn source(&self, source: u32) -> Option<&LearnedLinkSource> {
+    pub fn source(&self, source: u32) -> Option<&LearnedLinkSource<S>> {
         self.sources.get(source as usize)
     }
 
@@ -120,7 +120,7 @@ impl<'a> LearnedLinkStore<'a> {
     }
 
     /// Adds a link at the end of the list of a source. If it can't, nothing changed
-    pub fn add(&mut self, source: u32, link: LearnedLink) -> Result<(), LearnedLinkRefusal> {
+    pub fn add(&mut self, source: u32, link: LearnedLink<N, S, W>) -> Result<(), LearnedLinkRefusal> {
         let source = source as usize;
         if source >= self.sources.len() {
             return Err(LearnedLinkRefusal::NoSuchSource);
@@ -130,42 +130,42 @@ impl<'a> LearnedLinkStore<'a> {
         };
         // The record of a source that has none yet is the first and the last
         let mut link = link;
-        link.set_next(NO_RECORD);
-        self.pool.records_mut()[taken as usize] = link;
+        link.set_next(no_record::<LearnedLink<N, S, W>>());
+        self.pool.records_mut()[taken.quant_to_usize()] = link;
         let entry = &mut self.sources[source];
         let last = core::mem::replace(&mut entry.last, taken);
-        if last == NO_RECORD {
+        if last == no_record::<LearnedLink<N, S, W>>() {
             entry.first = taken;
         } else {
-            self.pool.records_mut()[last as usize].set_next(taken);
+            self.pool.records_mut()[last.quant_to_usize()].set_next(taken);
         }
-        entry.count += 1;
+        entry.count += S::QUANT_ONE;
         Ok(())
     }
 
     /// Shows every link of a source, in the order they were made, and frees those `on_link` says so of. The link may be changed
-    pub fn visit(&mut self, source: u32, mut on_link: impl FnMut(&mut LearnedLink) -> LearnedLinkVisit) {
+    pub fn visit(&mut self, source: u32, mut on_link: impl FnMut(&mut LearnedLink<N, S, W>) -> LearnedLinkVisit) {
         let source = source as usize;
         let Some(entry) = self.sources.get(source) else {
             return;
         };
         let mut at = entry.first;
-        let mut previous = NO_RECORD;
-        while at != NO_RECORD {
-            let following = self.pool.records()[at as usize].next();
-            match on_link(&mut self.pool.records_mut()[at as usize]) {
+        let mut previous = no_record::<LearnedLink<N, S, W>>();
+        while at != no_record::<LearnedLink<N, S, W>>() {
+            let following = self.pool.records()[at.quant_to_usize()].next();
+            match on_link(&mut self.pool.records_mut()[at.quant_to_usize()]) {
                 LearnedLinkVisit::Keep => previous = at,
                 LearnedLinkVisit::Free => {
                     let entry = &mut self.sources[source];
-                    if previous == NO_RECORD {
+                    if previous == no_record::<LearnedLink<N, S, W>>() {
                         entry.first = following;
                     } else {
-                        self.pool.records_mut()[previous as usize].set_next(following);
+                        self.pool.records_mut()[previous.quant_to_usize()].set_next(following);
                     }
-                    if following == NO_RECORD {
+                    if following == no_record::<LearnedLink<N, S, W>>() {
                         entry.last = previous;
                     }
-                    entry.count -= 1;
+                    entry.count -= S::QUANT_ONE;
                     self.pool.give(at);
                 }
             }
@@ -178,11 +178,11 @@ impl<'a> LearnedLinkStore<'a> {
         let Some(entry) = self.sources.get_mut(source as usize) else {
             return;
         };
-        let mut at = core::mem::replace(&mut entry.first, NO_RECORD);
-        entry.last = NO_RECORD;
-        entry.count = 0;
-        while at != NO_RECORD {
-            let following = self.pool.records()[at as usize].next();
+        let mut at = core::mem::replace(&mut entry.first, no_record::<LearnedLink<N, S, W>>());
+        entry.last = no_record::<LearnedLink<N, S, W>>();
+        entry.count = S::QUANT_ZERO;
+        while at != no_record::<LearnedLink<N, S, W>>() {
+            let following = self.pool.records()[at.quant_to_usize()].next();
             self.pool.give(at);
             at = following;
         }
@@ -194,6 +194,12 @@ impl<'a> LearnedLinkStore<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use connectome_basis::synapse_models::plasticity::SynapseLearning;
+
+    type LearnedLink = super::LearnedLink<u32, u32, f32>;
+    type LearnedLinkSource = super::LearnedLinkSource<u32>;
+    type LearnedLinkStore<'a> = super::LearnedLinkStore<'a, u32, u32, f32>;
+    const NO_RECORD: u32 = u32::MAX;
 
     /// A store of `links` records and `sources` slots, as the parts the engine would own
     struct Parts {

@@ -4,6 +4,7 @@
 //! Plain functions over borrowed slices, without heap or locks.
 //! The rules are those of the previous engine, except that each area has its own room, and that ties are always settled the same way.
 
+use feagi_basis::prelude::QuantizedElementBase;
 use crate::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
     MemoryCounters, MemoryNeuron, MemoryNeuronState, MemorySettings,
@@ -63,7 +64,7 @@ impl<NM: NMMemoryFireHashingTrait> MemoryRecallDynamics for NMMemoryFireHashingD
     fn reset_recall(&mut self) {
         self.charge = CorticalAreaNeuronPotential::QUANT_ZERO;
         self.refractory_countdown = wrapped::Period::QUANT_ZERO;
-        self.consecutive_fires = 0;
+        self.consecutive_fires = NM::FireCount::QUANT_ZERO;
     }
 }
 
@@ -326,7 +327,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, S: MemoryNeu
     ) -> MemoryStepOutcome<FIQ> {
         let slots = self.neurons.len();
         let limit = match settings.most_neurons {
-            Some(most) => usize::try_from(most.get()).unwrap_or(usize::MAX).min(slots),
+            Some(most) => usize::try_from(most.quant_to_u64_unchecked()).unwrap_or(usize::MAX).min(slots),
             None => slots,
         };
         if self.counters.in_use as usize >= limit {

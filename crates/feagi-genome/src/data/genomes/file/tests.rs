@@ -505,7 +505,7 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
     let big_twin = add_sized_area(&mut builder, inner, "Big twin", 13, BIG);
     let memory = add_memory_area(&mut builder, inner, MEMORY, memory_generator(100)).unwrap();
     let mut capped_generator = memory_generator(60);
-    capped_generator.cortical_properties.most_neurons = NonZeroU32::new(40);
+    capped_generator.cortical_properties.most_neurons = Some(40);
     let capped = add_memory_area(&mut builder, sibling, CAPPED, capped_generator).unwrap();
     builder.add_memory_input(big, memory, Some(big_twin)).unwrap();
     builder.add_memory_input(small, memory, None).unwrap();

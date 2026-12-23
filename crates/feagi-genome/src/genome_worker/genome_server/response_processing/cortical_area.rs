@@ -1478,9 +1478,9 @@ fn apply_memory_changes(
     if let Some(depth) = changes.temporal_depth {
         model.temporal_depth = NonZeroU16::new(bursts(depth)?).ok_or(Error::InvalidInput)?;
     }
-    if let Some(cap) = changes.memory_neuron_cap.map(NonZeroU32::new) {
+    if let Some(cap) = changes.memory_neuron_cap.map(|cap| Some(cap).filter(|cap| *cap != 0)) {
         // An area made with a cap has room for no more than that, so "no cap" would still be one
-        let needs = cap.map_or(MEMORIES_OF_AN_UNCAPPED_AREA, |cap| cap.get() as usize);
+        let needs = cap.map_or(MEMORIES_OF_AN_UNCAPPED_AREA, |cap| cap as usize);
         if cap != model.most_neurons && needs > slots as usize {
             return Err(Error::NoRoomForMemoryCap { most: slots });
         }
@@ -1735,7 +1735,7 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| p.lifespan_growth.quant_to_f64()),
         neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.quant_to_f64() as u32),
         temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
-        memory_neuron_cap: memory_model.map(|p| p.most_neurons.map_or(0, NonZeroU32::get)),
+        memory_neuron_cap: memory_model.map(|p| p.most_neurons.unwrap_or(0)),
         ltm_eviction: memory_model.map(|p| if p.makes_room { LongTermEviction::LeastRecentlyUsed } else { LongTermEviction::Never }),
         mp_learning_enabled: memory_model.map(|_| false),
         mp_change_mode: memory_model.map(|_| MembraneChangeMode::Never),

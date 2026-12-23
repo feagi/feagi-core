@@ -498,7 +498,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         0 => (MEMORIES_OF_AN_UNCAPPED_AREA, None),
         cap => {
             let cap = u32::try_from(cap).ok().filter(|cap| *cap < u32::MAX).ok_or(SKIP_AREA_SETTING)?;
-            (cap as usize, NonZeroU32::new(cap))
+            (cap as usize, Some(cap))
         }
     };
     let makes_room = read_text(&raw.ltm_eviction) != Some(LTM_EVICTION_NONE);
@@ -569,7 +569,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
             lifespan_growth,
             longterm_threshold: longterm_threshold.get(),
             slots: slots as u32,
-            most_neurons: most_neurons.map(NonZeroU32::get),
+            most_neurons,
             makes_room,
             pattern_firing_potential: MEMORY_PATTERN_FIRING_POTENTIAL,
             recall_threshold,

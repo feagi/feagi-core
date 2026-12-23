@@ -140,7 +140,7 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     pub(super) source_slots: usize,
     /// Which piece a destination neuron belongs to
     pub(super) map: PieceMap,
-    pub(super) pieces: Vec<LearnedPiece>,
+    pub(super) pieces: Vec<Piece<FIQ>>,
     pub(super) most_links: u32,
     pub(super) links_refused: u64,
     /// Set when a new link is first refused for lack of room, not when the last room is used
@@ -167,6 +167,8 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         destination_slots: usize,
         destination_neurons: usize,
     ) -> Self {
+        // A link is named by a synapse index, so a mapping holds no more links than that counts
+        let most_links = u32::try_from(<FIQ::SynapseIndexCountQuant as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE).map_or(most_links, |most| most_links.min(most));
         let map = pieces_for(source_slots, destination_neurons, most_links);
         Self {
             source,
@@ -179,7 +181,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             modulation: ModulatorListIndex::NONE,
             source_slots,
             map,
-            pieces: (0..map.pieces).map(|_| LearnedPiece::new(source_slots, destination_slots)).collect(),
+            pieces: (0..map.pieces).map(|_| Piece::<FIQ>::new(source_slots, destination_slots)).collect(),
             most_links,
             links_refused: 0,
             was_ever_full: false,
@@ -201,7 +203,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
                 piece.empty(source_slots, destination_slots);
             }
         } else {
-            self.pieces = (0..map.pieces).map(|_| LearnedPiece::new(source_slots, destination_slots)).collect();
+            self.pieces = (0..map.pieces).map(|_| Piece::<FIQ>::new(source_slots, destination_slots)).collect();
         }
     }
 
@@ -213,7 +215,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             pieces,
             block: (destination_neurons / pieces).clamp(1, 16),
         };
-        self.pieces = (0..pieces).map(|_| LearnedPiece::new(self.source_slots, destination_slots)).collect();
+        self.pieces = (0..pieces).map(|_| Piece::<FIQ>::new(self.source_slots, destination_slots)).collect();
     }
 
     /// How many links the mapping holds
@@ -223,13 +225,13 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
 
     /// What the mapping holds in bytes: its record, its pieces and the lists that phase 5b makes
     pub(super) fn bytes_held(&self) -> usize {
-        core::mem::size_of::<Self>() + self.pieces.iter().map(LearnedPiece::bytes_held).sum::<usize>()
+        core::mem::size_of::<Self>() + self.pieces.iter().map(Piece::<FIQ>::bytes_held).sum::<usize>()
     }
 
     /// What a mapping always takes, whatever links it holds: its record and, for each piece, its bits and its notes
     pub(super) fn bytes_always(source_slots: usize, destination_slots: usize, destination_neurons: usize, most_links: u32) -> usize {
         let pieces = pieces_for(source_slots, destination_neurons, most_links).pieces;
-        core::mem::size_of::<Self>() + pieces * LearnedPiece::bytes_always(source_slots, destination_slots)
+        core::mem::size_of::<Self>() + pieces * Piece::<FIQ>::bytes_always(source_slots, destination_slots)
     }
 
     fn report(&self) -> LearnedMappingReport {
@@ -260,6 +262,9 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         (links, weight)
     }
 }
+
+/// A piece of a learned mapping at the quantization of the brain
+pub(super) type Piece<FIQ> = LearnedPiece<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant, <FIQ as FeagiIndexQuantization>::SynapseIndexCountQuant>;
 
 /// All learned mappings of the connectome, in the order they were added
 pub struct RayonLearnedMappings<FIQ: FeagiIndexQuantization> {
@@ -372,7 +377,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
                     break;
                 }
                 let sum = pieces()
-                    .map(|piece| piece.sources.get(slot).map_or(0, LearnedLinkSource::count))
+                    .map(|piece| piece.sources.get(slot).map_or(0, |source| source.count().quant_to_u64_unchecked() as u32))
                     .fold(0u32, u32::saturating_add);
                 on_count(slot as u32, sum);
             }
@@ -876,7 +881,7 @@ struct PieceRun<'a, FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
-    fn step_pieces<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, pieces: &mut [LearnedPiece], per_item: usize) {
+    fn step_pieces<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, pieces: &mut [Piece<FIQ>], per_item: usize) {
         pieces
             .par_iter_mut()
             .enumerate()
@@ -886,7 +891,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
 
     /// Phase 5c for one piece: for each source that has links in it, free, send and learn, in this order for each link. Then the count of the
     /// links it lacks. It writes its own piece and the input slots of its own neurons. Without `LEARNS` the links only send
-    fn step<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, index: usize, piece: &mut LearnedPiece) {
+    fn step<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, index: usize, piece: &mut Piece<FIQ>) {
         let (reads, burst) = (self.reads, &self.burst);
         let window = burst.window;
         piece.scratch.missing.clear();
@@ -929,7 +934,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                     let Some(entry) = store.source(slot32).copied() else { continue };
                     // A slot that holds another memory now, or none, lost all its links
                     if !neuron.is_in_use() || entry.birth() != neuron.birth_number {
-                        *links_in_use -= entry.count();
+                        *links_in_use -= entry.count().quant_to_u64_unchecked() as u32;
                         store.free_all(slot32);
                         has_links[place] &= !(1 << bit);
                         set_bit(&mut notes.count_changed, slot32);
@@ -948,14 +953,15 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                             .expect("a memory area's slots are among the neurons of its model")
                     });
                     store.visit(slot32, |link| {
+                        let destination = link.destination.quant_to_usize();
                         debug_assert_eq!(
-                            self.map.piece_of(link.destination as usize),
+                            self.map.piece_of(destination),
                             index,
                             "a piece holds links to its own neurons only"
                         );
                         // The destination memory is gone: freed before anything is sent to it
                         if burst.destination_is_memory {
-                            let target = reads.memory_neuron(self.destination, link.destination);
+                            let target = reads.memory_neuron(self.destination, destination as u32);
                             if !target.is_in_use() || target.birth_number != link.destination_birth {
                                 *links_in_use -= 1;
                                 set_bit(&mut notes.count_changed, slot32);
@@ -980,15 +986,15 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                             if let ModulatedStrength::Scaled(_) = burst.transmission {
                                 scale_output(&mut passed, burst.transmission);
                             }
-                            reads.write_input::<DQ>(self.destination, self.place, link.destination as usize, |slot| *slot += passed);
+                            reads.write_input::<DQ>(self.destination, self.place, destination, |slot| *slot += passed);
                         }
                         // Then learn
                         if LEARNS {
                             let destination_fired_in_window = if burst.destination_is_memory {
-                                saw_fire(window, reads.train(&self.destination_area, link.destination as usize))
+                                saw_fire(window, reads.train(&self.destination_area, destination))
                             } else {
                                 ordinary_destination_counts_as_fired(burst.area_fired_in_window, || {
-                                    saw_fire(window, reads.train(&self.destination_area, link.destination as usize))
+                                    saw_fire(window, reads.train(&self.destination_area, destination))
                                 })
                             };
                             let result = learn_synapse::<SMV2VPlasticFloat32Definition, AssociativePairs, S>(
@@ -999,13 +1005,13 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                             if result.was_strengthened && burst.needs_reward {
                                 set_bit(&mut notes.long_term_source, slot32);
                                 if burst.destination_is_memory {
-                                    set_bit(&mut notes.long_term_destination, link.destination);
+                                    set_bit(&mut notes.long_term_destination, destination as u32);
                                 }
                             }
                         }
                         LearnedLinkVisit::Keep
                     });
-                    if store.source(slot32).is_some_and(|entry| entry.count() == 0) {
+                    if store.source(slot32).is_some_and(|entry| entry.count().is_zero()) {
                         has_links[place] &= !(1 << bit);
                     }
                 }
@@ -1071,7 +1077,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         let in_use: u64 = self.pieces.iter().map(|piece| u64::from(piece.links_in_use)).sum();
         let room = u64::from(self.most_links).saturating_sub(in_use);
         let total: u64 = self.pieces.iter().map(|piece| piece.scratch.missing.last().copied().unwrap_or(0)).sum();
-        let running = |piece: &LearnedPiece, at: usize| piece.scratch.missing.get(at).copied().unwrap_or(0);
+        let running = |piece: &Piece<FIQ>, at: usize| piece.scratch.missing.get(at).copied().unwrap_or(0);
         if total <= room {
             for piece in &mut self.pieces {
                 piece.give_below = candidates;
@@ -1080,7 +1086,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         } else {
             self.links_refused = self.links_refused.saturating_add(total - room);
             self.was_ever_full = true;
-            let sum_at = |pieces: &[LearnedPiece], at: usize| -> u64 { pieces.iter().map(|piece| running(piece, at)).sum() };
+            let sum_at = |pieces: &[Piece<FIQ>], at: usize| -> u64 { pieces.iter().map(|piece| running(piece, at)).sum() };
             // The first candidate that the room does not reach to the end of. The total is above the room, so there is one
             let (mut low, mut high) = (0, candidates - 1);
             while low < high {
@@ -1117,7 +1123,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
     }
 }
 
-impl LearnedPiece {
+impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> LearnedPiece<N, S> {
     /// How many links phase 5d gave this piece. A piece without destination candidates has counted nothing and was given nothing
     fn granted(&self) -> u64 {
         (if self.give_below == 0 {
@@ -1166,13 +1172,13 @@ impl LearnedPiece {
                     continue;
                 }
                 if lists.len() <= candidate.slot as usize {
-                    lists.resize(candidate.slot as usize + 1, LearnedLinkSource::EMPTY);
+                    lists.resize(candidate.slot as usize + 1, LearnedLinkSource::<S>::EMPTY);
                 }
                 let mut store = LearnedLinkStore::new(links, first_free, lists);
-                if store.source(candidate.slot).is_some_and(|entry| entry.count() == 0) {
+                if store.source(candidate.slot).is_some_and(|entry| entry.count().is_zero()) {
                     store.set_birth(candidate.slot, candidate.birth);
                 }
-                let link = LearnedLink::new(target.slot, target.birth, SynapseLearning::new(burst.step_up));
+                let link = LearnedLink::new(N::from_quantization_unchecked(target.slot), target.birth, SynapseLearning::new(burst.step_up));
                 let added = store.add(candidate.slot, link);
                 debug_assert!(added.is_ok(), "the pool was made long enough");
                 if added.is_err() {
@@ -1217,12 +1223,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     links, first_free, sources, ..
                 } = piece;
                 let mut store = LearnedLinkStore::new(links, first_free, sources);
-                let birth = store.source(slot).map_or(0, LearnedLinkSource::birth);
+                let birth = store.source(slot).map_or(0, |source| source.birth());
                 store.visit(slot, |link| {
                     report.push(LearnedLinkReport {
                         source_slot: slot,
                         source_birth: birth,
-                        destination: link.destination,
+                        destination: link.destination.quant_to_u64_unchecked() as u32,
                         destination_birth: link.destination_birth,
                         weight: link.learning.weight,
                         trace: link.learning.trace,

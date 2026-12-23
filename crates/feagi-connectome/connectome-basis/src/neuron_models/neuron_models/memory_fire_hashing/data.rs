@@ -1,6 +1,7 @@
 use crate::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{requantize_lifespan, MemoryCounters, MemoryNeuron, MemorySettings};
 use crate::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
-use core::num::{NonZeroU16, NonZeroU32};
+use core::num::NonZeroU16;
+use feagi_basis::prelude::QuantizedElementBase;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 
 pub mod wrapped {
@@ -32,7 +33,7 @@ pub struct NMMemoryFireHashingDataCorticalProperties<NM: NMMemoryFireHashingTrai
     pub longterm_threshold: wrapped::Period<NM::Period>,
 
     #[doc = " The most neurons the area holds. None: as many as it has slots"]
-    pub most_neurons: Option<NonZeroU32>,
+    pub most_neurons: Option<NM::NeuronCount>,
 
     #[doc = " If a full area removes a neuron to make room for a new pattern. If not, the new pattern is not stored"]
     pub makes_room: bool,
@@ -50,7 +51,7 @@ pub struct NMMemoryFireHashingDataCorticalProperties<NM: NMMemoryFireHashingTrai
     pub refractory_period: wrapped::Period<NM::Period>,
 
     #[doc = " Recall: how many times in a row a neuron may fire before it snoozes. 0 means no limit"]
-    pub consecutive_fire_limit: u16,
+    pub consecutive_fire_limit: NM::FireCount,
 
     #[doc = " Recall: bursts added to the rest after the fire limit was reached"]
     pub snooze_period: wrapped::Period<NM::Period>,
@@ -63,13 +64,13 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM>
         initial_lifespan: wrapped::Period<NM::Period>,
         lifespan_growth: wrapped::Period<NM::Period>,
         longterm_threshold: wrapped::Period<NM::Period>,
-        most_neurons: Option<NonZeroU32>,
+        most_neurons: Option<NM::NeuronCount>,
         makes_room: bool,
         pattern_firing_potential: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         recall_threshold: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         recall_threshold_limit: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         refractory_period: wrapped::Period<NM::Period>,
-        consecutive_fire_limit: u16,
+        consecutive_fire_limit: NM::FireCount,
         snooze_period: wrapped::Period<NM::Period>,
     ) -> Self {
         Self {
@@ -105,19 +106,22 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM>
         &self,
     ) -> ::core::result::Result<NMMemoryFireHashingDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
     {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+        use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
         Ok(NMMemoryFireHashingDataCorticalProperties::new(
             self.temporal_depth,
             requantize_lifespan::<NM, To>(self.initial_lifespan)?,
             requantize_lifespan::<NM, To>(self.lifespan_growth)?,
             requantize_lifespan::<NM, To>(self.longterm_threshold)?,
-            self.most_neurons,
+            match self.most_neurons {
+                Some(most) => Some(QuantizedUnsignedIntegerTrait::try_from_quantization(most)?),
+                None => None,
+            },
             self.makes_room,
             QuantizedDecimalTrait::try_to_quantization(self.pattern_firing_potential)?,
             QuantizedDecimalTrait::try_to_quantization(self.recall_threshold)?,
             QuantizedDecimalTrait::try_to_quantization(self.recall_threshold_limit)?,
             QuantizedDecimalTrait::try_to_quantization(self.refractory_period)?,
-            self.consecutive_fire_limit,
+            QuantizedUnsignedIntegerTrait::try_from_quantization(self.consecutive_fire_limit)?,
             QuantizedDecimalTrait::try_to_quantization(self.snooze_period)?,
         ))
     }
@@ -256,7 +260,7 @@ pub struct NMMemoryFireHashingDataNeuronInternal<NM: NMMemoryFireHashingTrait> {
     pub refractory_countdown: wrapped::Period<NM::Period>,
 
     #[doc = " Recall: how many times in a row it has fired"]
-    pub consecutive_fires: u16,
+    pub consecutive_fires: NM::FireCount,
 }
 
 impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
@@ -264,7 +268,7 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
         memory: MemoryNeuron<NM>,
         charge: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         refractory_countdown: wrapped::Period<NM::Period>,
-        consecutive_fires: u16,
+        consecutive_fires: NM::FireCount,
     ) -> Self {
         Self {
             memory,
@@ -279,12 +283,12 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
     pub fn requantize<To: NMMemoryFireHashingTrait>(
         &self,
     ) -> ::core::result::Result<NMMemoryFireHashingDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+        use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
         Ok(NMMemoryFireHashingDataNeuronInternal::new(
             self.memory.requantize()?,
             QuantizedDecimalTrait::try_to_quantization(self.charge)?,
             QuantizedDecimalTrait::try_to_quantization(self.refractory_countdown)?,
-            self.consecutive_fires,
+            QuantizedUnsignedIntegerTrait::try_from_quantization(self.consecutive_fires)?,
         ))
     }
 }
@@ -296,7 +300,7 @@ impl<NM: NMMemoryFireHashingTrait> Default for NMMemoryFireHashingDataNeuronInte
             MemoryNeuron::default(),
             CorticalAreaNeuronPotential::QUANT_ZERO,
             wrapped::Period::QUANT_ZERO,
-            0,
+            NM::FireCount::QUANT_ZERO,
         )
     }
 }

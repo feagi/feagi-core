@@ -28,6 +28,8 @@ impl MembranePotentialQuantization for Small {
 
 impl NMMemoryFireHashingTrait for Small {
     type Period = f16;
+    type FireCount = u16;
+    type NeuronCount = u32;
 }
 
 impl NeuronModel for Small {

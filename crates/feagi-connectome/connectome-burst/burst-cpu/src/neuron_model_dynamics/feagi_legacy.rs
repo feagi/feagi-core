@@ -7,9 +7,9 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{FireLimit, NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
@@ -26,7 +26,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
     }
 
     fn process_model_cortical_area_properties(cortical_properties: &NM::CorticalDataProperties, cortical_scratch: &mut NM::CorticalDataScratch) {
-        cortical_scratch.fire_limit = fire_limit::<NM>(cortical_properties);
+        cortical_scratch.fire_spacing = fire_spacing::<NM>(cortical_properties);
     }
 
     const READS_SPIKE_TRAIN: bool = true;
@@ -75,15 +75,15 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         if is_within_firing_window {
             // The fires in a row come from the spike train, which ends with the burst before. Fires forced by
             // stimulation or replay are in it, so they count too
-            let fire_limit = cortical_scratch.fire_limit.map(|limit| (limit.spacing as usize, limit.most_fires as usize));
-            let fires_in_a_row = fire_limit.map_or(0, |(spacing, most_fires)| crate::spike_train::fires_in_a_row(spike_train, spacing, most_fires));
-            if fire_limit.is_some_and(|(_, most_fires)| fires_in_a_row >= most_fires) {
+            let fire_limit = cortical_scratch.fire_spacing.map(|spacing| FireLimit { spacing, most_fires: cortical_properties.consecutive_fire_count_max });
+            let fires_in_a_row = fire_limit.map_or(NM::FireCount::QUANT_ZERO, |limit| crate::spike_train::fires_in_a_row(spike_train, limit.spacing, limit.most_fires));
+            if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, after which the train has a gap and the count starts again
             } else if is_excited(excitability, random) {
                 // The charge is left as the outgoing potential, and is cleared once the synapses read it
                 neuron_internal.refractory_countdown = cortical_properties.refractory_period;
-                if fire_limit.is_some_and(|(_, most_fires)| fires_in_a_row + 1 >= most_fires) {
+                if fire_limit.is_some_and(|limit| fires_in_a_row + NM::FireCount::QUANT_ONE >= limit.most_fires) {
                     neuron_internal.refractory_countdown += cortical_properties.snooze_period;
                 }
                 return true;
@@ -144,26 +144,33 @@ fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(neuron_internal: &mut NM::NeuronData
 /// How many bursts back a neuron of the legacy model looks at its own fires: as many as its fire limit needs. 0 where
 /// the limit does nothing
 pub fn spike_train_bursts<NM: NMFeagiLegacyTrait>(cortical_properties: &NMFeagiLegacyDataCorticalProperties<NM>) -> usize {
-    fire_limit::<NM>(cortical_properties).map_or(0, |limit| (limit.spacing as usize).saturating_mul(limit.most_fires as usize))
+    let most_fires = cortical_properties.consecutive_fire_count_max.quant_to_usize();
+    fire_spacing::<NM>(cortical_properties).map_or(0, |spacing| (spacing.quant_to_f32() as usize).saturating_mul(most_fires))
 }
 
-/// The fire limit of an area, as read from a spike train. A rest after a fire doesn't end a run, but a burst in which
-/// the neuron neither rests nor fires does, so the fires of a run are exactly one rest and one burst apart.
+/// The fire limit of an area, as read from a spike train: at most `most_fires` fires in a row, `spacing` bursts apart
+#[derive(Clone, Copy)]
+struct FireLimit<P, C> {
+    spacing: P,
+    most_fires: C,
+}
+
+/// The spacing of the fire limit of an area. A rest after a fire doesn't end a run, but a burst in which the neuron
+/// neither rests nor fires does, so the fires of a run are exactly one rest and one burst apart.
 ///
 /// None where the limit does nothing: with no limit, and with a rest of at least a burst but no pause after the
 /// last fire, as the run is over once that rest ends. Neurons of those areas need no spike train
-fn fire_limit<NM: NMFeagiLegacyTrait>(properties: &NM::CorticalDataProperties) -> Option<FireLimit> {
-    let most_fires = Some(properties.consecutive_fire_count_max).filter(|limit| *limit > 0)?;
+fn fire_spacing<NM: NMFeagiLegacyTrait>(properties: &NM::CorticalDataProperties) -> Option<Period<NM::Period>> {
+    if properties.consecutive_fire_count_max.is_zero() {
+        return None;
+    }
     let rest = properties.refractory_period;
     let rest_bursts = bursts_resting(rest);
     let pause_bursts = bursts_resting(rest + properties.snooze_period).saturating_sub(rest_bursts);
     if rest_bursts > 0 && pause_bursts == 0 {
         return None;
     }
-    Some(FireLimit {
-        spacing: u32::try_from(rest_bursts.saturating_add(1)).unwrap_or(u32::MAX),
-        most_fires,
-    })
+    Some(Period::new(QuantizedDecimalTrait::from_quantization(rest_bursts.saturating_add(1) as f32)))
 }
 
 /// How many bursts a countdown that starts at `period` rests for: it counts down by one in each until it is 0 or less
