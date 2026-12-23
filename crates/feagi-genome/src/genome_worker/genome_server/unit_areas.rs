@@ -13,6 +13,7 @@ use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::Feagi
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::quantization::quantizable::QuantizedElementBase;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
@@ -140,7 +141,7 @@ impl<FIQ: FeagiIndexQuantization> FoundStimulatedArea<FIQ> {
     pub(crate) fn neuron_at(&self, voxel: [u32; 3]) -> Option<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
         let is_inside = voxel.iter().zip(&self.size).all(|(axis, side)| axis < side);
         let voxel = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(voxel.map(|axis| axis as usize));
-        is_inside.then(|| self.layout.voxel_neuron_to_index(&voxel, 0))
+        is_inside.then(|| self.layout.voxel_neuron_to_index(&voxel, QuantizedElementBase::QUANT_ZERO))
     }
 }
 

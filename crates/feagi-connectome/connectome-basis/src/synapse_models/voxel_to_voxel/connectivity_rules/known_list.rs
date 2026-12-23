@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, clamped_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
@@ -41,8 +41,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperKnownList<FIQ> {
         known.retain(|(source, destination)| {
             source.quant_to_u64_unchecked() < source_neurons && destination.quant_to_u64_unchecked() < destination_neurons
         });
-        let number_skipped = clamped_count::<FIQ>((given_pairs - known.len()) as u64);
-        let number_pairs = checked_pair_count::<FIQ>(&[known.len() as u64])?;
+        let number_skipped = SynapseCount::from_quantization_clamped((given_pairs - known.len()) as u64);
+        let number_pairs = checked_pair_count::<FIQ, _>(&[known.len() as u64])?;
 
         Ok(Self {
             source_layout,

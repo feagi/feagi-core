@@ -437,7 +437,7 @@ fn add_single_neuron_memory(brain: &mut Brain, id: usize, source: usize) {
     else {
         panic!("the memory area of these tests is made by a generator");
     };
-    generator.cortical_properties.most_neurons = core::num::NonZeroU32::new(1);
+    generator.cortical_properties.most_neurons = Some(1);
     let cortical_area_neurogenesis = NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(
         NeurogenesisStorageOrGenerator::Generator(generator),
     ));

@@ -1,7 +1,7 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
-    checked_pair_count, voxel_coordinates, known_size_and_density, numbered_synapses, voxel_size_and_density, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
+    checked_pair_count, voxel_coordinates, voxel_size_and_density, numbered_synapses, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
     ConnectivityRuleMapperInitParameters, VoxelToVoxelGeneratedSynapseMapping,
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
@@ -30,13 +30,25 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperRandomizer<FIQ> {
     /// Validates that the number of neuron pairs fits the synapse index quantization
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>, seed: u64) -> Result<Self, ConnectivityRuleMapperInitError> {
-        let ([source_x, source_y, source_z], source_density) = voxel_size_and_density(&source_layout)?;
-        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout)?;
+        let ([source_x, source_y, source_z], source_density) = voxel_size_and_density(&source_layout);
+        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
+        // The hash is over 32 bit numbers, as earlier FEAGI versions had it, so every length has to fit them
+        let lengths = [source_x, source_y, source_z, source_density].into_iter().chain(destination_size);
+        if lengths.into_iter().any(|length| length.quant_to_u64_unchecked() > u64::from(u32::MAX)) {
+            return Err(ConnectivityRuleMapperInitError::LengthAboveHash);
+        }
         // Without a destination voxel there is nothing to draw from
-        let drawn_voxels = if destination_size.contains(&0) { 0 } else { 1 };
+        let drawn_voxels = u64::from(!destination_size.iter().any(|length| length.is_zero()));
 
         Ok(Self {
-            number_pairs: checked_pair_count::<FIQ>(&[drawn_voxels, source_x, source_y, source_z, source_density, destination_density].map(u64::from))?,
+            number_pairs: checked_pair_count::<FIQ, _>(&[
+                drawn_voxels,
+                source_x.quant_to_u64_unchecked(),
+                source_y.quant_to_u64_unchecked(),
+                source_z.quant_to_u64_unchecked(),
+                source_density.quant_to_u64_unchecked(),
+                destination_density.quant_to_u64_unchecked(),
+            ])?,
             source_layout,
             destination_layout,
             seed,
@@ -83,21 +95,23 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
-        let ([source_x, source_y, _], source_density) = known_size_and_density(&self.source_layout);
-        let (destination_size, destination_density) = known_size_and_density(&self.destination_layout);
+        let ([source_x, source_y, _], source_density) = voxel_size_and_density(&self.source_layout);
+        let (destination_size, destination_density) = voxel_size_and_density(&self.destination_layout);
 
         // Goes over the source voxels, then the neurons of each, then the neurons of the voxel drawn for that
         // one. Each pair is worked out from its number alone
-        let [width, height, places, places_per_destination] = [source_x, source_y, source_density, destination_density].map(u64::from);
+        let [width, height, places, places_per_destination] =
+            [source_x, source_y, source_density, destination_density].map(FIQ::NeuronIndexCountQuant::quant_to_u64_unchecked);
         numbered_synapses((0..self.number_pairs.quant_to_usize()).map(move |pair| {
             let pair = pair as u64;
-            let (source_neuron, destination_place) = (pair / places_per_destination, (pair % places_per_destination) as u32);
-            let (voxel, source_place) = (source_neuron / places, (source_neuron % places) as u32);
-            let source_voxel = [voxel % width, voxel / width % height, voxel / width / height].map(|position| position as u32);
+            let source_neuron = pair / places_per_destination;
+            let destination_place = FIQ::NeuronIndexCountQuant::from_quantization_unchecked(pair % places_per_destination);
+            let (voxel, source_place) = (source_neuron / places, FIQ::NeuronIndexCountQuant::from_quantization_unchecked(source_neuron % places));
+            let source_voxel = [voxel % width, voxel / width % height, voxel / width / height].map(FIQ::NeuronIndexCountQuant::from_quantization_unchecked);
             let destination_voxel = drawn_voxel(self.seed, source_voxel, source_place, destination_size);
             (
-                self.source_layout.voxel_neuron_to_index(&voxel_coordinates::<FIQ>(source_voxel), source_place),
-                self.destination_layout.voxel_neuron_to_index(&voxel_coordinates::<FIQ>(destination_voxel), destination_place),
+                self.source_layout.voxel_neuron_to_index(&voxel_coordinates(source_voxel), source_place),
+                self.destination_layout.voxel_neuron_to_index(&voxel_coordinates(destination_voxel), destination_place),
             )
         }))
     }
@@ -109,11 +123,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 /// it is for genomes to keep their wiring!
 const AXIS_SALTS: [u32; 3] = [0, 1, 2];
 
-/// The destination voxel for one neuron of a source voxel
-fn drawn_voxel(seed: u64, source_voxel: [u32; 3], source_place: u32, destination_size: [u32; 3]) -> [u32; 3] {
+/// The destination voxel for one neuron of a source voxel. The seed is a fixed 64 bits, as it is hashed and a
+/// genome means the same wiring at every index level. All places are known to fit the 32 bits that are hashed
+fn drawn_voxel<N: QuantizedUnsignedIntegerTrait>(seed: u64, source_voxel: [N; 3], source_place: N, destination_size: [N; 3]) -> [N; 3] {
     let [x, y, z] = source_voxel;
-    let neuron = SeededRandom::from_seed(seed).with(x).with(y).with(z).with(source_place);
-    [0, 1, 2].map(|axis| neuron.with(AXIS_SALTS[axis]).below(destination_size[axis]))
+    let neuron = [x, y, z, source_place].iter().fold(SeededRandom::from_seed(seed), |neuron, place| neuron.with(place.quant_to_u32_unchecked()));
+    [0, 1, 2].map(|axis| N::from_quantization_unchecked(neuron.with(AXIS_SALTS[axis]).below(destination_size[axis].quant_to_u32_unchecked())))
 }
 
 /// A random looking number that is worked out, not drawn, from the seed of a rule and the place of a

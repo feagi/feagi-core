@@ -4,7 +4,6 @@
 //! to each burst engine.
 use crate::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
 use crate::neuron_models::neuron_models::memory_fire_hashing::{wrapped, NMMemoryFireHashingTrait};
-use core::num::NonZeroU32;
 use feagi_basis::quantization::quantizable::{DataValueQuantizationError, QuantizedUnsignedIntegerTrait};
 use serde::{Deserialize, Serialize};
 
@@ -110,7 +109,7 @@ pub struct MemorySettings<NM: NMMemoryFireHashingTrait> {
     /// A short-term neuron with at least this lifespan becomes long-term
     pub longterm_threshold: wrapped::Lifespan<NM::Lifespan>,
     /// The most neurons the area may hold. None: as many as there are slots
-    pub most_neurons: Option<NonZeroU32>,
+    pub most_neurons: Option<NM::NeuronCount>,
     /// If false, a full area drops the new pattern. If true it removes one neuron
     pub makes_room: bool,
 }

@@ -57,7 +57,7 @@ pub fn settings_of<NM: NMMemoryFireHashingTrait>(
         initial_lifespan: lifespan(non_zero(initial).get()),
         lifespan_growth: lifespan(growth),
         longterm_threshold: lifespan(non_zero(threshold).get()),
-        most_neurons: most.map(non_zero),
+        most_neurons: most.map(<NM::NeuronCount as QuantizedUnsignedIntegerTrait>::from_quantization_unchecked),
         makes_room,
     }
 }

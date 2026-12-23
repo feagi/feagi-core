@@ -109,7 +109,7 @@ impl MemorySpec {
             memory_wrapped::Lifespan::new(self.initial_lifespan),
             memory_wrapped::Lifespan::new(self.growth),
             memory_wrapped::Lifespan::new(self.threshold),
-            self.most_neurons.and_then(core::num::NonZeroU32::new),
+            self.most_neurons,
             true,
             potential(1.0),
             potential(1.0),

@@ -169,7 +169,7 @@ impl Naive {
         let now = self.clock;
         let limit = config
             .most_neurons
-            .map_or(self.slots.len(), |most| (most.get() as usize).min(self.slots.len()));
+            .map_or(self.slots.len(), |most| (most as usize).min(self.slots.len()));
         if self.count() >= limit {
             if !config.makes_room {
                 self.no_room += 1;
@@ -537,7 +537,7 @@ fn run(config: &Config, seed: u64, model_growth_shift: u32, reached: &mut Reache
         if real_gone != model_gone {
             differences.push(format!("burst {burst}: removed neurons"));
         }
-        let is_above_limit = real_settings.most_neurons.is_some_and(|most| storage.counters.in_use > most.get());
+        let is_above_limit = real_settings.most_neurons.is_some_and(|most| storage.counters.in_use > most);
         reached.note(expected, &model_gone, is_above_limit);
         compare_state(burst, &storage, &model, &ids, &mut differences);
         if burst.is_multiple_of(REBUILD_EVERY) {
