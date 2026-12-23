@@ -66,6 +66,7 @@ thiserror = {workspace = true}
 workspace = true
 
 [dev-dependencies]
+heapless = {workspace = true}
 criterion = { version = "0.8.2", features = ["html_reports"] }
 
 [[test]]

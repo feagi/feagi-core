@@ -6,7 +6,7 @@ use core::ops::{BitAnd, BitOr, BitOrAssign, Not, Range};
 pub const NEURONS_PER_BLOCK: usize = u32::BITS as usize;
 
 /// One bit for each neuron of a block, the first neuron in the lowest bit
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
 #[repr(transparent)]
 pub struct NeuronMask(u32);
 

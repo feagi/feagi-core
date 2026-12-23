@@ -47,7 +47,8 @@ feagi-basis = {path = "../../../feagi-basis", default-features = false }
 
 # External Crates
 paste = { workspace = true}
-serde = {workspace = true} # Required by FeagiError
+serde = {workspace = true, features = ["derive"]}
+postcard = {workspace = true}
 heapless = {workspace = true, default-features = false}
 half = {workspace = true, default-features = false, features = ["serde"]} # Required by wrapped decimals
 thiserror = {workspace = true}
