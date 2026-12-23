@@ -38,6 +38,7 @@ rayon = [
 log-tracing = ["dep:tracing"]
 
 # The logging macros become `defmt` frames. Only on bare metal targets, elsewhere they do nothing.
+# Not together with `log-tracing`.
 log-defmt = ["dep:defmt"]
 
 
