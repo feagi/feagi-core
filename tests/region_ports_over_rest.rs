@@ -696,6 +696,14 @@ impl Brain {
         )
     }
 
+    /// In the form of the Brain Visualizer: all but the parent is in the query
+    fn confirm(&self, amalgamation: &str, parent: &str) -> (u16, Value) {
+        let path = format!(
+            "/v1/genome/amalgamation_destination?circuit_origin_x=40&circuit_origin_y=0&circuit_origin_z=0&amalgamation_id={amalgamation}&rewire_mode=rewire_all"
+        );
+        call(self.address, "POST", &path, Some(&json!({"brain_region_id": parent})))
+    }
+
     fn waiting(&self) -> Value {
         let (status, health) = call(self.address, "GET", "/v1/system/health_check", None);
         assert_eq!(status, 200, "{health}");
@@ -711,7 +719,7 @@ impl Brain {
 }
 
 #[test]
-fn a_cloned_region_waits() {
+fn a_cloned_region_waits_and_is_placed_with_its_ports_and_signal_types() {
     let brain = Brain::start();
     let source = brain.make_source();
     let (status, queued) = brain.clone_region(&source, " Copy ");
@@ -725,6 +733,48 @@ fn a_cloned_region_waits() {
     assert_eq!(brain.waiting(), summary);
     let (status, pending) = call(brain.address, "GET", "/v1/genome/amalgamation", None);
     assert_eq!((status, &pending["pending"]), (200, &summary), "{pending}");
+
+    let areas_before = brain.area_count();
+    let (status, placed) = brain.confirm(&id, &brain.root);
+    assert_eq!(status, 200, "{placed}");
+    assert_eq!(brain.waiting(), Value::Null);
+    assert_eq!(brain.history(), ["pending", "confirmed"]);
+    let regions = placed["brain_regions"].as_array().unwrap();
+    for (field, expected) in [
+        ("message", json!("Amalgamation confirmed")),
+        ("skipped_existing_areas", json!([])),
+        ("imported_new_area_count", json!(2)),
+        ("guest_cortical_area_count", json!(2)),
+        ("guest_custom_memory_id_remap_count", json!(2)),
+        ("imported_cortical_mappings", json!(1)),
+        ("skipped_cortical_mappings", json!(0)),
+        ("imported_morphology_count", json!(0)),
+        ("skipped_morphology_existing_count", json!(1)),
+        ("post_merge_brain_region_count", json!(regions.len())),
+        ("post_merge_cortical_area_total", json!(areas_before + 2)),
+        ("created_sub_region_count", json!(0)),
+        ("modulator_notices", json!([])),
+        ("imported_modulator_count", json!(0)),
+        ("imported_classifier_count", json!(0)),
+    ] {
+        assert_eq!(placed[field], expected, "{field}");
+    }
+
+    let members = brain.members();
+    let (old, new) = (&members[&source], &members[&id]);
+    assert_eq!((&new["title"], &new["parent_region_id"]), (&json!("Copy"), &json!(brain.root)));
+    let listed = regions
+        .iter()
+        .find(|region| region["region_id"] == id.as_str())
+        .expect("the new region is listed");
+    let types = |region: &Value| region["port_encoding"].as_object().unwrap().values().cloned().collect::<Vec<_>>();
+    assert_eq!(types(new), types(old));
+    assert_eq!(listed["port_encoding"], new["port_encoding"]);
+    for list in ["designated_inputs", "designated_outputs"] {
+        assert_eq!(new[list].as_array().unwrap().len(), 1, "{new}");
+        assert_eq!(listed[list], new[list]);
+        assert_ne!(old[list], new[list]);
+    }
 }
 
 #[test]
@@ -751,21 +801,42 @@ fn a_waiting_block_is_cancelled_and_what_cannot_be_cloned_is_refused() {
 }
 
 #[test]
-fn one_block_waits_at_a_time_until_a_new_brain() {
+fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
     let brain = Brain::start();
     let source = brain.make_source();
+    let (status, reply) = brain.confirm("none", &brain.root);
+    assert_eq!((status, &reply["message"]), (400, &json!("No amalgamation is pending")));
+
     let (status, queued) = brain.clone_region(&source, "Copy");
     assert_eq!(status, 200, "{queued}");
     let id = queued["amalgamation_id"].as_str().unwrap();
     let (status, reply) = brain.clone_region(&source, "Again");
     let pending_text = "Amalgamation already pending; cancel it first via /v1/genome/amalgamation_cancellation";
     assert_eq!((status, &reply["message"]), (400, &json!(pending_text)));
+    let (status, reply) = brain.confirm("other", &brain.root);
+    let mismatch = format!("Pending amalgamation_id mismatch: expected {id}, got other");
+    assert_eq!((status, &reply["message"]), (400, &json!(mismatch)));
     assert_eq!(brain.waiting()["amalgamation_id"], id);
 
     let (status, reply) = call(brain.address, "POST", "/v1/genome/upload/barebones", None);
     assert_eq!(status, 200, "{reply}");
     assert_eq!(brain.waiting(), Value::Null);
     assert_eq!(brain.history(), ["pending"]);
+}
+
+#[test]
+fn a_block_that_cannot_be_placed_stops_waiting_and_changes_nothing() {
+    let brain = Brain::start();
+    let source = brain.make_source();
+    let (status, queued) = brain.clone_region(&source, "Copy");
+    assert_eq!(status, 200, "{queued}");
+    let before = (brain.members(), brain.area_count());
+    let (status, reply) = brain.confirm(queued["amalgamation_id"].as_str().unwrap(), "00000000-0000-0000-0000-000000000000");
+    assert_eq!(status, 400, "{reply}");
+    assert!(reply["message"].as_str().unwrap().contains("is not in this genome"), "{reply}");
+    assert_eq!((brain.members(), brain.area_count()), before);
+    assert_eq!(brain.waiting(), Value::Null);
+    assert_eq!(brain.history(), ["pending", "cancelled"]);
 }
 
 //endregion

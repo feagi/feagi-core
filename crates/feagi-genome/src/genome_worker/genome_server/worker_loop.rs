@@ -93,7 +93,7 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     gate: Option<&'static GenomeGate>,
     files: GenomeFiles,
     /// The block that waits to be placed, and the history of those before it
-    amalgamations: Amalgamations,
+    amalgamations: Amalgamations<FIQ>,
     /// How many brains have run
     genome_num: i32,
 }
@@ -336,7 +336,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             }
             Asked::Queue { source, reply } => {
                 busy = true;
-                reply.send(manager.amalgamations.queue_file::<FIQ>(source, &manager.built_in_genomes));
+                reply.send(manager.amalgamations.queue_file(source, &manager.built_in_genomes));
             }
         }
 

@@ -2,8 +2,10 @@
 //!
 //! Converted from the old `genome` endpoints.
 
+use super::region::PortEncodingEntry;
+use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Summary of an amalgamation that is waiting for a destination
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,6 +48,31 @@ pub struct AmalgamationBrainRegion {
     pub outputs: Vec<String>,
     pub designated_inputs: Vec<String>,
     pub designated_outputs: Vec<String>,
+    /// What each port carries, by area ID
+    pub port_encoding: BTreeMap<String, PortEncodingEntry>,
+}
+
+/// Why a waiting amalgamation was not placed. Written by hand, as some carry words
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum CreateAmalgamationDestinationFeagiRequestMessageError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("No amalgamation is pending")]
+    NoAmalgamationPending,
+    #[error("{0}")]
+    AmalgamationIdMismatch(ErrorWords),
+    /// Refused before anything was done
+    #[error("{0}")]
+    Refused(ErrorWords),
+    /// The block failed after it was confirmed. The words say if the brain is as before
+    #[error("{0}")]
+    Failed(ErrorWords),
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError
+    for CreateAmalgamationDestinationFeagiRequestMessageError
+{
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
 /// An IO data type supported by a cortical template subunit
@@ -210,11 +237,12 @@ define_request_message_category! {
                 skipped_morphology_existing_count: u64,
                 post_merge_brain_region_count: u64,
                 post_merge_cortical_area_total: u64,
+                created_sub_region_count: u64,
+                modulator_notices: Vec<String>,
+                imported_modulator_count: u64,
+                imported_classifier_count: u64,
             },
-            error: {
-                NoAmalgamationPending: "No amalgamation is pending",
-                AmalgamationIdMismatch: "The amalgamation ID does not match the pending amalgamation",
-            },
+            error: CreateAmalgamationDestinationFeagiRequestMessageError,
         },
         "UploadBarebones": {
             path: "upload/barebones",
