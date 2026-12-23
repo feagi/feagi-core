@@ -227,7 +227,7 @@ pub(super) fn memories(brain: &Brain, id: usize) -> Vec<(usize, u32, bool)> {
             let neuron = &data(brain).neuron_model_data.memory_fire_hashing_32_bit.store()[start + slot]
                 .internal
                 .memory;
-            neuron.is_in_use().then(|| (slot, neuron.birth_number(), neuron.is_long_term()))
+            neuron.is_in_use().then(|| (slot, neuron.birth_number, neuron.is_long_term()))
         })
         .collect()
 }
@@ -410,7 +410,7 @@ fn old_trace_differences(
     window_edit: Option<(usize, u16)>,
     twin_rows: usize,
 ) -> Vec<String> {
-    let golden: OldGolden = serde_json::from_str(include_str!("../../../../../connectome-basis/tests/memory_traces/memory_regression.json")).unwrap();
+    let golden: OldGolden = serde_json::from_str(include_str!("../../../tests/memory_traces/memory_regression.json")).unwrap();
     let trace = golden.traces.iter().find(|trace| trace.name == name).unwrap();
     let mut brain = scene(memory);
     brain.add_twin(TWIN, UP, MEM);

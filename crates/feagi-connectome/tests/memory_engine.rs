@@ -25,7 +25,8 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Perio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryArea, MemoryCounters, MemoryGate, MemoryNeuron, MemorySettings};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
+use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate, MemoryNeuronDynamics};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
@@ -365,7 +366,7 @@ impl Brain {
             .filter(|neuron| neuron.internal.memory.is_in_use())
             .map(|neuron| {
                 let m = &neuron.internal.memory;
-                (m.birth_number(), m.is_long_term(), m.lifespan(), m.matches())
+                (m.birth_number, m.is_long_term(), m.lifespan, m.matches)
             })
             .collect();
         list.sort();
@@ -708,8 +709,8 @@ fn two_memory_areas_with_the_same_source_each_keep_their_own_neurons() {
     assert_eq!(brain.listed(&all).iter().map(|neuron| neuron.0).collect::<Vec<_>>(), [0, 1]);
     // The capped area made room for the second pattern, and the other area was not touched by it
     assert_eq!(brain.listed(&one).iter().map(|neuron| neuron.0).collect::<Vec<_>>(), [1]);
-    assert_eq!(brain.counters(&all).in_use(), 2);
-    assert_eq!(brain.counters(&one).in_use(), 1);
+    assert_eq!(brain.counters(&all).in_use, 2);
+    assert_eq!(brain.counters(&one).in_use, 1);
 }
 
 //endregion
@@ -742,7 +743,7 @@ fn a_frozen_area_creates_and_ages_nothing_but_known_patterns_still_fire() {
     // Not grown, not aged, not created
     assert_eq!(brain.listed(&memory), before);
     let counters = brain.counters(&memory);
-    assert_eq!((counters.blocked(), counters.matched()), (1, 1));
+    assert_eq!((counters.blocked, counters.matched), (1, 1));
 }
 
 /// `memory.formation` at -100% closes only the creation of neurons, as long as its driver fires
@@ -764,7 +765,7 @@ fn a_closed_formation_creates_nothing_but_known_patterns_still_fire_and_everythi
     // The known pattern in burst 8 fired its neuron in burst 10. The new one in burst 12 made none, so nothing fired in burst 14
     assert_eq!(fires, [4, 10]);
     let counters = brain.counters(&memory);
-    assert_eq!((counters.blocked(), counters.matched()), (1, 1));
+    assert_eq!((counters.blocked, counters.matched), (1, 1));
     // The match made it grow, and the 9 other bursts took 1 each. Frozen, neither would have happened
     let (birth_number, is_long_term, lifespan, seen) = before[0];
     assert_eq!(brain.listed(&memory), [(birth_number, is_long_term, lifespan + ONE_MEMORY.growth - 9, seen + 1)]);
@@ -857,7 +858,7 @@ type Properties = NMMemoryFireHashingDataCorticalProperties<MemoryModel>;
 /// A neuron that holds a pattern, as a step of the lifecycle makes one
 fn live_neuron() -> MemoryNeuron {
     let mut neurons = [MemoryNeuron::default()];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(1)];
+    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(1) as usize];
     let mut short_term = [0u32];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];
@@ -1067,11 +1068,6 @@ impl Brain {
         data.spike_train_bursts(&area.index)
     }
 
-    fn keeps_spike_trains(&mut self) -> bool {
-        let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
-        data.keeps_spike_trains()
-    }
-
     /// The neurons of `area` that fired in each of `bursts` bursts
     fn fires_of(&mut self, area: &Area, bursts: usize) -> Vec<Vec<usize>> {
         (0..bursts).map(|_| self.burst().fired(area)).collect()
@@ -1134,7 +1130,7 @@ fn a_pattern_seen_again_replays_again_with_no_second_neuron_and_no_more_blocks()
     assert_eq!(pools[0], pools[1], "the pool after the first and after the second time");
     assert_eq!(pools[0].0 - pools[0].1, 1, "one block holds the window");
     let counters = brain.counters(&memory);
-    assert_eq!((counters.in_use(), counters.matched()), (1, 1));
+    assert_eq!((counters.in_use, counters.matched), (1, 1));
 }
 
 #[test]
@@ -1223,7 +1219,7 @@ fn known_patterns_still_replay_when_learning_is_frozen_and_new_ones_do_not() {
         }
     }
     assert_eq!(fires, [(5, vec![0, 1]), (15, vec![0, 1])]);
-    assert_eq!(brain.counters(&memory).blocked(), 1);
+    assert_eq!(brain.counters(&memory).blocked, 1);
 }
 
 #[test]
@@ -1289,7 +1285,7 @@ fn memory_areas_without_a_twin_have_no_replay_and_keep_no_spike_trains() {
         brain.burst();
     }
     assert_eq!(brain.pool(&memory), None);
-    assert!(!brain.keeps_spike_trains());
+    assert_eq!([&source, &memory.area].map(|area| brain.spike_train_bursts(area)), [0, 0]);
 }
 
 //endregion
@@ -1471,7 +1467,7 @@ struct OldRecordings {
 /// for the harness)
 #[test]
 fn the_old_recordings_with_twin_fires_give_the_same_twin_fires_one_burst_later() {
-    let recordings: OldRecordings = serde_json::from_str(include_str!("../connectome-basis/tests/memory_traces/memory_regression.json")).unwrap();
+    let recordings: OldRecordings = serde_json::from_str(include_str!("../connectome-burst/burst-cpu/tests/memory_traces/memory_regression.json")).unwrap();
     let neurons_of = |burst: &OldBurst, key: &str, prefix: &str| -> Vec<usize> {
         let mut found: Vec<usize> = burst.fired.get(key).into_iter().flatten().map(|name| name.strip_prefix(prefix).unwrap().parse().unwrap()).collect();
         found.sort_unstable();

@@ -55,7 +55,7 @@ mod area_removal_tests;
 mod memory_input_removal_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod learning_edits_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "allow-reshape-edits"))]
 mod memory_inspection_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod firing_tests;
@@ -137,8 +137,8 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_1c_graded_drivers();
         self.rayon_data.burst_phase_1d_area_dynamics();
         // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then
-        // repeat what they did by chance
-        let burst_random = self.run_random.with(self.rayon_data.measurements.bursts_for_random());
+        // repeat what they did by chance. Only the low 32 bits of the count go in
+        let burst_random = self.run_random.with(self.rayon_data.bursts_run as u32);
         self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, burst_random);
         self.rayon_data.burst_phase_2c_memory_sources();
 
@@ -165,7 +165,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_modulators();
         self.rayon_data.burst_phase_6_synapse_consolidation();
 
-        self.rayon_data.measurements.finish_burst(started);
+        self.rayon_data.finish_burst(started);
 
         // Increment burst at the end after we send everything, because rollovers take a while to manage
         let rolled_over = self.burst_index.increment_with_rollover();

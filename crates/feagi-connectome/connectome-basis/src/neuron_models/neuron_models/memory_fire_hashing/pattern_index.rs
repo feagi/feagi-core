@@ -17,7 +17,7 @@ impl<'a> PatternIndex<'a> {
     pub const EMPTY: u32 = EMPTY_ENTRY;
 
     /// The length the table needs for `slots` slots: a power of two, at least twice the slots, so there is always a free entry
-    pub const fn table_length(slots: usize) -> usize {
+    pub const fn table_length(slots: u32) -> u32 {
         slots.saturating_mul(2).next_power_of_two()
     }
 
@@ -31,14 +31,14 @@ impl<'a> PatternIndex<'a> {
     }
 
     /// The number of entries
-    pub fn table_len(&self) -> usize {
-        self.table.len()
+    pub fn table_len(&self) -> u32 {
+        self.table.len() as u32
     }
 
     /// Where a pattern starts looking
-    fn home(&self, pattern: PatternId) -> usize {
+    fn home(&self, pattern: PatternId) -> u32 {
         // The mask keeps the low bits; the value is cut to the table's size on purpose
-        (pattern.value() as usize) & (self.table.len() - 1)
+        (pattern.value() as u32) & (self.table.len() as u32 - 1)
     }
 
     /// Frees every entry
@@ -49,7 +49,7 @@ impl<'a> PatternIndex<'a> {
     /// The slot of `pattern`, if there is one. `pattern_of` gives the pattern that a slot holds
     pub fn find(&self, pattern: PatternId, pattern_of: impl Fn(u32) -> PatternId) -> Option<u32> {
         let mask = self.table.len() - 1;
-        let mut place = self.home(pattern);
+        let mut place = self.home(pattern) as usize;
         // A full table has no free entry to stop at, so the walk is bounded by the table's length
         for _ in 0..self.table.len() {
             let slot = self.table[place];
@@ -68,7 +68,7 @@ impl<'a> PatternIndex<'a> {
     /// is full
     pub fn insert(&mut self, slot: u32, pattern: PatternId) -> bool {
         let mask = self.table.len() - 1;
-        let mut place = self.home(pattern);
+        let mut place = self.home(pattern) as usize;
         for _ in 0..self.table.len() {
             if self.table[place] == EMPTY_ENTRY {
                 self.table[place] = slot;
@@ -83,7 +83,7 @@ impl<'a> PatternIndex<'a> {
     /// pattern the slot held. `pattern_of` is asked about the other slots only. False if the slot wasn't in
     pub fn remove(&mut self, slot: u32, pattern: PatternId, pattern_of: impl Fn(u32) -> PatternId) -> bool {
         let mask = self.table.len() - 1;
-        let mut hole = self.home(pattern);
+        let mut hole = self.home(pattern) as usize;
         let mut found = false;
         for _ in 0..self.table.len() {
             let entry = self.table[hole];
@@ -107,7 +107,7 @@ impl<'a> PatternIndex<'a> {
             if entry == EMPTY_ENTRY {
                 break;
             }
-            let home = self.home(pattern_of(entry));
+            let home = self.home(pattern_of(entry)) as usize;
             // The entry may move into the hole only if its home isn't between the hole (exclusive) and its place (inclusive), going
             // forward around the table; if it is, a lookup from its home would stop at the hole
             let stays = if hole <= scan { hole < home && home <= scan } else { hole < home || home <= scan };

@@ -33,6 +33,9 @@ where
         // TODO may be best to have the ability to read prior neuron spiking data for memory
     ) -> (); // TODO return type?
 
+    /// called per area whenever its properties are set, for what its neurons would otherwise each work out from them
+    fn process_model_cortical_area_properties(_cortical_properties: &NM::CorticalDataProperties, _cortical_scratch: &mut NM::CorticalDataScratch) {}
+
     /// called per neuron, outputs the firing potential (to processing buffer) to be further post processed (or ignored) and if we are firing
     fn process_model_neuron_dynamics(
         // Inputs as the incoming potential, but is output as the firing potential
@@ -48,7 +51,7 @@ where
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
         // What the neuron did up to the burst before, as far back as its model or anything else asked for. Empty if
-        // nothing asked (`RayonNeuronModel::spike_train_bursts`)
+        // nothing asked (`RayonNeuronModel::spike_train_bursts`) or its model does not read it (`READS_SPIKE_TRAIN`)
         spike_train: SpikeTrain<'_>,
         // For anything left to chance
         random: NeuronRandom,
@@ -56,6 +59,19 @@ where
 
     /// If a neuron of this model can only fire in bursts it gets input in. Power, for one, needs none
     const FIRES_ONLY_WITH_INPUT: bool = false;
+
+    /// If a neuron of this model reads its spike train. Power, for one, does not
+    const READS_SPIKE_TRAIN: bool = false;
+
+    /// The spike train to pass to a neuron. `read` only runs for models that read it
+    #[inline(always)]
+    fn own_spike_train<'a>(read: impl FnOnce() -> SpikeTrain<'a>) -> SpikeTrain<'a> {
+        if Self::READS_SPIKE_TRAIN {
+            read()
+        } else {
+            SpikeTrain::new(&[])
+        }
+    }
 
     /// A burst in which the neuron got no input, so it can't fire. Only called for models that fire
     /// only with input

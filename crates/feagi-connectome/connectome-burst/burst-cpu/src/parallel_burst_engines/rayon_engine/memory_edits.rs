@@ -22,14 +22,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             .internal;
         let counters = &saved.counters;
         Some(MemoryAreaReport {
-            memories: counters.in_use(),
-            long_term: counters.long_term(),
+            memories: counters.in_use,
+            long_term: counters.long_term,
             // An area with more slots than this can't be added
             slots: area.slots as u32,
-            evicted: counters.evicted(),
-            no_room: counters.no_room(),
-            blocked: counters.blocked(),
-            matched: counters.matched(),
+            evicted: counters.evicted,
+            no_room: counters.no_room,
+            blocked: counters.blocked,
+            matched: counters.matched,
             is_learning_frozen: saved.is_learning_frozen,
         })
     }

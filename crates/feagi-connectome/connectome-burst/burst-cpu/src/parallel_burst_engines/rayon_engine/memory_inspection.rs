@@ -60,7 +60,7 @@ impl<'a, FIQ: FeagiIndexQuantization> Memories<'a, FIQ> {
     }
 
     fn slots_used(&self) -> u32 {
-        self.counters.slots_high_water().min(self.area.slots as u32)
+        self.counters.slots_high_water.min(self.area.slots as u32)
     }
 
     /// The memory in a slot, if it holds one
@@ -79,27 +79,27 @@ impl<'a, FIQ: FeagiIndexQuantization> Memories<'a, FIQ> {
 
     /// The slot and the memory with a birth number, whichever slot it is in
     fn find(&self, birth_number: u32) -> MemoryAnswer<(u32, &'a MemoryNeuron)> {
-        match self.all().find(|(_, memory)| memory.birth_number() == birth_number) {
+        match self.all().find(|(_, memory)| memory.birth_number == birth_number) {
             Some(found) => MemoryAnswer::Found(found),
-            None if birth_number < self.counters.next_birth_number() => MemoryAnswer::Forgotten,
+            None if birth_number < self.counters.next_birth_number => MemoryAnswer::Forgotten,
             None => MemoryAnswer::NeverFormed,
         }
     }
 
     /// Bursts of the area since its clock stood at `then`
     fn since(&self, then: u32) -> u32 {
-        self.counters.clock().wrapping_sub(then)
+        self.counters.clock.wrapping_sub(then)
     }
 
     fn report(&self, memory: &MemoryNeuron) -> MemoryReport {
         // The burst that formed it counts as its first match
-        let recalls = memory.matches().saturating_sub(1);
+        let recalls = memory.matches.saturating_sub(1);
         MemoryReport {
-            birth_number: memory.birth_number(),
+            birth_number: memory.birth_number,
             recalls,
-            since_last_recall: (recalls > 0).then(|| self.since(memory.last_match())),
-            since_formed: self.since(memory.created()),
-            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan()),
+            since_last_recall: (recalls > 0).then(|| self.since(memory.last_match)),
+            since_formed: self.since(memory.created),
+            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan),
         }
     }
 }
@@ -137,7 +137,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
         };
         let page = Memories::of(data, edit.area).map(|memories| {
             // A memory that was only formed counts from then
-            let mut order: Vec<(u32, u32)> = memories.all().map(|(slot, memory)| (memories.since(memory.last_match()), slot)).collect();
+            let mut order: Vec<(u32, u32)> = memories.all().map(|(slot, memory)| (memories.since(memory.last_match), slot)).collect();
             MemoriesPage {
                 area,
                 memories: page_of(&mut order, edit.skip, edit.most as usize, Ord::cmp)
@@ -270,7 +270,7 @@ fn outgoing_links<FIQ: FeagiIndexQuantization>(
             let other_end = match &memories {
                 None => MemoryLinkEnd::Neuron(destination),
                 Some(memories) => {
-                    memories.in_slot(destination).filter(|memory| memory.birth_number() == birth)?;
+                    memories.in_slot(destination).filter(|memory| memory.birth_number == birth)?;
                     MemoryLinkEnd::Memory(birth)
                 }
             };
@@ -286,7 +286,7 @@ fn incoming_links<FIQ: FeagiIndexQuantization>(
     slot: u32,
 ) -> Vec<MemoryLink> {
     let sources: Vec<(u32, u32)> = Memories::of(data, edit.other)
-        .map(|memories| memories.all().map(|(slot, memory)| (slot, memory.birth_number())).collect())
+        .map(|memories| memories.all().map(|(slot, memory)| (slot, memory.birth_number)).collect())
         .unwrap_or_default();
     let mut links = Vec::new();
     if let Some(mapping) = data.learned_mappings.find_mut(edit.other, edit.area) {

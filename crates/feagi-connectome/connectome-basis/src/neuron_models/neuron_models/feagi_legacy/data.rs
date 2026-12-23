@@ -127,6 +127,10 @@ pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// list such modulators only
     #[serde(skip)]
     pub firing_factors: Option<FiringFactors>,
+    /// Bursts from one fire of a run to the next, where the fire limit does something. The engine sets this whenever
+    /// the properties of the area are set
+    #[serde(skip)]
+    pub fire_spacing: Option<wrapped::Period<NM::Period>>,
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -143,7 +147,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalScratch<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalScratch<NM> {
     fn default() -> Self {
-        Self { leaks_with_inputs: false, firing_factors: None, _p: Default::default() }
+        Self { leaks_with_inputs: false, firing_factors: None, fire_spacing: None, _p: Default::default() }
     }
 }
 

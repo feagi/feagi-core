@@ -2,9 +2,7 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
-    MemoryGate, MemoryRemovalReason, MemoryStepOutcome,
-};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
 use serde::Deserialize;
 use support::{pattern_of, settings, AreaStorage};
 
@@ -63,7 +61,10 @@ fn load() -> Golden {
 }
 
 fn event(pattern: u64, kind: &str) -> Event {
-    Event { pattern, kind: kind.to_string() }
+    Event {
+        pattern,
+        kind: kind.to_string(),
+    }
 }
 
 fn run(s: &Settings) -> Vec<Row> {
@@ -92,7 +93,11 @@ fn run(s: &Settings) -> Vec<Row> {
 
         // State before: is each pattern's neuron there, and is it long-term
         let before: Vec<Option<bool>> = (0..patterns.len())
-            .map(|number| areas[area_of(number)].slot_of(ids[number]).map(|slot| areas[area_of(number)].neurons[slot as usize].is_long_term()))
+            .map(|number| {
+                areas[area_of(number)]
+                    .slot_of(ids[number])
+                    .map(|slot| areas[area_of(number)].neurons[slot as usize].is_long_term())
+            })
             .collect();
 
         // Reward promotions come after the long-term check and before the pattern in the old order. Calling `promote` before `step` gives
@@ -107,7 +112,7 @@ fn run(s: &Settings) -> Vec<Row> {
             let number = patterns.iter().position(|&known| known == pattern).expect("a presented pattern");
             let area = area_of(number);
             if let Some(slot) = areas[area].slot_of(ids[number]) {
-                let would_convert = areas[area].neurons[slot as usize].lifespan() >= s.longterm_threshold;
+                let would_convert = areas[area].neurons[slot as usize].lifespan >= s.longterm_threshold;
                 if areas[area].area().promote(slot) && !would_convert {
                     reward_events.push(event(pattern, "promoted_reward"));
                     rewarded.push(pattern);
@@ -115,10 +120,18 @@ fn run(s: &Settings) -> Vec<Row> {
             }
         }
 
-        let presented: Vec<u64> = s.presentations.iter().filter(|&&(at, _)| at == burst).map(|&(_, pattern)| pattern).collect();
+        let presented: Vec<u64> = s
+            .presentations
+            .iter()
+            .filter(|&&(at, _)| at == burst)
+            .map(|&(_, pattern)| pattern)
+            .collect();
         let mut presented_kinds: Vec<(u64, &str)> = Vec::new();
         let mut expired: Vec<u64> = Vec::new();
-        let gate = MemoryGate { is_frozen: false, is_formation_blocked: suppressing };
+        let gate = MemoryGate {
+            is_frozen: false,
+            is_formation_blocked: suppressing,
+        };
         #[allow(clippy::needless_range_loop)] // `area` also tells the patterns apart, not only the storage
         for area in 0..area_count {
             let seen = presented.iter().find(|&&pattern| {
@@ -133,14 +146,18 @@ fn run(s: &Settings) -> Vec<Row> {
                 (MemoryStepOutcome::Blocked, Some(&pattern)) => presented_kinds.push((pattern, "suppressed")),
                 (MemoryStepOutcome::Created(slot), Some(&pattern)) => {
                     presented_kinds.push((pattern, "created"));
-                    birth_patterns.push((area, areas[area].neurons[slot as usize].birth_number(), pattern));
+                    birth_patterns.push((area, areas[area].neurons[slot as usize].birth_number, pattern));
                 }
                 (MemoryStepOutcome::NoPattern, None) => {}
                 other => panic!("unexpected outcome {other:?}"),
             }
             for gone in removed {
                 assert_eq!(gone.reason, MemoryRemovalReason::Expired);
-                let pattern = birth_patterns.iter().find(|&&(a, birth, _)| a == area && birth == gone.birth_number).expect("a known neuron").2;
+                let pattern = birth_patterns
+                    .iter()
+                    .find(|&&(a, birth, _)| a == area && birth == gone.birth_number)
+                    .expect("a known neuron")
+                    .2;
                 expired.push(pattern);
             }
         }
@@ -148,7 +165,9 @@ fn run(s: &Settings) -> Vec<Row> {
 
         let mut events = Vec::new();
         for (number, was) in before.iter().enumerate() {
-            let now = areas[area_of(number)].slot_of(ids[number]).map(|slot| areas[area_of(number)].neurons[slot as usize].is_long_term());
+            let now = areas[area_of(number)]
+                .slot_of(ids[number])
+                .map(|slot| areas[area_of(number)].neurons[slot as usize].is_long_term());
             if *was == Some(false) && now == Some(true) && !rewarded.contains(&patterns[number]) {
                 events.push(event(patterns[number], "promoted_long_term"));
             }
@@ -166,13 +185,19 @@ fn run(s: &Settings) -> Vec<Row> {
                 let neuron = storage.neurons[storage.slot_of(ids[number])? as usize];
                 Some(NeuronState {
                     pattern: patterns[number],
-                    lifespan: neuron.lifespan(),
+                    lifespan: neuron.lifespan,
                     long_term: neuron.is_long_term(),
-                    activations: neuron.matches(),
+                    activations: neuron.matches,
                 })
             })
             .collect();
-        rows.push(Row { burst, presented, suppressing, events, neurons });
+        rows.push(Row {
+            burst,
+            presented,
+            suppressing,
+            events,
+            neurons,
+        });
     }
     rows
 }
@@ -198,7 +223,11 @@ fn all_formation_traces_match() {
 #[test]
 fn a_different_growth_is_found_as_a_difference() {
     let golden = load();
-    let trace = golden.traces.iter().find(|trace| trace.name == "returns_every_2_bursts_stays_alive").expect("trace");
+    let trace = golden
+        .traces
+        .iter()
+        .find(|trace| trace.name == "returns_every_2_bursts_stays_alive")
+        .expect("trace");
     let mut changed = trace.settings.clone();
     changed.lifespan_growth_rate = 2.0;
     assert!(differences(&trace.rows, &run(&changed)) > 0);
@@ -230,5 +259,5 @@ fn promote_before_step_matches_the_old_order() {
     assert!(area.area().promote(0));
     area.area().step(None, &below, MemoryGate::default(), |_| {});
     assert!(area.neurons[0].is_long_term());
-    assert_eq!(area.neurons[0].lifespan(), 5);
+    assert_eq!(area.neurons[0].lifespan, 5);
 }

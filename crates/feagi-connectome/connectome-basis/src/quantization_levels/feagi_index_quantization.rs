@@ -22,16 +22,16 @@ pub trait FeagiIndexQuantization: Clone + Copy + Hash + PartialEq + Eq
     type SynapseIndexCountQuant: QuantizedUnsignedIntegerUnwrappedTrait;
 
     /// Max (theoretical) number of cortical areas per burst engine
-    const MAX_CORTICAL_AREA_COUNT: usize = Self::CorticalAreaIndexCountQuant::QUANT_MAX_USIZE;
+    const MAX_CORTICAL_AREA_COUNT: u64 = Self::CorticalAreaIndexCountQuant::QUANT_CLAMPED_U64;
 
     /// Max (theoretical) number of neurons per burst engine
-    const MAX_NEURON_COUNT: usize = Self::NeuronIndexCountQuant::QUANT_MAX_USIZE;
+    const MAX_NEURON_COUNT: u64 = Self::NeuronIndexCountQuant::QUANT_CLAMPED_U64;
 
     /// Max (theoretical) number of mapping entries per burst engine
-    const MAX_CORTICAL_MAPPING_ENTRIES_COUNT: usize = Self::AxonBundleIndexCountQuant::QUANT_MAX_USIZE;
+    const MAX_CORTICAL_MAPPING_ENTRIES_COUNT: u64 = Self::AxonBundleIndexCountQuant::QUANT_CLAMPED_U64;
 
     /// Max (theoretical) number of synapses per burst engine.
-    const MAX_SYNAPSES_ENTRIES_COUNT: usize = Self::SynapseIndexCountQuant::QUANT_MAX_USIZE;
+    const MAX_SYNAPSES_ENTRIES_COUNT: u64 = Self::SynapseIndexCountQuant::QUANT_CLAMPED_U64;
 
 }
 

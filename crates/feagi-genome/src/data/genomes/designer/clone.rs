@@ -176,7 +176,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     .iter()
                     .filter(|(other, input)| other.memory == id.memory && input.twin.is_some())
                     .count();
-                if input.twin.is_some() && twins >= MOST_REPLAY_TWINS {
+                if input.twin.is_some() && twins >= usize::from(MOST_REPLAY_TWINS) {
                     return Err(CloneCorticalAreaError::MemoryInputRefused(CreateMemoryInputError::TooManyTwins(
                         id.memory,
                     )));

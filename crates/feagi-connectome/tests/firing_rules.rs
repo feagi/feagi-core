@@ -285,6 +285,8 @@ impl Neuron {
             firing_threshold_increment_z: potential(0.0),
         };
         let mut neuron_variance = Nm::generate_neuron_variance::<FIQ>(&self.index, &self.layout, &cortical_variance);
+        let mut cortical_scratch = Default::default();
+        <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_model_cortical_area_properties(&self.properties, &mut cortical_scratch);
         <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_neuron_dynamics_for_psp(
             &mut buffer,
             &BurstIndex::default(),
@@ -293,7 +295,7 @@ impl Neuron {
             &self.index,
             &self.properties,
             &Default::default(),
-            &Default::default(),
+            &cortical_scratch,
             &mut self.internal,
             &mut self.scratch,
             &mut neuron_variance,

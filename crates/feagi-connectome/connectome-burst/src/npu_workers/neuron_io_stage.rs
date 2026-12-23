@@ -92,7 +92,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
                 };
                 output.areas.push(BurstOutputArea {
                     area: *area,
-                    number_fired: output.fired.len() - before,
+                    number_fired: (output.fired.len() - before) as u64,
                     has_charges: *with_charges,
                 });
             }
@@ -146,7 +146,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
     fn stage(&mut self, input: &BurstInput<FIQ>) {
         let mut signals = input.signals.as_slice();
         for area in &input.areas {
-            let Some((of_area, rest)) = signals.split_at_checked(area.number_signals) else {
+            let Some((of_area, rest)) = usize::try_from(area.number_signals).ok().and_then(|number| signals.split_at_checked(number)) else {
                 return;
             };
             signals = rest;
@@ -194,7 +194,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
 fn force<FIQ: FeagiIndexQuantization>(input: &BurstInput<FIQ>, engine: &mut impl BurstEngineNeuronIo<FIQ>) {
     let mut signals = input.signals.as_slice();
     for area in &input.areas {
-        let Some((of_area, rest)) = signals.split_at_checked(area.number_signals) else {
+        let Some((of_area, rest)) = usize::try_from(area.number_signals).ok().and_then(|number| signals.split_at_checked(number)) else {
             return;
         };
         signals = rest;

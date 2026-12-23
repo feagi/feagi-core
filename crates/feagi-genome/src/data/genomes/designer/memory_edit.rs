@@ -105,7 +105,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     .iter()
                     .filter(|(id, input)| id.memory == memory && input.twin.is_some())
                     .count()
-                    >= MOST_REPLAY_TWINS
+                    >= usize::from(MOST_REPLAY_TWINS)
                 {
                     return Err(Error::TooManyTwins(memory));
                 }

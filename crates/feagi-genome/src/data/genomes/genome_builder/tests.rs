@@ -135,7 +135,7 @@ pub(crate) fn counters_not_default() -> MemoryCounters {
 /// The internal data of a memory neuron that is not that of a slot without a neuron
 pub(crate) fn neuron_not_default() -> NMMemoryFireHashingDataNeuronInternal<MemoryModel> {
     let mut neuron = NMMemoryFireHashingDataNeuronInternal::<MemoryModel>::default();
-    neuron.memory.schedule_fire(1);
+    neuron.memory.due_fires = 0b10;
     assert_ne!(neuron, NMMemoryFireHashingDataNeuronInternal::default());
     neuron
 }

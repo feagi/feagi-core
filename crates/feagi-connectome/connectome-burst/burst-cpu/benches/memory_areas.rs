@@ -35,7 +35,8 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Perio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryArea, MemoryCounters, MemoryGate, MemoryNeuron, MemorySettings};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
@@ -203,7 +204,7 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
 /// The neurons of a full area: every slot holds a long-term neuron of a pattern no source will make. Made by the lifecycle itself
 fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>> {
     let mut neurons = vec![MemoryNeuron::default(); MEMORY_SLOTS];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(MEMORY_SLOTS)];
+    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(MEMORY_SLOTS as u32) as usize];
     let mut short_term = vec![0u32; MEMORY_SLOTS];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];
@@ -226,7 +227,7 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
         area.step(pattern, &settings, MemoryGate::default(), |_| {});
     }
     area.step(None, &settings, MemoryGate::default(), |_| {});
-    assert_eq!(counters.long_term() as usize, MEMORY_SLOTS);
+    assert_eq!(counters.long_term as usize, MEMORY_SLOTS);
     neurons
         .into_iter()
         .map(|memory| NMMemoryFireHashingDataNeuronInternal::new(memory, CorticalAreaNeuronPotential::QUANT_ZERO, 0, 0))

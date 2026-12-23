@@ -44,6 +44,8 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 pollster = "1.0.3"
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["std"] }
+# The memory tests step areas in parallel
+rayon = { workspace = true }
 
 [[bench]]
 name = "power_to_feagi_legacy_1m"
@@ -53,6 +55,10 @@ required-features = ["rayon", "allow-reshape-edits"]
 [[bench]]
 name = "memory_areas"
 harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[test]]
+name = "input_sums"
 required-features = ["rayon", "allow-reshape-edits"]
 
 [[test]]

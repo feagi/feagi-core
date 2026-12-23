@@ -4,7 +4,8 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{
-    with_neuron_model, RayonConnectome, RayonNeuronModel, RayonPhase3Visualization, RayonSynapseModel, RayonVisualizedAreaKind,
+    with_neurogenesis, with_neuron_model, with_synaptogenesis, RayonConnectome, RayonDataAxonBundleModelElement, RayonNeuronModel,
+    RayonPhase3Visualization, RayonSynapseModel, RayonVisualizedAreaKind,
 };
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, Endpoint, fits, give_back, number_neurons, take_first_fit_or_end, needs_dynamics};
@@ -21,32 +22,11 @@ use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLa
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::{SMV2VData, SMV2VDefinition};
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
@@ -60,26 +40,6 @@ type Bundle<FIQ> = EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBu
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 type Mapping<FIQ> = SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>;
 type Neurogenesis<FIQ> = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
-
-/// Runs `$run` with the neurogenesis inside `$neurogenesis` as `$inner` and its neuron model as `$NM`
-macro_rules! with_neurogenesis {
-    ($neurogenesis:expr, $inner:ident, $NM:ident => $run:expr) => {
-        match $neurogenesis {
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16($inner)) => { type $NM = NMExclusiveDeathQuantFloat16; $run }
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16($inner)) => { type $NM = NMExclusiveDeathQuantBFloat16; $run }
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32($inner)) => { type $NM = NMExclusiveDeathQuantFloat32; $run }
-            NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64($inner)) => { type $NM = NMExclusiveDeathQuantFloat64; $run }
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16($inner)) => { type $NM = NMExclusivePowerQuantFloat16; $run }
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16($inner)) => { type $NM = NMExclusivePowerQuantBFloat16; $run }
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32($inner)) => { type $NM = NMExclusivePowerQuantFloat32; $run }
-            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64($inner)) => { type $NM = NMExclusivePowerQuantFloat64; $run }
-            NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit($inner)) => { type $NM = NMFeagiSimpleQuantStandard32Bit; $run }
-            NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit($inner)) => { type $NM = NMFeagiAdvancedQuantStandard32Bit; $run }
-            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit($inner)) => { type $NM = NMFeagiLegacyQuantStandard32Bit; $run }
-            NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit($inner)) => { type $NM = NMMemoryFireHashingQuantStandard32Bit; $run }
-        }
-    };
-}
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaResize<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>
@@ -138,52 +98,29 @@ fn visualization_bytes<FIQ: FeagiIndexQuantization>(neurons: usize) -> usize {
 }
 
 fn rule_of<FIQ: FeagiIndexQuantization>(mapping: &Mapping<FIQ>) -> &ConnectivityRuleMapperEnum<FIQ> {
-    match mapping {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(synaptogenesis)) => synaptogenesis.connectivity_rule(),
-        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(synaptogenesis)) => synaptogenesis.connectivity_rule(),
-    }
+    with_synaptogenesis!(mapping, synaptogenesis, SM => synaptogenesis.connectivity_rule())
 }
 
 fn is_sound<FIQ: FeagiIndexQuantization>(mapping: &Mapping<FIQ>) -> bool {
-    match mapping {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(synaptogenesis)) => synaptogenesis.check_against_rule().is_ok(),
-        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(synaptogenesis)) => synaptogenesis.check_against_rule().is_ok(),
-    }
+    with_synaptogenesis!(mapping, synaptogenesis, SM => synaptogenesis.check_against_rule().is_ok())
 }
 
 fn definition_of<FIQ: FeagiIndexQuantization>(mapping: &Mapping<FIQ>) -> SMV2VDefinition {
-    match mapping {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(_)) => <SMV2VMultiplierFloat32Definition as RayonSynapseModel>::DEFINITION,
-        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(_)) => <SMV2VPlasticFloat32Definition as RayonSynapseModel>::DEFINITION,
-    }
+    with_synaptogenesis!(mapping, _synaptogenesis, SM => <SM as RayonSynapseModel>::DEFINITION)
 }
 
 /// How many bursts back the mapping reads what its neurons did. 0 if it reads none
 fn spike_train_bursts_of<FIQ: FeagiIndexQuantization>(mapping: &Mapping<FIQ>) -> usize {
-    match mapping {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(synaptogenesis)) => {
-            <SMV2VMultiplierFloat32Definition as RayonSynapseModel>::spike_train_bursts(synaptogenesis.axon_bundle_properties())
-        }
-        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(synaptogenesis)) => {
-            <SMV2VPlasticFloat32Definition as RayonSynapseModel>::spike_train_bursts(synaptogenesis.axon_bundle_properties())
-        }
-    }
+    with_synaptogenesis!(mapping, synaptogenesis, SM => <SM as RayonSynapseModel>::spike_train_bursts(synaptogenesis.axon_bundle_properties()))
 }
 
 /// What each synapse of the mapping takes, apart from its input slot, and what its axon bundle takes in the list of dynamics
 fn bytes_of<FIQ: FeagiIndexQuantization>(mapping: &Mapping<FIQ>) -> (usize, bool, usize) {
-    match mapping {
-        SMV2VData::Multiplier(_) => (
-            bytes_per_synapse::<FIQ, SMV2VMultiplierFloat32Definition>(),
-            needs_dynamics::<SMV2VMultiplierFloat32Definition>(),
-            core::mem::size_of::<crate::parallel_burst_engines::rayon_engine::connectome::RayonDataAxonBundleModelElement<SMV2VMultiplierFloat32Definition>>(),
-        ),
-        SMV2VData::Plastic(_) => (
-            bytes_per_synapse::<FIQ, SMV2VPlasticFloat32Definition>(),
-            needs_dynamics::<SMV2VPlasticFloat32Definition>(),
-            core::mem::size_of::<crate::parallel_burst_engines::rayon_engine::connectome::RayonDataAxonBundleModelElement<SMV2VPlasticFloat32Definition>>(),
-        ),
-    }
+    with_synaptogenesis!(mapping, _synaptogenesis, SM => (
+        bytes_per_synapse::<FIQ, SM>(),
+        needs_dynamics::<SM>(),
+        core::mem::size_of::<RayonDataAxonBundleModelElement<SM>>(),
+    ))
 }
 
 /// If two layouts have the same dimensions
@@ -567,14 +504,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                     data.firing.keep_spike_trains(end, neurons, bursts);
                 }
             }
-            match mapping {
-                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(synaptogenesis)) => {
-                    self.write_mapping(Some(bundle), Endpoint { index: source, neuron_start: source_start }, Endpoint { index: destination, neuron_start: destination_start }, model_slot, synaptogenesis, delay, data)?;
-                }
-                SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(synaptogenesis)) => {
-                    self.write_mapping(Some(bundle), Endpoint { index: source, neuron_start: source_start }, Endpoint { index: destination, neuron_start: destination_start }, model_slot, synaptogenesis, delay, data)?;
-                }
-            }
+            with_synaptogenesis!(mapping, synaptogenesis, SM => {
+                self.write_mapping(Some(bundle), Endpoint { index: source, neuron_start: source_start }, Endpoint { index: destination, neuron_start: destination_start }, model_slot, synaptogenesis, delay, data)?;
+            });
         }
 
         for PlannedArea { area, new_neurons, level, .. } in &planned {

@@ -994,7 +994,7 @@ pub(super) fn area_before_others_goes(chance: bool) {
             assert_eq!(&edited, reference, "before the removal: burst {burst}");
         }
     }
-    assert!(edited.engine.rayon_data.keeps_spike_trains(), "the memory area keeps spike trains, so their places can move");
+    assert!(edited.engine.rayon_data.firing.spike_train_bursts(&edited.area(id::MEMORY)) > 0, "the memory area keeps spike trains, so their places can move");
 
     // Marked, so that a fingerprint at the wrong place shows
     let (before_markers, real) = markers(&mut edited);

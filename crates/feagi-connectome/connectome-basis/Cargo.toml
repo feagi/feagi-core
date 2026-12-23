@@ -42,6 +42,5 @@ thiserror = {workspace = true, default-features = false}
 libm = {workspace = true, default-features = false}
 
 [dev-dependencies]
-# Only the tests read the old traces (serde_json), and run areas in parallel (rayon)
+# Only the tests read the old traces and the saved forms
 serde_json = {workspace = true, features = ["std"]}
-rayon = {workspace = true}

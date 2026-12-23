@@ -264,14 +264,6 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
         }
     }
 
-    /// Forgets all recall: charge, rest and fire count. The memory stays. Used when a slot gets a new neuron or loses its own, so that a
-    /// new neuron can't inherit what the last one collected
-    pub fn reset_recall(&mut self) {
-        self.charge = CorticalAreaNeuronPotential::QUANT_ZERO;
-        self.refractory_countdown = 0;
-        self.consecutive_fires = 0;
-    }
-
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMMemoryFireHashingTrait>(

@@ -6,10 +6,10 @@ use crate::record_pool::{PoolRecord, RecordPool, NO_RECORD};
 use serde::{Deserialize, Serialize};
 
 /// How many neurons one block holds. 6 fills the block to 32 bytes, with its link, burst, source and count
-pub const REPLAY_NEURONS_PER_BLOCK: usize = 6;
+pub const REPLAY_NEURONS_PER_BLOCK: u8 = 6;
 
 /// How many twins a memory area can have, as a block names the source it belongs to in one byte
-pub const MOST_REPLAY_TWINS: usize = u8::MAX as usize + 1;
+pub const MOST_REPLAY_TWINS: u16 = u8::MAX as u16 + 1;
 
 /// What a link holds when there is no next block, and what a slot holds when it has no blocks
 pub const NO_REPLAY_BLOCK: u32 = NO_RECORD;
@@ -27,7 +27,7 @@ pub struct ReplayBlock {
     /// How many of `neurons` are valid
     used: u8,
     /// The neurons, as indexes into the source area
-    neurons: [u32; REPLAY_NEURONS_PER_BLOCK],
+    neurons: [u32; REPLAY_NEURONS_PER_BLOCK as usize],
 }
 
 impl ReplayBlock {
@@ -37,7 +37,7 @@ impl ReplayBlock {
         burst: 0,
         source: 0,
         used: 0,
-        neurons: [0; REPLAY_NEURONS_PER_BLOCK],
+        neurons: [0; REPLAY_NEURONS_PER_BLOCK as usize],
     };
 }
 
@@ -81,17 +81,17 @@ impl<'a> ReplayPool<'a> {
 
     /// Puts the blocks from `from` to the end into the free list: for the first use (0), and after the caller gave the pool a longer
     /// slice (the old length). Blocks before `from` are not touched
-    pub fn link_new_blocks(&mut self, from: usize) {
+    pub fn link_new_blocks(&mut self, from: u32) {
         self.blocks.link_new_records(from);
     }
 
     /// How many blocks `neurons` neurons of one burst and source take
-    pub const fn blocks_for(neurons: usize) -> usize {
-        neurons.div_ceil(REPLAY_NEURONS_PER_BLOCK)
+    pub const fn blocks_for(neurons: u32) -> u32 {
+        neurons.div_ceil(REPLAY_NEURONS_PER_BLOCK as u32)
     }
 
     /// How many blocks are free. Walks the free list, so it is for checks, not for every burst
-    pub fn free_blocks(&self) -> usize {
+    pub fn free_blocks(&self) -> u32 {
         self.blocks.free_records()
     }
 
@@ -104,7 +104,7 @@ impl<'a> ReplayPool<'a> {
         }
         let mut current = NO_REPLAY_BLOCK;
         for neuron in neurons {
-            if current == NO_REPLAY_BLOCK || usize::from(self.blocks.records()[current as usize].used) == REPLAY_NEURONS_PER_BLOCK {
+            if current == NO_REPLAY_BLOCK || self.blocks.records()[current as usize].used == REPLAY_NEURONS_PER_BLOCK {
                 let Some(taken) = self.blocks.take() else {
                     self.forget(slot);
                     return Err(ReplayPoolFull);

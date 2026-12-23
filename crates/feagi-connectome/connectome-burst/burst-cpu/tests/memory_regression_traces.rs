@@ -6,9 +6,7 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
-    MemoryGate, MemoryRemovalReason, MemoryStepOutcome,
-};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{PatternWindow, PatternWindowPosition};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use serde::Deserialize;
@@ -117,7 +115,12 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
         let up: Vec<u32> = row
             .fired
             .get("up")
-            .map(|names| names.iter().map(|name| name.strip_prefix("up").and_then(|n| n.parse().ok()).expect("an up neuron")).collect())
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|name| name.strip_prefix("up").and_then(|n| n.parse().ok()).expect("an up neuron"))
+                    .collect()
+            })
             .unwrap_or_default();
         let driver_fired = row.fired.contains_key("drv");
         history.remove(0);
@@ -129,7 +132,7 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
             let pool = ReplayPool::new(&mut blocks, &mut first_free, &mut first_of_slot);
             for due in pending.iter().filter(|due| due.due_burst == burst) {
                 let neuron = &storage.neurons[due.slot as usize];
-                if neuron.is_in_use() && neuron.birth_number() == due.birth_number && neuron.was_created_before(due.fire_clock) {
+                if neuron.is_in_use() && neuron.birth_number == due.birth_number && neuron.was_created_before(due.fire_clock) {
                     pool.play(due.slot, due.window_position, |_source, token| twin.push(token));
                 }
             }
@@ -139,7 +142,13 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
         // State before, for `to_ltm`. Promotions by reward come before the step, so they show as a change too
         let before: Vec<(u32, u32, bool)> = (0..SLOTS as u32)
             .filter(|&slot| storage.neurons[slot as usize].is_in_use())
-            .map(|slot| (slot, storage.neurons[slot as usize].birth_number(), storage.neurons[slot as usize].is_long_term()))
+            .map(|slot| {
+                (
+                    slot,
+                    storage.neurons[slot as usize].birth_number,
+                    storage.neurons[slot as usize].is_long_term(),
+                )
+            })
             .collect();
         for &(at, label) in &promotions {
             if at == burst {
@@ -149,8 +158,14 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
         }
 
         let gate = match trace.name.as_str() {
-            "formation_blocked" => MemoryGate { is_frozen: false, is_formation_blocked: driver_fired },
-            "learning_freeze" => MemoryGate { is_frozen: driver_fired, is_formation_blocked: false },
+            "formation_blocked" => MemoryGate {
+                is_frozen: false,
+                is_formation_blocked: driver_fired,
+            },
+            "learning_freeze" => MemoryGate {
+                is_frozen: driver_fired,
+                is_formation_blocked: false,
+            },
             _ => MemoryGate::default(),
         };
         let pattern = PatternWindow::new(&mut ring, &mut position).push(burst_of(&up));
@@ -175,13 +190,13 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
                 for (place, fired) in history.iter().enumerate() {
                     pool.store(slot, place as u16, 0, fired.iter().copied()).expect("the pool has room");
                 }
-                let label = storage.neurons[slot as usize].birth_number() + 1;
+                let label = storage.neurons[slot as usize].birth_number + 1;
                 commands.push(format!("inject m{label} reactivation=false replay_frames={frames}"));
                 commands.push(format!("register m{label}"));
                 storage.neurons[slot as usize].schedule_fire(HARNESS_FIRE_DELAY);
             }
             MemoryStepOutcome::Matched(slot) => {
-                let label = storage.neurons[slot as usize].birth_number() + 1;
+                let label = storage.neurons[slot as usize].birth_number + 1;
                 commands.push(format!("inject m{label} reactivation=true replay_frames={frames}"));
                 commands.push(format!("register m{label}"));
                 storage.neurons[slot as usize].schedule_fire(HARNESS_FIRE_DELAY);
@@ -190,17 +205,17 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
         }
         for &(slot, birth, was_long_term) in &before {
             let neuron = &storage.neurons[slot as usize];
-            if neuron.is_in_use() && neuron.birth_number() == birth && neuron.is_long_term() && !was_long_term {
+            if neuron.is_in_use() && neuron.birth_number == birth && neuron.is_long_term() && !was_long_term {
                 commands.push(format!("to_ltm m{}", birth + 1));
             }
         }
 
         // Neurons fire; each one's window plays from the next burst on, one position per burst
         let mut memory_fired = Vec::new();
-        let fire_clock = storage.counters.clock();
+        let fire_clock = storage.counters.clock;
         for slot in 0..SLOTS as u32 {
             if storage.neurons[slot as usize].is_in_use() && storage.neurons[slot as usize].take_due_fire() {
-                let birth_number = storage.neurons[slot as usize].birth_number();
+                let birth_number = storage.neurons[slot as usize].birth_number;
                 memory_fired.push(format!("m{}", birth_number + 1));
                 for window_position in 0..depth {
                     pending.push(DueReplay {
@@ -219,7 +234,13 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
             .iter()
             .filter(|neuron| neuron.is_in_use())
             .map(|neuron| {
-                format!("m{} long_term={} lifespan={} activations={}", neuron.birth_number() + 1, neuron.is_long_term(), neuron.lifespan(), neuron.matches())
+                format!(
+                    "m{} long_term={} lifespan={} activations={}",
+                    neuron.birth_number + 1,
+                    neuron.is_long_term(),
+                    neuron.lifespan,
+                    neuron.matches
+                )
             })
             .collect();
         if sorted(memory) != sorted(row.memory.clone()) {
@@ -274,7 +295,12 @@ fn associative_traces_match_in_lifecycle() {
     // The threshold promotes in assoc_stdp (80 at 80). Only the reward trace has promotions that the lifespan doesn't explain
     assert_eq!(reward_promotions(stdp).len(), 0);
     assert_eq!(reward_promotions(rstdp).len(), 2);
-    println!("regression assoc traces: {} + {} bursts, 0 differences, {} reward promotions passed in", stdp.bursts.len(), rstdp.bursts.len(), reward_promotions(rstdp).len());
+    println!(
+        "regression assoc traces: {} + {} bursts, 0 differences, {} reward promotions passed in",
+        stdp.bursts.len(),
+        rstdp.bursts.len(),
+        reward_promotions(rstdp).len()
+    );
 }
 
 #[test]

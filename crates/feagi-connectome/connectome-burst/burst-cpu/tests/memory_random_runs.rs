@@ -5,9 +5,8 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
-    MemoryGate, MemoryNeuron, MemoryRemovalReason, MemorySettings, MemoryStepOutcome,
-};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryNeuron, MemorySettings};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
 use support::{pattern_of, settings, AreaStorage, Removed, TestRng};
@@ -80,7 +79,15 @@ struct Naive {
 
 impl Naive {
     fn new(slots: usize) -> Self {
-        Self { slots: vec![None; slots], clock: 0, next_birth: 0, matched: 0, evicted: 0, no_room: 0, blocked: 0 }
+        Self {
+            slots: vec![None; slots],
+            clock: 0,
+            next_birth: 0,
+            matched: 0,
+            evicted: 0,
+            no_room: 0,
+            blocked: 0,
+        }
     }
 
     fn count(&self) -> usize {
@@ -89,7 +96,12 @@ impl Naive {
 
     fn remove(&mut self, slot: usize, reason: &'static str, gone: &mut Vec<Gone>) {
         let neuron = self.slots[slot].take().expect("a neuron");
-        gone.push(Gone { slot: slot as u32, birth: neuron.birth, was_long_term: neuron.long_term, reason });
+        gone.push(Gone {
+            slot: slot as u32,
+            birth: neuron.birth,
+            was_long_term: neuron.long_term,
+            reason,
+        });
     }
 
     fn promote(&mut self, slot: usize) -> bool {
@@ -156,7 +168,9 @@ impl Naive {
 
     fn create(&mut self, pattern: usize, config: &MemorySettings, gone: &mut Vec<Gone>) -> Outcome {
         let now = self.clock;
-        let limit = config.most_neurons.map_or(self.slots.len(), |most| (most.get() as usize).min(self.slots.len()));
+        let limit = config
+            .most_neurons
+            .map_or(self.slots.len(), |most| (most.get() as usize).min(self.slots.len()));
         if self.count() >= limit {
             if !config.makes_room {
                 self.no_room += 1;
@@ -166,13 +180,21 @@ impl Naive {
                 .slots
                 .iter()
                 .enumerate()
-                .filter_map(|(slot, entry)| entry.filter(|n| !n.long_term && n.last_match != now).map(|n| ((n.lifespan, n.birth), slot)))
+                .filter_map(|(slot, entry)| {
+                    entry
+                        .filter(|n| !n.long_term && n.last_match != now)
+                        .map(|n| ((n.lifespan, n.birth), slot))
+                })
                 .min();
             let victim = short.map(|(_, slot)| slot).or_else(|| {
                 self.slots
                     .iter()
                     .enumerate()
-                    .filter_map(|(slot, entry)| entry.filter(|n| n.long_term && n.last_match != now).map(|n| (now.wrapping_sub(n.last_match), n.birth, slot)))
+                    .filter_map(|(slot, entry)| {
+                        entry
+                            .filter(|n| n.long_term && n.last_match != now)
+                            .map(|n| (now.wrapping_sub(n.last_match), n.birth, slot))
+                    })
                     // The oldest match first, and the lowest birth number among equals
                     .min_by_key(|&(age, birth, _)| (std::cmp::Reverse(age), birth))
                     .map(|(_, _, slot)| slot)
@@ -222,17 +244,91 @@ struct Config {
 }
 
 fn configs() -> Vec<Config> {
-    let base = Config { name: "", slots: 16, initial: 5, growth: 2, threshold: 12, most: None, makes_room: true, universe: 40, lowered_most: None };
+    let base = Config {
+        name: "",
+        slots: 16,
+        initial: 5,
+        growth: 2,
+        threshold: 12,
+        most: None,
+        makes_room: true,
+        universe: 40,
+        lowered_most: None,
+    };
     vec![
         Config { name: "plain", ..base },
-        Config { name: "small cap", most: Some(4), initial: 3, growth: 1, threshold: 8, ..base },
-        Config { name: "no room made", slots: 8, initial: 6, threshold: 10, makes_room: false, universe: 20, ..base },
-        Config { name: "no growth", slots: 12, initial: 4, growth: 0, threshold: 6, ..base },
-        Config { name: "long-term at once", slots: 10, initial: 7, growth: 1, threshold: 7, universe: 30, ..base },
-        Config { name: "threshold never reached", slots: 20, growth: 3, threshold: 1_000, universe: 60, ..base },
-        Config { name: "one neuron at most", slots: 6, initial: 2, growth: 1, threshold: 5, most: Some(1), universe: 12, ..base },
-        Config { name: "long-term full area", slots: 6, initial: 3, growth: 6, threshold: 4, universe: 25, ..base },
-        Config { name: "lowered limit", slots: 64, initial: 20, growth: 3, threshold: 100, most: Some(50), universe: 200, lowered_most: Some((5_000, 10)), ..base },
+        Config {
+            name: "small cap",
+            most: Some(4),
+            initial: 3,
+            growth: 1,
+            threshold: 8,
+            ..base
+        },
+        Config {
+            name: "no room made",
+            slots: 8,
+            initial: 6,
+            threshold: 10,
+            makes_room: false,
+            universe: 20,
+            ..base
+        },
+        Config {
+            name: "no growth",
+            slots: 12,
+            initial: 4,
+            growth: 0,
+            threshold: 6,
+            ..base
+        },
+        Config {
+            name: "long-term at once",
+            slots: 10,
+            initial: 7,
+            growth: 1,
+            threshold: 7,
+            universe: 30,
+            ..base
+        },
+        Config {
+            name: "threshold never reached",
+            slots: 20,
+            growth: 3,
+            threshold: 1_000,
+            universe: 60,
+            ..base
+        },
+        Config {
+            name: "one neuron at most",
+            slots: 6,
+            initial: 2,
+            growth: 1,
+            threshold: 5,
+            most: Some(1),
+            universe: 12,
+            ..base
+        },
+        Config {
+            name: "long-term full area",
+            slots: 6,
+            initial: 3,
+            growth: 6,
+            threshold: 4,
+            universe: 25,
+            ..base
+        },
+        Config {
+            name: "lowered limit",
+            slots: 64,
+            initial: 20,
+            growth: 3,
+            threshold: 100,
+            most: Some(50),
+            universe: 200,
+            lowered_most: Some((5_000, 10)),
+            ..base
+        },
     ]
 }
 
@@ -243,14 +339,14 @@ fn compare_state(burst: usize, storage: &AreaStorage, model: &Naive, ids: &[Patt
             None => !neuron.is_in_use(),
             Some(n) => {
                 neuron.is_in_use()
-                    && neuron.pattern() == ids[n.pattern]
-                    && neuron.birth_number() == n.birth
-                    && neuron.lifespan() == n.lifespan
-                    && neuron.last_match() == n.last_match
-                    && neuron.matches() == n.matches
-                    && neuron.created() == n.created
-                    && neuron.lifespan_growth() == n.growth
-                    && neuron.initial_lifespan() == n.initial
+                    && neuron.pattern == ids[n.pattern]
+                    && neuron.birth_number == n.birth
+                    && neuron.lifespan == n.lifespan
+                    && neuron.last_match == n.last_match
+                    && neuron.matches == n.matches
+                    && neuron.created == n.created
+                    && neuron.lifespan_growth == n.growth
+                    && neuron.initial_lifespan == n.initial
                     && neuron.is_long_term() == n.long_term
             }
         };
@@ -261,15 +357,15 @@ fn compare_state(burst: usize, storage: &AreaStorage, model: &Naive, ids: &[Patt
     let counters = &storage.counters;
     let short_term = model.slots.iter().flatten().filter(|n| !n.long_term).count() as u32;
     let long_term = model.slots.iter().flatten().filter(|n| n.long_term).count() as u32;
-    let same = counters.in_use() == model.count() as u32
-        && counters.long_term() == long_term
-        && counters.short_term_listed() == short_term
-        && counters.clock() == model.clock
-        && counters.next_birth_number() == model.next_birth
-        && counters.matched() == model.matched
-        && counters.evicted() == model.evicted
-        && counters.no_room() == model.no_room
-        && counters.blocked() == model.blocked;
+    let same = counters.in_use == model.count() as u32
+        && counters.long_term == long_term
+        && counters.short_term_listed == short_term
+        && counters.clock == model.clock
+        && counters.next_birth_number == model.next_birth
+        && counters.matched == model.matched
+        && counters.evicted == model.evicted
+        && counters.no_room == model.no_room
+        && counters.blocked == model.blocked;
     if !same {
         differences.push(format!("burst {burst}: counters"));
     }
@@ -280,14 +376,14 @@ fn compare_rebuild(burst: usize, storage: &AreaStorage, differences: &mut Vec<St
     let mut rebuilt = storage.clone();
     rebuilt.area().rebuild();
     let counters = (&storage.counters, &rebuilt.counters);
-    if counters.0.in_use() != counters.1.in_use()
-        || counters.0.long_term() != counters.1.long_term()
-        || counters.0.short_term_listed() != counters.1.short_term_listed()
+    if counters.0.in_use != counters.1.in_use
+        || counters.0.long_term != counters.1.long_term
+        || counters.0.short_term_listed != counters.1.short_term_listed
     {
         differences.push(format!("burst {burst}: rebuilt counts"));
     }
     let list = |one: &AreaStorage| {
-        let mut list = one.short_term[..one.counters.short_term_listed() as usize].to_vec();
+        let mut list = one.short_term[..one.counters.short_term_listed as usize].to_vec();
         list.sort_unstable();
         list
     };
@@ -298,18 +394,18 @@ fn compare_rebuild(burst: usize, storage: &AreaStorage, differences: &mut Vec<St
         let mut table = one.table.clone();
         let index = PatternIndex::new(&mut table).expect("a power of two");
         let filled = one.table.iter().filter(|&&entry| entry != PatternIndex::EMPTY).count();
-        if filled != one.counters.in_use() as usize {
+        if filled != one.counters.in_use as usize {
             differences.push(format!("burst {burst}: index entries"));
         }
         for (slot, neuron) in one.neurons.iter().enumerate() {
-            if neuron.is_in_use() && index.find(neuron.pattern(), |other| one.neurons[other as usize].pattern()) != Some(slot as u32) {
+            if neuron.is_in_use() && index.find(neuron.pattern, |other| one.neurons[other as usize].pattern) != Some(slot as u32) {
                 differences.push(format!("burst {burst}: index lookup of slot {slot}"));
             }
         }
     }
     // The hints of the original: nothing free below the lowest free slot, nothing in use from the high-water mark on
-    let low = storage.counters.lowest_free_slot() as usize;
-    let high = storage.counters.slots_high_water() as usize;
+    let low = storage.counters.lowest_free_slot as usize;
+    let high = storage.counters.slots_high_water as usize;
     if storage.neurons[..low].iter().any(|n| !n.is_in_use()) || storage.neurons[high..].iter().any(|n| n.is_in_use()) {
         differences.push(format!("burst {burst}: slot hints"));
     }
@@ -363,17 +459,32 @@ fn run(config: &Config, seed: u64, model_growth_shift: u32, reached: &mut Reache
     let mut model = Naive::new(config.slots);
     let mut differences = Vec::new();
     let mut real_settings = settings(config.initial, config.growth, config.threshold, config.most, config.makes_room);
-    let mut model_settings = settings(config.initial, config.growth + model_growth_shift, config.threshold, config.most, config.makes_room);
+    let mut model_settings = settings(
+        config.initial,
+        config.growth + model_growth_shift,
+        config.threshold,
+        config.most,
+        config.makes_room,
+    );
 
     for burst in 0..BURSTS {
         if let Some((from, most)) = config.lowered_most {
             if burst == from {
                 real_settings = settings(config.initial, config.growth, config.threshold, Some(most), config.makes_room);
-                model_settings = settings(config.initial, config.growth + model_growth_shift, config.threshold, Some(most), config.makes_room);
+                model_settings = settings(
+                    config.initial,
+                    config.growth + model_growth_shift,
+                    config.threshold,
+                    Some(most),
+                    config.makes_room,
+                );
             }
         }
         let phase = burst % PHASE_PERIOD;
-        let gate = MemoryGate { is_frozen: FROZEN_PHASE.contains(&phase), is_formation_blocked: BLOCKED_PHASE.contains(&phase) };
+        let gate = MemoryGate {
+            is_frozen: FROZEN_PHASE.contains(&phase),
+            is_formation_blocked: BLOCKED_PHASE.contains(&phase),
+        };
         let pattern = if rng.below(100) < NO_PATTERN_PERCENT {
             None
         } else if rng.below(100) < HOT_PERCENT {
@@ -400,7 +511,9 @@ fn run(config: &Config, seed: u64, model_growth_shift: u32, reached: &mut Reache
                 model.remove(slot as usize, "requested", &mut model_gone);
             }
         }
-        let outcome = storage.area().step(pattern.map(|number| ids[number]), &real_settings, gate, |gone| real_gone.push(gone));
+        let outcome = storage
+            .area()
+            .step(pattern.map(|number| ids[number]), &real_settings, gate, |gone| real_gone.push(gone));
         let expected = model.step(pattern, &model_settings, gate, &mut model_gone);
 
         let real_outcome = match outcome {
@@ -415,12 +528,17 @@ fn run(config: &Config, seed: u64, model_growth_shift: u32, reached: &mut Reache
         }
         let real_gone: Vec<Gone> = real_gone
             .iter()
-            .map(|gone| Gone { slot: gone.slot, birth: gone.birth_number, was_long_term: gone.was_long_term, reason: reason_name(gone.reason) })
+            .map(|gone| Gone {
+                slot: gone.slot,
+                birth: gone.birth_number,
+                was_long_term: gone.was_long_term,
+                reason: reason_name(gone.reason),
+            })
             .collect();
         if real_gone != model_gone {
             differences.push(format!("burst {burst}: removed neurons"));
         }
-        let is_above_limit = real_settings.most_neurons.is_some_and(|most| storage.counters.in_use() > most.get());
+        let is_above_limit = real_settings.most_neurons.is_some_and(|most| storage.counters.in_use > most.get());
         reached.note(expected, &model_gone, is_above_limit);
         compare_state(burst, &storage, &model, &ids, &mut differences);
         if burst.is_multiple_of(REBUILD_EVERY) {
@@ -440,7 +558,12 @@ fn random_runs_match_the_naive_model() {
     let mut reached = Reached::default();
     for (number, config) in configs.iter().enumerate() {
         let differences = run(config, 0xFEA9_1000 + number as u64, 0, &mut reached);
-        assert!(differences.is_empty(), "setting {}: {:?}", config.name, &differences[..differences.len().min(5)]);
+        assert!(
+            differences.is_empty(),
+            "setting {}: {:?}",
+            config.name,
+            &differences[..differences.len().min(5)]
+        );
     }
     let cases = [
         reached.matched,

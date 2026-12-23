@@ -1,4 +1,4 @@
-//! What neurons leave to chance starts from the count of bursts that the measurements keep. These tests need the count
+//! What neurons leave to chance starts from the count of bursts that the engine keeps. These tests need the count
 //! set directly, so they live here and not with the other tests of the engine
 
 use super::CPURayonBurstEngine;
@@ -139,7 +139,7 @@ impl Circuit {
 
     /// Sets the count that chance starts from, as if that many bursts had run
     fn with_bursts(mut self, bursts: u64) -> Self {
-        self.engine.rayon_data.measurements.metrics.bursts = bursts;
+        self.engine.rayon_data.bursts_run = bursts;
         self
     }
 

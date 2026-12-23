@@ -9,7 +9,7 @@ use crate::quantization_levels::FeagiIndexQuantization;
 pub const VISUALIZATION_VERSION: u8 = 0;
 
 /// How many bytes of a visualization packet come before the bit data
-pub const VISUALIZATION_PACKET_HEADER_LEN: usize = 3;
+pub const VISUALIZATION_PACKET_HEADER_LEN: u8 = 3;
 
 /// Backed by a heap allocated `BitBatchParDataVector`, so requires alloc
 #[cfg(feature = "alloc")]
@@ -38,7 +38,7 @@ impl<FIQ: FeagiIndexQuantization> BurstVisualizationData<FIQ> {
     /// then the bit data as is
     pub fn to_packet(&self) -> Vec<u8> {
         let bits = self.bit_data.store();
-        let mut packet = Vec::with_capacity(VISUALIZATION_PACKET_HEADER_LEN + bits.len());
+        let mut packet = Vec::with_capacity(usize::from(VISUALIZATION_PACKET_HEADER_LEN) + bits.len());
         packet.push(self.version);
         packet.extend_from_slice(&self.change_counter.0.to_le_bytes());
         packet.extend_from_slice(bits);

@@ -130,7 +130,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                         // Learned connections: made, the same settings as another that made it, or skipped by a reason
                                         if connection.rule_name() == Some(ASSOCIATIVE_RULE) {
                                             let Some(entry) = migrated.report.connections.iter().find(|entry| {
-                                                &entry.source == source_id && &entry.destination == destination && entry.position == position
+                                                &entry.source == source_id && &entry.destination == destination && entry.position as usize == position
                                             }) else {
                                                 *tally.entry("learned: no report entry".to_string()).or_insert(0) += 1;
                                                 continue;
@@ -155,7 +155,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                                 .connections
                                                 .iter()
                                                 .find(|entry| {
-                                                    &entry.source == source_id && &entry.destination == destination && entry.position == position
+                                                    &entry.source == source_id && &entry.destination == destination && entry.position as usize == position
                                                 })
                                                 .and_then(|entry| entry.skip_reason.clone());
                                             *tally.entry(format!("facts: list form -> {reason:?}")).or_insert(0) += 1;
@@ -168,7 +168,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                             continue;
                                         }
                                         let Some(entry) = migrated.report.connections.iter().find(|entry| {
-                                            &entry.source == source_id && &entry.destination == destination && entry.position == position
+                                            &entry.source == source_id && &entry.destination == destination && entry.position as usize == position
                                         }) else {
                                             *tally.entry("no report entry".to_string()).or_insert(0) += 1;
                                             continue;
@@ -213,14 +213,14 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                     }
                                 }
                             }
-                            if migrated.report.counts.learned_mappings != made_learned || lite.get_learned_mappings().len() != made_learned {
+                            if migrated.report.counts.learned_mappings as usize != made_learned || lite.get_learned_mappings().len() != made_learned {
                                 return Err(format!(
                                     "the report counts {} learned mappings, the genome holds {}, the connections that made one are {made_learned}",
                                     migrated.report.counts.learned_mappings,
                                     lite.get_learned_mappings().len()
                                 ));
                             }
-                            if migrated.report.counts.plastic_connections != converted_learning {
+                            if migrated.report.counts.plastic_connections as usize != converted_learning {
                                 return Err(format!(
                                     "the report counts {} plastic connections, the connections converted are {converted_learning}",
                                     migrated.report.counts.plastic_connections

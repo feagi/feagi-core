@@ -38,6 +38,8 @@ struct AreaWithDelayedInputs<FIQ: FeagiIndexQuantization> {
     delays: Vec<SynapticDelay>,
     /// Places of the ring of each neuron. The longest delay into the area, in bursts
     ring_length: usize,
+    /// The place of every ring that belongs to the burst being run. Only right in phase 6
+    now: usize,
     /// What is on its way, ring after ring. Only those of the quantization of the
     /// area's membrane potential are in use
     pending: RayonDataNeuronInputSlotsCollection<FIQ>,
@@ -54,9 +56,16 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonDelayedInputs<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
+    /// Finds where the current burst is in the rings of each area. `bursts_run` doesn't count the current burst. Must run
+    /// in every burst, before `take_arriving`
+    pub fn find_places_in_rings(&mut self, bursts_run: u64) {
+        for area in self.areas.store_mut().iter_mut() {
+            area.now = area.place_in_ring(bursts_run);
+        }
+    }
+
     /// Moves what the synapses of a neuron sent in this burst to where it arrives, then takes what arrives
-    /// now: the sum, and if there was any input. `neuron` is its index within the area, `bursts_run` doesn't
-    /// count the current burst. Must run once per burst for every neuron of the area, and not for the same one
+    /// now: the sum, and if there was any input. `neuron` is its index within the area. Must run once per burst for every neuron of the area, and not for the same one
     /// in parallel!
     // Not inlined, so that the loop over the neurons of all other areas stays as small as it was
     #[inline(never)]
@@ -64,17 +73,15 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         &self,
         area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>,
         neuron: usize,
-        bursts_run: u64,
         inputs: &NeuronInputSlots<FIQ>,
         slots: &RayonDataNeuronInputSlotsCollection<FIQ>,
     ) -> (CorticalAreaNeuronPotential<Q>, bool) {
         let area = self.areas.get(area).unwrap();
         let slots = Q::input_slots(slots);
         let ring_start = neuron * area.ring_length;
-        let now = area.place_in_ring(bursts_run);
         // `bursts` from now, where 1 arrives now. Never more than the ring is long, so none is in two bursts at once
         let place = |bursts: usize| {
-            NeuronInputSlotIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(ring_start + (now + bursts) % area.ring_length)
+            NeuronInputSlotIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(ring_start + (area.now + bursts) % area.ring_length)
         };
         // SAFETY: every neuron has places of its own
         let at = |place| unsafe { (Q::input_slots(&area.pending).get_mut_par(place), area.has_pending.get_mut_par(place)) };
@@ -138,6 +145,7 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
             slots_start,
             delays,
             ring_length,
+            now: 0,
             pending: Default::default(),
             has_pending: QuantIndexedVector::new_uniform(NeuronInputSlotIndex::quant_from_usize_unchecked(neurons * ring_length), false),
         };
@@ -211,16 +219,6 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
                 pending + area.has_pending.len() * core::mem::size_of::<bool>() + area.delays.len() * core::mem::size_of::<SynapticDelay>()
             })
             .sum()
-    }
-
-    /// Drops everything on its way to an area
-    // TODO call this from the reset of an area, once there is one
-    #[allow(dead_code)]
-    pub fn forget_area(&mut self, area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>) {
-        if let Some(area) = self.areas.get_mut(area) {
-            area.pending.clear();
-            area.has_pending.store_mut().fill(false);
-        }
     }
 }
 

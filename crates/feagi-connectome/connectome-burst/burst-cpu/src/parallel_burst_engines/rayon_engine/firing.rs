@@ -5,7 +5,7 @@
 //! compute spike trains". Design: `28-firing-phase-design.md`.
 //!
 //! Its loop goes over groups of 32 neurons of the same area. A group packs who fired into one word, which is
-//! also its word of the visualization, and moves the spike train of each of its neurons on by one burst. No two
+//! also its word of the visualization, copied there after the loop, and moves the spike train of each of its neurons on by one burst. No two
 //! groups write to the same place.
 //!
 //! A spike train is kept only for areas something asked for, as far back as the one that asked furthest, in whole
@@ -14,12 +14,14 @@
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
+use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD as WORD_BURSTS};
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use rayon::iter::{IndexedParallelIterator, ParallelIterator};
-use rayon::slice::ParallelSlice;
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use rayon::slice::{ParallelSlice, ParallelSliceMut};
+
+const BURSTS_PER_WORD: usize = WORD_BURSTS as usize;
 
 /// The neurons of a group. Their bits make one 32-bit word
 pub const NEURONS_PER_GROUP: usize = u32::BITS as usize;
@@ -70,8 +72,6 @@ pub struct RayonFiring<FIQ: FeagiIndexQuantization> {
     train_places: Vec<Option<SpikeTrainPlace>>,
     /// Area after area, without gaps
     train_words: QuantIndexedVector<SpikeTrainWordIndex<u64>, u32>,
-    /// Since the genome was loaded, the current one included. Stops at the highest number
-    bursts_recorded: u32,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonFiring<FIQ> {
@@ -81,32 +81,22 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonFiring<FIQ> {
             fired: QuantIndexedVector::default(),
             train_places: vec![],
             train_words: QuantIndexedVector::default(),
-            bursts_recorded: 0,
         }
     }
 }
 
-/// Where the firing phase writes the visualization of a group: the start of its four bytes. A raw pointer, as
-/// groups write next to each other in parallel
-#[derive(Clone, Copy)]
-pub(super) struct VisualizationBytes(*mut u8, usize);
-
-// SAFETY: every group writes its own bytes, and nothing reads them while the phase runs
-unsafe impl Send for VisualizationBytes {}
-unsafe impl Sync for VisualizationBytes {}
-
-impl VisualizationBytes {
-    pub(super) fn new(bytes: &mut [u8]) -> Self {
-        Self(bytes.as_mut_ptr(), bytes.len())
-    }
-
-    /// The lowest byte first, so that neuron `i` is bit `i % 8` of byte `i / 8` on any platform.
-    ///
-    /// # Safety
-    /// No two calls in parallel for the same `start`
-    unsafe fn write(&self, start: usize, word: u32) {
-        assert!(start + 4 <= self.1, "the visualization has room for every area");
-        core::ptr::copy_nonoverlapping(word.to_le_bytes().as_ptr(), self.0.add(start), 4);
+/// Writes who fired in an area that shows every neuron, four bytes per group. The lowest byte first, so that neuron
+/// `i` is bit `i % 8` of byte `i / 8` on any platform
+pub(super) fn write_fired_words(bytes: &mut [u8], words: &[u32]) {
+    let write = |(bytes, word): (&mut [u8], &u32)| bytes.copy_from_slice(&word.to_le_bytes());
+    if words.len() <= MIN_GROUPS_PER_TASK {
+        bytes.chunks_mut(4).zip(words).for_each(write);
+    } else {
+        bytes
+            .par_chunks_mut(4)
+            .zip(words.par_iter())
+            .with_min_len(MIN_GROUPS_PER_TASK)
+            .for_each(write);
     }
 }
 
@@ -314,11 +304,6 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         }
     }
 
-    /// If spike trains are kept for any area
-    pub(super) fn keeps_any_spike_trains(&self) -> bool {
-        !self.train_words.is_empty()
-    }
-
     /// If spike trains are kept for an area
     #[cfg(test)]
     pub(super) fn has_spike_trains(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> bool {
@@ -334,26 +319,17 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
             .map_or(0, |place| place.words_per_neuron * BURSTS_PER_WORD)
     }
 
-    /// How many bursts this phase ran since the genome was loaded, the current one included. A spike train
-    /// holds no fire from before it was kept, so nothing older than this is in any of them
-    pub(super) fn bursts_recorded(&self) -> u32 {
-        self.bursts_recorded
-    }
-
     /// Who fired in the burst that ran last, by group
     pub(super) fn fired(&self) -> &QuantIndexedVector<NeuronGroupIndex<FIQ::NeuronIndexCountQuant>, u32> {
         &self.fired
     }
 
-    /// The phase. `places` gives an area's first group, and where that goes in the visualization if its neurons
-    /// are shown one by one. The visualization is written if one is due
+    /// The phase. `first_group_of` gives an area's first group
     pub(super) fn record(
         &mut self,
         neuron_flags: &QuantIndexedVector<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, PerNeuronUbiquitousFlags>,
-        visualization: Option<VisualizationBytes>,
-        places: impl Fn(&EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> (NeuronGroupIndex<FIQ::NeuronIndexCountQuant>, Option<usize>) + Sync,
+        first_group_of: impl Fn(&EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> NeuronGroupIndex<FIQ::NeuronIndexCountQuant> + Sync,
     ) {
-        self.bursts_recorded = self.bursts_recorded.saturating_add(1);
         let neuron_flags = neuron_flags.store().as_slice();
         let (train_places, train_words) = (&self.train_places, &self.train_words);
         self.fired.rayon_iter_mut().zip(self.groups.rayon_iter()).with_min_len(MIN_GROUPS_PER_TASK).enumerate().for_each(
@@ -361,12 +337,7 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
                 let first = group.first_neuron.quant_to_usize();
                 let neurons = &neuron_flags[first..first + usize::from(group.number_neurons)];
                 *fired = neurons.iter().enumerate().fold(0, |bits, (bit, flags)| bits | (u32::from(flags.scratch_is_firing()) << bit));
-                let (first_group, visualization_start) = places(&group.area);
-                let place_in_area = index - first_group.quant_to_usize();
-                if let Some((bytes, start)) = visualization.zip(visualization_start) {
-                    // SAFETY: every group of an area has four bytes of its own there
-                    unsafe { bytes.write(start + place_in_area * 4, *fired) };
-                }
+                let place_in_area = index - first_group_of(&group.area).quant_to_usize();
                 if let Some(place) = train_places.get(group.area.quant_to_usize()).copied().flatten() {
                     let first_neuron = place_in_area * NEURONS_PER_GROUP;
                     for neuron in 0..usize::from(group.number_neurons) {
@@ -427,7 +398,7 @@ impl Iterator for FiredNeurons<'_> {
                     let neuron = *next;
                     *next += 1;
                     let train = SpikeTrain::new(&words[neuron * *words_per_neuron..][..*words_per_neuron]);
-                    if train.fired_ago(*age) {
+                    if train.fired_ago(*age as u32) {
                         return Some(neuron as u32);
                     }
                 }
