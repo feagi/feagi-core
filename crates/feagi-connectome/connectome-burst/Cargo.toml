@@ -42,6 +42,11 @@ burst-esp32 = [
     "dep:burst-esp32",
 ]
 
+# The vector instructions of the ESP32-S3, only when building for that chip
+esp-32-s3-vector-instructions = [
+    "burst-esp32",
+    "burst-esp32/esp-32-s3-vector-instructions",
+]
 
 [dependencies]
 # Child Crates

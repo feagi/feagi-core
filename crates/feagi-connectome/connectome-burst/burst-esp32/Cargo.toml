@@ -25,6 +25,8 @@ alloc = [
 
 # TODO seperate features for PSRAM amount?
 
+# Runs loops of the ESP32-S3 engine on its vector unit. Only for that chip, the others don't have these instructions
+esp-32-s3-vector-instructions = []
 
 
 [dependencies]
