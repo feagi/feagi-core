@@ -1,0 +1,93 @@
+//! The motor side of [`FeagiAgent`]: decoding what fired and reading the values
+
+use super::{FeagiAgent, UnitState};
+use crate::frames::FrameAreas;
+use feagi_io_units::{PercentageLayout, ServoState, Voxel};
+
+pub(super) struct MotorArea {
+    pub(super) size: [u32; 3],
+    pub(super) number: Option<u16>,
+    /// Of the last burst
+    pub(super) voxels: Vec<Voxel>,
+}
+
+pub(super) struct PercentageMotor {
+    pub(super) layout: PercentageLayout,
+    pub(super) values: Vec<f32>,
+}
+
+impl UnitState {
+    /// Takes over what fired in a burst. An area that isn't in the frame was silent
+    pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>) {
+        let read_voxels = |areas: &mut Vec<MotorArea>| {
+            for area in areas {
+                area.voxels.clear();
+                if let Some(in_frame) = frame.clone().find(|in_frame| Some(in_frame.number) == area.number) {
+                    area.voxels.extend(in_frame.voxels_in(area.size));
+                }
+            }
+        };
+        match self {
+            Self::Sensor { .. } => {}
+            Self::Percentages {
+                areas,
+                motors,
+                changed,
+                scratch,
+            } => {
+                read_voxels(areas);
+                changed.fill(false);
+                for (area, motor) in areas.iter().zip(motors) {
+                    motor
+                        .layout
+                        .decode(area.voxels.iter(), scratch, &mut motor.values, changed)
+                        .expect("the buffers were made for this layout");
+                }
+            }
+            Self::Servo {
+                areas,
+                layout,
+                states,
+                changed,
+                scratch,
+            } => {
+                read_voxels(areas);
+                changed.fill(false);
+                let voxels = |area: usize| areas.get(area).map_or(&[][..], |area| &area.voxels).iter();
+                layout
+                    .decode(voxels(0), voxels(1), voxels(2), scratch, states, changed)
+                    .expect("the buffers were made for this layout");
+            }
+        }
+    }
+}
+
+impl FeagiAgent {
+    //region Motors
+
+    /// The values of all channels of an area, if the unit is a motor other than a servo
+    pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
+        match self.units.get(unit)? {
+            UnitState::Percentages { motors, .. } => Some(&motors.get(area)?.values),
+            _ => None,
+        }
+    }
+
+    /// One per channel, if the unit is a servo
+    pub fn servo_states(&self, unit: usize) -> Option<&[ServoState]> {
+        match self.units.get(unit)? {
+            UnitState::Servo { states, .. } => Some(states),
+            _ => None,
+        }
+    }
+
+    /// Which channels of a motor got something in the last burst
+    pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
+        match self.units.get(unit)? {
+            UnitState::Percentages { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
+            UnitState::Sensor { .. } => None,
+        }
+    }
+
+    //endregion
+}

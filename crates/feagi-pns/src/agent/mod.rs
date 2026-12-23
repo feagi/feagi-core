@@ -1,14 +1,18 @@
 //! The agent side: sends sensor values, gets motor values, finds a brain and re-registers after a lost connection.
 //! Nothing runs in the background: call [`FeagiAgent::next_event`] often.
 
+mod motors;
+mod sensors;
+
 use crate::connection::{Connection, ConnectionError};
-use crate::frames::{place_of, BrainHeader, BrainState, FrameAreas, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
+use crate::frames::{BrainHeader, BrainState, FrameError, SENSOR_HEADER_BYTES};
 use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
-use crate::registry::is_newer;
 use crate::safe_stop::SafeStop;
 use core::time::Duration;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, PercentageLayout, ServoLayout, ServoState, Unit, UnitCoder, Voxel};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
+use motors::{MotorArea, PercentageMotor};
+use sensors::SensorArea;
 use std::time::Instant;
 
 /// How long [`FeagiAgent::next_event`] sleeps between looking for a brain frame
@@ -25,9 +29,6 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const KEPT_WHILE_SILENT: Duration = Duration::from_secs(2);
 
 const TIME_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(250);
-
-/// [`FeagiAgent::send_confirmed`] sends a value again after this many bursts without it being used
-const SEND_AGAIN_AFTER_BURSTS: u32 = 5;
 
 //region Events
 
@@ -100,27 +101,6 @@ pub enum NotConfirmed {
 //endregion
 
 //region Units
-
-struct SensorArea {
-    layout: PercentageLayout,
-    size: [u32; 3],
-    /// What each channel sent last. Sent again whenever another channel of the unit gets a new value, as brains
-    /// only keep what came last
-    channels: Vec<Vec<Voxel>>,
-    number: Option<u16>,
-}
-
-struct MotorArea {
-    size: [u32; 3],
-    number: Option<u16>,
-    /// Of the last burst
-    voxels: Vec<Voxel>,
-}
-
-struct PercentageMotor {
-    layout: PercentageLayout,
-    values: Vec<f32>,
-}
 
 enum UnitState {
     Sensor {
@@ -214,50 +194,6 @@ impl UnitState {
         };
         if let Some(slot) = slot {
             *slot = Some(number);
-        }
-    }
-
-    /// Takes over what fired in a burst. An area that isn't in the frame was silent
-    fn read_burst(&mut self, frame: FrameAreas<'_>) {
-        let read_voxels = |areas: &mut Vec<MotorArea>| {
-            for area in areas {
-                area.voxels.clear();
-                if let Some(in_frame) = frame.clone().find(|in_frame| Some(in_frame.number) == area.number) {
-                    area.voxels.extend(in_frame.voxels_in(area.size));
-                }
-            }
-        };
-        match self {
-            Self::Sensor { .. } => {}
-            Self::Percentages {
-                areas,
-                motors,
-                changed,
-                scratch,
-            } => {
-                read_voxels(areas);
-                changed.fill(false);
-                for (area, motor) in areas.iter().zip(motors) {
-                    motor
-                        .layout
-                        .decode(area.voxels.iter(), scratch, &mut motor.values, changed)
-                        .expect("the buffers were made for this layout");
-                }
-            }
-            Self::Servo {
-                areas,
-                layout,
-                states,
-                changed,
-                scratch,
-            } => {
-                read_voxels(areas);
-                changed.fill(false);
-                let voxels = |area: usize| areas.get(area).map_or(&[][..], |area| &area.voxels).iter();
-                layout
-                    .decode(voxels(0), voxels(1), voxels(2), scratch, states, changed)
-                    .expect("the buffers were made for this layout");
-            }
         }
     }
 }
@@ -355,137 +291,6 @@ impl FeagiAgent {
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.motor_rate_hz = motor_rate_hz;
     }
-
-    //region Sensors
-
-    /// Keeps the values of a channel for the next [`Self::send`]. `unit` is the place of the unit in the list the agent
-    /// was made with
-    pub fn set_sensor(&mut self, unit: usize, area: usize, channel: u16, values: &[f32]) -> Result<(), FeagiAgentError> {
-        let Some(UnitState::Sensor { areas, has_new }) = self.units.get_mut(unit) else {
-            return Err(FeagiAgentError::NoSuchSensor);
-        };
-        let area = areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?;
-        let voxels = area.channels.get_mut(usize::from(channel)).ok_or(FeagiAgentError::NoSuchSensor)?;
-        let mut encoded = Vec::with_capacity(voxels.len());
-        let encoding = area.layout.encode(channel, values, |voxel| {
-            encoded.push(voxel);
-            Ok(())
-        });
-        encoding.map_err(FeagiAgentError::Value)?;
-        *voxels = encoded;
-        *has_new = true;
-        Ok(())
-    }
-
-    /// Sends the units that got a new value since the last time, with the last values of all their channels. Gives the
-    /// number of the frame, or None without a connection, which drops the values
-    pub fn send(&mut self) -> Option<u32> {
-        let has_new = |unit: &UnitState| matches!(unit, UnitState::Sensor { has_new: true, .. });
-        if !self.units.iter().any(has_new) {
-            return None;
-        }
-        let Link::Up { connection, .. } = &self.link else {
-            self.forget_new_values();
-            return None;
-        };
-
-        // 0 means "no frame"
-        let sequence = self.last_sequence.checked_add(1).unwrap_or(1);
-        self.last_sequence = sequence;
-        let header = SensorHeader {
-            session: connection.registration().session.get(),
-            sequence,
-        };
-        let mut writer = FrameWriter::new_sensor(&mut self.frame_buffer, header).expect("the buffer fits all areas");
-        for unit in self.units.iter().filter(|unit| has_new(unit)) {
-            let UnitState::Sensor { areas, .. } = unit else { continue };
-            for area in areas {
-                let Some(number) = area.number else { continue };
-                writer.start_area(number).expect("the buffer fits all areas");
-                for voxel in area.channels.iter().flatten() {
-                    let place = place_of(voxel.xyz(), area.size).expect("coders stay inside of their area");
-                    writer.write_voxel(place, voxel.strength_value()).expect("the buffer fits all areas");
-                }
-            }
-        }
-        connection.send_sensor_frame(writer.finish());
-        self.forget_new_values();
-        Some(sequence)
-    }
-
-    fn forget_new_values(&mut self) {
-        for unit in &mut self.units {
-            if let UnitState::Sensor { has_new, .. } = unit {
-                *has_new = false;
-            }
-        }
-    }
-
-    /// Sends new values like [`Self::send`], waits until a burst used them, and sends them again if none did. The motor
-    /// values are those after that burst. For values of which none may be lost
-    pub fn send_confirmed(&mut self, timeout: Duration) -> Result<BurstReport, NotConfirmed> {
-        let end = Instant::now() + timeout;
-        let mut bursts_waited = 0;
-        let mut sent = self.send();
-        loop {
-            let remaining = end.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(NotConfirmed::TimedOut);
-            }
-            match self.next_event(remaining) {
-                AgentEvent::Burst(report) => {
-                    if let (Some(sent), Some(used)) = (sent, report.newest_sensor_frame) {
-                        if used == sent || is_newer(used, sent) {
-                            return Ok(report);
-                        }
-                    }
-                    bursts_waited += 1;
-                }
-                AgentEvent::Connected => bursts_waited = SEND_AGAIN_AFTER_BURSTS,
-                AgentEvent::Lost(reason) => return Err(NotConfirmed::Lost(reason)),
-                AgentEvent::Nothing | AgentEvent::NotConnected(_) | AgentEvent::Paused => {}
-            }
-            if bursts_waited >= SEND_AGAIN_AFTER_BURSTS {
-                bursts_waited = 0;
-                for unit in &mut self.units {
-                    if let UnitState::Sensor { areas, has_new } = unit {
-                        *has_new = areas.iter().flat_map(|area| &area.channels).any(|voxels| !voxels.is_empty());
-                    }
-                }
-                sent = self.send();
-            }
-        }
-    }
-
-    //endregion
-
-    //region Motors
-
-    /// The values of all channels of an area, if the unit is a motor other than a servo
-    pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
-        match self.units.get(unit)? {
-            UnitState::Percentages { motors, .. } => Some(&motors.get(area)?.values),
-            _ => None,
-        }
-    }
-
-    /// One per channel, if the unit is a servo
-    pub fn servo_states(&self, unit: usize) -> Option<&[ServoState]> {
-        match self.units.get(unit)? {
-            UnitState::Servo { states, .. } => Some(states),
-            _ => None,
-        }
-    }
-
-    /// Which channels of a motor got something in the last burst
-    pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
-        match self.units.get(unit)? {
-            UnitState::Percentages { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
-            UnitState::Sensor { .. } => None,
-        }
-    }
-
-    //endregion
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
     /// seconds longer
