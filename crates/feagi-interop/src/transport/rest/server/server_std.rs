@@ -3,11 +3,13 @@
 // TODO allow reconfiguring poll rate as a config var?
 
 use crate::transport::rest::server::error::FeagiRestServerError;
-use crate::transport::rest::server::server_basis::routing::RestCategoryRoutes;
-use crate::transport::rest::server::server_basis::{build_router_with_routes, AsMessages, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
+use crate::transport::rest::server::file_routes::{FileRouter, RestFiles, CLOSE_CONNECTION};
+use crate::transport::rest::server::server_basis::routing::{FeagiRestGroupRouter, RestCategoryRoutes};
+use crate::transport::rest::server::server_basis::{build_router, AsMessages, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
 use crate::transport::rest::server::web_page_access::{WebPageAccess, WebPageAccessLayer};
 use core::future::Future;
 use core::marker::PhantomData;
+use std::sync::mpsc;
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
@@ -16,10 +18,15 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use feagi_basis::parallelism::block_on_thread;
 
 //region Local Configs
 
-/// One request per TCP connection, matching a single accept loop on this thread.
+/// Connections served at the same time, each on a thread of its own, so that a request that
+/// waits long doesn't hold up the others. A further connection waits to be accepted
+pub const CONNECTION_THREADS: usize = 8;
+
+/// One request per TCP connection
 static CONFIG: picoserve::Config = picoserve::Config::const_default().close_connection_after_response();
 
 /// Requests queued for the server worker. Only `Stop` is ever sent so it doesn't need to be long here
@@ -40,7 +47,9 @@ const DEFAULT_ACCEPT_POLL_INTERVAL: core::time::Duration = core::time::Duration:
 /// Serves an endpoint for every message of every category in `Group`. The group's requesters
 /// and its categories' configurables are passed by value to `build_worker`, and are held by the
 /// server for as long as it runs. `Forms` is how requests are read and replies are written
-pub struct StdRestServerBuilder<Group, Forms = AsMessages> {
+///
+/// `Files` is the context of the file routes, `()` without any
+pub struct StdRestServerBuilder<Group, Forms = AsMessages, Files = ()> {
     /// The endpoint to bind to
     socket_address: core::net::SocketAddr,
     /// How long the idle listener sleeps between checks for a connection or a request. Bounds
@@ -57,6 +66,8 @@ pub struct StdRestServerBuilder<Group, Forms = AsMessages> {
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
     pub open_api_json: Option<&'static str>,
+    /// File routes and the gate, added with `with_files`
+    files: RestFiles<Files>,
     _group: PhantomData<fn() -> (Group, Forms)>,
 }
 
@@ -69,15 +80,33 @@ impl<Group, Forms> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBack
             max_body_len: None,
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
+            files: RestFiles::none(),
             _group: PhantomData,
         }
     }
 }
 
-impl<Group, Forms: 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Forms>
+impl<Group, Forms> StdRestServerBuilder<Group, Forms> {
+    /// Adds routes written by hand and the gate in front of all routes
+    pub fn with_files<Files>(self, files: RestFiles<Files>) -> StdRestServerBuilder<Group, Forms, Files> {
+        StdRestServerBuilder {
+            socket_address: self.socket_address,
+            accept_poll_interval: self.accept_poll_interval,
+            web_page_access: self.web_page_access,
+            max_body_len: self.max_body_len,
+            #[cfg(feature = "open_api_endpoint")]
+            open_api_json: self.open_api_json,
+            files,
+            _group: PhantomData,
+        }
+    }
+}
+
+impl<Group, Forms: 'static, Files> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Forms, Files>
 where
     Group: FeagiRequestCategoryGroup<FeagiRequestResponseChannelsAllocBackend>,
     GroupRestRoutes<Group, FeagiRequestResponseChannelsAllocBackend>: RestCategoryRoutes<Forms> + Send + 'static,
+    Files: Clone + Send + 'static,
 {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
     /// The group whose categories are served, and the configurables of those categories
@@ -106,22 +135,37 @@ where
         let max_body_len = self.max_body_len;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
-        let handle = spawner.spawn_worker(move || {
-            let router = build_router_with_routes::<Forms, _>(
-                routes,
-                max_body_len,
-                #[cfg(feature = "open_api_endpoint")]
-                open_api_json,
-            );
+        // Each thread has its own copy of the routes
+        let (free, free_threads) = mpsc::channel();
+        let mut threads = Vec::with_capacity(CONNECTION_THREADS);
+        for index in 0..CONNECTION_THREADS {
+            let (connections, received) = mpsc::sync_channel(1);
+            let routes = routes.copy_routes();
+            let files = self.files.clone();
+            let web_page_access = web_page_access.clone();
+            let free = free.clone();
+            let thread = std::thread::Builder::new()
+                .name(format!("feagi-rest-{index}"))
+                .spawn(move || {
+                    let service = FileRouter { files, inner: FeagiRestGroupRouter::<_, Forms>::new(routes, max_body_len), most_elsewhere: u32::try_from(max_body_len.unwrap_or(HTTP_BUFFER_LEN)).unwrap_or(u32::MAX) };
+                    let router = build_router(
+                        service,
+                        #[cfg(feature = "open_api_endpoint")]
+                        open_api_json,
+                    );
 
-            // TODO delete me
-            let router = route_brain_visualizer_startup(router);
+                    // TODO delete me
+                    let router = route_brain_visualizer_startup(router);
 
-            // Last, so it covers every route, including the ones added just above
-            let router = router.layer(WebPageAccessLayer::new(web_page_access));
+                    // Last, so it covers every route, including the ones added just above
+                    let router = router.layer(WebPageAccessLayer::new(web_page_access));
 
-            run_rest_server(listener, requests, accept_poll_interval, router)
-        })?;
+                    serve_connections(index, received, free, &router);
+                })
+                .map_err(|_| WorkerStartError::WorkerError(FeagiRestServerError::FailedToStartThread))?;
+            threads.push((connections, thread));
+        }
+        let handle = spawner.spawn_worker(move || run_rest_server(listener, requests, accept_poll_interval, threads, free_threads))?;
         Ok((FeagiWorker::new(requester, handle), ()))
     }
 
@@ -147,25 +191,34 @@ impl FeagiWorkerCommandProcessor for RestServerCommandHandler {
     async fn on_custom(&mut self, _request: ()) {}
 }
 
-/// Accepts one connection at a time and serves it to completion. Checks for requests before
-/// each accept attempt, sleeping `accept_poll_interval` when no connection is waiting. Exits
-/// after acknowledging `Stop` or once the worker handle is dropped.
-async fn run_rest_server<Router: picoserve::routing::PathRouter>(
+/// A thread that serves connections, and the way to hand it one
+type ConnectionThread = (mpsc::SyncSender<std::net::TcpStream>, std::thread::JoinHandle<()>);
+
+/// Accepts connections and hands each to a free thread, looking for requests before each accept.
+/// Returns after acknowledging `Stop` or once the worker handle is dropped.
+async fn run_rest_server(
     listener: std::net::TcpListener,
     requests: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     accept_poll_interval: core::time::Duration,
-    router: picoserve::Router<Router>,
+    threads: Vec<ConnectionThread>,
+    free_threads: mpsc::Receiver<usize>,
 ) {
-    //let router = route_brain_visualizer_startup(router);
     let mut commands = FeagiWorkerCommandRouter::new(RestServerCommandHandler, requests);
+    let mut free = Vec::with_capacity(threads.len());
 
     loop {
         if commands.try_handle_next().await.is_break() {
             break;
         }
 
-        let (stream, _peer) = match listener.accept() {
-            Ok((stream, _peer)) => (stream, _peer),
+        free.extend(free_threads.try_iter());
+        let Some(&next) = free.last() else {
+            std::thread::sleep(accept_poll_interval);
+            continue;
+        };
+
+        let stream = match listener.accept() {
+            Ok((stream, _peer)) => stream,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(accept_poll_interval);
                 continue;
@@ -174,14 +227,40 @@ async fn run_rest_server<Router: picoserve::routing::PathRouter>(
             Err(_error) => break,
         };
 
+        free.pop();
+        // Fails only for a thread that is gone, which then is never free again
+        let _ = threads[next].0.send(stream);
+    }
+
+    // A thread ends once nothing can reach it any more
+    let threads: Vec<_> = threads.into_iter().map(|(connections, thread)| {
+        drop(connections);
+        thread
+    }).collect();
+    for thread in threads {
+        let _ = thread.join();
+    }
+}
+
+/// Serves one connection after the other, and says when it is free for the next
+fn serve_connections<Router: picoserve::routing::PathRouter>(
+    index: usize,
+    connections: mpsc::Receiver<std::net::TcpStream>,
+    free: mpsc::Sender<usize>,
+    router: &picoserve::Router<Router>,
+) {
+    while free.send(index).is_ok() {
+        let Ok(stream) = connections.recv() else {
+            break;
+        };
+        CLOSE_CONNECTION.set(false);
         let Some(socket) = StdThreadSocket::from_accepted(stream) else {
             continue;
         };
-
         let mut http_buffer = [0u8; HTTP_BUFFER_LEN];
-        let serve = picoserve::Server::custom(&router, StdThreadTimer, &CONFIG, &mut http_buffer).serve(socket);
-        // One failed request does not stop the listener.
-        let _serve_result = serve.await;
+        let serve = picoserve::Server::custom(router, StdThreadTimer, &CONFIG, &mut http_buffer).serve(socket);
+        // One failed request does not stop the thread
+        let _serve_result = block_on_thread(serve);
     }
 }
 //endregion
@@ -399,6 +478,9 @@ impl picoserve::io::ErrorType for StdThreadReadHalf<'_> {
 
 impl picoserve::io::Read for StdThreadReadHalf<'_> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
+        if CLOSE_CONNECTION.get() {
+            return Err(StdThreadIoError(std::io::ErrorKind::ConnectionAborted.into()));
+        }
         retry_interrupted(|| std::io::Read::read(self.stream, buf)).map_err(StdThreadIoError)
     }
 }

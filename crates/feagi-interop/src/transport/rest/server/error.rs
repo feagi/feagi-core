@@ -8,6 +8,8 @@ pub enum FeagiRestServerError {
     FailedToBindToSocket,
     #[error("Server failed to configure its socket!")]
     FailedToConfigureSocket,
+    #[error("Server failed to start a connection thread!")]
+    FailedToStartThread,
     #[error("Server failed to parse data!")]
     ServerIncomingDataParseFailure,
     #[error("Server worker failed to start: {0}")]

@@ -2,6 +2,7 @@
 
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+#[cfg(not(feature = "std"))]
 use routing::{FeagiRestGroupRouter, RestCategoryRoutes};
 use feagi_basis::feagi_message::request::feagi_request_descriptor::{FeagiMessageEnum, FeagiRequestMessageDescriptor};
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};
@@ -172,12 +173,11 @@ where
 /// `routes`, plus the predefined routes enabled by crate features. `open_api_json` is the
 /// document served at `OPEN_API_JSON_PATH`, built with `feagi_open_api_json!`. Without one, that
 /// path is answered with 404
-pub(crate) fn build_router_with_routes<Forms, Routes: RestCategoryRoutes<Forms>>(
-    routes: Routes,
-    max_body_len: Option<usize>,
+pub(crate) fn build_router<Service: picoserve::routing::PathRouterService>(
+    service: Service,
     #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
-    let router = picoserve::Router::from_service(FeagiRestGroupRouter::<Routes, Forms>::new(routes, max_body_len));
+    let router = picoserve::Router::from_service(service);
 
     // OpenAPI / Swagger
     #[cfg(feature = "open_api_endpoint")]
@@ -369,6 +369,10 @@ pub mod routing {
 
         /// Whether any message, of any method, is at `segments`
         fn any_path_matches(&self, segments: &[&str]) -> bool;
+
+        /// The same routes once more, for another thread
+        #[cfg(feature = "std")]
+        fn copy_routes(&self) -> Self;
     }
 
     impl<Forms> RestCategoryRoutes<Forms> for NNull {
@@ -385,6 +389,11 @@ pub mod routing {
 
         fn any_path_matches(&self, _segments: &[&str]) -> bool {
             false
+        }
+
+        #[cfg(feature = "std")]
+        fn copy_routes(&self) -> Self {
+            NNull
         }
     }
 
@@ -417,6 +426,12 @@ pub mod routing {
 
         fn any_path_matches(&self, segments: &[&str]) -> bool {
             Category::message_path_exists(self.head.configurables, segments) || self.tail.any_path_matches(segments)
+        }
+
+        #[cfg(feature = "std")]
+        fn copy_routes(&self) -> Self {
+            let head = FeagiConfiguredCategoryRequester { requester: self.head.requester.clone(), configurables: self.head.configurables };
+            NCat { head, tail: self.tail.copy_routes() }
         }
     }
 
