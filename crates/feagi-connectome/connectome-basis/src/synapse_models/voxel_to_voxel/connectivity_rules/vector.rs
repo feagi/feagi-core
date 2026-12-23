@@ -1,12 +1,15 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, clamped_count, known_size_and_density, voxel_coordinates, voxel_size_and_density, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
+    checked_pair_count, voxel_size_and_density, voxel_coordinates, ConnectivityRuleMapperInitError, ConnectivityRuleMapper,
+    ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters,
+};
 use core::ops::Range;
 use serde::{Deserialize, Serialize};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::voxel_count;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{positions, voxel_count};
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 /// Connectivity Generator that connects source voxels to a destination voxels by a delta. A delta given more than
@@ -36,9 +39,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperVector<FIQ> {
         destination_layout: NeuronLayoutVoxel<FIQ>,
         offsets: Vec<ConnectivityRuleVectorElement<FIQ>>, // TODO disallow empty vecs
     ) -> Result<Self, ConnectivityRuleMapperInitError> {
-        let ([source_x, source_y, source_z], source_density) = voxel_size_and_density(&source_layout)?;
-        let ([destination_x, destination_y, destination_z], destination_density) = voxel_size_and_density(&destination_layout)?;
-        let source_voxel_count = voxel_count([source_x, source_y, source_z]).ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
+        let ([source_x, source_y, source_z], source_density) = voxel_size_and_density(&source_layout);
+        let ([destination_x, destination_y, destination_z], destination_density) = voxel_size_and_density(&destination_layout);
+        let source_voxel_count = voxel_count::<_, u64>([source_x, source_y, source_z]).ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
 
         let offsets = without_repeats(offsets);
 
@@ -51,7 +54,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperVector<FIQ> {
                 [source_x, source_y, source_z],
                 [destination_x, destination_y, destination_z],
             );
-            let element_valid = voxel_count([range_x, range_y, range_z].map(|range| range.end - range.start))
+            let element_valid = voxel_count::<_, u64>([range_x, range_y, range_z].map(|range| range.end - range.start))
                 .ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
             valid_voxel_pairs = valid_voxel_pairs.checked_add(element_valid)
                 .ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
@@ -59,10 +62,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperVector<FIQ> {
         }
 
         // Every neuron of a valid source voxel connects to every neuron of its destination voxel
-        let number_pairs = checked_pair_count::<FIQ>(&[
+        let number_pairs = checked_pair_count::<FIQ, _>(&[
             valid_voxel_pairs,
-            u64::from(source_density),
-            u64::from(destination_density),
+            source_density.quant_to_u64_unchecked(),
+            destination_density.quant_to_u64_unchecked(),
         ])?;
 
         Ok(Self {
@@ -70,8 +73,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperVector<FIQ> {
             destination_layout,
             number_pairs,
             // A skipped voxel pair skips every neuron pair between the two voxels
-            number_skipped: clamped_count::<FIQ>(
-                skipped_voxel_pairs.saturating_mul(u64::from(source_density)).saturating_mul(u64::from(destination_density))
+            number_skipped: SynapseCount::from_quantization_clamped(
+                skipped_voxel_pairs.saturating_mul(source_density.quant_to_u64_unchecked()).saturating_mul(destination_density.quant_to_u64_unchecked())
             ),
             offsets,
         })
@@ -122,10 +125,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
         // we connect every neuron from the source voxel to the given destination voxel. Do this
         // for every source voxel, then do the next element.
         let (source_layout, destination_layout) = (&self.source_layout, &self.destination_layout);
-        let ([source_x, source_y, source_z], source_density) = known_size_and_density(source_layout);
-        let ([destination_x, destination_y, destination_z], destination_density) = known_size_and_density(destination_layout);
-        let destination_places = u64::from(destination_density);
-        let pairs_per_voxel_pair = u64::from(source_density) * destination_places;
+        let ([source_x, source_y, source_z], source_density) = voxel_size_and_density(source_layout);
+        let ([destination_x, destination_y, destination_z], destination_density) = voxel_size_and_density(destination_layout);
+        let destination_places = destination_density.quant_to_u64_unchecked();
+        let pairs_per_voxel_pair = source_density.quant_to_u64_unchecked() * destination_places;
 
         // Only the source voxels whose destination is in bounds are walked, using the same ranges
         // the constructor counted with, so nothing needs checking per voxel
@@ -136,13 +139,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
                     [source_x, source_y, source_z],
                     [destination_x, destination_y, destination_z],
                 );
-                range_z.flat_map(move |z| {
+                positions(range_z).flat_map(move |z| {
                     let range_x = range_x.clone();
-                    range_y.clone().flat_map(move |y| range_x.clone().map(move |x| [x, y, z]))
+                    positions(range_y.clone()).flat_map(move |y| positions(range_x.clone()).map(move |x| [x, y, z]))
                 }).map(move |[x, y, z]| {
                     (
-                        voxel_coordinates::<FIQ>([x, y, z]),
-                        voxel_coordinates::<FIQ>([
+                        voxel_coordinates([x, y, z]),
+                        voxel_coordinates([
                             offset_axis_position(x, offset_x),
                             offset_axis_position(y, offset_y),
                             offset_axis_position(z, offset_z),
@@ -153,8 +156,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
             .flat_map(move |(source_voxel, destination_voxel)| {
                 (0..pairs_per_voxel_pair).map(move |pair_index| {
                     (
-                        source_layout.voxel_neuron_to_index(&source_voxel, (pair_index / destination_places) as u32),
-                        destination_layout.voxel_neuron_to_index(&destination_voxel, (pair_index % destination_places) as u32),
+                        source_layout.voxel_neuron_to_index(&source_voxel, QuantizedUnsignedIntegerTrait::from_quantization_unchecked(pair_index / destination_places)),
+                        destination_layout.voxel_neuron_to_index(
+                            &destination_voxel,
+                            QuantizedUnsignedIntegerTrait::from_quantization_unchecked(pair_index % destination_places),
+                        ),
                     )
                 })
             });
@@ -171,29 +177,24 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 //region Internal
 
 /// One axis of an offset: (is positive, distance)
-type AxisOffset = (bool, u64);
+type AxisOffset<N> = (bool, N);
 
 /// The positions along one source axis whose offset position fits within the destination axis
-fn valid_source_range(
-    source_length: u32,
-    destination_length: u32,
-    (is_positive, distance): AxisOffset,
-) -> Range<u32> {
-    // Both ends are at most the source length, so they fit its type
-    let (source_length, destination_length) = (u64::from(source_length), u64::from(destination_length));
+fn valid_source_range<N: QuantizedUnsignedIntegerTrait>(source_length: N, destination_length: N, (is_positive, distance): AxisOffset<N>) -> Range<N> {
+    let [source_length, destination_length, distance] = [source_length, destination_length, distance].map(N::quant_to_u64_unchecked);
     let (start, end) = if is_positive {
         (0, source_length.min(destination_length.saturating_sub(distance)))
     } else {
         (distance.min(source_length), source_length.min(destination_length.saturating_add(distance)))
     };
-    start as u32..end.max(start) as u32
+    // Both ends are at most the source length, so they fit its type
+    N::from_quantization_unchecked(start)..N::from_quantization_unchecked(end.max(start))
 }
 
 /// Moves a position along one axis by the given offset. The position MUST come from
 /// `valid_source_range` for the same offset!
-fn offset_axis_position(position: u32, (is_positive, distance): AxisOffset) -> u32 {
-    let position = u64::from(position);
-    (if is_positive { position + distance } else { position - distance }) as u32
+fn offset_axis_position<N: QuantizedUnsignedIntegerTrait>(position: N, (is_positive, distance): AxisOffset<N>) -> N {
+    if is_positive { position + distance } else { position - distance }
 }
 
 /// Drops every offset that is the same as an earlier one, as two different ones never connect the same pair of voxels
@@ -212,15 +213,15 @@ fn without_repeats<FIQ: FeagiIndexQuantization>(mut offsets: Vec<ConnectivityRul
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleVectorElement<FIQ> {
     /// The XYZ offsets as plain (is positive, distance) values. A distance of 0 is always positive
-    fn axis_offsets(&self) -> [AxisOffset; 3] {
+    fn axis_offsets(&self) -> [AxisOffset<FIQ::NeuronIndexCountQuant>; 3] {
         [&self.x, &self.y, &self.z].map(|(is_positive, distance)| {
-            let distance = distance.quant_to_u64_unchecked();
-            (*is_positive || distance == 0, distance)
+            let distance = FIQ::NeuronIndexCountQuant::from_quantization_unchecked(*distance);
+            (*is_positive || distance.is_zero(), distance)
         })
     }
 
     /// The XYZ ranges of source voxels that this offset keeps within the destination dimensions
-    fn valid_source_ranges(&self, source: [u32; 3], destination: [u32; 3]) -> [Range<u32>; 3] {
+    fn valid_source_ranges(&self, source: [FIQ::NeuronIndexCountQuant; 3], destination: [FIQ::NeuronIndexCountQuant; 3]) -> [Range<FIQ::NeuronIndexCountQuant>; 3] {
         let [offset_x, offset_y, offset_z] = self.axis_offsets();
         [
             valid_source_range(source[0], destination[0], offset_x),

@@ -1,6 +1,8 @@
 //! What a neuron did in its last bursts, as the engine keeps it for whoever asked. The newest burst first, and
 //! never a burst index, so nothing that reads it has to know when burst indexes start over
 
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+
 /// Bursts per word of a spike train
 pub const BURSTS_PER_WORD: u32 = u32::BITS;
 
@@ -52,7 +54,10 @@ impl<'a> SpikeTrain<'a> {
     /// one: it looks `spacing` bursts back from there, counts one if the neuron fired then, and looks another
     /// `spacing` bursts back. Stops at the first gap, or at `at_most`. A fire closer than `spacing` bursts is never
     /// where it starts, so a run that ended long ago doesn't count. `spacing` is at least 1
-    pub fn fires_in_a_row(&self, spacing: u32, at_most: u32) -> u32 {
+    pub fn fires_in_a_row<P: QuantizedDecimalTrait, C: QuantizedUnsignedIntegerTrait>(&self, spacing: P, at_most: C) -> C {
+        // A whole number of bursts, and no train reaches further than 32 bits count
+        let spacing = spacing.quant_to_f32() as u32;
+        let at_most = u32::try_from(at_most.quant_to_u64_unchecked()).unwrap_or(u32::MAX);
         debug_assert!(spacing >= 1, "fires are at least one burst apart");
         debug_assert!(u64::from(spacing) * u64::from(at_most) <= u64::from(self.bursts()), "a train is kept for as far back as anyone asked");
         if spacing == 1 {
@@ -64,13 +69,13 @@ impl<'a> SpikeTrain<'a> {
                     break;
                 }
             }
-            return count.min(at_most);
+            return C::from_quantization_unchecked(count.min(at_most));
         }
         let mut fires = 0;
         while fires < at_most && self.fired_ago((fires + 1).saturating_mul(spacing) - 1) {
             fires += 1;
         }
-        fires
+        C::from_quantization_unchecked(fires)
     }
 }
 
@@ -123,8 +128,8 @@ mod tests {
                     let train = SpikeTrain::new(&words);
                     for at_most in 0..=96 / spacing {
                         assert_eq!(
-                            train.fires_in_a_row(spacing, at_most),
-                            run.min(at_most),
+                            train.fires_in_a_row(spacing as f32, at_most as u32),
+                            run.min(at_most) as u32,
                             "spacing {spacing}, run {run}, at most {at_most}"
                         );
                     }
@@ -137,7 +142,7 @@ mod tests {
     #[test]
     fn an_old_run_doesnt_count() {
         let words = [!0b11u32, u32::MAX];
-        assert_eq!(SpikeTrain::new(&words).fires_in_a_row(1, 64), 0);
-        assert_eq!(SpikeTrain::new(&words).fires_in_a_row(2, 32), 0);
+        assert_eq!(SpikeTrain::new(&words).fires_in_a_row(1.0f32, 64u32), 0);
+        assert_eq!(SpikeTrain::new(&words).fires_in_a_row(2.0f32, 32u32), 0);
     }
 }
