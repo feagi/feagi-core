@@ -153,8 +153,8 @@ fn turned_voxel(turn: &Turn, source: [u32; 3], source_size: [u32; 3], destinatio
 
     let x = libm::round(center_x + turn.cosine * from_center_x + turn.sine * from_center_y);
     let y = libm::round(center_y - turn.sine * from_center_x + turn.cosine * from_center_y);
-    let is_inside = |position: f64, length: u32| position >= 0.0 && position < f64::from(length);
-    (is_inside(x, destination_size[0]) && is_inside(y, destination_size[1])).then_some([x as u32, y as u32, turn.layer])
+    let inside = (0.0..f64::from(destination_size[0])).contains(&x) && (0.0..f64::from(destination_size[1])).contains(&y);
+    inside.then_some([x as u32, y as u32, turn.layer])
 }
 
 //endregion
