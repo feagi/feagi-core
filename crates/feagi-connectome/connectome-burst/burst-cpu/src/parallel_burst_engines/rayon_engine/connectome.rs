@@ -15,6 +15,7 @@ use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::{FiringFactors, ModulatedStrength, ModulatorListIndex};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
@@ -804,15 +805,23 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let start = axon_bundle.engine_synapse_start;
         let end = EngineSynapseIndex::new(start.deref() + axon_bundle.number_synapses.deref());
         let synapses = self.phase_5_synapse_dynamics.synapses.subslice(start..end).expect("an axon bundle only has synapses that are stored");
+        // A bundle without synapses may be of areas no spike trains are kept of
+        if axon_bundle.number_synapses.quant_to_usize() == 0 {
+            return;
+        }
+        let (source_words, source_width) = self.firing.area_spike_trains(&axon_bundle.source_cortical_index);
+        let (destination_words, destination_width) = self.firing.area_spike_trains(&axon_bundle.destination_cortical_index);
         synapses.rayon_iter().with_min_len(MIN_SYNAPSES_PER_TASK).enumerate().for_each(|(local_index, synapse)| {
             let synapse_index = EngineSynapseIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(start.quant_to_usize() + local_index);
             let model_index = axon_bundle.engine_synapse_index_to_model_quant_index(&synapse_index);
             // SAFETY: every engine synapse maps to its own model index
             let synapse_data = unsafe { SM::synapses(&self.synapse_model_data).get_mut_par(model_index) };
             let destination_neuron = destination_neurons.get(model_index).unwrap();
+            let source = source_area.engine_neuron_index_to_local_index(&synapse.source_neuron).quant_to_usize();
+            let destination = destination_area.engine_neuron_index_to_local_index(destination_neuron).quant_to_usize();
             Dynamics::process_model_synapse_learning::<P, S>(
-                self.firing.spike_train(&axon_bundle.source_cortical_index, source_area.engine_neuron_index_to_local_index(&synapse.source_neuron).quant_to_usize()),
-                self.firing.spike_train(&axon_bundle.destination_cortical_index, destination_area.engine_neuron_index_to_local_index(destination_neuron).quant_to_usize()),
+                SpikeTrain::new(&source_words[source * source_width..][..source_width]),
+                SpikeTrain::new(&destination_words[destination * destination_width..][..destination_width]),
                 &data.properties,
                 &data.scratch,
                 &mut synapse_data.internal,
