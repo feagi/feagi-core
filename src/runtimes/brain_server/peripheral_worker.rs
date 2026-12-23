@@ -13,6 +13,7 @@ use core::time::Duration;
 use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::quantization::quantizable::QuantizedElementBase;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
@@ -89,7 +90,7 @@ impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
         Some(NeuronSignal {
             neuron: self
                 .layout
-                .voxel_neuron_to_index(&CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(voxel), 0),
+                .voxel_neuron_to_index(&CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(voxel), QuantizedElementBase::QUANT_ZERO),
             potential,
         })
     }

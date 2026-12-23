@@ -15,6 +15,7 @@ pub mod sweeper;
 pub mod tile;
 pub mod rotator_z;
 mod basis;
+use basis::{positions, positions_below};
 pub mod randomizer;
 
 // NOTE: Assume this module always has alloc enabled
@@ -25,6 +26,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
@@ -323,15 +325,18 @@ fn numbered_synapses<FIQ: FeagiIndexQuantization>(
 }
 
 /// A source voxel, and a box of destination voxels that it connects to all of
-struct ConnectedBlock {
-    source: [usize; 3],
-    destination: [Range<usize>; 3],
+struct ConnectedBlock<N> {
+    source: [N; 3],
+    destination: [Range<N>; 3],
 }
 
-impl ConnectedBlock {
-    /// None if there are more than fit a usize
-    fn number_voxel_pairs(&self) -> Option<usize> {
-        self.destination.iter().try_fold(1usize, |total, range| total.checked_mul(range.len()))
+impl<N: QuantizedUnsignedIntegerTrait> ConnectedBlock<N> {
+    /// None if there are more than the count type holds
+    fn number_voxel_pairs<C: QuantizedUnsignedIntegerTrait>(&self) -> Option<C> {
+        let total = self.destination.iter().try_fold(1u64, |total, range| {
+            total.checked_mul(range.end.quant_to_u64_unchecked().saturating_sub(range.start.quant_to_u64_unchecked()))
+        })?;
+        C::try_from_quantization(total).ok()
     }
 }
 
@@ -342,22 +347,22 @@ fn block_synapses<'a, FIQ: FeagiIndexQuantization>(
     source_layout: &'a NeuronLayoutVoxel<FIQ>,
     destination_layout: &'a NeuronLayoutVoxel<FIQ>,
     number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
-    blocks: impl Iterator<Item=ConnectedBlock> + 'a,
+    blocks: impl Iterator<Item=ConnectedBlock<FIQ::NeuronIndexCountQuant>> + 'a,
 ) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> + 'a {
     let (_, source_density) = voxel_size_and_density(source_layout);
     let (_, destination_density) = voxel_size_and_density(destination_layout);
 
     let mut pairs = blocks.flat_map(move |ConnectedBlock { source, destination: [range_x, range_y, range_z] }| {
-        let source_voxel = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(source);
-        (0..source_density).flat_map(move |source_density_position| {
+        let source_voxel = voxel_coordinates(source);
+        positions_below(source_density).flat_map(move |source_density_position| {
             let source_neuron = source_layout.voxel_neuron_to_index(&source_voxel, source_density_position);
             let (range_x, range_y) = (range_x.clone(), range_y.clone());
-            range_z.clone().flat_map(move |z| {
+            positions(range_z.clone()).flat_map(move |z| {
                 let range_x = range_x.clone();
-                range_y.clone().flat_map(move |y| range_x.clone().map(move |x| [x, y, z]))
+                positions(range_y.clone()).flat_map(move |y| positions(range_x.clone()).map(move |x| [x, y, z]))
             }).flat_map(move |destination| {
-                let destination_voxel = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(destination);
-                (0..destination_density).map(move |density_position| {
+                let destination_voxel = voxel_coordinates(destination);
+                positions_below(destination_density).map(move |density_position| {
                     (source_neuron, destination_layout.voxel_neuron_to_index(&destination_voxel, density_position))
                 })
             })
@@ -371,20 +376,27 @@ fn block_synapses<'a, FIQ: FeagiIndexQuantization>(
 }
 
 /// The XYZ dimensions of a layout, and its neurons per voxel
-fn voxel_size_and_density<FIQ: FeagiIndexQuantization>(layout: &NeuronLayoutVoxel<FIQ>) -> ([usize; 3], usize) {
-    let [x, y, z, density] = layout.get_cortical_layout_context().as_slice().map(|axis| axis.quant_to_usize());
+fn voxel_size_and_density<FIQ: FeagiIndexQuantization>(layout: &NeuronLayoutVoxel<FIQ>) -> ([FIQ::NeuronIndexCountQuant; 3], FIQ::NeuronIndexCountQuant) {
+    let [x, y, z, density] = layout.get_cortical_layout_context().as_slice().map(QuantizedUnsignedIntegerTrait::from_quantization_unchecked);
     ([x, y, z], density)
+}
+
+/// The coordinates of a voxel that is inside its area
+fn voxel_coordinates<N: QuantizedUnsignedIntegerUnwrappedTrait>(position: [N; 3]) -> CorticalAreaVoxelCoordinates<N> {
+    CorticalAreaVoxelCoordinates::new(position.map(QuantizedUnsignedIntegerTrait::from_quantization_unchecked))
 }
 
 /// Multiplies the given factors into the number of neuron pairs a generator will create, failing
 /// if the result does not fit the synapse index quantization
-fn checked_pair_count<FIQ: FeagiIndexQuantization>(
-    factors: &[usize],
+fn checked_pair_count<FIQ: FeagiIndexQuantization, F: QuantizedUnsignedIntegerTrait>(
+    factors: &[F],
 ) -> Result<AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>, ConnectivityRuleMapperInitError> {
     let total_pairs = factors.iter()
-        .try_fold(1usize, |total, factor| total.checked_mul(*factor))
+        .try_fold(1u64, |total, factor| total.checked_mul(factor.quant_to_u64_unchecked()))
+        // The synapses are counted through by the length of an iterator, which is 32 bits on a small chip
+        .filter(|total| *total <= usize::MAX as u64)
         .ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
-    AxonBundleLocalSynapseCount::quant_try_from_usize(total_pairs)
+    AxonBundleLocalSynapseCount::try_from_quantization(total_pairs)
         .map_err(|_| ConnectivityRuleMapperInitError::TooManySynapses)
 }
 

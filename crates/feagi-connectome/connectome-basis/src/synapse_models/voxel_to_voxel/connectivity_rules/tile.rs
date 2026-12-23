@@ -1,6 +1,7 @@
+use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, voxel_count};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, positions, voxel_count};
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
     block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
@@ -22,15 +23,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperTile<FIQ> {
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
         let (source_size, source_density) = voxel_size_and_density(&source_layout);
         let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
-        let voxel_pairs = if source_size.contains(&0) || destination_size.contains(&0) {
+        let voxel_pairs = if source_size.iter().chain(&destination_size).any(|length| length.is_zero()) {
             0
         } else {
             // Folding connects every source voxel once, repeating reaches every destination voxel once
-            let voxels = |size| voxel_count(size).ok_or(ConnectivityRuleMapperInitError::TooManySynapses);
+            let voxels = |size| voxel_count::<_, u64>(size).ok_or(ConnectivityRuleMapperInitError::TooManySynapses);
             voxels(source_size)?.max(voxels(destination_size)?)
         };
         // Every neuron of a source voxel connects to every neuron of its destination voxels
-        let number_pairs = checked_pair_count::<FIQ>(&[voxel_pairs, source_density, destination_density])?;
+        let number_pairs = checked_pair_count::<FIQ, _>(&[voxel_pairs, source_density.quant_to_u64_unchecked(), destination_density.quant_to_u64_unchecked()])?;
 
         Ok(Self { source_layout, destination_layout, number_pairs })
     }
@@ -79,15 +80,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
         let (destination_size, _) = voxel_size_and_density(&self.destination_layout);
         // No row holds a position twice, so nothing can be connected twice. Rows have gaps, so each destination voxel
         // is a block of its own. Without any voxel there are no pairs, and no block is ever asked for
-        let is_folded = voxel_count(source_size) > voxel_count(destination_size);
+        let is_folded = voxel_count::<_, u64>(source_size) > voxel_count::<_, u64>(destination_size);
         let blocks = every_voxel(source_size).flat_map(move |source| {
             let [row_x, row_y, row_z] = [0, 1, 2].map(|axis| {
                 if is_folded {
                     let position = source[axis] % destination_size[axis];
-                    (position..position + 1).step_by(1)
+                    positions(position..position + FIQ::NeuronIndexCountQuant::QUANT_ONE).step_by(1)
                 } else {
                     // Empty for a source position that is past the end of a shorter destination axis
-                    (source[axis]..destination_size[axis]).step_by(source_size[axis])
+                    positions(source[axis]..destination_size[axis]).step_by(source_size[axis].quant_to_usize())
                 }
             });
             row_z.flat_map(move |z| {

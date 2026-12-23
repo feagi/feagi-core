@@ -21,12 +21,12 @@ pub struct ConnectivityRuleMapperAllToAll<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperAllToAll<FIQ> {
 
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
-        let number_pairs = checked_pair_count::<FIQ>(&[
-            source_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),
+        let number_pairs = checked_pair_count::<FIQ, _>(&[
+            source_layout.get_cortical_layout_context().number_contained_elements().quant_to_u64_unchecked(),
             destination_layout
                 .get_cortical_layout_context()
                 .number_contained_elements()
-                .quant_to_usize(),
+                .quant_to_u64_unchecked(),
         ])?;
 
         Ok(Self {
@@ -79,12 +79,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
-        let destination_neurons = self.destination_dims().number_contained_elements().quant_to_usize();
+        let destination_neurons = self.destination_dims().number_contained_elements().quant_to_u64_unchecked();
 
         numbered_synapses((0..self.number_pairs.quant_to_usize()).map(move |pair_index| {
+            let pair_index = pair_index as u64;
             (
-                CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(pair_index / destination_neurons),
-                CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(pair_index % destination_neurons),
+                CorticalAreaNeuronLocalIndex::from_quantization_unchecked(pair_index / destination_neurons),
+                CorticalAreaNeuronLocalIndex::from_quantization_unchecked(pair_index % destination_neurons),
             )
         }))
     }

@@ -9,7 +9,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations:
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
@@ -70,14 +70,14 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
             // The fires in a row come from the spike train, which ends with the burst before. Fires forced by
             // stimulation or replay are in it, so they count too
             let fire_limit = FireLimit::of::<NM>(cortical_properties);
-            let fires_in_a_row = fire_limit.map_or(0, |limit| spike_train.fires_in_a_row(limit.spacing, limit.most_fires));
+            let fires_in_a_row = fire_limit.map_or(NM::FireCount::QUANT_ZERO, |limit| spike_train.fires_in_a_row(limit.spacing, limit.most_fires));
             if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, after which the train has a gap and the count starts again
             } else if is_excited(excitability, random) {
                 // The charge is left as the outgoing potential, and is cleared once the synapses read it
                 neuron_internal.refractory_countdown = cortical_properties.refractory_period;
-                if fire_limit.is_some_and(|limit| fires_in_a_row + 1 >= limit.most_fires) {
+                if fire_limit.is_some_and(|limit| fires_in_a_row + NM::FireCount::QUANT_ONE >= limit.most_fires) {
                     neuron_internal.refractory_countdown += cortical_properties.snooze_period;
                 }
                 return true;
@@ -138,23 +138,23 @@ fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(neuron_internal: &mut NM::NeuronData
 /// How many bursts back a neuron of the legacy model looks at its own fires: as many as its fire limit needs. 0 where
 /// the limit does nothing
 pub fn spike_train_bursts<NM: NMFeagiLegacyTrait>(cortical_properties: &NMFeagiLegacyDataCorticalProperties<NM>) -> usize {
-    FireLimit::of::<NM>(cortical_properties).map_or(0, |limit| limit.spacing * limit.most_fires)
+    FireLimit::of::<NM>(cortical_properties).map_or(0, |limit| limit.spacing * limit.most_fires.quant_to_usize())
 }
 
 /// The fire limit of an area, as read from a spike train: at most `most_fires` fires in a row, `spacing` bursts
 /// apart. A rest after a fire doesn't end a run, but a burst in which the neuron neither rests nor fires does, so the
 /// fires of a run are exactly one rest and one burst apart
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FireLimit {
+struct FireLimit<C> {
     spacing: usize,
-    most_fires: usize,
+    most_fires: C,
 }
 
-impl FireLimit {
+impl<C: QuantizedUnsignedIntegerTrait> FireLimit<C> {
     /// None where the limit does nothing: with no limit, and with a rest of at least a burst but no pause after the
     /// last fire, as the run is over once that rest ends. Neurons of those areas need no spike train
-    fn of<NM: NMFeagiLegacyTrait>(properties: &NM::CorticalDataProperties) -> Option<Self> {
-        let most_fires = usize::try_from(properties.consecutive_fire_count_max).ok().filter(|limit| *limit > 0)?;
+    fn of<NM: NMFeagiLegacyTrait<FireCount = C>>(properties: &NM::CorticalDataProperties) -> Option<Self> {
+        let most_fires = Some(properties.consecutive_fire_count_max).filter(|limit| !limit.is_zero())?;
         let rest = properties.refractory_period;
         let rest_bursts = bursts_resting(rest);
         let pause_bursts = bursts_resting(rest + properties.snooze_period).saturating_sub(rest_bursts);

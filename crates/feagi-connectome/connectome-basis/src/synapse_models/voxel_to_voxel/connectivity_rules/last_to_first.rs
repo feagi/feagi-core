@@ -1,3 +1,4 @@
+use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{last_voxel, only};
@@ -21,10 +22,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperLastToFirst<FIQ> {
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
         let (source_size, source_density) = voxel_size_and_density(&source_layout);
         let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
-        let has_voxels = !source_size.contains(&0) && !destination_size.contains(&0);
-        let voxel_pairs = usize::from(has_voxels);
+        let has_voxels = !source_size.iter().chain(&destination_size).any(|length| length.is_zero());
+        let voxel_pairs = u64::from(has_voxels);
         // Every neuron of a source voxel connects to every neuron of its destination voxels
-        let number_pairs = checked_pair_count::<FIQ>(&[voxel_pairs, source_density, destination_density])?;
+        let number_pairs = checked_pair_count::<FIQ, _>(&[voxel_pairs, source_density.quant_to_u64_unchecked(), destination_density.quant_to_u64_unchecked()])?;
 
         Ok(Self { source_layout, destination_layout, number_pairs })
     }
@@ -72,8 +73,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
         let (source_size, _) = voxel_size_and_density(&self.source_layout);
         let (destination_size, _) = voxel_size_and_density(&self.destination_layout);
         let blocks = last_voxel(source_size)
-            .filter(|_| !destination_size.contains(&0))
-            .map(|source| ConnectedBlock { source, destination: only([0, 0, 0]) })
+            .filter(|_| !destination_size.iter().any(|length| length.is_zero()))
+            .map(|source| ConnectedBlock { source, destination: only([FIQ::NeuronIndexCountQuant::QUANT_ZERO; 3]) })
             .into_iter();
         block_synapses(&self.source_layout, &self.destination_layout, self.number_pairs, blocks)
     }

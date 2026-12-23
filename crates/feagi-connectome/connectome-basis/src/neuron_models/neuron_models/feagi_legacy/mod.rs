@@ -25,4 +25,6 @@ pub trait NMFeagiLegacyTrait:
 {
     #[doc = "For handling timing"]
     type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+    #[doc = "For the limit of fires in a row, and their count"]
+    type FireCount: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 }
