@@ -30,6 +30,10 @@ burst-esp32 = [
     "connectome-burst/burst-esp32",
 ]
 
+esp-32-s3-vector-instructions = [
+    "connectome-burst/esp-32-s3-vector-instructions",
+]
+
 allow-reshape-edits = [
     "alloc",
     "connectome-burst/allow-reshape-edits"

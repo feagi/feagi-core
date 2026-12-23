@@ -9,3 +9,5 @@ pub mod potential_loops;
 pub mod seeded_random;
 pub mod spike_train;
 pub mod synapse_dynamics;
+#[cfg(all(feature = "esp-32-s3-vector-instructions", target_arch = "xtensa"))]
+mod vector_instructions;

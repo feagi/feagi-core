@@ -1,8 +1,11 @@
 //! What the neuron rules ask of a spike train. The train itself is in `connectome_basis`
 
 use super::neuron_block::{lowest_bit, NeuronMask};
+#[cfg(all(feature = "esp-32-s3-vector-instructions", target_arch = "xtensa"))]
+use super::vector_instructions as loops;
 use connectome_basis::spike_train::SpikeTrain;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+#[cfg(not(all(feature = "esp-32-s3-vector-instructions", target_arch = "xtensa")))]
 use plain as loops;
 
 /// How many fires exactly `spacing` bursts apart end here, looking back from the burst after the newest; stops at a gap or `at_most`.

@@ -59,6 +59,12 @@ burst-esp32 = [
     "feagi-connectome/burst-esp32"
 ]
 
+# The vector instructions of the ESP32-S3, only when building for that chip
+esp-32-s3-vector-instructions = [
+    "burst-esp32",
+    "feagi-connectome/esp-32-s3-vector-instructions"
+]
+
 ### Runtimes are default implementations ###
 
 runtime_feagi_design_server = [
