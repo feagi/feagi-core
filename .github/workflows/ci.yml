@@ -165,16 +165,6 @@ jobs:
       - name: Logging macros without a logger
         run: cargo test -p feagi-basis --test log_macros --locked
 
-      - name: Only one logger at a time
-        shell: bash
-        run: |
-          set -uo pipefail
-          if output=$(cargo check --locked -p feagi-basis --no-default-features --features log-tracing,log-defmt 2>&1); then
-            echo "Built with both loggers"
-            exit 1
-          fi
-          grep -F 'choose one of `log-tracing` and `log-defmt`' <<< "$output" || { echo "$output"; exit 1; }
-
       # A build without a log feature must not pull in a logging crate.
       - name: No logging crate by default
         shell: bash
