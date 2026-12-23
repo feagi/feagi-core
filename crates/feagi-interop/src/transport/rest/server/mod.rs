@@ -4,8 +4,6 @@
 //! in the actual routing generation
 
 pub mod error;
-#[cfg(feature = "alloc")]
-mod legacy_replies;
 pub mod server_basis;
 pub mod web_page_access;
 

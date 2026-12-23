@@ -19,8 +19,8 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     CreateCustomCorticalAreaFeagiRequestMessageError, CreateMoveGroupsFeagiRequestMessageError, CreateVoxelNeuronsFeagiRequestMessageError,
     DeleteCorticalAreaFeagiRequestMessageError, DeleteMultiCorticalAreaFeagiRequestMessageError, EditCorticalAreaFeagiRequestMessageError,
     EditLearningFrozenFeagiRequestMessageError, EditResetFeagiRequestMessageError, EditResetWeightsFeagiRequestMessageError, MemoryAreaToForget,
-    ModulatorUserInfo, ReadAreaMemoryUsageFeagiRequestMessageError, ReadAreaNeuronCountFeagiRequestMessageError, ReadMemoryFeagiRequestMessageError,
-    ReadParameterSchemaFeagiRequestMessageError, ReadVoxelNeuronsFeagiRequestMessageError,
+    ModulatorUserInfo, ReadAreaMemoryUsageFeagiRequestMessageError, ReadMemoryFeagiRequestMessageError, ReadParameterSchemaFeagiRequestMessageError,
+    ReadVoxelNeuronsFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError, CreateResetFeagiRequestMessageError,
@@ -137,7 +137,6 @@ without_data! {
     ReadParameterSchemaFeagiRequestMessageError {}
     ReadVoxelNeuronsFeagiRequestMessageError {}
     ReadMemoryFeagiRequestMessageError {}
-    ReadAreaNeuronCountFeagiRequestMessageError {}
     ReadAreaMemoryUsageFeagiRequestMessageError {}
     CreateCorticalAreaPropertiesFeagiRequestMessageError {}
     CreateVoxelNeuronsFeagiRequestMessageError {}

@@ -18,10 +18,6 @@ pub(crate) async fn genome_response(responder: &FeagiCategoryResponder<GenomeReq
                     .collect();
                 GenomeResponses::ReadCorticalTemplate(Ok(ReadCorticalTemplateFeagiRequestMessageResponse { templates }))
             }
-            GenomeRequests::ReadTimestamp(_) => GenomeResponses::ReadTimestamp(Ok(ReadTimestampFeagiRequestMessageResponse { timestamp: 0 })),
-            GenomeRequests::ReadGenomeNumber(_) => {
-                GenomeResponses::ReadGenomeNumber(Ok(ReadGenomeNumberFeagiRequestMessageResponse { genome_number: 0 }))
-            }
             GenomeRequests::CreateTransform(_) => GenomeResponses::CreateTransform(Ok(CreateTransformFeagiRequestMessageResponse {
                 message: "Genome transformation not yet implemented".to_string(),
             })),

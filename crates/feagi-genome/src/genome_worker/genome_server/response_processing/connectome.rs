@@ -55,17 +55,6 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             ConnectomeRequests::ReadNeuronCount(_) => ConnectomeResponses::ReadNeuronCount(Ok(ReadNeuronCountFeagiRequestMessageResponse {
                 count: i64::try_from(graph.cortical_areas.values().map(|(area, _)| neuron_count_of(area)).sum::<u64>()).unwrap_or(i64::MAX),
             })),
-            ConnectomeRequests::ReadCorticalAreasListSummary(_) => {
-                let areas = graph
-                    .cortical_areas
-                    .iter()
-                    .map(|(id, (area, _))| CorticalAreaSummary {
-                        cortical_id: id.to_base_64(),
-                        cortical_name: area.metadata.name.clone(),
-                    })
-                    .collect();
-                ConnectomeResponses::ReadCorticalAreasListSummary(Ok(ReadCorticalAreasListSummaryFeagiRequestMessageResponse { areas }))
-            }
             ConnectomeRequests::ReadSynapseCount(_) => ConnectomeResponses::ReadSynapseCount(Ok(ReadSynapseCountFeagiRequestMessageResponse {
                 count: i64::try_from(graph.total_synapse_count()).unwrap_or(i64::MAX),
             })),
@@ -80,8 +69,6 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             ConnectomeRequests::CreateBatchSynapseOperations(_) => {
                 ConnectomeResponses::CreateBatchSynapseOperations(Ok(CreateBatchSynapseOperationsFeagiRequestMessageResponse { processed: 0 }))
             }
-            ConnectomeRequests::ReadPaths(_) => ConnectomeResponses::ReadPaths(Ok(ReadPathsFeagiRequestMessageResponse { paths: Vec::new() })),
-            ConnectomeRequests::ReadPath(_) => ConnectomeResponses::ReadPath(Ok(ReadPathFeagiRequestMessageResponse { paths: Vec::new() })),
             ConnectomeRequests::CreateRebuild(_) => ConnectomeResponses::CreateRebuild(Ok(CreateRebuildFeagiRequestMessageResponse {
                 message: "Not yet implemented".to_string(),
             })),
@@ -103,12 +90,6 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             }
             ConnectomeRequests::CreateSynapsesBatch(_) => {
                 ConnectomeResponses::CreateSynapsesBatch(Ok(CreateSynapsesBatchFeagiRequestMessageResponse { processed: 0 }))
-            }
-            ConnectomeRequests::ReadCorticalAreasTransforming(_) => {
-                ConnectomeResponses::ReadCorticalAreasTransforming(Ok(ReadCorticalAreasTransformingFeagiRequestMessageResponse { areas: Vec::new() }))
-            }
-            ConnectomeRequests::ReadAreaNeurons(_) => {
-                ConnectomeResponses::ReadAreaNeurons(Ok(ReadAreaNeuronsFeagiRequestMessageResponse { neurons: Vec::new() }))
             }
             ConnectomeRequests::ReadFireQueueArea(_) => {
                 ConnectomeResponses::ReadFireQueueArea(Ok(ReadFireQueueAreaFeagiRequestMessageResponse { entries: Default::default() }))

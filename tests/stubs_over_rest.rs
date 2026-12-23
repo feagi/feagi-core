@@ -168,27 +168,9 @@ fn calls_that_did_nothing_answer_as_before() {
         ("POST", "/v1/training/config", None, done("Training configured successfully")),
         ("GET", "/v1/agent/shared_mem", None, json!({})),
         ("GET", "/v1/cortical_area/visualization", None, json!({"enabled": true})),
-        (
-            "POST",
-            "/v1/cortical_area/batch_operations",
-            Some(json!([{"a": 1}])),
-            json!({"processed": 0}),
-        ),
-        (
-            "DELETE",
-            "/v1/cortical_area/bulk_delete",
-            Some(json!(["_power"])),
-            json!({"deleted_count": 0}),
-        ),
         ("GET", "/v1/cortical_area/mapping_restrictions?a=1", None, json!({})),
         ("POST", "/v1/cortical_area/mapping_restrictions", Some(json!({"a": "b"})), json!({})),
         ("POST", "/v1/cortical_area/mapping_restrictions_between_areas", Some(json!({})), json!({})),
-        (
-            "POST",
-            "/v1/cortical_area/cortical_type_options",
-            None,
-            json!(["Sensory", "Motor", "Custom", "Memory"]),
-        ),
         (
             "POST",
             "/v1/agent/configure",
@@ -204,6 +186,10 @@ fn calls_that_did_nothing_answer_as_before() {
         ("PUT", "/v1/cortical_area/coordinates_3d"),
         ("POST", "/v1/cortical_area/reposition"),
         ("PUT", "/v1/cortical_area/coord_3d"),
+        // Not used by any program, so dropped
+        ("POST", "/v1/cortical_area/batch_operations"),
+        ("DELETE", "/v1/cortical_area/bulk_delete"),
+        ("POST", "/v1/cortical_area/cortical_type_options"),
     ] {
         assert_eq!(call(address, method, path, Some(&json!({}))).0, 404, "{method} {path}");
     }

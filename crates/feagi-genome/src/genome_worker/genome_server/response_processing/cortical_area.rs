@@ -74,17 +74,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::CreateMappingRestrictionsBetweenAreas(_) => CorticalAreaResponses::CreateMappingRestrictionsBetweenAreas(Ok(
                     CreateMappingRestrictionsBetweenAreasFeagiRequestMessageResponse { restrictions: HashMap::new() },
                 )),
-                CorticalAreaRequests::CreateCorticalTypeOptions(_) => {
-                    CorticalAreaResponses::CreateCorticalTypeOptions(Ok(CreateCorticalTypeOptionsFeagiRequestMessageResponse {
-                        options: ["Sensory", "Motor", "Custom", "Memory"].map(str::to_string).to_vec(),
-                    }))
-                }
-                CorticalAreaRequests::CreateBatchOperations(_) => {
-                    CorticalAreaResponses::CreateBatchOperations(Ok(CreateBatchOperationsFeagiRequestMessageResponse { processed: 0 }))
-                }
-                CorticalAreaRequests::DeleteBulkDelete(_) => {
-                    CorticalAreaResponses::DeleteBulkDelete(Ok(DeleteBulkDeleteFeagiRequestMessageResponse { deleted_count: 0 }))
-                }
                 CorticalAreaRequests::ReadIpu(_) => {
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse { cortical_ids }))
@@ -93,31 +82,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Motor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadOpu(Ok(ReadOpuFeagiRequestMessageResponse { cortical_ids }))
                 }
-                CorticalAreaRequests::ReadIpuList(_) => {
-                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
-                    CorticalAreaResponses::ReadIpuList(Ok(ReadIpuListFeagiRequestMessageResponse { cortical_ids }))
-                }
-                CorticalAreaRequests::ReadOpuList(_) => {
-                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Motor(_))).map(|id| id.to_base_64()).collect();
-                    CorticalAreaResponses::ReadOpuList(Ok(ReadOpuListFeagiRequestMessageResponse { cortical_ids }))
-                }
-                CorticalAreaRequests::ReadCorticalAreaIndexList(_) => {
-                    let mut indices: Vec<u32> = graph.cortical_areas.values().map(|(_, context)| context.cortical_area_index.quant_to_u32_unchecked()).collect();
-                    indices.sort_unstable();
-                    CorticalAreaResponses::ReadCorticalAreaIndexList(Ok(ReadCorticalAreaIndexListFeagiRequestMessageResponse { indices }))
-                }
-                CorticalAreaRequests::ReadCorticalIdxMapping(_) => {
-                    let mapping = graph
-                        .cortical_areas
-                        .iter()
-                        .map(|(id, (_, context))| (id.to_base_64().as_str().to_string(), context.cortical_area_index.quant_to_u32_unchecked()))
-                        .collect();
-                    CorticalAreaResponses::ReadCorticalIdxMapping(Ok(ReadCorticalIdxMappingFeagiRequestMessageResponse { mapping }))
-                }
-                CorticalAreaRequests::ReadAreaNeuronCount(m) => CorticalAreaResponses::ReadAreaNeuronCount(match neurons_in(graph, &m.cortical_id) {
-                    Some(neuron_count) => Ok(ReadAreaNeuronCountFeagiRequestMessageResponse { neuron_count }),
-                    None => Err(ReadAreaNeuronCountFeagiRequestMessageError::CorticalAreaNotFound),
-                }),
                 CorticalAreaRequests::ReadAreaMemoryUsage(m) => CorticalAreaResponses::ReadAreaMemoryUsage(match neurons_in(graph, &m.cortical_id) {
                     // The old core's estimate of 48 bytes for each neuron
                     Some(neurons) => Ok(ReadAreaMemoryUsageFeagiRequestMessageResponse { memory_bytes: neurons.saturating_mul(48) }),
