@@ -11,7 +11,9 @@ use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{PatternWind
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use support::{burst_of, parse_old_memory_line, settings, AreaStorage, Fiq, Removed};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use support::{burst_of, parse_old_memory_line, settings_of, AreaStorage, Fiq, Model, Removed, Small};
 
 /// Slots of the area. The `cap_lru` trace limits the area by its setting, not by its slots
 const SLOTS: usize = 64;
@@ -88,10 +90,10 @@ fn reward_promotions(trace: &Trace) -> Vec<(usize, u32)> {
 }
 
 /// Runs a trace through the new parts and lists every difference. `compare_fires` also compares memory and twin fires
-fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String> {
+fn run<NM: NMMemoryFireHashingTrait>(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String> {
     let s = &trace.settings;
     let depth = s.temporal_depth as usize;
-    let config = settings(
+    let config = settings_of::<NM>(
         initial_lifespan,
         s.lifespan_growth_rate as u32,
         s.longterm_threshold,
@@ -99,7 +101,7 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
         s.ltm_eviction == "Lru",
     );
     let promotions = reward_promotions(trace);
-    let mut storage = AreaStorage::new(SLOTS);
+    let mut storage = AreaStorage::<NM>::of(SLOTS);
     let mut ring = vec![0u64; depth];
     let mut position = PatternWindowPosition::default();
     let mut blocks = vec![ReplayBlock::<Fiq>::EMPTY; REPLAY_BLOCKS];
@@ -238,7 +240,7 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
                     "m{} long_term={} lifespan={} activations={}",
                     neuron.birth_number + 1,
                     neuron.is_long_term(),
-                    neuron.lifespan.deref(),
+                    neuron.lifespan.deref().quant_to_usize() as u32,
                     neuron.matches
                 )
             })
@@ -275,8 +277,10 @@ fn traces_with_fires_match() {
     let mut bursts = 0;
     for name in ["window_depth1", "window_depth3", "cap_lru", "formation_blocked", "learning_freeze"] {
         let one = trace(&golden, name);
-        let found = run(one, one.settings.initial_lifespan, true);
+        let found = run::<Model>(one, one.settings.initial_lifespan, true);
         assert!(found.is_empty(), "trace {name}: {found:?}");
+        let found = run::<Small>(one, one.settings.initial_lifespan, true);
+        assert!(found.is_empty(), "trace {name}, second quantization: {found:?}");
         assert!(reward_promotions(one).is_empty(), "no reward in {name}");
         bursts += one.bursts.len();
     }
@@ -289,8 +293,10 @@ fn associative_traces_match_in_lifecycle() {
     let stdp = trace(&golden, "assoc_stdp");
     let rstdp = trace(&golden, "assoc_rstdp");
     for one in [stdp, rstdp] {
-        let found = run(one, one.settings.initial_lifespan, false);
+        let found = run::<Model>(one, one.settings.initial_lifespan, false);
         assert!(found.is_empty(), "trace {}: {found:?}", one.name);
+        let found = run::<Small>(one, one.settings.initial_lifespan, false);
+        assert!(found.is_empty(), "trace {}, second quantization: {found:?}", one.name);
     }
     // The threshold promotes in assoc_stdp (80 at 80). Only the reward trace has promotions that the lifespan doesn't explain
     assert_eq!(reward_promotions(stdp).len(), 0);
@@ -307,5 +313,5 @@ fn associative_traces_match_in_lifecycle() {
 fn a_different_initial_lifespan_is_found_as_a_difference() {
     let golden = load();
     let one = trace(&golden, "window_depth1");
-    assert!(!run(one, one.settings.initial_lifespan + 1, true).is_empty());
+    assert!(!run::<Model>(one, one.settings.initial_lifespan + 1, true).is_empty());
 }

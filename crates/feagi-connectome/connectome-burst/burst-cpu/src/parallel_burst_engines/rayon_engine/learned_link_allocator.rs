@@ -49,18 +49,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             return Err(ConnectomeReshapeError::LearnedMappingExists);
         }
         // A replay twin is not refused: the old core only asks that a memory area's mapping to another kind of area is an associative one
-        let source_slots = data
-            .memory_areas
-            .areas
-            .iter()
-            .find(|area| area.cortical_index == source_index)
+        let source_slots = data.memory_areas.find(source_index)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?
             .slots;
         let destination_slots = if matches!(destination.neuron_model, NMKind::MemoryFireHashing(_)) {
             data.memory_areas
-                .areas
-                .iter()
-                .find(|area| area.cortical_index == destination_index)
+                .find(destination_index)
                 .ok_or(ConnectomeReshapeError::UnknownFailure)?
                 .slots
         } else {
@@ -106,7 +100,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             data.firing.keep_spike_trains(area, neurons, usize::from(window.bursts()));
         }
         for area in [source_index, destination_index] {
-            if let Some(memory) = data.memory_areas.areas.iter_mut().find(|memory| memory.cortical_index == area) {
+            if let Some(memory) = data.memory_areas.find_mut(area) {
                 memory.keep_pattern_fires(usize::from(window.bursts()));
             }
         }
@@ -129,7 +123,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Tells the memory area to count the links that leave each of its neurons again, in its next phase 1
     pub(super) fn count_again(data: &mut RayonConnectome<FIQ>, area: Area<FIQ>) {
-        if let Some(memory) = data.memory_areas.areas.iter_mut().find(|memory| memory.cortical_index == area) {
+        if let Some(memory) = data.memory_areas.find_mut(area) {
             memory.count_again = true;
         }
     }

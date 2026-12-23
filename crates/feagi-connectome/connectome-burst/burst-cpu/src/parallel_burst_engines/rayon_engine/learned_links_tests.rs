@@ -446,7 +446,7 @@ fn old_trace_differences(
                 mapping.properties.rule.window = PlasticityWindow::new(window).unwrap();
                 let slots = mapping.source_slots;
                 mapping.empty(slots, slots, slots);
-                brain.engine.rayon_data.memory_areas.areas[0].count_again = true;
+                brain.engine.rayon_data.memory_areas.standard_32_bit.areas[0].count_again = true;
             }
         }
         // The inputs of this row and the reward that the old core had one burst earlier, as the new core runs one burst later

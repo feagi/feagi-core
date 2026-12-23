@@ -590,7 +590,7 @@ impl Brain {
         let mut links: Vec<_> = self.links.iter().map(|link| self.link_state(link)).collect();
         links.sort_by_key(|link| (link.from, link.to));
         let memory = &self.engine.rayon_data.memory_areas;
-        let mut memories: Vec<_> = memory.areas.iter().map(|area| self.memory_state(area)).collect();
+        let mut memories: Vec<_> = memory.all().map(|area| self.memory_state(area)).collect();
         memories.sort_by_key(|state| state.id);
         let mut fingerprints: Vec<_> = memory
             .sources
@@ -1443,7 +1443,7 @@ pub(super) fn memory_case(with_twin_of_silent: bool, goes: impl Fn(&mut Brain)) 
 
 /// Has every memory area start its window again, as one whose inputs changed does
 pub(super) fn empty_windows(brain: &mut Brain) {
-    for area in &mut brain.engine.rayon_data.memory_areas.areas {
+    for area in brain.engine.rayon_data.memory_areas.all_mut() {
         area.empty_window(area.window.len());
     }
 }
@@ -1477,7 +1477,7 @@ pub(super) fn the_memory_area_goes_and_what_it_watched_goes_on() {
     }
     edited.check_visualization();
     edited.run(100);
-    assert!(edited.engine.rayon_data.memory_areas.areas.is_empty());
+    assert!(edited.engine.rayon_data.memory_areas.all().next().is_none());
     assert!(edited.engine.rayon_data.memory_areas.sources.is_empty());
     assert!(edited.engine.rayon_data.memory_areas.fingerprints.is_empty());
 }

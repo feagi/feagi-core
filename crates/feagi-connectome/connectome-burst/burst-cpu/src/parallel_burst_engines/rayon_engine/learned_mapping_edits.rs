@@ -96,7 +96,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         }
         for (area, neurons) in ends.into_iter().zip(neurons) {
             data.firing.keep_spike_trains(area, neurons, bursts);
-            if let Some(memory) = data.memory_areas.areas.iter_mut().find(|memory| memory.cortical_index == area) {
+            if let Some(memory) = data.memory_areas.find_mut(area) {
                 memory.keep_pattern_fires(bursts);
             }
         }

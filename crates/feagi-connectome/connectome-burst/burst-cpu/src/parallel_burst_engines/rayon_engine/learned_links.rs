@@ -659,7 +659,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
     /// the same memory. A fire that a probe suppressed is not in the spike train and does not count
     fn ring_candidates(&self, area: Area<FIQ>, table: &RayonTableCorticalElement<FIQ>, window: PlasticityWindow, found: &mut Vec<Candidate>) {
         found.clear();
-        let Some(memory) = self.memory_areas.areas.iter().find(|memory| memory.cortical_index == area) else {
+        let Some(memory) = self.memory_areas.find(area) else {
             return;
         };
         let ring = &memory.pattern_fires;

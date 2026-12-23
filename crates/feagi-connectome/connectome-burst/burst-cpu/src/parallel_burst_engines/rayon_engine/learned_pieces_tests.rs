@@ -545,7 +545,7 @@ fn an_ordinary_destination_resized_across_a_piece_boundary_gets_the_pieces_its_s
 
 #[test]
 fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of_threads() {
-    use super::memory::RayonMemorySource;
+    use super::memory::{ByPlace, RayonMemorySource};
     use super::plastic_synapses_tests::Fiq;
     use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
     use crate::shared_structs::PerNeuronUbiquitousFlags;
@@ -568,11 +568,11 @@ fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of
         let source = RayonMemorySource::<Fiq> {
             cortical_index: connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex::quant_from_usize_unchecked(0),
             engine_neurons: before..before + neurons,
-            memory_neuron_start: None,
+            memory: None,
         };
         assert!(!plain.is_silent());
         for threads in [1, 2, 8] {
-            let found = in_threads(threads, || source.fingerprint(&flags, &[]));
+            let found = in_threads(threads, || source.fingerprint(&flags, &ByPlace));
             assert_eq!(found, plain, "{neurons} neurons after {before}, {threads} threads");
         }
     }

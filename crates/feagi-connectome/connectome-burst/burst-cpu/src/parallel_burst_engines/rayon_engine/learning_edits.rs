@@ -3,6 +3,7 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::parallel_burst_engines::rayon_engine::memory::memory_switch_mut;
 use burst_basis::connectome_editing::{
     ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditLearningSwitch, ConnectomeEditResetWeights, ConnectomeEditResultantLearningSwitch,
     ConnectomeEditResultantResetWeights, ConnectomeEditStep, LearningTarget, WeightsTarget,
@@ -60,14 +61,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditLearn
         let missing = ConnectomeEditError::LearningTargetMissing;
         let switch = match edit.target {
             LearningTarget::MemoryArea(index) => {
-                let Some(area) = data.memory_areas.areas.iter().find(|area| area.cortical_index == index) else {
+                let Some(area) = data.memory_areas.find(index) else {
                     return Err(match self.cortical_areas.get(index.quant_to_usize()).and_then(Option::as_ref) {
                         Some(_) => ConnectomeEditError::LearningTargetDoesNotLearn,
                         None => missing,
                     });
                 };
-                let element = data.cortical_model_data.memory_fire_hashing_32_bit.get_mut(area.cortical_quant_index);
-                &mut element.ok_or(missing)?.internal.is_learning_frozen
+                let kind = data.memory_areas.kind_of(index).ok_or(ConnectomeEditError::LearningTargetMissing)?;
+                memory_switch_mut(&mut data.cortical_model_data, kind, area.cortical_quant_index).ok_or(missing)?
             }
             LearningTarget::AxonBundle(bundle) => {
                 let place = self.plastic_bundle_place(bundle, data)?;

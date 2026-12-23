@@ -580,12 +580,13 @@ pub mod memory {
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-        wrapped, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
+        wrapped, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingTrait,
     };
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -845,15 +846,26 @@ pub mod memory {
     /// number from a file means nothing. Stored neuron data stays as it is
     #[cfg(feature = "alloc")]
     pub(crate) fn prepare_new_memory_area<FIQ: FeagiIndexQuantization>(neurogenesis: &mut CorticalTypedStorageOrGenerator<FIQ>) -> Result<(), MemoryAreaProblem> {
-        let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)))) =
-            neurogenesis
-        else {
+        let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(model)) = neurogenesis else {
             return Ok(());
         };
+        // Both are matched in full, so that another model or quantization is checked before it compiles
+        match model {
+            CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)) => {
+                prepare_fire_hashing::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(method)
+            }
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    fn prepare_fire_hashing<FIQ: FeagiIndexQuantization, NM>(method: &mut NeurogenesisStorageOrGenerator<FIQ, NM>) -> Result<(), MemoryAreaProblem>
+    where
+        NM: NMMemoryFireHashingTrait + NeuronModel<NeurogenesisByGenerator<FIQ> = NeurogenesisGeneratorUniformDefault<FIQ, NM>>,
+    {
         match method {
-            NeurogenesisStorageOrGenerator::Storage(storage) => check_memory_area::<FIQ, _>(storage)?,
+            NeurogenesisStorageOrGenerator::Storage(storage) => check_memory_area::<FIQ, NM, _>(storage)?,
             NeurogenesisStorageOrGenerator::Generator(generator) => {
-                check_memory_area::<FIQ, _>(generator)?;
+                check_memory_area::<FIQ, NM, _>(generator)?;
                 generator.cortical_internal = Default::default();
                 generator.neuron_internal = Default::default();
             }
@@ -862,7 +874,9 @@ pub mod memory {
     }
 
     #[cfg(feature = "alloc")]
-    fn check_memory_area<FIQ: FeagiIndexQuantization, M: NeurogenesisMethod<FIQ, NMMemoryFireHashingQuantStandard32Bit>>(method: &M) -> Result<(), MemoryAreaProblem> {
+    fn check_memory_area<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, M: NeurogenesisMethod<FIQ, NM>>(
+        method: &M,
+    ) -> Result<(), MemoryAreaProblem> {
         let slots = method.get_neuron_layout().get_number_neurons_to_allocate_for();
         if slots.is_zero() {
             return Err(MemoryAreaProblem::NoSlots);
