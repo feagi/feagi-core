@@ -232,8 +232,10 @@ fn query(id: &str) -> String {
     id.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D")
 }
 
-#[test]
-fn old_formats_are_answered_as_recorded() {
+type Brain = (DesignerBrainServerWorker, Recording, [String; 3], String);
+
+/// A running brain server of [`genome`], with its IDs named in what is recorded
+fn started() -> Brain {
     let (genome, [fed, feeding, memory], region) = genome();
     let address = free_address();
     let mut zenoh = ZenohConfigurationBuilder::new();
@@ -245,7 +247,7 @@ fn old_formats_are_answered_as_recorded() {
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
     };
-    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let start = std::time::Instant::now();
     while !send(address, "GET", "/v1/burst_engine/status", "").2.contains("\"active\":true") {
         assert!(start.elapsed() < core::time::Duration::from_secs(60), "the engine never answered");
@@ -258,6 +260,26 @@ fn old_formats_are_answered_as_recorded() {
     for (id, name) in [(&fed, "<fed>"), (&feeding, "<feeding>"), (&memory, "<memory>")] {
         record.names.push((id.clone(), name));
     }
+    (brain, record, [fed, feeding, memory], region)
+}
+
+/// Compares with what was recorded, and writes what differs to `name`
+fn assert_recorded(replies: &str, recorded: &str, name: &str) {
+    if replies != recorded {
+        let written = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        std::fs::write(&written, replies).unwrap();
+        let first = replies.lines().zip(recorded.lines()).find(|(reply, expected)| reply != expected);
+        panic!(
+            "replies differ from the recorded ones, first: {first:?}. All are in {}",
+            written.display()
+        );
+    }
+}
+
+#[test]
+fn old_formats_are_answered_as_recorded() {
+    let (mut brain, mut record, [fed, feeding, memory], region) = started();
+    let address = record.address;
     let rule = r#"[{"morphology_id":"All to All","morphology_scalar":[1,1,1],"postSynapticCurrent_multiplier":1,"plasticity_flag":false}]"#;
     let (status, _, mapped) = send(
         address,
@@ -484,14 +506,176 @@ fn old_formats_are_answered_as_recorded() {
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 
-    let recorded = include_str!("old_formats_over_rest/recorded.txt");
-    if record.replies != recorded {
-        let written = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("old_formats.txt");
-        std::fs::write(&written, &record.replies).unwrap();
-        let first = record.replies.lines().zip(recorded.lines()).find(|(reply, expected)| reply != expected);
-        panic!(
-            "replies differ from the recorded ones, first: {first:?}. All are in {}",
-            written.display()
+    assert_recorded(&record.replies, include_str!("old_formats_over_rest/recorded.txt"), "old_formats.txt");
+}
+
+/// One value of every kind of json, as a program could send it where another is expected
+const VALUES: [&str; 14] = [
+    r#""x""#,
+    r#""a/b \"c\"""#,
+    "7",
+    "-7",
+    "1.5",
+    "1.0",
+    "-0.0",
+    "1e20",
+    "18446744073709551615",
+    "true",
+    "null",
+    "[1]",
+    "[]",
+    r#"{"a":1}"#,
+];
+
+#[test]
+fn values_of_a_wrong_kind_are_answered_as_recorded() {
+    let (mut brain, mut record, [fed, feeding, memory], region) = started();
+    let area = "/v1/region/region";
+    let edit = |port: &str| format!(r#"{{"region_id":"{region}",{port}}}"#);
+    let entry = |fields: &str| edit(&format!(r#""port_encoding":{{"{fed}":{fields}}}"#));
+    let created = |fields: &str| format!(r#"{{"title":"New","coordinate_2d":[0,0],"coordinate_3d":[0,0,0],"port_encoding":{{"{fed}":{fields}}}}}"#);
+    for value in VALUES {
+        for field in ["kind", "signed", "frame", "positioning", "source"] {
+            record.take(InOrder, "PUT", area, &entry(&format!(r#"{{"{field}":{value}}}"#)));
+        }
+        record.take(InOrder, "POST", area, &created(&format!(r#"{{"source":{value},"kind":7}}"#)));
+        record.take(InOrder, "PUT", area, &entry(value));
+        record.take(InOrder, "PUT", area, &edit(&format!(r#""port_encoding":{value}"#)));
+        record.take(InOrder, "PUT", area, &edit(&format!(r#""designated_inputs":{value}"#)));
+        record.take(InOrder, "PUT", area, &edit(&format!(r#""designated_outputs":[{value}]"#)));
+        record.take(InOrder, "PUT", area, &edit(&format!(r#""region_type":{value}"#)));
+        record.take(InOrder, "PUT", area, &edit(&format!(r#""colour":{value}"#)));
+        record.take(InOrder, "POST", "/v1/evolution/config", &format!(r#"{{"config":{value}}}"#));
+        record.take(InOrder, "POST", "/v1/training/shock", &format!(r#"{{"shock":{value}}}"#));
+    }
+    for fields in [
+        r#"{"zebra":null,"colour":1}"#,
+        r#"{"zebra":1,"source":"author"}"#,
+        r#"{"colour":1,"source":"author"}"#,
+        r#"{"source":"author","kind":"Wobbly"}"#,
+        r#"{"kind":"Misc","signed":1,"frame":2}"#,
+    ] {
+        record.take(InOrder, "PUT", area, &entry(fields));
+        record.take(InOrder, "POST", area, &created(fields));
+    }
+
+    let morphology = "/v1/morphology/morphology";
+    let pair = r#"[[[1,"*","?"],["?+1","1..3","!"]]]"#;
+    let parameters = [
+        format!(r#"{{"patterns":{pair}}}"#),
+        format!(r#"{{"patterns":{pair},"vectors":[[1,0,0]]}}"#),
+        format!(r#"{{"patterns":{pair},"other":1}}"#),
+        format!("[{pair}]"),
+        pair.to_string(),
+        r#"{"patterns":[]}"#.to_string(),
+        r#"{"patterns":null}"#.to_string(),
+        r#"{"patterns":[1]}"#.to_string(),
+        r#"{"patterns":[[[null,"*","*"],["*","*","*"]]]}"#.to_string(),
+        r#"{"patterns":[[["*",{"a":1},"*"],["*","*","*"]]]}"#.to_string(),
+        r#"{"patterns":[[["*","*",1.5],["*","*","*"]]]}"#.to_string(),
+        r#"{"patterns":[[["*","*","*"],[-1,"*","*"]]]}"#.to_string(),
+        r#"{"patterns":[[["*","*","*"],["x","*",true]]]}"#.to_string(),
+        r#"{"vectors":[[1,0,-1]]}"#.to_string(),
+        r#"{"vectors":[[1,0,-1]],"other":1}"#.to_string(),
+        r#"{"vectors":[[3000000000,0,0]]}"#.to_string(),
+        r#"{"vectors":[[1.0,0,0]]}"#.to_string(),
+        r#"{"vectors":[[0,0]]}"#.to_string(),
+        r#"{"vectors":null}"#.to_string(),
+        r#"{"vectors":[]}"#.to_string(),
+        "[[1,2,3],[0,0,1]]".to_string(),
+        "[[]]".to_string(),
+        "[]".to_string(),
+        "[5]".to_string(),
+        "[null]".to_string(),
+        "{}".to_string(),
+        r#"{"seed":5}"#.to_string(),
+        r#"{"seed":null}"#.to_string(),
+        r#"{"seed":-5}"#.to_string(),
+        r#"{"seed":5,"other":1}"#.to_string(),
+        r#"{"functions":[]}"#.to_string(),
+        r#""functions""#.to_string(),
+        "5".to_string(),
+        "null".to_string(),
+    ];
+    for kind in ["patterns", "vectors", "randomizer", "composite", "functions"] {
+        for (at, parameters) in parameters.iter().enumerate() {
+            let name = format!("{kind} {at}");
+            let body = format!(r#"{{"morphology_name":"{name}","morphology_type":"{kind}","morphology_parameters":{parameters}}}"#);
+            record.take(InOrder, "POST", morphology, &body);
+        }
+    }
+    for body in [
+        r#"{"morphology_name":"m","morphology_type":"vectors"}"#,
+        r#"{"morphology_name":"patterns 0","morphology_type":"patterns","morphology_parameters":{"patterns":[1]}}"#,
+        r#"{"morphology_name":"patterns 0","morphology_type":"vectors","morphology_parameters":{"vectors":[[0,0,1]]}}"#,
+    ] {
+        record.take(InOrder, "PUT", morphology, body);
+    }
+    for name in ["patterns 0", "vectors 13", "randomizer 26", "All to All"] {
+        let named = format!(r#"{{"morphology_name":"{name}"}}"#);
+        record.take(InOrder, "POST", "/v1/morphology/morphology_properties", &named);
+        record.take(InOrder, "GET", &format!("/v1/morphology/info/{}", name.replace(' ', "%20")), "");
+    }
+
+    let cortical_area = "/v1/cortical_area/cortical_area";
+    let edited = |id: &str, changes: &str| format!(r#"{{"cortical_id":"{id}",{changes}}}"#);
+    for value in VALUES {
+        record.take(InOrder, "PUT", cortical_area, &edited(&fed, &format!(r#""cortical_dimensions":{value}"#)));
+        record.take(
+            InOrder,
+            "PUT",
+            cortical_area,
+            &edited(&fed, &format!(r#""rate_modulated_leak":{{"arm_epoch":{value}}}"#)),
         );
     }
+    record.take(
+        InOrder,
+        "PUT",
+        cortical_area,
+        &edited(&fed, r#""rate_modulated_leak":{"zebra":1,"colour":2,"none":null}"#),
+    );
+    for changes in [
+        r#""neuron_leak_coefficient":2.0"#,
+        r#""neuron_excitability":-1,"neuron_refractory_period":20000000,"neuron_consecutive_fire_count":70000,"neuron_snooze_period":20000000"#,
+        r#""neuron_leak_coefficient":0.1,"neuron_fire_threshold":1.1,"neuron_post_synaptic_potential":0.3,"cortical_sub_group":"a/b","neuron_fire_threshold_increment":[0.1,0.2,0.3]"#,
+    ] {
+        record.take(InOrder, "PUT", cortical_area, &edited(&fed, changes));
+    }
+
+    let unit = r#"{"cortical_id":"imis","cortical_type":"IPU","group_id":0,"device_count":1,"coordinates_3d":[0,0,0],"per_device_dimensions":[4,1,10],"data_type_configs_by_subunit":{"0":10}}"#;
+    let (status, _, made) = send(record.address, "POST", cortical_area, unit);
+    assert_eq!(status, 200, "{made}");
+    let made: serde_json::Value = serde_json::from_str(&made).unwrap();
+    let sensor = made["cortical_id"].as_str().expect("an ID").to_string();
+    record.names.push((query(&sensor), "<sensor>"));
+    record.names.push((sensor.replace('/', "\\/"), "<sensor>"));
+    record.names.push((sensor.clone(), "<sensor>"));
+    for (id, name) in [(&fed, "<fed>"), (&feeding, "<feeding>"), (&memory, "<memory>")] {
+        record.names.push((query(id), name));
+    }
+    let gate = r#"{"type":"neuro.leak","magnitude_percent":100.0,"effect_duration_bursts":3,"rest_bursts":0,"graded":false,"driver_cortical_id":"X19fcG93ZXI="}"#;
+    record.take(InOrder, "POST", "/v1/modulator/modulator?modulator_id=Gate", gate);
+    record.take(
+        InOrder,
+        "PUT",
+        cortical_area,
+        &edited(&fed, r#""modulators":["Gate"],"cortical_sub_group":"a/b""#),
+    );
+    for id in [&fed, &feeding, &memory, &POWER.to_string(), &sensor] {
+        record.take(
+            InOrder,
+            "GET",
+            &format!("/v1/cortical_area/parameter_schema?cortical_id={}", query(id)),
+            "",
+        );
+    }
+    record.take(InOrder, "GET", "/v1/cortical_area/parameter_schema", "");
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+    assert_recorded(
+        &record.replies,
+        include_str!("old_formats_over_rest/typed_values.txt"),
+        "typed_values.txt",
+    );
 }

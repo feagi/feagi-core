@@ -13,6 +13,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::cortical_unit::RequestError;
+use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -354,7 +355,7 @@ pub enum CorticalDimensions {
     Axes { x: u32, y: u32, z: u32 },
     /// Each a [`whole_number`], or else invalid too
     Fractions([f64; 3]),
-    Invalid(serde_json::Value),
+    Invalid(Unread),
 }
 
 impl CorticalDimensions {
@@ -444,7 +445,22 @@ pub struct AreaParameter {
     pub update_class: AreaParameterUpdateClass,
     /// What the area asked for has now. Only given if one was asked for, and null if that is not known
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_value: Option<serde_json::Value>,
+    pub current_value: Option<AreaParameterValue>,
+}
+
+/// The value a parameter of a cortical area has, written as reading the area writes it
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum AreaParameterValue {
+    NotKnown,
+    Flag(bool),
+    Whole(i64),
+    Decimal(f64),
+    Text(String),
+    WholePair([i32; 2]),
+    WholeTriple([i64; 3]),
+    Triple([f64; 3]),
+    Texts(Vec<String>),
 }
 
 /// A 2D position as `[x, y]` or `{"x", "y"}`, both of which the old interface took
@@ -525,7 +541,7 @@ pub struct RateLeakChange {
     pub leak_current_max: Option<Option<f32>>,
     /// Settings that are not known, among them `arm_epoch`. Refused unless null
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
 }
 
 /// What to change of a cortical area. Only what is given changes. `area_parameters` describes every key

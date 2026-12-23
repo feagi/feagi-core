@@ -7,6 +7,7 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 use std::collections::HashMap;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::genome_worker::genome_server::requests::pattern_text::{PatternTextError, PatternTexts};
+use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -32,6 +33,44 @@ pub(crate) enum MorphologyDefinitionParameters {
     Vectors(Vec<[i32; 3]>),
     #[serde(rename = "patterns")]
     Patterns(PatternTexts)
+}
+
+/// The `morphology_parameters` of a request. Which of the forms counts depends on `morphology_type`
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum MorphologyParameters {
+    Patterns(PatternsOnly),
+    Vectors {
+        vectors: Vec<[i64; 3]>,
+        /// Says whether they were given beside the vectors, which patterns don't accept
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+        patterns: Option<Unread>,
+        #[serde(flatten)]
+        others: UnknownKeys,
+    },
+    BareVectors(Vec<[i64; 3]>),
+    Randomizer(RandomizerParameters),
+    Other(Unread),
+}
+
+/// `{"patterns": [[[x, y, z], [x, y, z]], ...]}`, with no other key
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum PatternsOnly {
+    #[serde(rename = "patterns")]
+    Patterns(PatternTexts),
+}
+
+/// What a new randomizer can be given
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RandomizerParameters {
+    /// A new one is made up if it is missing
+    pub seed: Option<u64>,
+}
+
+/// A key that is there, so that null differs from a missing one
+fn given<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Unread>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
 /// Errors that creating a morphology can respond with. Written by hand, as the generated errors
@@ -197,7 +236,7 @@ define_request_message_category! {
                 morphology_name: String,
                 r#type: String, "Morphology type",
                 class: String,
-                parameters: serde_json::Value, "Type specific parameters",
+                parameters: MorphologyDefinitionParameters, "Type specific parameters",
                 source: String, "Always genome",
             },
             error: ReadInfoFeagiRequestMessageError,
@@ -211,7 +250,7 @@ define_request_message_category! {
             payload: {
                 morphology_name: String, "Name of the new morphology",
                 morphology_type: String, "vectors, patterns or randomizer. Functions are built in, composite is not implemented",
-                morphology_parameters: serde_json::Value, "Type specific parameters",
+                morphology_parameters: MorphologyParameters, "Type specific parameters",
             },
             response: {
                 status: String,
@@ -229,7 +268,7 @@ define_request_message_category! {
                 morphology_name: String,
                 r#type: String, "Morphology type",
                 class: String,
-                parameters: serde_json::Value, "Type specific parameters",
+                parameters: MorphologyDefinitionParameters, "Type specific parameters",
                 source: String, "Always genome",
             },
             error: CreateMorphologyPropertiesFeagiRequestMessageError,
@@ -262,7 +301,7 @@ define_request_message_category! {
             payload: {
                 morphology_name: String, "Name of the morphology to update",
                 morphology_type: String, "vectors, patterns or randomizer. Functions are built in, composite is not implemented",
-                morphology_parameters: serde_json::Value, "Type specific parameters",
+                morphology_parameters: MorphologyParameters, "Type specific parameters",
             },
             response: {
                 status: String,
@@ -323,7 +362,6 @@ define_request_message_category! {
 // NOTES:
 // MorphologyTypes, List: old responses were bare arrays; wrapped in `types` / `morphologies`.
 // ListTypes, Morphologies: old responses were bare maps; wrapped in `types` / `morphologies`. ListTypes was a stub returning {}.
-// morphology_parameters / parameters left as serde_json::Value; shape depends on morphology_type.
 // MorphologyProperties, MorphologyUsage are reads but live in `create` because the old endpoints were POST.
 // MorphologyUsage: old response was a bare Vec<Vec<String>>; wrapped in `usage` and typed as pairs.
 // Composite parameters may be wrapped as {"composite": {...}} (old code accepted both forms).

@@ -30,29 +30,34 @@ pub(super) const AREA_PARAMETER_CATEGORIES: &[AreaParameterCategory] = &[
     AreaParameterCategory::PostSynapticPotential,
 ];
 
+/// The value an area has now
+type Held = fn(&CorticalAreaInfo) -> f64;
+
 /// The names and values given that are outside the limits of [`area_parameters`]. Dimensions, the number of channels and the neurons per
 /// voxel have errors of their own, so they are not checked here
-pub(super) fn values_out_of_range(changes: &CorticalAreaChanges) -> Vec<(&'static str, f64)> {
+pub(super) fn values_out_of_range(changes: &CorticalAreaChanges) -> Vec<(&'static str, f64, Held)> {
     let most_bursts = f64::from(MOST_PERIOD_BURSTS);
     let most_fires = f64::from(MOST_CONSECUTIVE_FIRES);
     [
-        ("neuron_leak_coefficient", changes.neuron_leak_coefficient, FRACTION),
-        ("neuron_leak_variability", changes.neuron_leak_variability, FRACTION),
-        ("neuron_excitability", changes.neuron_excitability, FRACTION),
+        ("neuron_leak_coefficient", changes.neuron_leak_coefficient, FRACTION, (|area| area.neuron_leak_coefficient) as Held),
+        ("neuron_leak_variability", changes.neuron_leak_variability, FRACTION, (|area| area.neuron_leak_variability) as Held),
+        ("neuron_excitability", changes.neuron_excitability, FRACTION, (|area| area.neuron_excitability) as Held),
         (
             "neuron_refractory_period",
             changes.neuron_refractory_period.map(f64::from),
             0.0..=most_bursts,
+            |area| area.neuron_refractory_period.into(),
         ),
         (
             "neuron_consecutive_fire_count",
             changes.neuron_consecutive_fire_count.map(f64::from),
             0.0..=most_fires,
+            |area| area.neuron_consecutive_fire_count.into(),
         ),
-        ("neuron_snooze_period", changes.neuron_snooze_period.map(f64::from), 0.0..=most_bursts),
+        ("neuron_snooze_period", changes.neuron_snooze_period.map(f64::from), 0.0..=most_bursts, |area| area.neuron_snooze_period.into()),
     ]
     .into_iter()
-    .filter_map(|(name, value, limits)| value.filter(|value| !limits.contains(value)).map(|value| (name, value)))
+    .filter_map(|(name, value, limits, held)| value.filter(|value| !limits.contains(value)).map(|value| (name, value, held)))
     .collect()
 }
 

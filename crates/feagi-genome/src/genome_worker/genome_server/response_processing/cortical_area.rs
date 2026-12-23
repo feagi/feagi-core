@@ -15,6 +15,7 @@ use crate::data::genomes::designer::{
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use super::old_leak::changed_homeostat;
+use crate::genome_worker::genome_server::requests::unread::Unread;
 use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationSettings};
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
@@ -833,10 +834,9 @@ fn refuse_out_of_range<FIQ: FeagiIndexQuantization>(
         return Ok(());
     }
     let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
-    let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
-    // Compared as the 32 bits that are held
-    let is_kept = |name: &str, value: f64| area[name].as_f64().is_some_and(|now| now as f32 == value as f32);
-    let names: Vec<&str> = outside.into_iter().filter(|(name, value)| !is_kept(name, *value)).map(|(name, _)| name).collect();
+    // Compared as the 32 bits that are held. One that is no number at all is never kept
+    let is_kept = |now: f64, value: f64| now.is_finite() && now as f32 == value as f32;
+    let names: Vec<&str> = outside.into_iter().filter(|(_, value, held)| !is_kept(held(&area), *value)).map(|(name, ..)| name).collect();
     if names.is_empty() {
         return Ok(());
     }
@@ -862,7 +862,6 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
     let has_neural = memory.is_some() || legacy_properties(graph, &cortical_id).is_some();
     let has_modulators = graph.can_have_modulators(&cortical_id);
     let modulators = area.properties.modulators.clone().unwrap_or_default();
-    let area = serde_json::to_value(&area).unwrap_or_default();
     parameters.retain(|parameter| {
         let is_neural = matches!(parameter.category, AreaParameterCategory::NeuronFiring | AreaParameterCategory::PostSynapticPotential);
         parameter.applies_to.contains(&area_group) && (has_neural || !is_neural) && (has_modulators || parameter.key != "modulators")
@@ -875,13 +874,57 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
     for parameter in &mut parameters {
         // Reading an area gives its modulators among the properties, and only if it has some
         parameter.current_value = Some(match parameter.key.as_str() {
-            "modulators" => modulators.clone().into(),
-            // Properties leave it out while there is none
-            "cortical_sub_group" => area.get("cortical_sub_group").cloned().unwrap_or_else(|| "".into()),
-            key => area.get(key).cloned().unwrap_or_default(),
+            "modulators" => AreaParameterValue::Texts(modulators.clone()),
+            key => current_value(&area, key),
         });
     }
     Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: Some(id.clone()), area_group: Some(area_group), categories, parameters })
+}
+
+/// What reading the area gives for a parameter. Not known if the area has none
+fn current_value(area: &CorticalAreaInfo, key: &str) -> AreaParameterValue {
+    use AreaParameterValue::{Decimal, Flag, NotKnown, Text, Triple, Whole, WholePair, WholeTriple};
+    let whole = |value: u32| Whole(value.into());
+    let whole_triple = |value: [u32; 3]| WholeTriple(value.map(i64::from));
+    match key {
+        "cortical_name" => Text(area.cortical_name.clone()),
+        "visible" => Flag(area.visible),
+        // Properties leave it out while there is none
+        "cortical_sub_group" => Text(area.cortical_sub_group.clone().unwrap_or_default()),
+        "coordinates_3d" => WholeTriple(area.coordinates_3d.map(i64::from)),
+        "coordinates_2d" => WholePair(area.coordinates_2d),
+        "cortical_dimensions" => whole_triple(area.cortical_dimensions),
+        "cortical_dimensions_per_device" => area.cortical_dimensions_per_device.map_or(NotKnown, whole_triple),
+        "dev_count" => area.dev_count.map_or(NotKnown, whole),
+        "neurons_per_voxel" => whole(area.neurons_per_voxel),
+        "neuron_init_lifespan" => whole(area.neuron_init_lifespan),
+        "neuron_lifespan_growth_rate" => Decimal(area.neuron_lifespan_growth_rate),
+        "neuron_longterm_mem_threshold" => whole(area.neuron_longterm_mem_threshold),
+        "temporal_depth" => area.temporal_depth.map_or(NotKnown, whole),
+        "memory_neuron_cap" => area.memory_neuron_cap.map_or(NotKnown, whole),
+        "ltm_eviction" => area.ltm_eviction.map_or(NotKnown, |eviction| {
+            Text(match eviction {
+                LongTermEviction::LeastRecentlyUsed => "lru".to_string(),
+                LongTermEviction::Never => "none".to_string(),
+            })
+        }),
+        "neuron_fire_threshold" => Decimal(area.neuron_fire_threshold),
+        "neuron_fire_threshold_increment" => Triple(area.neuron_fire_threshold_increment),
+        "neuron_firing_threshold_limit" => Decimal(area.neuron_firing_threshold_limit),
+        "neuron_refractory_period" => whole(area.neuron_refractory_period),
+        "neuron_leak_coefficient" => Decimal(area.neuron_leak_coefficient),
+        "neuron_leak_variability" => Decimal(area.neuron_leak_variability),
+        "neuron_consecutive_fire_count" => whole(area.neuron_consecutive_fire_count),
+        "neuron_snooze_period" => whole(area.neuron_snooze_period),
+        "neuron_mp_charge_accumulation" => Flag(area.neuron_mp_charge_accumulation),
+        "neuron_excitability" => Decimal(area.neuron_excitability),
+        "neuron_post_synaptic_potential" => Decimal(area.neuron_post_synaptic_potential),
+        "neuron_post_synaptic_potential_max" => Decimal(area.neuron_post_synaptic_potential_max),
+        "neuron_degeneracy_coefficient" => Decimal(area.neuron_degeneracy_coefficient),
+        "neuron_psp_uniform_distribution" => Flag(area.neuron_psp_uniform_distribution),
+        "neuron_mp_driven_psp" => Flag(area.neuron_mp_driven_psp),
+        _ => NotKnown,
+    }
 }
 
 /// What the size asked for comes to. None if none was. If memories would be forgotten without a go, the refusal says which
@@ -990,8 +1033,8 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
         .rate_modulated_leak
         .iter()
         .flatten()
-        .flat_map(|block| &block.others)
-        .filter(|(_, value)| !value.is_null())
+        .flat_map(|block| &block.others.0)
+        .filter(|(_, value)| **value == Unread::Given)
         .map(|(key, _)| format!("rate_modulated_leak.{key}"))
         .collect();
     let changes = serde_json::to_value(changes).map_err(|_| Error::InvalidInput)?;

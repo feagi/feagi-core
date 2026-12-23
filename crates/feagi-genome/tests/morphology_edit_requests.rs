@@ -19,13 +19,17 @@ fn ask(brain: &mut RealBrain, request: MorphologyRequests) -> Value {
     serde_json::to_value(block_on_thread(brain.requesters.morphology.make_request(request)).unwrap()).unwrap()
 }
 
+fn parameters_of(parameters: Value) -> MorphologyParameters {
+    serde_json::from_value(parameters).unwrap()
+}
+
 fn create(brain: &mut RealBrain, name: &str, vectors: Value) -> Value {
     ask(
         brain,
         MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage {
             morphology_name: name.to_string(),
             morphology_type: "vectors".to_string(),
-            morphology_parameters: json!({"vectors": vectors}),
+            morphology_parameters: parameters_of(json!({"vectors": vectors})),
         }),
     )
 }
@@ -36,7 +40,7 @@ fn edit(brain: &mut RealBrain, name: &str, kind: &str, parameters: Value) -> Val
         MorphologyRequests::EditMorphology(EditMorphologyFeagiRequestMessage {
             morphology_name: name.to_string(),
             morphology_type: kind.to_string(),
-            morphology_parameters: parameters,
+            morphology_parameters: parameters_of(parameters),
         }),
     )
 }

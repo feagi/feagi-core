@@ -89,7 +89,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                             morphology_name: def.name,
                             r#type: def.morphology_type,
                             class: def.class,
-                            parameters: serde_json::to_value(&def.parameters).unwrap_or(serde_json::Value::Null),
+                            parameters: def.parameters,
                             source: def.source,
                         })),
                         None => MorphologyResponses::ReadInfo(Err(ReadInfoFeagiRequestMessageError::MorphologyNotFound)),
@@ -118,7 +118,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                             morphology_name: def.name,
                             r#type: def.morphology_type,
                             class: def.class,
-                            parameters: serde_json::to_value(&def.parameters).unwrap_or(serde_json::Value::Null),
+                            parameters: def.parameters,
                             source: def.source,
                         })),
                         None => MorphologyResponses::CreateMorphologyProperties(Err(CreateMorphologyPropertiesFeagiRequestMessageError::MorphologyNotFound)),
@@ -165,21 +165,38 @@ type RuleVariant = fn(UserDefinedConnectivityRuleID) -> ConnectivityRuleIdentifi
 /// Reads the type and the parameters of a user defined connectivity rule
 fn rule_from_request<FIQ: FeagiIndexQuantization>(
     morphology_type: &str,
-    parameters: &serde_json::Value,
+    parameters: &MorphologyParameters,
     metadata: GenomeObjectMetadata,
 ) -> Result<(RuleVariant, ConnectivityRuleMappingContainerEnum<FIQ>), CreateMorphologyFeagiRequestMessageError> {
     use CreateMorphologyFeagiRequestMessageError as Error;
+    use MorphologyParameters as Given;
     match morphology_type {
         "vectors" => {
-            let parameters = parse_vector_parameters::<FIQ>(parameters).ok_or(Error::InvalidParameters)?;
+            let (Given::Vectors { vectors, .. } | Given::BareVectors(vectors)) = parameters else {
+                return Err(Error::InvalidParameters);
+            };
+            let parameters = vector_parameters::<FIQ>(vectors).ok_or(Error::InvalidParameters)?;
             Ok((ConnectivityRuleIdentifier::Vector, ConnectivityRuleMappingContainerEnum::Vector(ConnectivityRuleMappingUserContainer::new(parameters, metadata))))
         }
         "patterns" => {
-            let parameters = parse_pattern_parameters(parameters)?;
+            let parameters = match parameters {
+                Given::Patterns(PatternsOnly::Patterns(patterns)) => {
+                    ConnectivityRulePatternParameters::try_from(patterns).map_err(Error::UnreadablePattern)?
+                }
+                // The parameters of another type, and not only a wrong way to write patterns
+                Given::Vectors { vectors, patterns, others }
+                    if others.0.is_empty() && (patterns.is_some() || vectors.iter().flatten().all(|&offset| i32::try_from(offset).is_ok())) =>
+                {
+                    return Err(Error::InvalidParameters)
+                }
+                _ => return Err(Error::PatternsWrongShape),
+            };
             Ok((ConnectivityRuleIdentifier::Pattern, ConnectivityRuleMappingContainerEnum::Pattern(ConnectivityRuleMappingUserContainer::new(parameters, metadata))))
         }
         "randomizer" => {
-            let RandomizerParameters { seed } = serde_json::from_value(parameters.clone()).map_err(|_| Error::InvalidParameters)?;
+            let Given::Randomizer(RandomizerParameters { seed }) = parameters else {
+                return Err(Error::InvalidParameters);
+            };
             let parameters = ConnectivityRuleRandomizerParameters { seed: seed.unwrap_or_else(new_seed) };
             Ok((ConnectivityRuleIdentifier::Randomizer, ConnectivityRuleMappingContainerEnum::Randomizer(ConnectivityRuleMappingUserContainer::new(parameters, metadata))))
         }
@@ -362,44 +379,21 @@ pub(crate) fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &Connecti
     }
 }
 
-/// Parses legacy vector parameters, either `{"vectors": [[x, y, z], ...]}` or a bare
-/// `[[x, y, z], ...]`. None if the shape is wrong or an offset does not fit the quantization
-fn parse_vector_parameters<FIQ: FeagiIndexQuantization>(value: &serde_json::Value) -> Option<ConnectivityRuleVectorParameters<FIQ>> {
-    let vectors = value.get("vectors").unwrap_or(value);
-    let offsets: Vec<[i64; 3]> = serde_json::from_value(vectors.clone()).ok()?;
-
+/// None if an offset does not fit the quantization
+fn vector_parameters<FIQ: FeagiIndexQuantization>(offsets: &[[i64; 3]]) -> Option<ConnectivityRuleVectorParameters<FIQ>> {
     let to_axis = |offset: i64| -> Option<(bool, CorticalAreaVoxelLinearIndex<FIQ::NeuronIndexCountQuant>)> {
         let magnitude = usize::try_from(offset.unsigned_abs()).ok()?;
         Some((offset >= 0, CorticalAreaVoxelLinearIndex::quant_try_from_usize(magnitude).ok()?))
     };
 
-    offsets.into_iter()
-        .map(|[x, y, z]| Some(ConnectivityRuleVectorElement {
+    offsets.iter()
+        .map(|&[x, y, z]| Some(ConnectivityRuleVectorElement {
             x: to_axis(x)?,
             y: to_axis(y)?,
             z: to_axis(z)?,
         }))
         .collect::<Option<Vec<_>>>()
         .map(ConnectivityRuleVectorParameters)
-}
-
-/// Reads legacy pattern parameters: `{"patterns": [[[x, y, z], [x, y, z]], ...]}`
-fn parse_pattern_parameters(value: &serde_json::Value) -> Result<ConnectivityRulePatternParameters, CreateMorphologyFeagiRequestMessageError> {
-    match serde_json::from_value(value.clone()) {
-        Ok(MorphologyDefinitionParameters::Patterns(patterns)) => {
-            ConnectivityRulePatternParameters::try_from(&patterns).map_err(CreateMorphologyFeagiRequestMessageError::UnreadablePattern)
-        }
-        Ok(_) => Err(CreateMorphologyFeagiRequestMessageError::InvalidParameters),
-        Err(_) => Err(CreateMorphologyFeagiRequestMessageError::PatternsWrongShape),
-    }
-}
-
-/// What a new randomizer can be given
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RandomizerParameters {
-    /// A new one is made up if it is missing
-    seed: Option<u64>,
 }
 
 /// Programs that read JSON numbers as 64 bit floats only keep whole numbers of up to 53 bits
