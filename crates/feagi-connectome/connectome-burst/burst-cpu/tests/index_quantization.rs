@@ -221,6 +221,8 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
         properties: SMV2VPlasticDataAxonBundleProperties { mode: PlasticityMode::CoFiring, rule, ..properties },
         delay: SynapticDelay::SHORTEST,
         most_links: None,
+        links_refused: 0,
+        was_ever_full: false,
     };
     edit(&mut engine, learned.into()).unwrap();
 

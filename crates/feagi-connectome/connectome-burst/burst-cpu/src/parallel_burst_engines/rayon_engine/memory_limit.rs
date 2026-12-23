@@ -331,8 +331,8 @@ mod tests {
         }
     }
 
-    /// Resizes as the genome will: everything off, the areas removed and added at their new size, everything back with the adds into one
-    /// area in a row. Asks for room first, and then does it all with exactly that as the limit
+    /// Resizes as the genome does: everything off, the resize command for each area, everything back with the adds into one area in a
+    /// row. Asks for room first, and then does it all with exactly that as the limit
     fn resize_by_steps(neurons: usize, delay: u8, has_twin: bool) {
         let delay = SynapticDelay::new(delay).unwrap();
         let learned = props(3, 1, 1, 1, PlasticityMode::CoFiring);
@@ -432,14 +432,16 @@ mod tests {
             }
             .into(),
         );
-        for id in resized.iter().rev() {
-            brain.remove(*id);
+        for id in &resized {
+            let step = brain.resize_step(*id, neurons);
+            brain.try_resize_detached(step, *id, neurons).unwrap();
         }
         // Each add panics if it is refused
-        brain.add(RESIZED, neurons, Kind::Relay, 1.0);
+        brain.inputs.clear();
+        brain.twins.clear();
         brain.add_memory_input(MEMORY, RESIZED);
         if has_twin {
-            brain.add_twin(TWIN, RESIZED, MEMORY);
+            brain.play_back_into(TWIN, RESIZED, MEMORY);
         }
         try_learned(&mut brain, MEMORY, RESIZED, learned, delay, None).unwrap();
         for (to, bundle, from, delay, is_plastic) in detached {
@@ -457,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resize_in_steps_fits_in_what_the_engine_answers_for_it() {
+    fn a_resize_fits_in_what_the_engine_answers_for_it() {
         for (neurons, delay, has_twin) in [(1, 1, false), (4, 3, false), (40, 1, false), (2, 5, true), (90, 1, true), (300, 8, true)] {
             resize_by_steps(neurons, delay, has_twin);
         }

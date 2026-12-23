@@ -31,6 +31,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             properties,
             delay,
             most_links,
+            links_refused,
+            was_ever_full,
         } = step;
 
         //region Checks, which change nothing
@@ -103,7 +105,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                 memory.keep_pattern_fires(usize::from(window.bursts()));
             }
         }
-        data.learned_mappings.mappings.push(RayonLearnedMapping::new(
+        let mut mapping = RayonLearnedMapping::new(
             source_index,
             destination_index,
             delay,
@@ -114,7 +116,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             source_slots,
             destination_slots,
             destination_neurons,
-        ));
+        );
+        (mapping.links_refused, mapping.was_ever_full) = (links_refused, was_ever_full);
+        // One that was full was counted when it was removed, and is counted as a mapping again
+        let mappings = &mut data.learned_mappings;
+        mappings.filled_removed = mappings.filled_removed.saturating_sub(u32::from(was_ever_full));
+        mappings.mappings.push(mapping);
         Ok(ConnectomeReshapeResultantLearnedMappingAdd)
     }
 }
@@ -125,15 +132,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if let Some(memory) = data.memory_areas.find_mut(area) {
             memory.count_again = true;
         }
-    }
-
-    /// If a learned mapping at either end of this area has a list of modulators
-    pub(super) fn has_learned_mapping_list(&self, area: Area<FIQ>, data: &RayonConnectome<FIQ>) -> bool {
-        use connectome_basis::modulation::ModulatorListIndex;
-        data.learned_mappings
-            .mappings
-            .iter()
-            .any(|mapping| (mapping.source == area || mapping.destination == area) && mapping.modulation != ModulatorListIndex::NONE)
     }
 
     /// Takes every learned mapping that is picked. The slots they took at a destination are given back and the mappings behind them move
@@ -168,19 +166,5 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             self.remove_learned_incoming(&destination, place, data)?;
         }
         Ok(())
-    }
-
-    /// Empties the learned mappings that end at an ordinary area that is resized: their links name its neurons by place. Their notes are
-    /// sized anew for the new number of neurons, and their sources count again
-    pub(super) fn empty_learned_mappings_into(&self, area: Area<FIQ>, new_neurons: usize, data: &mut RayonConnectome<FIQ>) {
-        let mut sources = Vec::new();
-        for mapping in data.learned_mappings.mappings.iter_mut().filter(|mapping| mapping.destination == area) {
-            let slots = mapping.source_slots;
-            mapping.empty(slots, 0, new_neurons);
-            sources.push(mapping.source);
-        }
-        for source in sources {
-            Self::count_again(data, source);
-        }
     }
 }

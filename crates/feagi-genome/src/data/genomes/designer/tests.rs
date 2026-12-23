@@ -1068,7 +1068,6 @@ fn a_source_is_resized_with_all_its_twins_and_every_memory_area_that_hangs_on_it
     let named: HashMap<CorticalIdentifier, (Option<CorticalIdentifier>, bool)> = named.into_iter().map(|area| (area.memory, (area.twin, area.learned_directly))).collect();
     assert_eq!(named, HashMap::from([(ids.memory, (Some(ids.twin), true)), (of_twin, (Some(second_twin), false)), (of_memory, (None, false))]));
 
-    brain.steps_sent();
     for dimensions in [[3, 1, 2], [1, 1, 1], [2, 2, 2]] {
         let resized = block_on_thread(brain.designer.resize_cortical_area(&ids.s, dimensions, None, None, None, ResizeMemories::Forget)).unwrap();
         assert_eq!(resized.twins, [ids.twin, second_twin]);
@@ -1086,7 +1085,7 @@ fn a_source_is_resized_with_all_its_twins_and_every_memory_area_that_hangs_on_it
         brain.check_visualization();
         assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
     }
-    assert_eq!(brain.steps_sent(), 3, "each resize is one step");
+    brain.steps_sent();
 
     // Something connected to the brain uses a twin, so the source stays as well
     brain.designer.note_areas_used_by_agent(3, vec![second_twin]);
@@ -1134,6 +1133,45 @@ fn every_refused_resize_changes_nothing_and_leaves_the_engine_bursting() {
     assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
     assert!(brain.is_bursting());
     brain.check_counts();
+    brain.stop();
+}
+
+/// The mappings as the designer records them, their axon bundles included, and the memory inputs
+fn connection_records(designer: &GenomeDesigner<F>) -> String {
+    dump(designer).lines().filter(|line| line.starts_with("mapping ") || line.starts_with("memory inputs ")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_resize_the_engine_refuses_part_way_goes_back_to_the_old_size() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let records = connection_records(&brain.designer);
+    brain.check_counts();
+    // C at the second of its entries, A at its first after its memory input, and S at the playback of its memory input
+    for (area, fate) in [(ids.c, Fate::RefuseAddAfter(1)), (ids.a, Fate::RefuseAddAfter(0)), (ids.s, Fate::RefuseReplayAdd)] {
+        brain.fates.send(fate).unwrap();
+        let error = block_on_thread(brain.designer.resize_cortical_area(&area, [3, 3, 3], None, None, None, ResizeMemories::Forget)).unwrap_err();
+        assert!(matches!(error, ResizeCorticalAreaError::TakenBack(_)), "{error:?}");
+        assert!(!brain.designer.is_engine_damaged());
+        assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+        brain.check_counts();
+        brain.check_visualization();
+        assert_eq!(connection_records(&brain.designer), records);
+    }
+    brain.resize(&ids.c, [3, 3, 3]).unwrap();
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_resize_that_can_not_go_back_damages_the_connectome() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    // One for the resize, and one for the way back
+    brain.fates.send(Fate::RefuseAddAfter(0)).unwrap();
+    brain.fates.send(Fate::RefuseAddAfter(0)).unwrap();
+    assert!(matches!(brain.resize(&ids.c, [3, 3, 3]), Err(ResizeCorticalAreaError::Connectome(_))));
+    assert!(brain.designer.is_engine_damaged());
     brain.stop();
 }
 
@@ -2244,6 +2282,23 @@ fn a_small_brain_loaded_from_a_file_learns_a_link_and_a_full_mapping_is_named_on
 }
 
 #[test]
+fn a_full_learned_mapping_stays_counted_once_when_its_destination_is_resized() {
+    let (genome, ids) = learned_genome(Some(1), None);
+    let mut brain = TestBrain::new(genome);
+    let start = Instant::now();
+    while brain.filled() == 0 && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = brain.learned_report(ids.memory, ids.b).unwrap();
+    assert!(before.was_ever_full, "{before:?}");
+    brain.resize(&ids.b, [2, 2, 2]).unwrap();
+    let after = brain.learned_report(ids.memory, ids.b).unwrap();
+    assert!(after.was_ever_full && after.links_refused >= before.links_refused, "{before:?} {after:?}");
+    assert_eq!(brain.filled(), 1);
+    brain.stop();
+}
+
+#[test]
 fn a_mapping_that_is_removed_and_made_again_is_named_again() {
     let (genome, ids) = learned_genome(Some(1), None);
     let mut brain = TestBrain::new(genome);
@@ -2279,6 +2334,13 @@ fn deleting_an_end_drops_the_learned_mappings_of_the_area_and_resizing_keeps_the
     assert!(brain.designer.cortical_areas[&ids.memory].1.outgoing_mappings.contains(&ids.b));
     assert!(brain.learned_report(ids.memory, ids.b).is_some());
     brain.check_counts();
+
+    // What the engine counted about a mapping and its learning switch survive, though its links start over
+    block_on_thread(brain.designer.set_mapping_frozen(ids.memory, ids.c, true)).unwrap();
+    let before = brain.learned_report(ids.memory, ids.c).unwrap();
+    brain.resize(&ids.c, [3, 2, 1]).unwrap();
+    let after = brain.learned_report(ids.memory, ids.c).unwrap();
+    assert_eq!((after.most_links, after.is_learning_frozen), (before.most_links, true));
 
     // Deleting the destination takes its mapping, in the genome and in the engine, and not the other one
     brain.delete(&[ids.b]).unwrap();

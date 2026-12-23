@@ -144,6 +144,8 @@ pub(super) fn try_learned(
         properties,
         delay,
         most_links: most_links.and_then(NonZeroU32::new),
+        links_refused: 0,
+        was_ever_full: false,
     };
     match block_on_thread(brain.engine.run_connectome_edit(step.into())) {
         Ok(_) => Ok(()),
@@ -1168,7 +1170,8 @@ fn a_mapping_with_a_list_of_modulators_keeps_its_areas_from_being_removed_or_res
     // Only a learned mapping is attached to ORD
     assert!(matches!(brain.try_remove(ORD), Err(RemoveError::CorticalAreaStillConnected(_))));
     give_reward_list(&mut brain, MEM, ORD);
-    assert!(matches!(brain.try_resize(ORD, 5), Err(RemoveError::ResizeBundleHasMappingList(_))));
+    let step = brain.resize_step(ORD, 5);
+    assert!(matches!(brain.run_resize(step), Err(RemoveError::CorticalAreaStillConnected(_))));
     assert_eq!(links(&mut brain, MEM, ORD), []);
 }
 
