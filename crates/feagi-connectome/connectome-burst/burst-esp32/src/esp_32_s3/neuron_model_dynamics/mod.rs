@@ -85,9 +85,11 @@ pub struct NeuronBlock<'a, NM: NeuronModel> {
     /// Goes in as the charge kept plus the input. Comes out as the outgoing potential of a neuron that fires, and as the
     /// charge kept by one that doesn't
     pub potentials: &'a mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+    /// Or none, where the settings of the area never change it from the default
     pub internal: &'a mut [NM::NeuronDataInternal],
     /// Or none, where all neurons of the area have the default
     pub variance: &'a [NM::NeuronDataVariance],
+    /// Or none, where the neurons of the area don't share their potential
     pub inverse_outgoing_connection_counts: &'a [InverseOutgoingConnectionCount<NM::MembranePotentialQuant>],
     /// Which neurons can change without input. All of them once a brain is loaded or edited, then the rules keep it up to
     /// date. A block with neither input nor busy neurons can be passed over: nothing in it changes and none of it fires
@@ -150,9 +152,9 @@ where
     {
         let neurons = block.potentials.len();
         debug_assert!(neurons <= NEURONS_PER_BLOCK);
-        debug_assert!(neurons == block.internal.len());
+        debug_assert!(block.internal.is_empty() || neurons == block.internal.len());
         debug_assert!(block.variance.is_empty() || neurons == block.variance.len());
-        debug_assert!(neurons == block.inverse_outgoing_connection_counts.len());
+        debug_assert!(universal_properties.is_psp_uniform || neurons == block.inverse_outgoing_connection_counts.len());
 
         let firing = Self::process_model_block_dynamics(block, got_input, cortical_properties, area_values);
         let (potentials, shares) = (&mut *block.potentials, block.inverse_outgoing_connection_counts);

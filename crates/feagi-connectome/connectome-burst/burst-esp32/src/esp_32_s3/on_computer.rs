@@ -1,0 +1,396 @@
+//! Makes the arrays of the engine from what the core describes areas and mappings with. Runs on a computer only
+
+// Here and not in `lib.rs`, so that nothing else of the engine can reach a heap
+extern crate alloc;
+
+use self::alloc::vec;
+use self::alloc::vec::Vec;
+use super::connectome::*;
+use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
+use super::neuron_model_dynamics::{InverseOutgoingConnectionCount, NeuronS3Dynamics};
+use super::synapse_dynamics::S3Row;
+use connectome_basis::neuron_layout::NeuronLayoutParameters;
+use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::{NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::{NMFeagiLegacyQuantEnum, NMFeagiLegacyQuantKind};
+use connectome_basis::neuron_models::neuron_models::NMEnum;
+use connectome_basis::neuron_models::neuron_models::NMKind;
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::spike_train::BURSTS_PER_WORD;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use connectome_basis::synapse_models::voxel_to_voxel::EngineSynapseIndex;
+use feagi_basis::collections::quant_indexed::quant_indexed::{QuantIndexedSlice, QuantIndexedSliceMut};
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::BurstIndex;
+
+/// Why a brain can't run on this engine. What was added before stays usable
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum S3FillingError {
+    #[error("The ESP32-S3 engine doesn't run this neuron model yet")]
+    UnsupportedNeuronModel,
+    #[error("The ESP32-S3 engine doesn't run synapses that learn yet")]
+    UnsupportedSynapseModel,
+    #[error("The ESP32-S3 engine doesn't run delays of more than one burst yet")]
+    UnsupportedDelay,
+    #[error("The mapping names a cortical area that wasn't added")]
+    UnknownCorticalArea,
+    #[error("The connectivity rule was made for cortical areas of another size")]
+    MismatchedCorticalAreaSize,
+    #[error("The stored data doesn't fit what it is for")]
+    InvalidStoredData,
+    #[error("There are {needed} {what}, and the index quantization counts to {most}")]
+    ExceedsIndexQuantization { what: &'static str, needed: usize, most: usize },
+}
+
+/// One neuron model's areas and the data of their neurons
+struct ModelOnComputer<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> {
+    areas: Vec<S3CorticalModelElement<FIQ, NM>>,
+    internal: Vec<NM::NeuronDataInternal>,
+    variance: Vec<NM::NeuronDataVariance>,
+}
+
+/// Takes areas and mappings in the order a brain gives them, then turns into what the engine runs
+pub struct S3ConnectomeFiller<FIQ: FeagiIndexQuantization> {
+    table_cortical: Vec<S3TableCorticalElement<FIQ>>,
+    exclusive_power_float_32: ModelOnComputer<FIQ, NMExclusivePowerQuantFloat32>,
+    feagi_legacy_32_bit: ModelOnComputer<FIQ, NMFeagiLegacyQuantStandard32Bit>,
+    number_neurons: usize,
+    number_potentials: usize,
+    number_spike_train_words: usize,
+    /// How many synapses leave each neuron, by engine neuron
+    synapses_out: Vec<usize>,
+    table_axon_bundle: Vec<S3TableAxonBundleElement<FIQ>>,
+    parts: Vec<S3SynapsesShape<FIQ>>,
+    rows: Vec<S3Row<FIQ>>,
+    list_starts: Vec<EngineSynapseIndex<FIQ::SynapseIndexCountQuant>>,
+    list_destinations: Vec<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>>,
+}
+
+impl<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> Default for ModelOnComputer<FIQ, NM> {
+    fn default() -> Self {
+        Self {
+            areas: vec![],
+            internal: vec![],
+            variance: vec![],
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> Default for S3ConnectomeFiller<FIQ> {
+    fn default() -> Self {
+        Self {
+            table_cortical: vec![],
+            exclusive_power_float_32: Default::default(),
+            feagi_legacy_32_bit: Default::default(),
+            number_neurons: 0,
+            number_potentials: 0,
+            number_spike_train_words: 0,
+            synapses_out: vec![],
+            table_axon_bundle: vec![],
+            parts: vec![],
+            rows: vec![],
+            list_starts: vec![],
+            list_destinations: vec![],
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
+    pub fn add_cortical_area(
+        &mut self,
+        neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
+    ) -> Result<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, S3FillingError> {
+        match neurogenesis {
+            NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(neurogenesis)) => {
+                let kind = NMKind::ExclusivePower(NMExclusivePowerQuantKind::Float32(NMExclusivePowerQuantFloat32));
+                self.add_area_of_model(neurogenesis, kind, |filler| &mut filler.exclusive_power_float_32)
+            }
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(neurogenesis)) => {
+                let kind = NMKind::FeagiLegacy(NMFeagiLegacyQuantKind::Standard32Bit(NMFeagiLegacyQuantStandard32Bit));
+                self.add_area_of_model(neurogenesis, kind, |filler| &mut filler.feagi_legacy_32_bit)
+            }
+            _ => Err(S3FillingError::UnsupportedNeuronModel),
+        }
+    }
+
+    fn add_area_of_model<NM: S3NeuronModel<FIQ>>(
+        &mut self,
+        neurogenesis: &NeurogenesisStorageOrGenerator<FIQ, NM>,
+        kind: NMKind,
+        model: fn(&mut Self) -> &mut ModelOnComputer<FIQ, NM>,
+    ) -> Result<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, S3FillingError> {
+        match neurogenesis {
+            NeurogenesisStorageOrGenerator::Generator(generator) => self.add_area_from_method(generator, kind, model),
+            NeurogenesisStorageOrGenerator::Storage(storage) => self.add_area_from_method(storage, kind, model),
+        }
+    }
+
+    fn add_area_from_method<NM: S3NeuronModel<FIQ>>(
+        &mut self,
+        method: &impl NeurogenesisMethod<FIQ, NM>,
+        neuron_model: NMKind,
+        model: fn(&mut Self) -> &mut ModelOnComputer<FIQ, NM>,
+    ) -> Result<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, S3FillingError> {
+        let layout = method.get_neuron_layout().clone();
+        method.check_against_layout(&layout).map_err(|_| S3FillingError::InvalidStoredData)?;
+        let properties = method.copy_editable_cortical_properties();
+        let number_neurons = layout.get_number_neurons_to_allocate_for();
+        let neurons = number_neurons.quant_to_usize();
+        let words_per_neuron = NM::Dynamics::spike_train_bursts(&properties.cortical_properties).div_ceil(BURSTS_PER_WORD as usize);
+
+        // Everything that can fail comes before the first change
+        let cortical_index = index(self.table_cortical.len(), "cortical areas")?;
+        let area = S3TableCorticalElement {
+            neuron_model,
+            model_cortical_index: index(model(self).areas.len(), "cortical areas")?,
+            number_neurons,
+            first_engine_neuron: index(self.number_neurons, "neurons")?,
+            first_potential: index(self.number_potentials, "neurons")?,
+            first_block: index(self.number_blocks(), "neurons")?,
+            first_spike_train_word: index(self.number_spike_train_words, "bursts to look back at")?,
+            spike_train_words_per_neuron: index(words_per_neuron, "bursts to look back at")?,
+            first_share: match properties.universal_properties.is_psp_uniform {
+                true => None,
+                false => Some(index(self.number_shares(), "neurons")?),
+            },
+            is_lowered_by_negative_input: NM::Dynamics::is_lowered_by_negative_input(&properties.cortical_properties),
+        };
+        // The next area starts at a whole group again. Its index is checked when it is added
+        let number_potentials = (area.potentials().end).next_multiple_of(NEURONS_PER_GROUP);
+        index::<PotentialIndex<FIQ::NeuronIndexCountQuant>>(area.potentials().end, "neurons")?;
+        index::<SpikeTrainWordIndex<FIQ::SynapseIndexCountQuant>>(area.spike_train_words().end, "bursts to look back at")?;
+
+        let local_indexes = || (0..neurons).map(CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked);
+        let internal: Vec<_> = local_indexes().map(|neuron| method.spawn_neuron_data_at(&layout, &neuron).0).collect();
+        let variance: Vec<_> = local_indexes()
+            .map(|neuron| NM::generate_neuron_variance::<FIQ>(&neuron, &layout, &properties.cortical_variance))
+            .collect();
+        let is_internal_needed = NM::changes_internal(&properties.cortical_properties) || internal.iter().any(NM::is_internal_needed);
+        let is_variance_needed = variance.iter().any(NM::is_variance_needed);
+
+        let model = model(self);
+        let first_internal = is_internal_needed.then(|| QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(model.internal.len()));
+        let first_variance = is_variance_needed.then(|| QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(model.variance.len()));
+        if is_internal_needed {
+            model.internal.extend(internal);
+        }
+        if is_variance_needed {
+            model.variance.extend(variance);
+        }
+        model.areas.push(S3CorticalModelElement {
+            cortical_index,
+            layout,
+            area_values: NM::Dynamics::process_model_cortical_area_properties(&properties.cortical_properties),
+            properties,
+            first_internal,
+            first_variance,
+        });
+        self.number_neurons += neurons;
+        self.number_potentials = number_potentials;
+        self.number_spike_train_words = area.spike_train_words().end;
+        self.synapses_out.resize(self.number_neurons, 0);
+        self.table_cortical.push(area);
+        Ok(cortical_index)
+    }
+
+    fn number_blocks(&self) -> usize {
+        self.table_cortical.last().map_or(0, |area| area.blocks().end)
+    }
+
+    fn number_shares(&self) -> usize {
+        let last = self.table_cortical.iter().rfind(|area| area.first_share.is_some());
+        last.map_or(0, |area| place(area.first_share, area.neurons()).end)
+    }
+
+    pub fn add_mapping(
+        &mut self,
+        source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        delay: SynapticDelay,
+    ) -> Result<(), S3FillingError> {
+        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(synaptogenesis)) = synaptogenesis else {
+            return Err(S3FillingError::UnsupportedSynapseModel);
+        };
+        if delay != SynapticDelay::SHORTEST {
+            return Err(S3FillingError::UnsupportedDelay);
+        }
+        synaptogenesis.check_against_rule().map_err(|_| S3FillingError::InvalidStoredData)?;
+        let area = |index: EngineCorticalIndex<_>| self.table_cortical.get(index.quant_to_usize()).ok_or(S3FillingError::UnknownCorticalArea);
+        let (source_area, destination_area) = (area(source)?, area(destination)?);
+        let rule = synaptogenesis.connectivity_rule();
+        if rule.source_layout().get_number_neurons_to_allocate_for() != source_area.number_neurons
+            || rule.destination_layout().get_number_neurons_to_allocate_for() != destination_area.number_neurons
+        {
+            return Err(S3FillingError::MismatchedCorticalAreaSize);
+        }
+
+        let parts = split_into_parts(rule, source_area.neurons(), destination_area.neurons());
+        // The most it can add of each kind, before the first change
+        let (rows, synapses) = (
+            parts.len() * (source_area.neurons() + 1),
+            parts.iter().flatten().map(Vec::len).sum::<usize>(),
+        );
+        index::<EngineSynapseIndex<FIQ::SynapseIndexCountQuant>>(self.list_destinations.len() + synapses, "synapses")?;
+        index::<SourceEntryIndex<FIQ::SynapseIndexCountQuant>>(self.list_starts.len().max(self.rows.len()) + rows, "synapses")?;
+        index::<FIQ::AxonBundleIndexCountQuant>(self.table_axon_bundle.len(), "mappings")?;
+
+        let first_engine_neuron = source_area.first_engine_neuron.quant_to_usize();
+        let is_same_size = source_area.number_neurons == destination_area.number_neurons;
+        let first_part = index(self.parts.len(), "mappings")?;
+        for part in parts {
+            for (neuron, destinations) in part.iter().enumerate() {
+                self.synapses_out[first_engine_neuron + neuron] += destinations.len();
+            }
+            self.add_part(part, is_same_size);
+        }
+        self.table_axon_bundle.push(S3TableAxonBundleElement {
+            source,
+            destination,
+            properties: synaptogenesis.axon_bundle_properties().clone(),
+            first_part,
+            parts_end: index(self.parts.len(), "mappings")?,
+        });
+        Ok(())
+    }
+
+    /// Stores the destinations of each source neuron in the smallest shape that can hold them
+    fn add_part(&mut self, part: Vec<Vec<usize>>, is_same_size: bool) {
+        let is_in_a_row = |list: &Vec<usize>| list.windows(2).all(|pair| pair[1] == pair[0] + 1);
+        let shape = if is_same_size && part.iter().enumerate().all(|(neuron, list)| list[..] == [neuron]) {
+            S3SynapsesShape::OneToOne
+        } else if part.iter().all(is_in_a_row) {
+            let first = self.rows.len();
+            self.rows.extend(part.iter().map(|list| S3Row {
+                first_destination: QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(list.first().copied().unwrap_or(0)),
+                count: QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(list.len()),
+            }));
+            S3SynapsesShape::Rows(QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(first))
+        } else {
+            let first = self.list_starts.len();
+            for list in &part {
+                self.list_starts
+                    .push(EngineSynapseIndex::quant_from_usize_unchecked(self.list_destinations.len()));
+                self.list_destinations.extend(
+                    list.iter()
+                        .map(|destination| CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(*destination)),
+                );
+            }
+            self.list_starts
+                .push(EngineSynapseIndex::quant_from_usize_unchecked(self.list_destinations.len()));
+            S3SynapsesShape::Lists(QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(first))
+        };
+        self.parts.push(shape);
+    }
+
+    /// What it holds, ready to run. The memory is never given back
+    pub fn finish(self) -> S3Connectome<FIQ> {
+        let mut shares = vec![];
+        let mut busy = vec![];
+        for area in &self.table_cortical {
+            if area.first_share.is_some() {
+                let first = area.first_engine_neuron.quant_to_usize();
+                let counts = self.synapses_out[first..first + area.neurons()].iter();
+                shares.extend(counts.map(|count| {
+                    InverseOutgoingConnectionCount::new_from_count::<FIQ>(QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(*count))
+                }));
+            }
+            busy.extend(
+                area.blocks_with_neurons()
+                    .map(|(_, neurons)| NeuronMask::first(neurons.len().min(NEURONS_PER_BLOCK))),
+            );
+        }
+        let number_blocks = busy.len();
+        S3Connectome {
+            neurons: S3NeuronArrays {
+                table_cortical: QuantIndexedSliceMut::new(self.table_cortical.leak()),
+                potentials: aligned_zeros(self.number_potentials),
+                sums: aligned_zeros(self.number_potentials),
+                shares: shares.leak(),
+                spike_trains: vec![0; self.number_spike_train_words].leak(),
+                fired: vec![NeuronMask::NONE; number_blocks].leak(),
+                got_input: vec![NeuronMask::NONE; number_blocks].leak(),
+                busy: busy.leak(),
+            },
+            models: S3NeuronModelCollections {
+                exclusive_power_float_32: self.exclusive_power_float_32.finish(),
+                feagi_legacy_32_bit: self.feagi_legacy_32_bit.finish(),
+            },
+            axon_bundles: S3AxonBundles {
+                table_axon_bundle: QuantIndexedSlice::new(self.table_axon_bundle.leak()),
+                parts: self.parts.leak(),
+                rows: QuantIndexedSlice::new(self.rows.leak()),
+                list_starts: QuantIndexedSlice::new(self.list_starts.leak()),
+                list_destinations: QuantIndexedSlice::new(self.list_destinations.leak()),
+            },
+            burst_index: BurstIndex::default(),
+            burst_index_started_over: false,
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> ModelOnComputer<FIQ, NM> {
+    fn finish(self) -> S3NeuronModelCollection<FIQ, NM> {
+        S3NeuronModelCollection {
+            areas: QuantIndexedSliceMut::new(self.areas.leak()),
+            internal: self.internal.leak(),
+            variance: self.variance.leak(),
+        }
+    }
+}
+
+/// `position` as an index, if its number type can count that far
+fn index<I: QuantizedUnsignedIntegerTrait>(position: usize, what: &'static str) -> Result<I, S3FillingError> {
+    if position > I::QUANT_MAX_USIZE {
+        return Err(S3FillingError::ExceedsIndexQuantization {
+            what,
+            needed: position,
+            most: I::QUANT_MAX_USIZE,
+        });
+    }
+    Ok(I::quant_from_usize_unchecked(position))
+}
+
+/// Splits synapses into parts so that running one part after another, each from the first source neuron to the last, gives every
+/// destination its inputs in the order the synapses came. For each part and source neuron, its destinations from the first to the last
+fn split_into_parts<FIQ: FeagiIndexQuantization>(
+    rule: &ConnectivityRuleMapperEnum<FIQ>,
+    sources: usize,
+    destinations: usize,
+) -> Vec<Vec<Vec<usize>>> {
+    // The part and source of the synapse before, at each destination
+    let mut before = vec![(0, 0); destinations];
+    let mut parts: Vec<Vec<Vec<usize>>> = vec![];
+    rule.for_each_synapse(|synapse| {
+        let source = synapse.source_neuron_index.quant_to_usize();
+        let destination = synapse.destination_neuron_index.quant_to_usize();
+        let (part, last_source) = &mut before[destination];
+        if source < *last_source {
+            *part += 1;
+        }
+        *last_source = source;
+        if *part == parts.len() {
+            parts.push(vec![vec![]; sources]);
+        }
+        parts[*part][source].push(destination);
+    });
+    // All synapses of a neuron pass on the same, so their order among each other decides nothing
+    parts.iter_mut().flatten().for_each(|list| list.sort_unstable());
+    parts
+}
+
+fn aligned_zeros(potentials: usize) -> &'static mut [Potential] {
+    let memory = vec![Potential::QUANT_ZERO; potentials + NEURONS_PER_GROUP].leak();
+    let start = memory.as_ptr().align_offset(POTENTIALS_ALIGNMENT);
+    &mut memory[start..start + potentials]
+}

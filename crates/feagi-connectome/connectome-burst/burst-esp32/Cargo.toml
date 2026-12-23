@@ -18,7 +18,12 @@ description = "A burst engine for running on the ESP32 family of SOCs"
 
 alloc = [
     "serde/alloc", "heapless/alloc",
-    "feagi-basis/alloc", "connectome-basis/alloc",
+    "feagi-basis/alloc", "connectome-basis/alloc", "burst-basis/alloc",
+]
+# Only so that it builds next to an engine that can add and remove areas. This one can't
+allow-reshape-edits = [
+    "alloc",
+    "burst-basis/allow-reshape-edits",
 ]
 
 # ========================= Platform ========================= #
@@ -31,6 +36,7 @@ esp-32-s3-vector-instructions = []
 
 [dependencies]
 # Sub Crates
+burst-basis = {path = "../burst-basis", default-features = false }
 
 # Connectome Crates
 connectome-basis = {path = "../../connectome-basis", default-features = false }
@@ -44,6 +50,7 @@ paste = { workspace = true}
 serde = {workspace = true} # Required by FeagiError
 heapless = {workspace = true, default-features = false}
 half = {workspace = true, default-features = false, features = ["serde"]} # Required by wrapped decimals
+thiserror = {workspace = true}
 
 [dev-dependencies]
 # The rules of each engine are compared with those of the CPU engine
