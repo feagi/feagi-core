@@ -247,8 +247,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.modulation.keep_graded_charges(&self.table_cortical, &self.neuron_potentials);
     }
 
-    /// Areas whose neurons need something worked out for all of them: those with a modulator of their threshold or chance to fire.
-    /// Must run before the neurons
+    /// What every area works out for all of its neurons before they run. Each area does it in its own neuron model
     pub(super) fn burst_phase_1d_area_dynamics(&mut self) {
         // The data of an area is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;
@@ -940,8 +939,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 // These single vectors are parallelized on to do a phase
 //region Phases
 
-/// Iterating over all cortical areas with cortical level dynamics, which are those that list a modulator of the threshold or of the chance to
-/// fire. Memory areas have a loop of their own
+/// Iterating over all cortical areas, each once, for their cortical level dynamics. The edits that add and remove areas keep it
 pub struct RayonPhase1CorticalDynamics<FIQ: FeagiIndexQuantization> {
     pub cortical_indexes_dynamics: QuantIndexedVector<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>
 }
@@ -1566,13 +1564,6 @@ pub trait RayonNeuronModel: NeuronModel {
     fn spike_train_bursts(_cortical_properties: &Self::CorticalDataProperties) -> usize {
         0
     }
-
-    /// The scratch of an area with these properties, with what the dynamics work out from them filled in
-    fn settled_cortical_scratch<FIQ: FeagiIndexQuantization>(
-        layout: &NeuronLayoutOf<FIQ, Self>,
-        properties: &Self::CorticalDataProperties,
-        internal: &Self::CorticalDataInternal,
-    ) -> Self::CorticalDataScratch;
 }
 
 /// `[function]` after a model names what answers `spike_train_bursts` for it
@@ -1598,19 +1589,6 @@ macro_rules! impl_rayon_neuron_model {
                     data: &RayonDataCorticalModelCollection<FIQ>,
                 ) -> &QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<Self>> {
                     &data.$field
-                }
-
-                fn settled_cortical_scratch<FIQ: FeagiIndexQuantization>(
-                    layout: &NeuronLayoutOf<FIQ, Self>,
-                    properties: &Self::CorticalDataProperties,
-                    internal: &Self::CorticalDataInternal,
-                ) -> Self::CorticalDataScratch {
-                    let mut scratch = <Self as NeuronModel>::generate_cortical_scratch::<FIQ>(layout, properties, internal);
-                    <CPUParallelNeuronDynamics<FIQ, <Self as NeuronModel>::QuantKind> as NeuronCPUParallelDynamics<FIQ, Self>>::process_model_cortical_area_properties(
-                        properties,
-                        &mut scratch,
-                    );
-                    scratch
                 }
 
                 $(

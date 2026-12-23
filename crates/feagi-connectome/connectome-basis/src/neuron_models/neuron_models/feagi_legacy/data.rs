@@ -131,8 +131,7 @@ pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// The chance (0 to 1) in this burst of a neuron at its threshold to fire
     #[serde(skip)]
     pub excitability: NM::MembranePotentialQuant,
-    /// Bursts from one fire of a run to the next, where the fire limit does something. The engine sets this whenever
-    /// the properties of the area are set
+    /// Bursts from one fire of a run to the next, where the fire limit does something. Set in every burst, before the neurons
     #[serde(skip)]
     pub fire_spacing: Option<wrapped::Period<NM::Period>>,
     #[serde(skip)]
