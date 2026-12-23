@@ -1,4 +1,5 @@
 use crate::modulation::FiringFactors;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 
@@ -43,7 +44,7 @@ pub struct NMFeagiLegacyDataCorticalProperties<NM: NMFeagiLegacyTrait> {
     pub excitability: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
 
     #[doc = " How many times in a row a neuron can fire before it must snooze. 0 means no limit"]
-    pub consecutive_fire_count_max: u32,
+    pub consecutive_fire_count_max: NM::FireCount,
 
     #[doc = " How long a neuron snoozes after reaching the consecutive fire limit"]
     pub snooze_period: wrapped::Period<NM::Period>,
@@ -69,7 +70,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalProperties<NM> {
             degeneration: QuantizedDecimalTrait::try_to_quantization(self.degeneration)?,
             firing_threshold_limit: QuantizedDecimalTrait::try_to_quantization(self.firing_threshold_limit)?,
             excitability: QuantizedDecimalTrait::try_to_quantization(self.excitability)?,
-            consecutive_fire_count_max: self.consecutive_fire_count_max,
+            consecutive_fire_count_max: QuantizedUnsignedIntegerTrait::try_from_quantization(self.consecutive_fire_count_max)?,
             snooze_period: QuantizedDecimalTrait::try_to_quantization(self.snooze_period)?,
             is_accumulating_charge: self.is_accumulating_charge,
         })

@@ -34,15 +34,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperKnownList<FIQ> {
         destination_layout: NeuronLayoutVoxel<FIQ>,
         mut known: Vec<(CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>)>,
     ) -> Result<Self, ConnectivityRuleMapperInitError> {
-        let source_neurons = source_layout.get_number_neurons_to_allocate_for().quant_to_usize();
-        let destination_neurons = destination_layout.get_number_neurons_to_allocate_for().quant_to_usize();
+        let source_neurons = source_layout.get_number_neurons_to_allocate_for().quant_to_u64_unchecked();
+        let destination_neurons = destination_layout.get_number_neurons_to_allocate_for().quant_to_u64_unchecked();
 
         let given_pairs = known.len();
         known.retain(|(source, destination)| {
-            source.quant_to_usize() < source_neurons && destination.quant_to_usize() < destination_neurons
+            source.quant_to_u64_unchecked() < source_neurons && destination.quant_to_u64_unchecked() < destination_neurons
         });
-        let number_skipped = SynapseCount::quant_from_usize_unchecked(given_pairs - known.len());
-        let number_pairs = checked_pair_count::<FIQ>(&[known.len()])?;
+        let number_skipped = SynapseCount::from_quantization_clamped((given_pairs - known.len()) as u64);
+        let number_pairs = checked_pair_count::<FIQ, _>(&[known.len() as u64])?;
 
         Ok(Self {
             source_layout,

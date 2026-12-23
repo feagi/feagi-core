@@ -42,11 +42,7 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag:
 /// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would be more neurons than can be
 /// indexed
 pub(crate) fn voxel_dimensions<FIQ: FeagiIndexQuantization>([x, y, z]: [u32; 3]) -> Option<DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
-    let number_neurons = u128::from(x) * u128::from(y) * u128::from(z);
-    if number_neurons == 0 || number_neurons > FIQ::NeuronIndexCountQuant::QUANT_MAX_USIZE as u128 {
-        return None;
-    }
-    Some(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([x as usize, y as usize, z as usize, 1]))
+    NeuronLayoutVoxel::<FIQ>::checked_dimensions([x, y, z, 1]).ok()
 }
 
 /// Why a cortical area could not be resized. Each, except `Connectome`, is found before anything is changed

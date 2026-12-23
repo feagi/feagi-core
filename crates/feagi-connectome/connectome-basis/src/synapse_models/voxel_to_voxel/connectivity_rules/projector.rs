@@ -1,3 +1,4 @@
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::positions_below;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
@@ -10,7 +11,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// The axis (0 to 2 for X to Z) of the other area that each axis is paired with. Works in both directions, as at
 /// most 2 axes are swapped
-const OTHER_AXIS: [usize; 3] = [0, 1, 2];
+const OTHER_AXIS: [u8; 3] = [0, 1, 2];
 
 /// Connectivity Generator (Voxel to Voxel) that scales the source area onto the destination area,
 /// each axis on its own. Several source voxels share a destination voxel along an axis that gets
@@ -82,36 +83,36 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 pub(super) fn scaled_pair_count<FIQ: FeagiIndexQuantization>(
     source_layout: &NeuronLayoutVoxel<FIQ>,
     destination_layout: &NeuronLayoutVoxel<FIQ>,
-    other_axis: [usize; 3],
+    other_axis: [u8; 3],
 ) -> Result<AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>, ConnectivityRuleMapperInitError> {
     let (source_size, source_density) = voxel_size_and_density(source_layout);
     let (destination_size, destination_density) = voxel_size_and_density(destination_layout);
     // The axes are independent, so the counts per axis can be multiplied
-    let [x, y, z] = [0, 1, 2].map(|axis| number_connected_positions(source_size[axis], destination_size[other_axis[axis]]));
+    let [x, y, z] = [0, 1, 2].map(|axis| number_connected_positions(source_size[axis], destination_size[usize::from(other_axis[axis])]));
     // Every neuron of a source voxel connects to every neuron of its destination voxels
-    checked_pair_count::<FIQ>(&[x, y, z, source_density, destination_density])
+    checked_pair_count::<FIQ, _>(&[x, y, z, source_density, destination_density])
 }
 
 /// One block per source voxel, so nothing can be connected twice
 pub(super) fn scaled_blocks<FIQ: FeagiIndexQuantization>(
     source_layout: &NeuronLayoutVoxel<FIQ>,
     destination_layout: &NeuronLayoutVoxel<FIQ>,
-    other_axis: [usize; 3],
-) -> impl Iterator<Item = ConnectedBlock> + use<FIQ> {
+    other_axis: [u8; 3],
+) -> impl Iterator<Item = ConnectedBlock<FIQ::NeuronIndexCountQuant>> + use<FIQ> {
     let ([source_x, source_y, source_z], _) = voxel_size_and_density(source_layout);
     let (destination_size, _) = voxel_size_and_density(destination_layout);
     let [to_x, to_y, to_z] = other_axis;
 
-    (0..source_z).flat_map(move |z| {
-        let range_z = scaled_positions(z, source_z, destination_size[to_z]);
-        (0..source_y).flat_map(move |y| {
-            let range_y = scaled_positions(y, source_y, destination_size[to_y]);
+    positions_below(source_z).flat_map(move |z| {
+        let range_z = scaled_positions(z, source_z, destination_size[usize::from(to_z)]);
+        positions_below(source_y).flat_map(move |y| {
+            let range_y = scaled_positions(y, source_y, destination_size[usize::from(to_y)]);
             let range_z = range_z.clone();
-            (0..source_x).map(move |x| {
-                let range_x = scaled_positions(x, source_x, destination_size[to_x]);
+            positions_below(source_x).map(move |x| {
+                let range_x = scaled_positions(x, source_x, destination_size[usize::from(to_x)]);
                 // Swapping 2 axes is its own opposite, so this is also where each destination axis comes from
                 let from = [&range_x, &range_y, &range_z];
-                ConnectedBlock { source: [x, y, z], destination: [to_x, to_y, to_z].map(|axis| from[axis].clone()) }
+                ConnectedBlock { source: [x, y, z], destination: [to_x, to_y, to_z].map(|axis| from[usize::from(axis)].clone()) }
             })
         })
     })
@@ -127,59 +128,61 @@ pub(super) fn scaled_blocks<FIQ: FeagiIndexQuantization>(
 /// Every position of the longer one of the two axes belongs to exactly one of the shorter one: its
 /// position times the shorter length, divided by the longer one, rounded down. In whole numbers, so that
 /// it is the same on every platform, and no position can be lost to rounding
-fn scaled_positions(source_position: usize, source_length: usize, destination_length: usize) -> Range<usize> {
-    if destination_length == 0 {
-        0..0
+fn scaled_positions<N: QuantizedUnsignedIntegerTrait>(source_position: N, source_length: N, destination_length: N) -> Range<N> {
+    if destination_length.is_zero() {
+        N::QUANT_ZERO..N::QUANT_ZERO
     } else if source_length >= destination_length {
         let (position, _) = multiply_then_divide(source_position, destination_length, source_length);
-        position..position + 1
+        position..position + N::QUANT_ONE
     } else {
         // All that belong to the source position, from the first that does to the first that belongs to the
         // next one
-        let first_of = |position: usize| {
+        let first_of = |position: N| {
             let (first, remainder) = multiply_then_divide(position, destination_length, source_length);
-            if remainder { first + 1 } else { first }
+            if remainder { first + N::QUANT_ONE } else { first }
         };
-        first_of(source_position)..first_of(source_position + 1)
+        first_of(source_position)..first_of(source_position + N::QUANT_ONE)
     }
 }
 
 /// How many pairs of positions [`scaled_positions`] gives for a whole axis: one for every position of the
 /// longer axis
-fn number_connected_positions(source_length: usize, destination_length: usize) -> usize {
-    if source_length == 0 || destination_length == 0 { 0 } else { source_length.max(destination_length) }
+fn number_connected_positions<N: QuantizedUnsignedIntegerTrait>(source_length: N, destination_length: N) -> N {
+    if source_length.is_zero() || destination_length.is_zero() { N::QUANT_ZERO } else { source_length.max(destination_length) }
 }
 
-/// `value * factor / divisor` rounded down, and if there was a remainder. The result MUST fit a usize.
-/// Only uses numbers wider than that if the product needs it, as those are slow to divide on small chips
-fn multiply_then_divide(value: usize, factor: usize, divisor: usize) -> (usize, bool) {
-    match value.checked_mul(factor) {
+/// `value * factor / divisor` rounded down, and if there was a remainder. The result MUST fit the type.
+/// Only uses 128 bits if the product needs it
+fn multiply_then_divide<N: QuantizedUnsignedIntegerTrait>(value: N, factor: N, divisor: N) -> (N, bool) {
+    let [value, factor, divisor] = [value, factor, divisor].map(N::quant_to_u64_unchecked);
+    let (quotient, remainder) = match value.checked_mul(factor) {
         Some(product) => (product / divisor, product % divisor != 0),
         None => {
-            let (product, divisor) = (value as u128 * factor as u128, divisor as u128);
-            ((product / divisor) as usize, product % divisor != 0)
+            let (product, divisor) = (u128::from(value) * u128::from(factor), u128::from(divisor));
+            ((product / divisor) as u64, product % divisor != 0)
         }
-    }
+    };
+    (N::from_quantization_unchecked(quotient), remainder)
 }
 
 //endregion
 
-/// Lengths whose product does not fit a usize, which no area in a test can have. The rest is tested through
+/// Lengths whose product does not fit 32 bits, which no area in a test can have. The rest is tested through
 /// the rule
-#[cfg(all(test, target_pointer_width = "64"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn huge_axes_are_scaled_exactly() {
-        let (longer, shorter) = (1usize << 40, (1usize << 40) - 3);
+        let (longer, shorter) = (1u32 << 20, (1u32 << 20) - 3);
         assert!(longer.checked_mul(shorter).is_none(), "the product fits, so this tests nothing new");
-        for position in [0, 1, 1 << 39, shorter - 1] {
-            let exact = (position as u128 * shorter as u128 / longer as u128) as usize;
+        for position in [0, 1, 1 << 19, shorter - 1] {
+            let exact = (u64::from(position) * u64::from(shorter) / u64::from(longer)) as u32;
             assert_eq!(scaled_positions(position, longer, shorter), exact..exact + 1);
             // The other way round, each position has those that belong to it, and no other
             let connected = scaled_positions(position, shorter, longer);
-            let belongs_to = |other: usize| (other as u128 * shorter as u128 / longer as u128) as usize;
+            let belongs_to = |other: u32| (u64::from(other) * u64::from(shorter) / u64::from(longer)) as u32;
             assert!(connected.clone().all(|other| belongs_to(other) == position) && !connected.is_empty(), "{position}: {connected:?}");
             assert!(connected.start == 0 || belongs_to(connected.start - 1) < position);
             assert!(connected.end == longer || belongs_to(connected.end) > position);

@@ -1,12 +1,11 @@
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
-    checked_pair_count, numbered_synapses, voxel_size_and_density, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
+    checked_pair_count, voxel_coordinates, voxel_size_and_density, numbered_synapses, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
     ConnectivityRuleMapperInitParameters, VoxelToVoxelGeneratedSynapseMapping,
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use feagi_basis::SeededRandom;
 use serde::{Deserialize, Serialize};
 
@@ -35,10 +34,17 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperRandomizer<FIQ> {
         let ([source_x, source_y, source_z], source_density) = voxel_size_and_density(&source_layout);
         let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
         // Without a destination voxel there is nothing to draw from
-        let drawn_voxels = if destination_size.contains(&0) { 0 } else { 1 };
+        let drawn_voxels = u64::from(!destination_size.iter().any(|length| length.is_zero()));
 
         Ok(Self {
-            number_pairs: checked_pair_count::<FIQ>(&[drawn_voxels, source_x, source_y, source_z, source_density, destination_density])?,
+            number_pairs: checked_pair_count::<FIQ, _>(&[
+                drawn_voxels,
+                source_x.quant_to_u64_unchecked(),
+                source_y.quant_to_u64_unchecked(),
+                source_z.quant_to_u64_unchecked(),
+                source_density.quant_to_u64_unchecked(),
+                destination_density.quant_to_u64_unchecked(),
+            ])?,
             source_layout,
             destination_layout,
             seed,
@@ -90,15 +96,18 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 
         // Goes over the source voxels, then the neurons of each, then the neurons of the voxel drawn for that
         // one. Each pair is worked out from its number alone
+        let [width, height, places, places_per_destination] =
+            [source_x, source_y, source_density, destination_density].map(FIQ::NeuronIndexCountQuant::quant_to_u64_unchecked);
         numbered_synapses((0..self.number_pairs.quant_to_usize()).map(move |pair| {
-            let (source_neuron, destination_place) = (pair / destination_density, pair % destination_density);
-            let (voxel, source_place) = (source_neuron / source_density, source_neuron % source_density);
-            let source_voxel = [voxel % source_x, voxel / source_x % source_y, voxel / source_x / source_y];
+            let pair = pair as u64;
+            let source_neuron = pair / places_per_destination;
+            let destination_place = FIQ::NeuronIndexCountQuant::from_quantization_unchecked(pair % places_per_destination);
+            let (voxel, source_place) = (source_neuron / places, FIQ::NeuronIndexCountQuant::from_quantization_unchecked(source_neuron % places));
+            let source_voxel = [voxel % width, voxel / width % height, voxel / width / height].map(FIQ::NeuronIndexCountQuant::from_quantization_unchecked);
             let destination_voxel = drawn_voxel(self.seed, source_voxel, source_place, destination_size);
             (
-                self.source_layout.voxel_neuron_to_index(&CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(source_voxel), source_place),
-                self.destination_layout
-                    .voxel_neuron_to_index(&CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(destination_voxel), destination_place),
+                self.source_layout.voxel_neuron_to_index(&voxel_coordinates(source_voxel), source_place),
+                self.destination_layout.voxel_neuron_to_index(&voxel_coordinates(destination_voxel), destination_place),
             )
         }))
     }
@@ -110,11 +119,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 /// it is for genomes to keep their wiring!
 const AXIS_SALTS: [u32; 3] = [0, 1, 2];
 
-/// The destination voxel for one neuron of a source voxel
-fn drawn_voxel(seed: u64, source_voxel: [usize; 3], source_place: usize, destination_size: [usize; 3]) -> [usize; 3] {
+/// The destination voxel for one neuron of a source voxel. The seed is a fixed 64 bits, as it is hashed and a
+/// genome means the same wiring at every index level
+fn drawn_voxel<N: QuantizedUnsignedIntegerTrait>(seed: u64, source_voxel: [N; 3], source_place: N, destination_size: [N; 3]) -> [N; 3] {
     let [x, y, z] = source_voxel;
-    let neuron = SeededRandom::from_seed(seed).with_position(x).with_position(y).with_position(z).with_position(source_place);
-    [0, 1, 2].map(|axis| neuron.with(AXIS_SALTS[axis]).below(destination_size[axis]))
+    let neuron = SeededRandom::from_seed(seed)
+        .with_position(x.quant_to_usize())
+        .with_position(y.quant_to_usize())
+        .with_position(z.quant_to_usize())
+        .with_position(source_place.quant_to_usize());
+    [0, 1, 2].map(|axis| N::quant_from_usize_unchecked(neuron.with(AXIS_SALTS[axis]).below(destination_size[axis].quant_to_usize())))
 }
 
 //endregion
