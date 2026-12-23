@@ -17,7 +17,7 @@ use crate::genome_worker::genome_server::requests::unread::{SentBack, Unread, Un
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalXyzI32 {
+pub struct CorticalXyzI32 {
     pub x: i32,
     pub y: i32,
     pub z: i32,
@@ -25,7 +25,7 @@ pub(crate) struct CorticalXyzI32 {
 
 /// An x/y/z triple keyed by axis name (unsigned, used for dimensions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalXyzU32 {
+pub struct CorticalXyzU32 {
     pub x: u32,
     pub y: u32,
     pub z: u32,
@@ -230,11 +230,11 @@ pub struct CorticalAreaInfo {
     pub cortical_dimensions: [u32; 3],
     pub coordinates_3d: [i32; 3],
     pub coordinates_2d: [i32; 2],
-    /// The same as `cortical_group`, as in the old core
+    /// "Sensory", "Motor", "Core", "Memory", "Custom", or "Modulator" for the area a modulator made to be its driver
     pub area_type: String,
     /// "IPU", "OPU", "CORE", "CUSTOM", "MEMORY", "MODULATOR"
     pub cortical_group: String,
-    /// "sensory", "motor", "memory", "custom", "core"
+    /// "ipu", "opu", "memory", "custom", "core"
     pub cortical_type: String,
     pub neuron_count: u64,
     pub synapse_count: u64,
@@ -306,7 +306,7 @@ pub struct CorticalAreaInfo {
 
 /// Geometry and neural parameters of one cortical area, in the shape the Brain Visualizer expects
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaGeometry {
+pub struct CorticalAreaGeometry {
     pub classifier_role: Option<()>, // TODO
     pub scan_twin: bool, // TODO
     pub sensory_hold_last_frame: Option<()>, // TODO
@@ -792,11 +792,11 @@ pub struct ReadOnlyKeys {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cortical_idx: Option<SentBack<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) area_type: Option<SentBack<String>>,
+    pub area_type: Option<SentBack<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cortical_group: Option<SentBack<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) cortical_type: Option<SentBack<String>>,
+    pub cortical_type: Option<SentBack<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) neuron_count: Option<SentBack<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

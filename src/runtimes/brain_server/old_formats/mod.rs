@@ -1,6 +1,7 @@
 //! What the brain server reads and writes as the old interface did, so that its programs go on working. Nothing else
 //! depends on it: the REST server reads and answers as the messages say if it is not given [`OldFormats`]
 
+mod area_words;
 mod body_and_query;
 mod refusals;
 mod replies;

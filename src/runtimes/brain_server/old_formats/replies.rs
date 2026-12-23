@@ -1,7 +1,7 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
-use super::OldCalls;
+use super::{area_words, OldCalls};
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
@@ -53,8 +53,9 @@ struct CreatedUnit<'a> {
     unit_count: u32,
 }
 
-pub(super) fn cortical_area(response: CorticalAreaResponses) -> RestReply<CorticalAreaResponses> {
+pub(super) fn cortical_area(mut response: CorticalAreaResponses) -> RestReply<CorticalAreaResponses> {
     use CorticalAreaResponses::*;
+    area_words::in_reply(&mut response);
     let body = match &response {
         ReadIpu(Ok(reply)) => bare(&reply.cortical_ids),
         ReadOpu(Ok(reply)) => bare(&reply.cortical_ids),
@@ -109,8 +110,9 @@ impl OldCalls for BurstEngineRequestCategory {
 }
 
 impl OldCalls for ConnectomeRequestCategory {
-    fn write(response: ConnectomeResponses) -> RestReply<ConnectomeResponses> {
+    fn write(mut response: ConnectomeResponses) -> RestReply<ConnectomeResponses> {
         use ConnectomeResponses::*;
+        area_words::in_connectome_reply(&mut response);
         let body = match &response {
             ReadPropertiesMappings(Ok(reply)) => bare(&reply.mappings),
             ReadPropertiesDimensions(Ok(reply)) => bare(&reply.dimensions),

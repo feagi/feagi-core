@@ -1769,8 +1769,15 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         cortical_dimensions: dimensions,
         coordinates_3d: [x, y, z],
         coordinates_2d: [x_2d, y_2d],
-        // The old core answers the group here
-        area_type: cortical_group.to_string(),
+        area_type: match cortical_id {
+            CorticalIdentifier::Foundation(_) => "Core",
+            CorticalIdentifier::Processing(_) if CSTProcessingMemory::owns_cortical_identifier(cortical_id) => "Memory",
+            CorticalIdentifier::Processing(_) if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) => "Modulator",
+            CorticalIdentifier::Processing(_) => "Custom",
+            CorticalIdentifier::Sensor(_) => "Sensory",
+            CorticalIdentifier::Motor(_) => "Motor",
+        }
+        .to_string(),
         cortical_group: cortical_group.to_string(),
         cortical_type: cortical_type.to_string(),
         neuron_count: neuron_count_of(area),
@@ -1885,8 +1892,8 @@ fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &
         // Brain Visualizer tells them apart from custom areas by the group
         CorticalIdentifier::Processing(_) if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) => ("MODULATOR", "custom"),
         CorticalIdentifier::Processing(_) => ("CUSTOM", "custom"),
-        CorticalIdentifier::Sensor(_) => ("IPU", "sensory"),
-        CorticalIdentifier::Motor(_) => ("OPU", "motor"),
+        CorticalIdentifier::Sensor(_) => ("IPU", "ipu"),
+        CorticalIdentifier::Motor(_) => ("OPU", "opu"),
     }
 }
 

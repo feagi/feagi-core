@@ -1,6 +1,6 @@
 //! The other forms of a body that the old interface took. A body not in the old form is read as the message says
 
-use super::{as_sent, replies, OldCalls};
+use super::{area_words, as_sent, replies, OldCalls};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaIdList, CorticalAreaPathMatch, CorticalAreaRequestCategory, CorticalAreaRequests, CorticalAreaResponses,
@@ -25,7 +25,7 @@ impl OldCalls for CorticalAreaRequestCategory {
             (CorticalAreaPathMatch::CreateMultiCorticalAreaProperties(_), Some(cortical_id_list)) => {
                 Ok(CreateMultiCorticalAreaPropertiesFeagiRequestMessage::new(CorticalAreaIdList { cortical_id_list }).into())
             }
-            _ => as_sent::<Self>(call, sent),
+            _ => as_sent::<Self>(call, sent).map(area_words::in_request),
         }
     }
 
