@@ -51,7 +51,7 @@ pub fn pairs_if_different(ends: &Ends<'_>, from_axis: [usize; 3]) -> Result<Opti
                 let destination = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([x, y, z].map(|position| position as usize));
                 let to = ends.destination_layout.voxel_neuron_to_index(&destination, 0).quant_to_usize();
                 for rank in 0..source_density {
-                    pairs.push((ends.source_layout.voxel_neuron_to_index(&source, rank as u32).quant_to_usize(), to));
+                    pairs.push((ends.source_layout.voxel_neuron_to_index(&source, QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(rank)).quant_to_usize(), to));
                 }
             }
         }

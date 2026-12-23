@@ -25,6 +25,7 @@ pub mod quant_standard_32_bit {
 
     impl NMFeagiLegacyTrait for NMFeagiLegacyQuantStandard32Bit {
         type Period = f32;
+        type FireCount = u32;
     }
 
     impl NeuronModel for NMFeagiLegacyQuantStandard32Bit {
