@@ -52,9 +52,8 @@ pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
     pub(super) axon_bundles: Vec<Option<AxonBundleDetails<FIQ>>>,
     /// Axon bundle slots of removed ones, which a new one takes before it adds a slot
     axon_bundle_indexes_free: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
-    /// The same in the axon bundle data of each synapse model: the multiplier, then the plastic one
-    axon_bundle_model_free_multiplier: Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>>,
-    axon_bundle_model_free_plastic: Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>>,
+    /// Free axon bundle level slots per synapse model / quant
+    axon_bundle_model_free_slots: Vec<(SMV2VDefinition, Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>>)>,
     /// Free neuron input slots per membrane potential quantization, in order and never touching
     pub(super) input_slots_free: Vec<(DecimalQuantizationLevel, Vec<Range<usize>>)>,
     /// The most bytes the arrays of the engine may hold. Adding an area, adding a mapping and resizing refuse before they would pass it
@@ -106,19 +105,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         self.axon_bundle_indexes_free.push(index);
     }
 
-    fn free_model_bundles(&mut self, definition: SMV2VDefinition) -> &mut Vec<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>> {
-        match definition {
-            SMV2VDefinition::Multiplier(_) => &mut self.axon_bundle_model_free_multiplier,
-            SMV2VDefinition::Plastic(_) => &mut self.axon_bundle_model_free_plastic,
-        }
-    }
-
     pub(super) fn take_free_model_bundle(&mut self, definition: SMV2VDefinition) -> Option<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>> {
-        self.free_model_bundles(definition).pop()
+        free_list_for(&mut self.axon_bundle_model_free_slots, definition).pop()
     }
 
     pub(super) fn give_free_model_bundle(&mut self, definition: SMV2VDefinition, index: SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>) {
-        self.free_model_bundles(definition).push(index);
+        free_list_for(&mut self.axon_bundle_model_free_slots, definition).push(index);
     }
 
     /// If a new area takes a slot of a removed one, and so adds nothing to the table of areas
@@ -133,10 +125,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
     /// The same for its data in a synapse model
     pub(super) fn has_free_model_bundle_slot(&self, definition: SMV2VDefinition) -> bool {
-        match definition {
-            SMV2VDefinition::Multiplier(_) => !self.axon_bundle_model_free_multiplier.is_empty(),
-            SMV2VDefinition::Plastic(_) => !self.axon_bundle_model_free_plastic.is_empty(),
-        }
+        self.axon_bundle_model_free_slots.iter().any(|(known, free)| *known == definition && !free.is_empty())
     }
 
     /// Frees the slot of an area, and its slot among the cortical level data of its neuron model
@@ -147,11 +136,21 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         model_slot: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
     ) {
         self.engine_cortical_area_indexes_free.push(index);
-        match self.cortical_model_free_slots.iter_mut().find(|(k, _)| *k == kind) {
-            Some((_, free)) => free.push(model_slot),
-            None => self.cortical_model_free_slots.push((kind, vec![model_slot])),
-        }
+        free_list_for(&mut self.cortical_model_free_slots, kind).push(model_slot);
     }
+}
+
+/// The free list of the given model / quant, created empty if missing
+#[cfg(feature = "allow-reshape-edits")]
+fn free_list_for<K: PartialEq, T>(lists: &mut Vec<(K, Vec<T>)>, key: K) -> &mut Vec<T> {
+    let position = match lists.iter().position(|(known, _)| *known == key) {
+        Some(position) => position,
+        None => {
+            lists.push((key, Vec::new()));
+            lists.len() - 1
+        }
+    };
+    &mut lists[position].1
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
@@ -164,8 +163,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
             cortical_model_free_slots: vec![],
             axon_bundles: vec![],
             axon_bundle_indexes_free: vec![],
-            axon_bundle_model_free_multiplier: vec![],
-            axon_bundle_model_free_plastic: vec![],
+            axon_bundle_model_free_slots: vec![],
             input_slots_free: vec![],
             most_bytes: crate::parallel_burst_engines::rayon_engine::DEFAULT_MOST_BYTES,
         }
@@ -441,12 +439,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
 #[cfg(feature = "allow-reshape-edits")]
 mod reshaping {
+    use super::free_list_for;
     use super::CorticalAreaDetails;
     use super::RayonConnectomeAllocator;
     use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
     use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
     use crate::parallel_burst_engines::rayon_engine::connectome::{
-        RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
+        with_neurogenesis, RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
     use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
     use connectome_basis::leak_regulation::LeakRegulationIndex;
@@ -460,27 +459,9 @@ mod reshaping {
     use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
         EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
     };
-    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
-    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
-    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
-    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
-    use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
-    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
-    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
-    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
-    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-    use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
-    use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-    use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-    use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
-    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
     use crate::parallel_burst_engines::rayon_engine::connectome::RayonVisualizedAreaKind;
     use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
-    use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+    use connectome_basis::neuron_models::neuron_models::NMKind;
     use connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
     use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
@@ -499,28 +480,7 @@ mod reshaping {
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<<ConnectomeReshapeStepCorticalAreaAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
             let kind = step.cortical_area_neurogenesis.kind();
-            let model = match step.cortical_area_neurogenesis {
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float16(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat16>(n, kind, None, data),
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusiveDeathQuantBFloat16>(n, kind, None, data),
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float32(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat32>(n, kind, None, data),
-                NMEnum::ExclusiveDeath(NMExclusiveDeathQuantEnum::Float64(n)) => self.add_model_data::<NMExclusiveDeathQuantFloat64>(n, kind, None, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float16(n)) => self.add_model_data::<NMExclusivePowerQuantFloat16>(n, kind, None, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::BFloat16(n)) => self.add_model_data::<NMExclusivePowerQuantBFloat16>(n, kind, None, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(n)) => self.add_model_data::<NMExclusivePowerQuantFloat32>(n, kind, None, data),
-                NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(n)) => self.add_model_data::<NMExclusivePowerQuantFloat64>(n, kind, None, data),
-                NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMFeagiSimpleQuantStandard32Bit>(n, kind, None, data)
-                }
-                NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMFeagiAdvancedQuantStandard32Bit>(n, kind, None, data)
-                }
-                NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMFeagiLegacyQuantStandard32Bit>(n, kind, None, data)
-                }
-                NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(n)) => {
-                    self.add_model_data::<NMMemoryFireHashingQuantStandard32Bit>(n, kind, None, data)
-                }
-            }?;
+            let model = with_neurogenesis!(step.cortical_area_neurogenesis, n, NM => self.add_model_data::<NM>(n, kind, None, data))?;
 
             // Starting over with the first area of a genome makes its first burst the same one for what is left
             // to chance, however many ran before. The worker runs no bursts until all of the genome is loaded. The measurements share
@@ -808,18 +768,6 @@ mod reshaping {
                 spike_train_bursts,
             })
         }
-    }
-
-    /// The free list of the given neuron model / quant, created empty if missing
-    fn free_list_for<T>(lists: &mut Vec<(NMKind, Vec<T>)>, kind: NMKind) -> &mut Vec<T> {
-        let position = match lists.iter().position(|(k, _)| *k == kind) {
-            Some(position) => position,
-            None => {
-                lists.push((kind, Vec::new()));
-                lists.len() - 1
-            }
-        };
-        &mut lists[position].1
     }
 
     /// Takes `count` slots from the first free range (start, end) large enough, returning its start

@@ -6,7 +6,7 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{AxonBundleDetails, CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{
-    with_neuron_model, RayonConnectome, RayonDataAxonBundleModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
+    with_neuron_model, with_synaptogenesis, RayonConnectome, RayonDataAxonBundleModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
     RayonTableAxonBundleElement,
 };
 use crate::parallel_burst_engines::rayon_engine::memory_limit::{
@@ -23,9 +23,6 @@ use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseModelAxonBundleQuantIndex, SynapseV2VModelParameter};
 use core::ops::Range;
@@ -40,10 +37,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         step: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-        let mapping_axon_index = match step.synaptogenesis {
-            SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(s)) => self.add_mapping_entry(step.source_index, step.destination_index, s, step.delay, data),
-            SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(s)) => self.add_mapping_entry(step.source_index, step.destination_index, s, step.delay, data),
-        }?;
+        let mapping_axon_index = with_synaptogenesis!(step.synaptogenesis, s, SM => self.add_mapping_entry(step.source_index, step.destination_index, s, step.delay, data))?;
         Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd { mapping_axon_index })
     }
 }

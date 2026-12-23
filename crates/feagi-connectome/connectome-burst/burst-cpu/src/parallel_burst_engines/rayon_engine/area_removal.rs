@@ -6,7 +6,7 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{
-    with_neuron_model, RayonConnectome, RayonNeuronModel, RayonSynapseModel, };
+    with_neuron_model, with_synapse_model, RayonConnectome, RayonNeuronModel, RayonSynapseModel, };
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::give_back;
 use burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
 use burst_basis::connectome_reshaping::{
@@ -17,8 +17,6 @@ use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
 use core::ops::Range;
@@ -185,11 +183,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         // What goes, by where it is. The ranges of axon bundles never overlap
         let engine = Ranges::of(cuts.iter().map(|cut| cut.start..cut.start + cut.count));
-        let multiplier = Ranges::of(cuts.iter().filter(|cut| matches!(cut.definition, SMV2VDefinition::Multiplier(_))).map(|cut| cut.model_start..cut.model_start + cut.count));
-        let plastic = Ranges::of(cuts.iter().filter(|cut| matches!(cut.definition, SMV2VDefinition::Plastic(_))).map(|cut| cut.model_start..cut.model_start + cut.count));
         remove_ranges(data.phase_5_synapse_dynamics.synapses.store_mut(), &engine.ranges);
-        cut_model_synapses::<FIQ, SMV2VMultiplierFloat32Definition>(data, &multiplier.ranges);
-        cut_model_synapses::<FIQ, SMV2VPlasticFloat32Definition>(data, &plastic.ranges);
+        // The synapses of each synapse model and quantization lie in arrays of their own
+        let mut models: Vec<(SMV2VDefinition, Ranges)> = Vec::new();
+        for definition in cuts.iter().map(|cut| cut.definition) {
+            if models.iter().any(|(known, _)| *known == definition) {
+                continue;
+            }
+            let ranges = Ranges::of(cuts.iter().filter(|cut| cut.definition == definition).map(|cut| cut.model_start..cut.model_start + cut.count));
+            with_synapse_model!(definition, SM => cut_model_synapses::<FIQ, SM>(data, &ranges.ranges));
+            models.push((definition, ranges));
+        }
 
         // The axon bundles that stay start earlier by what was cut before them. One walk over all of them
         let mut cut_places: Vec<usize> = bundles.iter().map(|bundle| bundle.quant_to_usize()).collect();
@@ -206,11 +210,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 .ok_or(ConnectomeReshapeError::UnknownFailure)?;
             other.engine_synapse_start = EngineSynapseIndex::quant_from_usize_unchecked(engine.lowered(other.engine_synapse_start.quant_to_usize()));
             details.engine_synapse_start = other.engine_synapse_start;
-            let model = match other.synapse_model_quant_identifier {
-                SMV2VDefinition::Multiplier(_) => &multiplier,
-                SMV2VDefinition::Plastic(_) => &plastic,
-            };
-            other.model_synapse_quant_start = SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(model.lowered(other.model_synapse_quant_start.quant_to_usize()));
+            if let Some((_, model)) = models.iter().find(|(known, _)| *known == other.synapse_model_quant_identifier) {
+                other.model_synapse_quant_start = SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(model.lowered(other.model_synapse_quant_start.quant_to_usize()));
+            }
         }
 
         // Phase 5 visits every slot, so a slot without synapses must not hold a range

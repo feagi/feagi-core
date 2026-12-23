@@ -1557,6 +1557,105 @@ macro_rules! with_neuron_model {
 }
 pub(super) use with_neuron_model;
 
+/// Runs `$body` with the neurogenesis inside `$neurogenesis` as `$inner` and its neuron model as `$NM`
+#[cfg(feature = "allow-reshape-edits")]
+macro_rules! with_neurogenesis {
+    ($neurogenesis:expr, $inner:ident, $NM:ident => $body:expr) => {
+        match $neurogenesis {
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float16($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::BFloat16($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float32($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float64($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float16($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::BFloat16($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float32($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float64($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiSimple(::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum::Standard32Bit($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiAdvanced(::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum::Standard32Bit($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiLegacy(::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum::Standard32Bit($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+                $body
+            }
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::MemoryFireHashing(::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum::Standard32Bit($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+                $body
+            }
+        }
+    };
+}
+#[cfg(feature = "allow-reshape-edits")]
+pub(super) use with_neurogenesis;
+
+/// Runs `$body` with `$SM` as the synapse model of an `SMV2VDefinition`
+#[cfg(feature = "allow-reshape-edits")]
+macro_rules! with_synapse_model {
+    ($definition:expr, $SM:ident => $body:expr) => {
+        match $definition {
+            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition::Multiplier(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition::Float32(_)) => {
+                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+                $body
+            }
+            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition::Plastic(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantDefinition::Float32(_)) => {
+                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+                $body
+            }
+        }
+    };
+}
+#[cfg(feature = "allow-reshape-edits")]
+pub(super) use with_synapse_model;
+
+/// Runs `$body` with the synaptogenesis inside an `SMV2VData` as `$inner` and its synapse model as `$SM`
+#[cfg(feature = "allow-reshape-edits")]
+macro_rules! with_synaptogenesis {
+    ($mapping:expr, $inner:ident, $SM:ident => $body:expr) => {
+        match $mapping {
+            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData::Multiplier(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum::Float32($inner)) => {
+                #[allow(dead_code)]
+                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+                $body
+            }
+            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData::Plastic(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum::Float32($inner)) => {
+                #[allow(dead_code)]
+                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+                $body
+            }
+        }
+    };
+}
+#[cfg(feature = "allow-reshape-edits")]
+pub(super) use with_synaptogenesis;
+
 impl_rayon_neuron_model!(
     NMExclusiveDeathQuantFloat16 => exclusive_death_float_16,
     NMExclusiveDeathQuantBFloat16 => exclusive_death_bfloat_16,
