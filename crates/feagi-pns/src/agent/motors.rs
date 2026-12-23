@@ -22,6 +22,26 @@ pub(super) struct GridMotor {
 }
 
 impl UnitState {
+    /// Back to what a motor holds before its first burst. A silent area keeps what it gave last, which must not be
+    /// taken for a value of a new connection
+    pub(super) fn forget_values(&mut self) {
+        match self {
+            Self::Sensor { .. } => {}
+            Self::Percentages { motors, changed, .. } => {
+                motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
+                changed.fill(false);
+            }
+            Self::Grids { motors, changed, .. } => {
+                motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
+                changed.fill(false);
+            }
+            Self::Servo { states, changed, .. } => {
+                states.fill(ServoState::new());
+                changed.fill(false);
+            }
+        }
+    }
+
     /// Takes over what fired in a burst. An area that isn't in the frame was silent
     pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>) {
         let read_voxels = |areas: &mut Vec<MotorArea>| {
@@ -100,7 +120,8 @@ impl FeagiAgent {
         })
     }
 
-    /// The values of all channels of an area, if the unit is a motor other than a servo
+    /// The values of all channels of an area, if the unit is a motor other than a servo.
+    /// While the link is down they stay those of the last burst, until a new connection
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
         match self.units.get(unit)? {
             UnitState::Percentages { motors, .. } => Some(&motors.get(area)?.values),
@@ -109,7 +130,8 @@ impl FeagiAgent {
         }
     }
 
-    /// One per channel, if the unit is a servo
+    /// One per channel, if the unit is a servo. While the link is down they stay as the last burst left them, until a new
+    /// connection
     pub fn servo_states(&self, unit: usize) -> Option<&[ServoState]> {
         match self.units.get(unit)? {
             UnitState::Servo { states, .. } => Some(states),
@@ -117,7 +139,8 @@ impl FeagiAgent {
         }
     }
 
-    /// Which channels of a motor got something in the last burst
+    /// Which channels of a motor got something in the last burst. While the link is down it stays that of the last
+    /// burst, until a new connection
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
         match self.units.get(unit)? {
             UnitState::Percentages { changed, .. } | UnitState::Grids { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
