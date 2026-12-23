@@ -78,6 +78,7 @@ where
         _cortical_scratch: &NM::CorticalDataScratch,
         _neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
+        _spike_train: SpikeTrain<'_>,
     ) {
     }
 
@@ -122,7 +123,7 @@ where
             // The model may change the buffer, so what a forced neuron sends is kept from before
             let forced_potential = (neuron_override == NeuronOverride::Fire).then_some(*processing_buffer);
             if Self::FIRES_ONLY_WITH_INPUT && !neuron_flags.scratch_is_getting_incoming_fire() {
-                Self::process_model_neuron_without_input(processing_buffer, cortical_properties, cortical_scratch, neuron_internal, neuron_scratch);
+                Self::process_model_neuron_without_input(processing_buffer, cortical_properties, cortical_scratch, neuron_internal, neuron_scratch, spike_train);
             } else {
                 model_is_firing = Self::process_model_neuron_dynamics(
                     processing_buffer,

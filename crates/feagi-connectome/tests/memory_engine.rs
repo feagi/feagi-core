@@ -231,6 +231,8 @@ impl Brain {
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: false,
+            constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+            homeostat: None,
         }
     }
 
@@ -252,7 +254,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }
@@ -276,7 +278,7 @@ impl Brain {
             },
             countdowns
                 .iter()
-                .map(|countdown| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new(*countdown) })
+                .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(*countdown)))
                 .collect(),
         );
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))), countdowns.len())
@@ -1102,7 +1104,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }

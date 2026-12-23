@@ -138,6 +138,8 @@ impl LegacyArea {
                 // After the last fire in a row
                 snooze_period: Period::new(if most_fires > 0 { 3.0 } else { 0.0 }),
                 is_accumulating_charge: keeps_charge,
+                constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+                homeostat: None,
             },
             cortical_internal: Default::default(),
             cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -145,9 +147,7 @@ impl LegacyArea {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::QUANT_ZERO,
-            },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
             generator,

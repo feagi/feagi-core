@@ -1,11 +1,10 @@
 //! Charges and fires of legacy neurons with a self-tuning leak, over 500 bursts for each of its 8 kinds of settings. Recorded with
 //! the leak kept apart from the neuron model: moving or reshaping it must give the same bits
 
+use super::leak_regulation_tests::leak_edit;
 use super::plastic_synapses_tests::{add_cortical_area, add_mapping, all_to_all, area_neurogenesis_with, layout, new_engine, run_burst, Area, Engine};
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
-};
+use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
@@ -14,7 +13,7 @@ use connectome_basis::neuron_models::neuron_models::exclusive_power::{
     NMExclusivePowerDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
@@ -45,9 +44,8 @@ const RECORDED: [(u64, u32); 8] = [
 ];
 
 fn set_leak(engine: &mut Engine, area: Area, constant_leak: f32, homeostat: LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>) {
-    let settings = Some(LeakRegulationSettings { constant_leak, homeostat: Some(homeostat) });
-    let step = ConnectomeReshapeStepLeakRegulationSet { area, settings };
-    block_on_thread(engine.run_connectome_edit(step.into())).expect("the engine takes the leak");
+    let edit = leak_edit(&engine.rayon_data, area, constant_leak, Some(homeostat));
+    block_on_thread(engine.run_connectome_edit(edit.into())).expect("the engine takes the leak");
 }
 
 fn add_power(engine: &mut Engine, psp: f32) -> Area {
@@ -94,12 +92,12 @@ fn record(rule: LeakRule, set_point: LeakSetPoint, target: LeakTarget) -> (u64, 
         gain: 0.05,
         min: if is_current { 0.0 } else { 0.02 },
         max: if is_current { 0.2 } else { 0.5 },
-        update_every_n_bursts: 3,
-        arm_bursts: 100,
+        update_every_n_bursts: 3.0,
+        arm_bursts: 100.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.01,
-        leak_levels: 8,
-        counter_timeout_bursts: 5,
+        leak_levels: 8.0,
+        counter_timeout_bursts: 5.0,
     };
     let mut engine = new_engine();
     let power = add_power(&mut engine, 0.3);

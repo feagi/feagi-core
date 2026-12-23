@@ -2,7 +2,7 @@
 
 use crate::constants::*;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    bursts_from_count, levels_from_count, LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use serde::de::IgnoredAny;
@@ -206,6 +206,7 @@ impl RateModulatedLeakV7 {
         if !share.contains(&self.min_target_firing_per_burst) {
             return None;
         }
+        let period = |count: u32| bursts_from_count::<NMFeagiLegacyQuantStandard32Bit>(count).ok();
         Some(LeakHomeostatSettings {
             rule,
             target,
@@ -216,13 +217,13 @@ impl RateModulatedLeakV7 {
             gain: self.gain,
             min,
             max,
-            update_every_n_bursts: self.update_every_n_bursts,
-            arm_bursts: self.arm_bursts,
+            update_every_n_bursts: period(self.update_every_n_bursts)?,
+            arm_bursts: period(self.arm_bursts)?,
             arm_tau_bursts: self.arm_tau_bursts,
             min_target_firing_per_burst: self.min_target_firing_per_burst,
             // What the old core falls back to. Only a counter reads them, and it has to give both
-            leak_levels: self.leak_levels.unwrap_or(OLD_LEAK_LEVELS),
-            counter_timeout_bursts: self.counter_timeout_bursts.unwrap_or(OLD_LEAK_COUNTER_TIMEOUT),
+            leak_levels: levels_from_count::<NMFeagiLegacyQuantStandard32Bit>(self.leak_levels.unwrap_or(OLD_LEAK_LEVELS)).ok()?,
+            counter_timeout_bursts: period(self.counter_timeout_bursts.unwrap_or(OLD_LEAK_COUNTER_TIMEOUT))?,
         })
     }
 

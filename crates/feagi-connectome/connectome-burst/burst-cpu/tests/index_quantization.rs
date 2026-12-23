@@ -105,6 +105,8 @@ fn legacy<FIQ: FeagiIndexQuantization>(dimensions: [usize; 4], threshold: f32) -
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: false,
+            constant_leak: zero,
+            homeostat: None,
         },
         cortical_internal: Default::default(),
         cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -112,7 +114,7 @@ fn legacy<FIQ: FeagiIndexQuantization>(dimensions: [usize; 4], threshold: f32) -
             firing_threshold_increment_y: zero,
             firing_threshold_increment_z: zero,
         },
-        neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+        neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
     };
     NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
 }

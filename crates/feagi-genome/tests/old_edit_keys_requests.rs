@@ -57,10 +57,11 @@ fn leaks_are_set_and_cleared() {
     let (mut brain, area) = brain();
     // Its reply comes once the engine has taken everything from loading the genome
     brain.edit(&area, json!({"neuron_fire_threshold": 2.0})).unwrap();
+    // The leak goes to the engine with the other properties of the area
     let steps = |brain: &mut RealBrain, body: Value| {
-        brain.steps_sent();
+        brain.property_edits_sent();
         brain.edit(&area, body.clone()).unwrap_or_else(|error| panic!("{body}: {error}"));
-        brain.steps_sent()
+        brain.property_edits_sent()
     };
     assert_eq!(steps(&mut brain, json!({"neuron_constant_leak": 40.0})), 1);
     assert_eq!(steps(&mut brain, json!({"neuron_constant_leak": 40.0})), 0);

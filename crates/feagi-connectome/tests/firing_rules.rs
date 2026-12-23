@@ -126,6 +126,8 @@ fn properties() -> Properties {
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
@@ -142,7 +144,7 @@ fn add_legacy(engine: &mut Engine, psp: f32, properties: Properties) -> (EngineC
         cortical_properties: properties,
         cortical_internal: Default::default(),
         cortical_variance: NMFeagiLegacyDataCorticalVariance { firing_threshold_increment_x: zero, firing_threshold_increment_y: zero, firing_threshold_increment_z: zero },
-        neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+        neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
     };
     add_area(
         engine,
@@ -268,7 +270,7 @@ impl Neuron {
             layout: layout(1),
             index: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0),
             properties,
-            internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
             scratch: Default::default(),
             train: [0],
             flags: PerNeuronUbiquitousFlags::default(),

@@ -4,7 +4,7 @@
 use crate::basis::old_leak::*;
 use crate::genome_worker::genome_server::requests::categories::cortical_area::RateLeakChange;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    bursts_from_count, levels_from_count, LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 
@@ -37,6 +37,18 @@ pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeost
     if !pick(&change.enabled, now.map(|_| true), false) {
         return Some(None);
     }
+    // Counts of bursts and levels arrive as whole numbers, and are kept in the types of the model
+    let period = |given: &Option<Option<u32>>| match given {
+        Some(Some(count)) => bursts_from_count::<NMFeagiLegacyQuantStandard32Bit>(*count).ok().map(|bursts| Some(Some(bursts))),
+        other => Some(other.as_ref().map(|_| None)),
+    };
+    let update_every = period(&change.update_every_n_bursts)?;
+    let arm_bursts = period(&change.arm_bursts)?;
+    let timeout = period(&change.counter_timeout_bursts)?;
+    let levels = match &change.leak_levels {
+        Some(Some(count)) => Some(Some(levels_from_count::<NMFeagiLegacyQuantStandard32Bit>(*count).ok()?)),
+        other => other.as_ref().map(|_| None),
+    };
     let rule = word(
         &change.update_rule,
         now.map(|now| now.rule),
@@ -76,19 +88,19 @@ pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeost
     let counter = now.filter(|now| now.rule == LeakRule::Counter);
     let (leak_levels, counter_timeout_bursts) = match rule {
         LeakRule::Counter => (
-            needed(&change.leak_levels, counter.map(|now| now.leak_levels))?,
-            needed(&change.counter_timeout_bursts, counter.map(|now| now.counter_timeout_bursts))?,
+            needed(&levels, counter.map(|now| now.leak_levels))?,
+            needed(&timeout, counter.map(|now| now.counter_timeout_bursts))?,
         ),
         LeakRule::Proportional => (
-            pick(&change.leak_levels, now.map(|now| now.leak_levels), OLD_LEAK_LEVELS),
+            pick(&levels, now.map(|now| now.leak_levels), OLD_LEAK_LEVELS as f32),
             pick(
-                &change.counter_timeout_bursts,
+                &timeout,
                 now.map(|now| now.counter_timeout_bursts),
-                OLD_LEAK_COUNTER_TIMEOUT,
+                OLD_LEAK_COUNTER_TIMEOUT as f32,
             ),
         ),
     };
-    if leak_levels < 2 || counter_timeout_bursts < 1 {
+    if leak_levels < 2.0 || counter_timeout_bursts < 1.0 {
         return None;
     }
     let arm_tau_bursts = match change.arm_tau_bursts {
@@ -110,11 +122,11 @@ pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeost
         min,
         max,
         update_every_n_bursts: pick(
-            &change.update_every_n_bursts,
+            &update_every,
             now.map(|now| now.update_every_n_bursts),
-            OLD_LEAK_UPDATE_EVERY,
+            OLD_LEAK_UPDATE_EVERY as f32,
         ),
-        arm_bursts: pick(&change.arm_bursts, now.map(|now| now.arm_bursts), OLD_LEAK_ARM_BURSTS),
+        arm_bursts: pick(&arm_bursts, now.map(|now| now.arm_bursts), OLD_LEAK_ARM_BURSTS as f32),
         arm_tau_bursts,
         min_target_firing_per_burst: pick(
             &change.min_target_firing_per_burst,

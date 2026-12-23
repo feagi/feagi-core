@@ -408,8 +408,6 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
         use ConnectomeReshapeError as Error;
         match error {
             Error::UnknownFailure | Error::InvalidCorticalAreaIndex(_) | Error::ExceedsIndexQuantization | Error::InvalidSynaptogenesis | Error::TooManySynapses => None,
-            Error::LeakRegulationRefused(_) => Some("LeakRefused"),
-            Error::LeakRegulationNeuronModelHasNone(_) => Some("LeakNotOfThisNeuronModel"),
             // Genomes hold no modulators yet
             Error::ModulationListUnknownModulator(_)
             | Error::ModulationUnknownMapping(_)
@@ -488,8 +486,6 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             Error::ExceedsIndexQuantization,
             Error::InvalidSynaptogenesis,
             Error::TooManySynapses,
-            Error::LeakRegulationRefused(LeakRegulationError::BaseNotValid),
-            Error::LeakRegulationNeuronModelHasNone(index(0)),
             Error::MemoryInputDestinationNotMemory(index(0)),
             Error::MemoryInputIsOwnSource(index(0)),
             Error::MemoryInputExists,
@@ -807,12 +803,12 @@ fn a_leak_the_engine_would_refuse_is_refused_and_changes_nothing() {
         gain: 1.0,
         min: 0.0,
         max: 1.0,
-        update_every_n_bursts: 1,
-        arm_bursts: 1,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 1.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.0,
-        leak_levels: 1,
-        counter_timeout_bursts: 1,
+        leak_levels: 1.0,
+        counter_timeout_bursts: 1.0,
     };
     let error = builder.set_area_leak(area, LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(settings) }).unwrap_err();
     assert!(matches!(error, GenomeBuilderError::LeakRefused(_, LeakRegulationError::LevelsNotWhole)), "{error}");

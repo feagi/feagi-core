@@ -2,8 +2,10 @@
 //! The engines compute them
 
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-use feagi_basis::quantization::quantizable::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use feagi_basis::quantization::quantizable::{DataValueQuantizationError, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use crate::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
+use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use serde::{Deserialize, Serialize};
 
 /// How the leak follows the firing record.
@@ -94,6 +96,15 @@ pub fn bursts_from_count<NM: NMFeagiLegacyTrait>(count: impl QuantizedUnsignedIn
     Ok(NM::Period::from_quantization(count as f64))
 }
 
+/// A count of levels as a value of the potential type. Refused above the largest whole number the type holds
+pub fn levels_from_count<NM: NMFeagiLegacyTrait>(count: impl QuantizedUnsignedIntegerUnwrappedTrait) -> Result<NM::MembranePotentialQuant, LeakRegulationError> {
+    let count = count.quant_to_u64_unchecked();
+    if count > <NM::MembranePotentialQuant as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u64 {
+        return Err(LeakRegulationError::LevelsNotWhole);
+    }
+    Ok(NM::MembranePotentialQuant::from_quantization(count as f64))
+}
+
 /// What the genome says about the homeostat of an area.
 /// Genome files store the fields in this order and without their names, so keep the order
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -112,18 +123,18 @@ pub struct LeakHomeostatSettings<NM: NMFeagiLegacyTrait> {
     pub min: NM::MembranePotentialQuant,
     /// Largest value of the driven leak, in the same unit
     pub max: NM::MembranePotentialQuant,
-    /// A proportional leak moves in every n-th burst. 0 counts as 1. Genome files hold the burst counts and the levels as `u32`
-    pub update_every_n_bursts: u32,
+    /// A proportional leak moves in every n-th burst. 0 counts as 1
+    pub update_every_n_bursts: NM::Period,
     /// Per neuron set point: bursts spent measuring the own rate of each neuron
-    pub arm_bursts: u32,
+    pub arm_bursts: NM::Period,
     /// Time constant of the average while arming. None: a quarter of `arm_bursts`
     pub arm_tau_bursts: Option<NM::Period>,
     /// Per neuron set point: a neuron with a measured rate below this counts as silent
     pub min_target_firing_per_burst: NM::MembranePotentialQuant,
     /// Counter: number of levels between `min` and `max`, at least 2
-    pub leak_levels: u32,
+    pub leak_levels: NM::MembranePotentialQuant,
     /// Counter: silent bursts that cost one level, at least 1
-    pub counter_timeout_bursts: u32,
+    pub counter_timeout_bursts: NM::Period,
 }
 
 /// The leak of an area besides its leak share: a constant leak, and whether it tunes itself.
@@ -137,6 +148,29 @@ pub struct LeakRegulationSettings<NM: NMFeagiLegacyTrait> {
 }
 
 impl<NM: NMFeagiLegacyTrait> LeakHomeostatSettings<NM> {
+    /// Converts to another decimal type. Returns an error if a decimal becomes infinite or NaN
+    pub fn try_to_quantization<To: NMFeagiLegacyTrait>(&self) -> Result<LeakHomeostatSettings<To>, DataValueQuantizationError> {
+        let convert = QuantizedDecimalTrait::try_to_quantization::<To::MembranePotentialQuant>;
+        let period = QuantizedDecimalTrait::try_to_quantization::<To::Period>;
+        Ok(LeakHomeostatSettings {
+            rule: self.rule,
+            target: self.target,
+            set_point: self.set_point,
+            silent_neurons: self.silent_neurons,
+            target_firing_per_burst: convert(self.target_firing_per_burst)?,
+            rate_ema_tau_bursts: period(self.rate_ema_tau_bursts)?,
+            gain: convert(self.gain)?,
+            min: convert(self.min)?,
+            max: convert(self.max)?,
+            update_every_n_bursts: period(self.update_every_n_bursts)?,
+            arm_bursts: period(self.arm_bursts)?,
+            arm_tau_bursts: self.arm_tau_bursts.map(period).transpose()?,
+            min_target_firing_per_burst: convert(self.min_target_firing_per_burst)?,
+            leak_levels: convert(self.leak_levels)?,
+            counter_timeout_bursts: period(self.counter_timeout_bursts)?,
+        })
+    }
+
     /// Refuses settings no homeostat can be made from. `base_leak` is the leak share of the area
     pub fn check(&self, base_leak: NM::MembranePotentialQuant) -> Result<(), LeakRegulationError> {
         // Widening holds every value exactly, infinities and NaN included
@@ -169,10 +203,14 @@ impl<NM: NMFeagiLegacyTrait> LeakHomeostatSettings<NM> {
             return Err(LeakRegulationError::BoundsNotValid);
         }
         let counts = [self.update_every_n_bursts, self.arm_bursts, self.counter_timeout_bursts];
-        if counts.into_iter().any(|count| bursts_from_count::<NM>(count).is_err()) {
+        let whole = |bursts: NM::Period| {
+            let count = bursts.quant_to_f64();
+            count >= 0.0 && count == (count as u64) as f64 && bursts_from_count::<NM>(count as u64).is_ok()
+        };
+        if !counts.into_iter().all(whole) {
             return Err(LeakRegulationError::BurstsNotWhole);
         }
-        if self.arm_bursts == 0 {
+        if self.arm_bursts.quant_to_f64() < 1.0 {
             return Err(LeakRegulationError::ArmBurstsZero);
         }
         if let Some(tau) = self.arm_tau_bursts.map(QuantizedDecimalTrait::quant_to_f64) {
@@ -185,10 +223,11 @@ impl<NM: NMFeagiLegacyTrait> LeakHomeostatSettings<NM> {
         }
         if self.rule == LeakRule::Counter {
             // A level is kept in the potential type
-            if !(2.0..=<NM::MembranePotentialQuant as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64()).contains(&f64::from(self.leak_levels)) {
+            let levels = self.leak_levels.quant_to_f64();
+            if levels != (levels as u64) as f64 || !(2.0..=<NM::MembranePotentialQuant as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64()).contains(&levels) {
                 return Err(LeakRegulationError::LevelsNotWhole);
             }
-            if self.counter_timeout_bursts < 1 {
+            if self.counter_timeout_bursts.quant_to_f64() < 1.0 {
                 return Err(LeakRegulationError::TimeoutZero);
             }
         }
@@ -207,6 +246,54 @@ impl<NM: NMFeagiLegacyTrait> LeakRegulationSettings<NM> {
             return Err(LeakRegulationError::BaseNotValid);
         }
         Ok(())
+    }
+}
+
+/// The leak of an area where it is more than a fixed share, with what its modulators make of it in this burst
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeakTerms<P> {
+    /// Share of the charge lost per burst, 0 to 1
+    pub share: P,
+    /// What a share driven by a homeostat is multiplied with
+    pub share_factor: P,
+    /// Charge lost per burst besides the share, 0 or more
+    pub constant_leak: P,
+}
+
+/// What the homeostat keeps of one neuron, a part of the neuron's internal data
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeakNeuronState<NM: NMFeagiLegacyTrait> {
+    /// Running average of the firing, 0 to 1
+    pub average: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+    /// Per neuron set point: the average that measures the own rate of the neuron, and after arming that rate
+    pub target: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+    /// The driven leak of a proportional rule, or the level of a counter as a whole number
+    pub drive: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+    /// Counter: bursts since the last spike or step down
+    pub silent_bursts: Period<NM::Period>,
+}
+
+impl<NM: NMFeagiLegacyTrait> LeakNeuronState<NM> {
+    /// Converts to another decimal type. Returns an error if a decimal becomes infinite or NaN
+    pub fn try_to_quantization<To: NMFeagiLegacyTrait>(&self) -> Result<LeakNeuronState<To>, DataValueQuantizationError> {
+        Ok(LeakNeuronState {
+            average: QuantizedDecimalTrait::try_to_quantization(self.average)?,
+            target: QuantizedDecimalTrait::try_to_quantization(self.target)?,
+            drive: QuantizedDecimalTrait::try_to_quantization(self.drive)?,
+            silent_bursts: QuantizedDecimalTrait::try_to_quantization(self.silent_bursts)?,
+        })
+    }
+}
+
+/// All zero: a neuron of an area without a homeostat, or one it has not started
+impl<NM: NMFeagiLegacyTrait> Default for LeakNeuronState<NM> {
+    fn default() -> Self {
+        Self {
+            average: CorticalAreaNeuronPotential::QUANT_ZERO,
+            target: CorticalAreaNeuronPotential::QUANT_ZERO,
+            drive: CorticalAreaNeuronPotential::QUANT_ZERO,
+            silent_bursts: Period::QUANT_ZERO,
+        }
     }
 }
 
@@ -265,12 +352,12 @@ mod tests {
             gain: 0.2,
             min: 0.02,
             max: 0.5,
-            update_every_n_bursts: 1,
-            arm_bursts: 500,
+            update_every_n_bursts: 1.0,
+            arm_bursts: 500.0,
             arm_tau_bursts: None,
             min_target_firing_per_burst: 0.001,
-            leak_levels: 2,
-            counter_timeout_bursts: 1,
+            leak_levels: 2.0,
+            counter_timeout_bursts: 1.0,
         }
     }
 
@@ -285,10 +372,10 @@ mod tests {
         assert_eq!(s.check(0.1), Err(LeakRegulationError::BoundsNotValid));
         s = defaults();
         s.rule = LeakRule::Counter;
-        s.leak_levels = 1;
+        s.leak_levels = 1.0;
         assert_eq!(s.check(0.1), Err(LeakRegulationError::LevelsNotWhole));
-        s.leak_levels = 4;
-        s.counter_timeout_bursts = 0;
+        s.leak_levels = 4.0;
+        s.counter_timeout_bursts = 0.0;
         assert_eq!(s.check(0.1), Err(LeakRegulationError::TimeoutZero));
         s = defaults();
         s.target = LeakTarget::Current;

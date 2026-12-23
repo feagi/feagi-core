@@ -19,12 +19,12 @@ use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepLeakRegulationSet, ModulatorPlacement};
+use burst_basis::connectome_reshaping::ModulatorPlacement;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
+use super::leak_regulation_tests::{leak_edit, neuron_state, state_after_last_burst};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -71,6 +71,7 @@ pub(super) struct Placed {
     /// What a fire sends, and the share of its charge a neuron loses in each burst. A resize makes the area again from these
     pub(super) psp: f32,
     pub(super) leak: f32,
+    pub(super) homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
 }
 
 pub(super) struct Link {
@@ -135,12 +136,12 @@ pub(super) fn homeostat_settings() -> LeakHomeostatSettings<NMFeagiLegacyQuantSt
         gain: 0.2,
         min: 0.02,
         max: 0.5,
-        update_every_n_bursts: 1,
-        arm_bursts: 20,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 20.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.001,
-        leak_levels: 2,
-        counter_timeout_bursts: 1,
+        leak_levels: 2.0,
+        counter_timeout_bursts: 1.0,
     }
 }
 
@@ -181,32 +182,41 @@ impl Brain {
 
     /// As `add`, with a share of its charge that every neuron loses in each burst
     pub(super) fn add_leaking(&mut self, id: usize, neurons: usize, kind: Kind, psp: f32, leak: f32) {
-        let cortical_area_neurogenesis = neurogenesis_of(kind, neurons, psp, leak, self.chance);
+        let cortical_area_neurogenesis = neurogenesis_of(kind, neurons, psp, leak, None, self.chance);
         let area = add_cortical_area(&mut self.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis });
-        self.areas.push(Placed { id, area, neurons, kind, psp, leak });
+        self.areas.push(Placed { id, area, neurons, kind, psp, leak, homeostat: None });
     }
 
     /// Remembers patterns of up to `MEMORY_SLOTS` neurons, over `depth` bursts
     pub(super) fn add_memory(&mut self, id: usize, depth: u16) {
         let area = add_cortical_area(&mut self.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: memory_neurogenesis(depth) });
-        self.areas.push(Placed { id, area, neurons: MEMORY_SLOTS, kind: Kind::Memory, psp: 1.0, leak: 0.0 });
+        self.areas.push(Placed { id, area, neurons: MEMORY_SLOTS, kind: Kind::Memory, psp: 1.0, leak: 0.0, homeostat: None });
     }
 }
 
 /// The neurons of an area that fires by chance, if the brain has any, and else as the script says
-pub(super) fn neurogenesis_of(kind: Kind, neurons: usize, psp: f32, leak: f32, chance: bool) -> Neurogenesis {
+pub(super) fn neurogenesis_of(
+    kind: Kind,
+    neurons: usize,
+    psp: f32,
+    leak: f32,
+    homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
+    chance: bool,
+) -> Neurogenesis {
     let excitability = if chance { 0.5 } else { 1.0 };
     match kind {
-        Kind::Input => area_neurogenesis_with(neurons, psp, |_| {}),
+        Kind::Input => area_neurogenesis_with(neurons, psp, |properties| properties.homeostat = homeostat),
         Kind::Relay if leak > 0.0 => area_neurogenesis_with(neurons, psp, |properties| {
             properties.firing_threshold = CorticalAreaNeuronPotential::new(2.0);
             properties.is_accumulating_charge = true;
             properties.leak_coefficient = CorticalAreaNeuronPotential::new(leak);
+            properties.homeostat = homeostat;
             properties.excitability = CorticalAreaNeuronPotential::new(excitability);
         }),
         Kind::Relay => area_neurogenesis_with(neurons, psp, |properties| {
             properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
             properties.is_accumulating_charge = false;
+            properties.homeostat = homeostat;
             properties.excitability = CorticalAreaNeuronPotential::new(excitability);
         }),
         Kind::Memory => panic!("memory areas are made by `add_memory`"),
@@ -306,11 +316,9 @@ impl Brain {
 
     /// Gives the area a leak that tunes itself
     pub(super) fn set_homeostat(&mut self, id: usize) {
-        let step = ConnectomeReshapeStepLeakRegulationSet {
-            area: self.area(id),
-            settings: Some(LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(homeostat_settings()) }),
-        };
+        let step = leak_edit(&self.engine.rayon_data, self.area(id), 0.0, Some(homeostat_settings()));
         edit(&mut self.engine, step.into());
+        self.areas.iter_mut().find(|placed| placed.id == id).unwrap().homeostat = Some(homeostat_settings());
     }
 
     pub(super) fn bundle_of(&self, from: usize, to: usize) -> Bundle {
@@ -535,7 +543,7 @@ impl Brain {
             .map(|slots| slots.count.quant_to_usize())
             .collect();
         let homeostats = (0..count)
-            .map(|local| data.leak_regulation.neuron_state(placed.area.quant_to_usize(), local).map(|(average, leak)| (average.to_bits(), leak.to_bits())))
+            .map(|local| state_after_last_burst(data, placed.area, local).map(|(average, leak)| (average.to_bits(), leak.to_bits())))
             .collect();
         AreaState { charges, neurons, inverse, flags, spike_trains, inputs, homeostats }
     }
@@ -602,6 +610,15 @@ impl Brain {
             .collect();
         fingerprints.sort_by_key(|(id, _)| *id);
         BrainState { areas, links, memories, fingerprints }
+    }
+
+    /// Leaves the neurons of an area as they are before a homeostat starts them
+    pub(super) fn forget_leak_start(&mut self, id: usize) {
+        let table = self.engine.rayon_data.table_cortical.cortical_lookups.get(self.area(id)).unwrap();
+        let start = table.model_neuron_quant_start.quant_to_usize();
+        let neurons = self.areas.iter().find(|placed| placed.id == id).unwrap().neurons;
+        let neurons = &mut self.engine.rayon_data.neuron_model_data.feagi_legacy_32_bit.store_mut()[start..start + neurons];
+        neurons.iter_mut().for_each(|neuron| neuron.internal.leak_state = Default::default());
     }
 
     /// How long the arrays of neurons and synapses are
@@ -1634,12 +1651,10 @@ pub(super) fn a_new_area_in_the_slot_of_one_with_a_homeostat_has_no_leak_regulat
     brain.remove(2);
     brain.add_leaking(4, 3, Kind::Relay, 1.0, 0.1);
     assert_eq!(brain.area(4), slot);
-    // Setting the leak of another area makes the table of leaks again, from what was set
+    // Giving another area a homeostat lays the states out again
     brain.add_leaking(5, 3, Kind::Relay, 1.0, 0.1);
     brain.set_homeostat(5);
-    let table = brain.engine.rayon_data.table_cortical.cortical_lookups.get(brain.area(4)).unwrap();
-    assert_eq!(table.leak_regulation, LeakRegulationIndex::NONE);
-    assert!((0..3).all(|neuron| brain.engine.rayon_data.leak_regulation.neuron_state(brain.area(4).quant_to_usize(), neuron).is_none()));
+    assert!((0..3).all(|neuron| neuron_state(&brain.engine.rayon_data, brain.area(4), neuron).is_none()));
     // The areas that kept theirs, still have them
     let state = brain.state();
     for id in [3, 5] {
