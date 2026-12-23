@@ -27,8 +27,9 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
 use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate, MemoryNeuronDynamics};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
+use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
@@ -858,7 +859,7 @@ type Properties = NMMemoryFireHashingDataCorticalProperties<MemoryModel>;
 /// A neuron that holds a pattern, as a step of the lifecycle makes one
 fn live_neuron() -> MemoryNeuron {
     let mut neurons = [MemoryNeuron::default()];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(1) as usize];
+    let mut table = vec![PatternIndex::<FeagiIndexQuantizationStandard>::EMPTY; PatternIndex::<FeagiIndexQuantizationStandard>::table_length(1)];
     let mut short_term = [0u32];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];
@@ -875,7 +876,13 @@ fn live_neuron() -> MemoryNeuron {
         most_neurons: None,
         makes_room: false,
     };
-    let mut area = MemoryArea::new(&mut neurons[..], PatternIndex::new(&mut table).unwrap(), &mut short_term, &mut counters).unwrap();
+    let mut area = MemoryArea::new(
+        &mut neurons[..],
+        PatternIndex::<FeagiIndexQuantizationStandard>::new(&mut table).unwrap(),
+        &mut short_term,
+        &mut counters,
+    )
+    .unwrap();
     area.step(pattern, &settings, MemoryGate::default(), |_| {});
     assert!(neurons[0].is_in_use());
     neurons[0]

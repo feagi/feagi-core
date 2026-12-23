@@ -12,11 +12,14 @@ use burst_basis::connectome_reshaping::{
 };
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelCorticalQuantIndex};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{FiringFingerprint, PatternWindowPosition, SourceKey};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
+use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryArea;
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern::{FiringFingerprint, PatternWindowPosition};
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::NMKind;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryNeuron;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Makes the memory side of an area the general code just placed: the window, the pattern index and the list of short-term slots,
@@ -31,8 +34,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         slots: usize,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        // Slot numbers are `u32`, and the lifecycle needs one number above them
-        if slots >= u32::MAX as usize {
+        if slots > MemoryArea::<FIQ, [MemoryNeuron]>::MOST_SLOTS {
             return Err(ConnectomeReshapeError::ExceedsIndexQuantization);
         }
         let RayonConnectome {
@@ -56,8 +58,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             inputs: Vec::new(),
             window: vec![0; temporal_depth],
             window_position: PatternWindowPosition::default(),
-            index: vec![PatternIndex::EMPTY; PatternIndex::table_length(slots as u32) as usize],
-            short_term: vec![0; slots],
+            index: vec![PatternIndex::<FIQ>::EMPTY; PatternIndex::<FIQ>::table_length(slots)],
+            short_term: vec![FIQ::NeuronIndexCountQuant::QUANT_ZERO; slots],
             removed: Vec::new(),
             replay: None,
             pattern_fires: Vec::new(),

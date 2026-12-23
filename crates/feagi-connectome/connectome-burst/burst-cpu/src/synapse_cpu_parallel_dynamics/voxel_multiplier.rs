@@ -1,4 +1,4 @@
-use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
@@ -17,7 +17,6 @@ impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition> SynapseCPUParal
 for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {
     fn process_model_axon_bundle_dynamics(
         _burst_index: &BurstIndex,
-        _learning: &AxonBundleLearningInputs,
         _axon_bundle_properties: &SMV2VMultiplierDataAxonBundleProperties<SM>,
         _axon_bundle_internal: &mut (),
         _axon_bundle_scratch: &mut (),

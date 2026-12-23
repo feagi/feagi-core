@@ -1,6 +1,8 @@
 //! Has memory areas forget everything. For a resize of an area they watch: a memory names the neurons of its sources by place, and the new
 //! neurons have other places. And for a new temporal depth, as no pattern is recognised at another one. Everything between bursts
 
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
+use crate::neuron_model_dynamics::memory_fire_hashing::replay::NO_REPLAY_BLOCK;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
@@ -8,8 +10,6 @@ use crate::parallel_burst_engines::rayon_engine::memory::{MemoryModel, PatternFi
 use crate::shared_structs::InverseOutgoingConnectionCount;
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::NO_REPLAY_BLOCK;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;

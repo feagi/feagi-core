@@ -2,24 +2,24 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use support::{pattern_of, TestRng};
+use support::{pattern_of, Fiq, TestRng};
 
 #[test]
 fn index_finds_and_removes_with_collisions() {
-    assert_eq!(PatternIndex::table_length(0), 1);
-    assert_eq!(PatternIndex::table_length(5), 16);
-    assert_eq!(PatternIndex::table_length(8), 16);
-    assert_eq!(PatternIndex::table_length(9), 32);
-    assert!(PatternIndex::new(&mut [0u32; 3]).is_none());
+    assert_eq!(PatternIndex::<Fiq>::table_length(0), 1);
+    assert_eq!(PatternIndex::<Fiq>::table_length(5), 16);
+    assert_eq!(PatternIndex::<Fiq>::table_length(8), 16);
+    assert_eq!(PatternIndex::<Fiq>::table_length(9), 32);
+    assert!(PatternIndex::<Fiq>::new(&mut [0u32; 3]).is_none());
 
     const SLOTS: usize = 16;
     // Twice the slots is the least, so runs are long and collisions certain
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(SLOTS as u32) as usize];
+    let mut table = vec![PatternIndex::<Fiq>::EMPTY; PatternIndex::<Fiq>::table_length(SLOTS)];
     let patterns: Vec<PatternId> = (0..SLOTS as u32).map(|number| pattern_of(&[number])).collect();
-    let mut index = PatternIndex::new(&mut table).expect("a power of two");
+    let mut index = PatternIndex::<Fiq>::new(&mut table).expect("a power of two");
     index.clear();
     for (slot, pattern) in patterns.iter().enumerate() {
         assert!(index.insert(slot as u32, *pattern));
@@ -47,7 +47,7 @@ fn index_finds_and_removes_with_collisions() {
     }
 }
 
-fn played(pool: &ReplayPool<'_>, slot: u32, burst: u16) -> Vec<(u8, u32)> {
+fn played(pool: &ReplayPool<'_, Fiq>, slot: u32, burst: u16) -> Vec<(u8, u32)> {
     let mut list = Vec::new();
     pool.play(slot, burst, |source, neuron| list.push((source, neuron)));
     // The order is not specified, so the tests compare sets
@@ -57,12 +57,12 @@ fn played(pool: &ReplayPool<'_>, slot: u32, burst: u16) -> Vec<(u8, u32)> {
 
 #[test]
 fn replay_pool_stores_plays_and_frees() {
-    assert_eq!(ReplayPool::blocks_for(0), 0);
-    assert_eq!(ReplayPool::blocks_for(1), 1);
-    assert_eq!(ReplayPool::blocks_for(6), 1);
-    assert_eq!(ReplayPool::blocks_for(7), 2);
+    assert_eq!(ReplayPool::<Fiq>::blocks_for(0), 0);
+    assert_eq!(ReplayPool::<Fiq>::blocks_for(1), 1);
+    assert_eq!(ReplayPool::<Fiq>::blocks_for(6), 1);
+    assert_eq!(ReplayPool::<Fiq>::blocks_for(7), 2);
 
-    let mut blocks = vec![ReplayBlock::EMPTY; 4];
+    let mut blocks = vec![ReplayBlock::<Fiq>::EMPTY; 4];
     let mut first_free = NO_REPLAY_BLOCK;
     let mut first_of_slot = vec![NO_REPLAY_BLOCK; 3];
     let mut pool = ReplayPool::new(&mut blocks, &mut first_free, &mut first_of_slot);
@@ -95,7 +95,7 @@ fn replay_pool_stores_plays_and_frees() {
     // Forgetting gives the blocks back, and a longer pool can be linked in
     pool.forget(0);
     assert_eq!(pool.free_blocks(), 4);
-    blocks.resize(8, ReplayBlock::EMPTY);
+    blocks.resize(8, ReplayBlock::<Fiq>::EMPTY);
     let mut pool = ReplayPool::new(&mut blocks, &mut first_free, &mut first_of_slot);
     pool.link_new_blocks(4);
     assert_eq!(pool.free_blocks(), 8);
@@ -106,7 +106,7 @@ fn replay_pool_stores_plays_and_frees() {
 
 #[test]
 fn a_slot_outside_the_pool_has_no_room() {
-    let mut blocks = vec![ReplayBlock::EMPTY; 2];
+    let mut blocks = vec![ReplayBlock::<Fiq>::EMPTY; 2];
     let mut first_free = NO_REPLAY_BLOCK;
     let mut first_of_slot = vec![NO_REPLAY_BLOCK; 1];
     let mut pool = ReplayPool::new(&mut blocks, &mut first_free, &mut first_of_slot);

@@ -1,5 +1,6 @@
 //! Answers what each memory of a memory area is, what it saw and what it is linked to, between bursts. Changes nothing
 
+use crate::neuron_model_dynamics::memory_fire_hashing::replay::ReplayPool;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::learned_pieces::LearnedPiece;
@@ -13,10 +14,10 @@ use burst_basis::memory_inspection::{
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::ReplayPool;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::learned_links::{LearnedLinkStore, LearnedLinkVisit};
 use core::cmp::{Ordering, Reverse};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -201,9 +202,10 @@ fn neurons_of<FIQ: FeagiIndexQuantization>(
         .iter()
         .position(|twin| sources[memory.inputs[twin.input].source].cortical_index == edit.source)?;
     let mut neurons: Vec<(Reverse<u16>, u32)> = Vec::new();
-    ReplayPool::new(blocks, first_free, first_of_slot).for_each_stored(slot, |burst, source, neuron| {
+    let slot = FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(slot as usize);
+    ReplayPool::<FIQ>::new(blocks, first_free, first_of_slot).for_each_stored(slot, |burst, source, neuron| {
         if usize::from(source) == place {
-            neurons.push((Reverse(newest.saturating_sub(usize::from(burst)) as u16), neuron));
+            neurons.push((Reverse(newest.saturating_sub(usize::from(burst)) as u16), neuron.quant_to_usize() as u32));
         }
     });
     Some(MemoryNeuronsPage {

@@ -5,13 +5,18 @@
 #[path = "plasticity_rule/recorded.rs"]
 mod recorded;
 
-use connectome_basis::synapse_models::plasticity::{
-    step_size, FiredInWindow, OneSidedFiring, PlasticityRule, PlasticityRuleSettings, PlasticityWindow, SynapseLearning,
+use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{BurstLearning, SMV2VPlasticDataAxonBundleScratch};
+use burst_cpu::synapse_cpu_parallel_dynamics::plasticity::{
+    learn_synapse, start_burst, step_size, AssociativePairs, BurstSignal, FiredInWindow, PairRule, PlainPairs, Punished, Rewarded, TracesOnly,
 };
 
 pub const NEITHER: FiredInWindow = FiredInWindow::Neither;
 pub const ONE: FiredInWindow = FiredInWindow::OnlyOne;
 pub const BOTH: FiredInWindow = FiredInWindow::Both;
+
+type SM = SMV2VPlasticFloat32Definition;
 
 /// The constant and the two multipliers that give both steps of a recorded case: the constant is the greatest
 /// common divisor of the steps, or 1 if both are 0
@@ -68,14 +73,38 @@ impl Case {
 
     /// The first burst after which the new rule holds other bits than the recording, if any
     fn first_difference(&self, settings: &PlasticityRuleSettings) -> Option<usize> {
-        let rule = PlasticityRule::<f32>::new(settings).unwrap();
+        settings.check::<f32>().unwrap();
+        let mut scratch = SMV2VPlasticDataAxonBundleScratch::<SM>::default();
         let mut synapse = SynapseLearning::new(self.start_weight);
         self.bursts.iter().position(|(signal, ends, weight, trace)| {
-            if let Some(step) = rule.this_burst(f32::from_bits(*signal)) {
-                step.learn(&mut synapse, *ends);
+            start_burst(&mut scratch, settings, Some(f32::from_bits(*signal)));
+            if settings.is_associative {
+                learn::<AssociativePairs>(&scratch, &mut synapse, *ends);
+            } else {
+                learn::<PlainPairs>(&scratch, &mut synapse, *ends);
             }
             (synapse.weight.to_bits(), synapse.trace.to_bits()) != (*weight, *trace)
         })
+    }
+}
+
+fn learn<P: PairRule>(
+    scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
+    synapse: &mut SynapseLearning<f32>,
+    ends: FiredInWindow,
+) {
+    fn by<P: PairRule, S: BurstSignal>(
+        scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
+        synapse: &mut SynapseLearning<f32>,
+        ends: FiredInWindow,
+    ) {
+        learn_synapse::<SM, P, S>(scratch, synapse, ends);
+    }
+    match scratch.learning {
+        BurstLearning::Rests => {}
+        BurstLearning::TracesOnly => by::<P, TracesOnly>(scratch, synapse, ends),
+        BurstLearning::Reward => by::<P, Rewarded>(scratch, synapse, ends),
+        BurstLearning::Punishment => by::<P, Punished>(scratch, synapse, ends),
     }
 }
 

@@ -4,13 +4,15 @@
 //! Plain functions over borrowed slices, without heap or locks.
 //! The rules are those of the previous engine, except that each area has its own room, and that ties are always settled the same way.
 
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{
     MemoryCounters, MemoryNeuron, MemoryNeuronState, MemorySettings,
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingTrait};
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// How many bursts after the burst of a pattern (`t`) its memory neuron fires: `t + 2`. The previous engine does this when it has time
 /// to finish, as its recordings show (58 of 58 twin fires, 3 bursts after the source). The memory step of burst `t` runs at the start of burst
@@ -76,8 +78,8 @@ pub enum MemoryRemovalReason {
 
 /// What `step` tells about a neuron that went
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemoryNeuronRemoved {
-    pub slot: u32,
+pub struct MemoryNeuronRemoved<FIQ: FeagiIndexQuantization> {
+    pub slot: FIQ::NeuronIndexCountQuant,
     pub birth_number: u32,
     pub was_long_term: bool,
     pub reason: MemoryRemovalReason,
@@ -94,13 +96,13 @@ pub struct MemoryGate {
 
 /// What a step did with the pattern it was given
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemoryStepOutcome {
+pub enum MemoryStepOutcome<FIQ: FeagiIndexQuantization> {
     /// There was no pattern
     NoPattern,
     /// The slot of the neuron that matched
-    Matched(u32),
+    Matched(FIQ::NeuronIndexCountQuant),
     /// The slot of the neuron that was created
-    Created(u32),
+    Created(FIQ::NeuronIndexCountQuant),
     /// A new pattern, but the area is frozen or formation is blocked
     Blocked,
     /// A new pattern, but there was no room and none could be made
@@ -108,48 +110,63 @@ pub enum MemoryStepOutcome {
 }
 
 /// Where the neurons of an area are kept. The CPU engine keeps a neuron inside its own data, a chip may keep a plain array
-pub trait MemoryNeuronSlots {
+pub trait MemoryNeuronSlots<FIQ: FeagiIndexQuantization> {
     /// The number of slots
     fn len(&self) -> usize;
     /// A slot. Slots are below `len`
-    fn neuron(&self, slot: u32) -> &MemoryNeuron;
+    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron;
     /// A slot, to change
-    fn neuron_mut(&mut self, slot: u32) -> &mut MemoryNeuron;
+    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron;
     /// True if there are no slots
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
 }
 
-impl MemoryNeuronSlots for [MemoryNeuron] {
+impl<FIQ: FeagiIndexQuantization> MemoryNeuronSlots<FIQ> for [MemoryNeuron] {
     fn len(&self) -> usize {
         <[MemoryNeuron]>::len(self)
     }
 
-    fn neuron(&self, slot: u32) -> &MemoryNeuron {
-        &self[slot as usize]
+    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron {
+        &self[slot.quant_to_usize()]
     }
 
-    fn neuron_mut(&mut self, slot: u32) -> &mut MemoryNeuron {
-        &mut self[slot as usize]
+    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron {
+        &mut self[slot.quant_to_usize()]
     }
 }
 
 /// The memory of one area, borrowed from wherever an engine keeps it
-pub struct MemoryArea<'a, S: MemoryNeuronSlots + ?Sized> {
+pub struct MemoryArea<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> {
     neurons: &'a mut S,
-    index: PatternIndex<'a>,
+    index: PatternIndex<'a, FIQ>,
     /// Slots of the short-term neurons. The first `short_term_listed` entries count. Order doesn't matter
-    short_term: &'a mut [u32],
+    short_term: &'a mut [FIQ::NeuronIndexCountQuant],
     counters: &'a mut MemoryCounters,
 }
 
-impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
+impl<'a, FIQ: FeagiIndexQuantization, S: MemoryNeuronSlots<FIQ> + ?Sized> MemoryArea<'a, FIQ, S> {
+    /// The most slots an area can have: every slot needs an index below the one that marks a free table entry, and the counters are `u32`
+    pub const MOST_SLOTS: usize = {
+        let index = <FIQ::NeuronIndexCountQuant as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE;
+        if index < u32::MAX as usize {
+            index
+        } else {
+            u32::MAX as usize - 1
+        }
+    };
+
     /// Borrows the parts of an area. None if they don't fit: the index must have at least `PatternIndex::table_length(slots)` entries
     /// and the list at least as many entries as there are slots, so that nothing can run out while the brain runs
-    pub fn new(neurons: &'a mut S, index: PatternIndex<'a>, short_term: &'a mut [u32], counters: &'a mut MemoryCounters) -> Option<Self> {
+    pub fn new(
+        neurons: &'a mut S,
+        index: PatternIndex<'a, FIQ>,
+        short_term: &'a mut [FIQ::NeuronIndexCountQuant],
+        counters: &'a mut MemoryCounters,
+    ) -> Option<Self> {
         let slots = neurons.len();
-        if slots >= u32::MAX as usize || short_term.len() < slots || index.table_len() < PatternIndex::table_length(slots as u32) {
+        if slots > Self::MOST_SLOTS || short_term.len() < slots || index.table_len() < PatternIndex::<FIQ>::table_length(slots) {
             return None;
         }
         Some(Self {
@@ -167,8 +184,8 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
         pattern: Option<PatternId>,
         settings: &MemorySettings,
         gate: MemoryGate,
-        mut on_removed: impl FnMut(MemoryNeuronRemoved),
-    ) -> MemoryStepOutcome {
+        mut on_removed: impl FnMut(MemoryNeuronRemoved<FIQ>),
+    ) -> MemoryStepOutcome<FIQ> {
         self.counters.clock = self.counters.clock.wrapping_add(1);
         let now = self.counters.clock;
         if !gate.is_frozen {
@@ -186,8 +203,8 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
 
     /// For reward-gated learning: long-term now, whatever the lifespan. False if the slot holds no short-term neuron. Call it before
     /// `step` in the burst, so the neuron doesn't age in it (the old core promotes before it ages, too)
-    pub fn promote(&mut self, slot: u32) -> bool {
-        if slot as usize >= self.neurons.len() || self.neurons.neuron(slot).state != MemoryNeuronState::ShortTerm {
+    pub fn promote(&mut self, slot: FIQ::NeuronIndexCountQuant) -> bool {
+        if slot.quant_to_usize() >= self.neurons.len() || self.neurons.neuron(slot).state != MemoryNeuronState::ShortTerm {
             return false;
         }
         self.unlist(slot);
@@ -197,8 +214,8 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
     }
 
     /// Removes a neuron on request. False if the slot holds none
-    pub fn remove(&mut self, slot: u32, mut on_removed: impl FnMut(MemoryNeuronRemoved)) -> bool {
-        if slot as usize >= self.neurons.len() {
+    pub fn remove(&mut self, slot: FIQ::NeuronIndexCountQuant, mut on_removed: impl FnMut(MemoryNeuronRemoved<FIQ>)) -> bool {
+        if slot.quant_to_usize() >= self.neurons.len() {
             return false;
         }
         self.remove_neuron(slot, MemoryRemovalReason::Requested, &mut on_removed)
@@ -214,11 +231,12 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
         let mut long_term = 0u32;
         let mut high_water = 0u32;
         let mut lowest_free = None;
-        for slot in 0..slots {
+        for place in 0..slots {
+            let slot = Self::slot(place as usize);
             let neuron = *self.neurons.neuron(slot);
             match neuron.state {
                 MemoryNeuronState::Free => {
-                    lowest_free.get_or_insert(slot);
+                    lowest_free.get_or_insert(place);
                     continue;
                 }
                 MemoryNeuronState::ShortTerm => {
@@ -228,7 +246,7 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
                 MemoryNeuronState::LongTerm => long_term += 1,
             }
             in_use += 1;
-            high_water = slot + 1;
+            high_water = place + 1;
             self.index.insert(slot, neuron.pattern);
         }
         self.counters.short_term_listed = listed;
@@ -263,8 +281,8 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
         settings: &MemorySettings,
         gate: MemoryGate,
         now: u32,
-        on_removed: &mut impl FnMut(MemoryNeuronRemoved),
-    ) -> MemoryStepOutcome {
+        on_removed: &mut impl FnMut(MemoryNeuronRemoved<FIQ>),
+    ) -> MemoryStepOutcome<FIQ> {
         let neurons = &*self.neurons;
         let known = self.index.find(pattern, |slot| neurons.neuron(slot).pattern);
         match known {
@@ -293,8 +311,8 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
         pattern: PatternId,
         settings: &MemorySettings,
         now: u32,
-        on_removed: &mut impl FnMut(MemoryNeuronRemoved),
-    ) -> MemoryStepOutcome {
+        on_removed: &mut impl FnMut(MemoryNeuronRemoved<FIQ>),
+    ) -> MemoryStepOutcome<FIQ> {
         let slots = self.neurons.len();
         let limit = match settings.most_neurons {
             Some(most) => usize::try_from(most.get()).unwrap_or(usize::MAX).min(slots),
@@ -341,15 +359,15 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
         self.short_term[listed] = slot;
         self.counters.short_term_listed += 1;
         self.counters.in_use += 1;
-        self.counters.slots_high_water = self.counters.slots_high_water.max(slot + 1);
+        self.counters.slots_high_water = self.counters.slots_high_water.max(slot.quant_to_usize() as u32 + 1);
         MemoryStepOutcome::Created(slot)
     }
 
     /// The neuron that goes to make room: the short-term one with the lowest (lifespan, birth number), else the long-term one matched
     /// longest ago (lowest birth number among equals). Never one that matched in this step
-    fn pick_victim(&self, now: u32) -> Option<u32> {
+    fn pick_victim(&self, now: u32) -> Option<FIQ::NeuronIndexCountQuant> {
         let listed = self.counters.short_term_listed as usize;
-        let mut best_short: Option<(u32, u32, u32)> = None;
+        let mut best_short: Option<(u32, u32, FIQ::NeuronIndexCountQuant)> = None;
         for &slot in &self.short_term[..listed] {
             let neuron = self.neurons.neuron(slot);
             if neuron.last_match == now {
@@ -364,8 +382,8 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
             return Some(slot);
         }
         let end = (self.counters.slots_high_water as usize).min(self.neurons.len());
-        let mut best_long: Option<(u32, u32, u32)> = None;
-        for slot in 0..end as u32 {
+        let mut best_long: Option<(u32, u32, FIQ::NeuronIndexCountQuant)> = None;
+        for slot in (0..end).map(Self::slot) {
             let neuron = self.neurons.neuron(slot);
             if neuron.state != MemoryNeuronState::LongTerm || neuron.last_match == now {
                 continue;
@@ -380,13 +398,13 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
     }
 
     /// The lowest free slot, if any, and the hint moves past it
-    fn take_lowest_free_slot(&mut self) -> Option<u32> {
+    fn take_lowest_free_slot(&mut self) -> Option<FIQ::NeuronIndexCountQuant> {
         let slots = self.neurons.len() as u32;
         let mut slot = self.counters.lowest_free_slot;
         while slot < slots {
-            if !self.neurons.neuron(slot).is_in_use() {
+            if !self.neurons.neuron(Self::slot(slot as usize)).is_in_use() {
                 self.counters.lowest_free_slot = slot + 1;
-                return Some(slot);
+                return Some(Self::slot(slot as usize));
             }
             slot += 1;
         }
@@ -394,8 +412,13 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
         None
     }
 
+    /// The index of a slot below the number of slots, which `new` has checked to fit
+    fn slot(place: usize) -> FIQ::NeuronIndexCountQuant {
+        <FIQ::NeuronIndexCountQuant as QuantizedUnsignedIntegerTrait>::quant_from_usize_unchecked(place)
+    }
+
     /// Takes a slot off the list of short-term slots
-    fn unlist(&mut self, slot: u32) {
+    fn unlist(&mut self, slot: FIQ::NeuronIndexCountQuant) {
         let listed = self.counters.short_term_listed as usize;
         if let Some(place) = self.short_term[..listed].iter().position(|&entry| entry == slot) {
             self.short_term[place] = self.short_term[listed - 1];
@@ -404,7 +427,12 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
     }
 
     /// Frees a slot: index, list, counters and the neuron itself, with any fire that was due
-    fn remove_neuron(&mut self, slot: u32, reason: MemoryRemovalReason, on_removed: &mut impl FnMut(MemoryNeuronRemoved)) -> bool {
+    fn remove_neuron(
+        &mut self,
+        slot: FIQ::NeuronIndexCountQuant,
+        reason: MemoryRemovalReason,
+        on_removed: &mut impl FnMut(MemoryNeuronRemoved<FIQ>),
+    ) -> bool {
         let neuron = *self.neurons.neuron(slot);
         if !neuron.is_in_use() {
             return false;
@@ -417,7 +445,7 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
             self.unlist(slot);
         }
         self.counters.in_use -= 1;
-        self.counters.lowest_free_slot = self.counters.lowest_free_slot.min(slot);
+        self.counters.lowest_free_slot = self.counters.lowest_free_slot.min(slot.quant_to_usize() as u32);
         *self.neurons.neuron_mut(slot) = MemoryNeuron::default();
         on_removed(MemoryNeuronRemoved {
             slot,
@@ -430,7 +458,7 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
 
     #[allow(clippy::needless_range_loop)] // the neurons are changed through `self`, which an iterator over the list would hold
     /// Last in the step: every listed short-term neuron that didn't match in this step loses 1, and goes at 0
-    fn age(&mut self, now: u32, on_removed: &mut impl FnMut(MemoryNeuronRemoved)) {
+    fn age(&mut self, now: u32, on_removed: &mut impl FnMut(MemoryNeuronRemoved<FIQ>)) {
         let listed = self.counters.short_term_listed as usize;
         let mut any_expired = false;
         for place in 0..listed {
@@ -447,7 +475,7 @@ impl<'a, S: MemoryNeuronSlots + ?Sized> MemoryArea<'a, S> {
         // birth numbers, whatever the order of the list is. The search repeats per neuron, which is cheap because few expire at once
         loop {
             let listed = self.counters.short_term_listed as usize;
-            let mut first: Option<(u32, u32)> = None;
+            let mut first: Option<(u32, FIQ::NeuronIndexCountQuant)> = None;
             for &slot in &self.short_term[..listed] {
                 let neuron = self.neurons.neuron(slot);
                 if neuron.lifespan == 0 && first.is_none_or(|(birth, _)| neuron.birth_number < birth) {

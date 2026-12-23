@@ -5,6 +5,7 @@
 
 use super::area_removal_tests::{memory_neurogenesis, Brain, Kind, Placed, MEMORY_SLOTS};
 use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area};
+use crate::spike_train::fired_within;
 use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd};
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
@@ -503,7 +504,7 @@ fn a_memory_in_a_reused_slot_has_an_empty_spike_train() {
     }
     assert_eq!(memory_neuron(&brain, 0), (0, true));
     assert!(
-        brain.engine.rayon_data.firing.spike_train(&memory, 0).fired_within(8),
+        fired_within(brain.engine.rayon_data.firing.spike_train(&memory, 0), 8),
         "the first memory fired"
     );
 
@@ -513,7 +514,7 @@ fn a_memory_in_a_reused_slot_has_an_empty_spike_train() {
     run_burst(&mut brain.engine);
     assert_eq!(memory_neuron(&brain, 0), (1, true), "the slot holds a new memory");
     assert!(
-        !brain.engine.rayon_data.firing.spike_train(&memory, 0).fired_within(8),
+        !fired_within(brain.engine.rayon_data.firing.spike_train(&memory, 0), 8),
         "the new memory has not fired, and must not read as if the old one had"
     );
 
@@ -521,7 +522,7 @@ fn a_memory_in_a_reused_slot_has_an_empty_spike_train() {
     for _ in 0..3 {
         run_burst(&mut brain.engine);
     }
-    assert!(brain.engine.rayon_data.firing.spike_train(&memory, 0).fired_within(8));
+    assert!(fired_within(brain.engine.rayon_data.firing.spike_train(&memory, 0), 8));
 }
 
 #[test]

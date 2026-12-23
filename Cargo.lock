@@ -246,6 +246,7 @@ dependencies = [
  "feagi-basis",
  "half",
  "heapless 0.9.3",
+ "libm",
  "paste",
  "pollster",
  "rayon",

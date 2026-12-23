@@ -305,8 +305,8 @@ fn each_setting_changed_in_turn_keeps_weights_and_traces_and_renews_the_scratch(
             assert_eq!(element.properties, new, "{what}: properties");
             assert_eq!(
                 element.scratch,
-                SMV2VPlasticDataAxonBundleScratch::<Def>::new(&new).unwrap(),
-                "{what}: the scratch is one made from the new settings"
+                SMV2VPlasticDataAxonBundleScratch::<Def>::default(),
+                "{what}: nothing is left of what the old settings came to, the next burst works it out anew"
             );
             assert_eq!(
                 (element.internal, element.variance),

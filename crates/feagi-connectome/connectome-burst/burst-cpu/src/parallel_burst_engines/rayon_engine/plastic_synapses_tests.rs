@@ -27,7 +27,8 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use connectome_basis::synapse_models::plasticity::{step_size, OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
+use crate::synapse_cpu_parallel_dynamics::plasticity::step_size;
+use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,

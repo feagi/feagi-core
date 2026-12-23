@@ -7,11 +7,11 @@
 mod support;
 
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{PatternWindow, PatternWindowPosition};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use support::{burst_of, parse_old_memory_line, settings, AreaStorage, Removed};
+use support::{burst_of, parse_old_memory_line, settings, AreaStorage, Fiq, Removed};
 
 /// Slots of the area. The `cap_lru` trace limits the area by its setting, not by its slots
 const SLOTS: usize = 64;
@@ -102,7 +102,7 @@ fn run(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String>
     let mut storage = AreaStorage::new(SLOTS);
     let mut ring = vec![0u64; depth];
     let mut position = PatternWindowPosition::default();
-    let mut blocks = vec![ReplayBlock::EMPTY; REPLAY_BLOCKS];
+    let mut blocks = vec![ReplayBlock::<Fiq>::EMPTY; REPLAY_BLOCKS];
     let mut first_free = NO_REPLAY_BLOCK;
     let mut first_of_slot = vec![NO_REPLAY_BLOCK; SLOTS];
     ReplayPool::new(&mut blocks, &mut first_free, &mut first_of_slot).link_new_blocks(0);

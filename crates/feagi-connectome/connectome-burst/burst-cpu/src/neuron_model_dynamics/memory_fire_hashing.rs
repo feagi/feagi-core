@@ -12,6 +12,9 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::BurstDelta;
 
 pub mod lifecycle;
+pub mod pattern;
+pub mod pattern_index;
+pub mod replay;
 
 // Memory areas must run in EVERY burst, whatever input they get, like Power. A neuron whose pattern was seen fires without any input, its
 // pending fires move by one per burst, and its area ages its neurons and moves its window. So this model can't be lazy (skipped until

@@ -25,7 +25,11 @@ use crate::parallel_burst_engines::rayon_engine::memory::{
 };
 use crate::parallel_burst_engines::rayon_engine::modulation::{scale_output, RayonModulation};
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
-use crate::synapse_cpu_parallel_dynamics::{AxonBundleLearningInputs, CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::synapse_cpu_parallel_dynamics::plasticity::{
+    learn_synapse, saw_fire, weight_of_new_synapse, AssociativePairs, AxonBundleLearningInputs, BurstSignal, FiredInWindow,
+    LearningSynapseCPUParallelDynamics, Punished, Rewarded, TracesOnly,
+};
 use burst_basis::connectome_editing::LearnedMappingReport;
 use connectome_basis::modulation::{ModulatedStrength, ModulatorListIndex};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
@@ -35,12 +39,12 @@ use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::synapse_models::learned_links::{LearnedLink, LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
-use connectome_basis::synapse_models::plasticity::{FiredInWindow, PlasticityWindow, SynapseLearning};
+use connectome_basis::synapse_models::plasticity::{PlasticityWindow, SynapseLearning};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticDataAxonBundleScratch,
-    SMV2VPlasticQuantDefinition,
+    BurstLearning, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
+    SMV2VPlasticDataAxonBundleScratch, SMV2VPlasticQuantDefinition,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
@@ -239,7 +243,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
 
     /// Gives every link the weight of a new one, and no trace. Gives how many links there are, and that weight
     pub(super) fn reset_weights(&mut self) -> (u64, f32) {
-        let weight = self.scratch.rule().weight_of_new_synapse();
+        let weight = weight_of_new_synapse(&self.properties.rule);
         let mut links = 0;
         for piece in &mut self.pieces {
             let number_sources = piece.sources.len() as u32;
@@ -628,7 +632,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             .map(|(place, word)| {
                 let mut bits = 0u64;
                 for neuron in place * 64..(place * 64 + 64).min(scope) {
-                    if (!only_in_use || self.memory_neuron(table, neuron as u32).is_in_use()) && window.saw_fire(self.train(&area, neuron)) {
+                    if (!only_in_use || self.memory_neuron(table, neuron as u32).is_in_use()) && saw_fire(window, self.train(&area, neuron)) {
                         bits |= 1 << (neuron % 64);
                     }
                 }
@@ -708,14 +712,19 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         internal.is_frozen |= is_frozen;
         <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::process_model_axon_bundle_dynamics(
             self.current_burst,
-            &learning,
             &mapping.properties,
             &mut internal,
             &mut mapping.scratch,
         );
-        let has_step = mapping.scratch.step().is_some();
-        let window = mapping.scratch.rule().window();
-        let step_up = mapping.scratch.rule().weight_of_new_synapse();
+        <PlasticDynamics<FIQ> as LearningSynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::prepare_model_learning(
+            &learning,
+            &mapping.properties,
+            &internal,
+            &mut mapping.scratch,
+        );
+        let has_step = mapping.scratch.learning != BurstLearning::Rests;
+        let window = mapping.properties.rule.window;
+        let step_up = mapping.scratch.step_up;
         // Waiting for reward: the mode asks for it, or a reward modulator is listed
         let needs_reward = mapping.properties.mode == PlasticityMode::RewardGated || learning.modulation.reward().is_some();
         let signal = learning
@@ -840,11 +849,13 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         // neurons at the least, so it is never a large loop, and a full piece gets an item of its own
         let work = pieces.iter().map(|piece| piece.links_in_use as usize).sum::<usize>() + burst.destination_high + run.candidates.source.len();
         let per_item = pieces_per_item(work, pieces.len());
-        pieces
-            .par_iter_mut()
-            .enumerate()
-            .with_min_len(per_item)
-            .for_each(|(index, piece)| run.step::<DQ>(index, piece));
+        // Which signal it is goes into the code of the loop. Links learn as associative synapses
+        match run.scratch.learning {
+            BurstLearning::Rests => run.step_pieces::<DQ, TracesOnly, false>(pieces, per_item),
+            BurstLearning::TracesOnly => run.step_pieces::<DQ, TracesOnly, true>(pieces, per_item),
+            BurstLearning::Reward => run.step_pieces::<DQ, Rewarded, true>(pieces, per_item),
+            BurstLearning::Punishment => run.step_pieces::<DQ, Punished, true>(pieces, per_item),
+        }
     }
 }
 
@@ -864,11 +875,18 @@ struct PieceRun<'a, FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
+    fn step_pieces<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, pieces: &mut [LearnedPiece], per_item: usize) {
+        pieces
+            .par_iter_mut()
+            .enumerate()
+            .with_min_len(per_item)
+            .for_each(|(index, piece)| self.step::<DQ, S, LEARNS>(index, piece));
+    }
+
     /// Phase 5c for one piece: for each source that has links in it, free, send and learn, in this order for each link. Then the count of the
-    /// links it lacks. It writes its own piece and the input slots of its own neurons
-    fn step<DQ: RayonInputSlotQuant>(&self, index: usize, piece: &mut LearnedPiece) {
+    /// links it lacks. It writes its own piece and the input slots of its own neurons. Without `LEARNS` the links only send
+    fn step<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, index: usize, piece: &mut LearnedPiece) {
         let (reads, burst) = (self.reads, &self.burst);
-        let step = self.scratch.step().copied();
         let window = burst.window;
         piece.scratch.missing.clear();
         piece.scratch.destination.clear();
@@ -918,7 +936,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                     }
 
                     let is_firing = reads.fired_now(self.source, slot);
-                    let source_fired_in_window = step.is_some() && window.saw_fire(reads.train(&self.source_area, slot));
+                    let source_fired_in_window = LEARNS && saw_fire(window, reads.train(&self.source_area, slot));
                     let source_potential = is_firing.then(|| {
                         let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(
                             self.source.model_neuron_quant_start.quant_to_usize() + slot,
@@ -964,15 +982,16 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                             reads.write_input::<DQ>(self.destination, self.place, link.destination as usize, |slot| *slot += passed);
                         }
                         // Then learn
-                        if let Some(step) = step {
+                        if LEARNS {
                             let destination_fired_in_window = if burst.destination_is_memory {
-                                window.saw_fire(reads.train(&self.destination_area, link.destination as usize))
+                                saw_fire(window, reads.train(&self.destination_area, link.destination as usize))
                             } else {
                                 ordinary_destination_counts_as_fired(burst.area_fired_in_window, || {
-                                    window.saw_fire(reads.train(&self.destination_area, link.destination as usize))
+                                    saw_fire(window, reads.train(&self.destination_area, link.destination as usize))
                                 })
                             };
-                            let result = step.learn(
+                            let result = learn_synapse::<SMV2VPlasticFloat32Definition, AssociativePairs, S>(
+                                self.scratch,
                                 &mut link.learning,
                                 FiredInWindow::new(source_fired_in_window, destination_fired_in_window),
                             );

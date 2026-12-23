@@ -1,9 +1,8 @@
 //! Helpers the memory tests share. Not a test of its own, because it is in a folder
 #![allow(dead_code)]
 
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{
-    BurstFingerprint, FiringFingerprint, PatternId, PatternWindow, PatternWindowPosition, SourceKey,
-};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{PatternId, SourceKey};
 
 /// The key of the one source most tests use
 pub const SOURCE_KEY: SourceKey = SourceKey::new(0x5EED_0001);
@@ -12,7 +11,7 @@ pub const SOURCE_KEY: SourceKey = SourceKey::new(0x5EED_0001);
 pub fn burst_of(tokens: &[u32]) -> BurstFingerprint {
     let mut fires = FiringFingerprint::default();
     for &token in tokens {
-        fires.add(token);
+        fires.add(token.into());
     }
     let mut burst = BurstFingerprint::default();
     burst.add_source(SOURCE_KEY, fires);

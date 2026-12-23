@@ -6,4 +6,5 @@ pub mod shared_structs;
 pub mod neuron_model_dynamics;
 pub mod modulator_dynamics;
 pub mod synapse_cpu_parallel_dynamics;
+pub mod spike_train;
 

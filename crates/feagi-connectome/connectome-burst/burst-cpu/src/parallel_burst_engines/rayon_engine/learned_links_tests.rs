@@ -443,11 +443,6 @@ fn old_trace_differences(
                     .find(|m| m.source == from && m.destination == to)
                     .unwrap();
                 mapping.properties.rule.window = PlasticityWindow::new(window).unwrap();
-                mapping.scratch =
-                    connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleScratch::new(
-                        &mapping.properties,
-                    )
-                    .unwrap();
                 let slots = mapping.source_slots;
                 mapping.empty(slots, slots, slots);
                 brain.engine.rayon_data.memory_areas.areas[0].count_again = true;

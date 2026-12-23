@@ -37,6 +37,7 @@ serde = {workspace = true, features = ["alloc", "std"]} # Required by FeagiError
 heapless = {workspace = true, default-features = false, features = ["serde", "alloc"]}
 half = {workspace = true, default-features = false, features = ["serde", "alloc", "std"]}
 thiserror = {workspace = true, features = ["std"]}
+libm = {workspace = true, default-features = false}
 rayon = { workspace = true, default-features = false, optional = true}
 
 [dev-dependencies] # TODO move to workspace?
