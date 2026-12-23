@@ -1,5 +1,5 @@
 use crate::runtimes::brain_server::genome_files::genome_rest_files;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
+use feagi_genome::genome_worker::genome_server::genome_load::{BuiltInGenomes, GenomeGate};
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::{
@@ -113,6 +113,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     pub run_seed: u64,
     /// Where `genome/save` without a path writes to, below `cache/.genome`. Without one, a path has to be named
     pub data_folder: Option<std::path::PathBuf>,
+    /// The genomes that `genome/upload/barebones` and `essential` load. Without them those are refused
+    pub built_in_genomes: BuiltInGenomes,
     /// A `static` of the program that runs this server, one for each server
     pub genome_gate: &'static GenomeGate,
 }
@@ -156,6 +158,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         }
         let genome_gate = self.genome_gate;
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
+            .with_built_in_genomes(self.built_in_genomes)
             .with_gate(genome_gate)
             .with_genome_files(genome_file_responder)
             .with_unit_areas(unit_areas_responder)

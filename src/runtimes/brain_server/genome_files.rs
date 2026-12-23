@@ -1,11 +1,17 @@
 //! The file routes of genomes: the REST side of the genome manager's channel for them
 
+use crate::runtimes::brain_server::genome_old::{convert, ConversionError, ConversionReport, ConversionSummary};
+use feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
 use feagi_genome::genome_worker::genome_server::genome_file::{GenomeFileAnswer, GenomeFileError, GenomeFileRequest, GenomeFileRequester};
-use feagi_genome::genome_worker::genome_server::genome_load::{GateState, GenomeGate};
-use feagi_interop::transport::rest::server::file_routes::{FileBody, FileRefusal, FileResponse, FileRoute, RestFiles};
+use feagi_genome::genome_worker::genome_server::genome_load::{
+    GateState, GenomeGate, GenomeLoadError, GenomeLoaded, GenomeSource, MOST_GENOME_FILE_BYTES,
+};
+use feagi_interop::transport::rest::server::file_routes::{query_value, FileBody, FileRefusal, FileResponse, FileRoute, RestFiles};
 
 /// Longest body of a request that isn't a genome file
 const MOST_BODY_BYTES: u32 = 1024 * 1024;
+/// Longest genome of the old FEAGI
+const MOST_OLD_GENOME_BYTES: u32 = 64 * 1024 * 1024;
 /// The requests the genome manager answers, which the gate looks at
 const GENOME_MANAGER_PATHS: [&str; 7] = [
     "/v1/burst_engine",
@@ -17,6 +23,7 @@ const GENOME_MANAGER_PATHS: [&str; 7] = [
     "/v1/morphology",
 ];
 const REGION_PATH: &str = "/v1/region";
+const UPLOAD_PATH: &str = "/v1/genome/upload";
 /// The type of a new genome file
 const GENOME_CONTENT_TYPE: &str = "application/vnd.feagi.genome";
 const JSON_CONTENT_TYPE: &str = "application/json";
@@ -35,6 +42,11 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
         most_by_start: None,
         length_required: false,
     };
+    let genome = FileBody::Taken {
+        most: MOST_OLD_GENOME_BYTES,
+        most_by_start: Some((&GENOME_FILE_MARKER, MOST_GENOME_FILE_BYTES)),
+        length_required: true,
+    };
     RestFiles {
         context: GenomeRoutes { genome_files, gate },
         routes: vec![
@@ -50,19 +62,43 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
                 body: small,
                 handle: save,
             },
+            FileRoute {
+                method: "POST",
+                path: "/v1/genome/upload",
+                body: genome,
+                handle: upload,
+            },
+            FileRoute {
+                method: "POST",
+                path: "/v1/genome/upload/file",
+                body: genome,
+                handle: upload,
+            },
+            FileRoute {
+                method: "POST",
+                path: "/v1/genome/upload/barebones",
+                body: FileBody::Ignored,
+                handle: barebones,
+            },
+            FileRoute {
+                method: "POST",
+                path: "/v1/genome/upload/essential",
+                body: FileBody::Ignored,
+                handle: essential,
+            },
         ],
         gate: refuse_by_state,
         refused,
     }
 }
 
-/// Refuses what the state of the genome doesn't allow
+/// Refuses what the state of the genome doesn't allow. Uploads always pass, as the genome manager answers them in every state
 fn refuse_by_state(routes: &GenomeRoutes, method: &str, path: &str) -> Option<FileResponse> {
     let is_of = |root: &str| {
         path.strip_prefix(root)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
     };
-    if !GENOME_MANAGER_PATHS.iter().copied().chain([REGION_PATH]).any(is_of) {
+    if is_of(UPLOAD_PATH) || !GENOME_MANAGER_PATHS.iter().copied().chain([REGION_PATH]).any(is_of) {
         return None;
     }
     match routes.gate.look() {
@@ -71,6 +107,89 @@ fn refuse_by_state(routes: &GenomeRoutes, method: &str, path: &str) -> Option<Fi
         GateState::Checking | GateState::Replacing => Some(failure(GenomeFileError::GenomeLoading)),
         GateState::NoBrain => Some(failure(GenomeFileError::NoGenome)),
     }
+}
+
+fn upload(routes: &GenomeRoutes, query: &str, body: Vec<u8>) -> FileResponse {
+    let (file, conversion, report) = if body.starts_with(&GENOME_FILE_MARKER) {
+        (body, None, None)
+    } else {
+        match convert(&body) {
+            Ok(converted) => (converted.file, Some(converted.summary), Some(converted.report)),
+            Err(error) => return conversion_failure(error),
+        }
+    };
+    let loaded = match load(routes, GenomeSource::Bytes(file), query) {
+        Ok(loaded) => loaded,
+        Err(refusal) => return refusal,
+    };
+    json(
+        200,
+        &UploadReply {
+            success: true,
+            message: "Genome loaded",
+            cortical_area_count: loaded.cortical_areas,
+            brain_region_count: loaded.brain_regions,
+            conversion,
+            report: report.filter(|_| query_value(query, "report").is_some_and(|report| report == "full")),
+        },
+    )
+}
+
+fn barebones(routes: &GenomeRoutes, query: &str, _body: Vec<u8>) -> FileResponse {
+    load_built_in(routes, query, GenomeSource::Barebones, "barebones")
+}
+
+fn essential(routes: &GenomeRoutes, query: &str, _body: Vec<u8>) -> FileResponse {
+    load_built_in(routes, query, GenomeSource::Essential, "essential")
+}
+
+fn load_built_in(routes: &GenomeRoutes, query: &str, source: GenomeSource, name: &'static str) -> FileResponse {
+    match load(routes, source, query) {
+        Ok(loaded) => json(
+            200,
+            &BuiltInReply {
+                success: true,
+                message: "Genome loaded",
+                cortical_area_count: loaded.cortical_areas,
+                brain_region_count: loaded.brain_regions,
+                genome_id: name,
+                genome_title: name,
+            },
+        ),
+        Err(refusal) => refusal,
+    }
+}
+
+fn load(routes: &GenomeRoutes, source: GenomeSource, query: &str) -> Result<GenomeLoaded, FileResponse> {
+    let file_name = query_value(query, "file_name");
+    match routes.genome_files.ask(GenomeFileRequest::Load { source, file_name }) {
+        GenomeFileAnswer::Loaded(loaded) => Ok(loaded),
+        GenomeFileAnswer::NotLoaded(error) => Err(load_failure(error)),
+        GenomeFileAnswer::Failed(error) => Err(failure(error)),
+        GenomeFileAnswer::File(_) | GenomeFileAnswer::Saved { .. } => Err(failure(GenomeFileError::EngineGone)),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct UploadReply {
+    success: bool,
+    message: &'static str,
+    cortical_area_count: u32,
+    brain_region_count: u32,
+    /// Empty for a new genome file
+    conversion: Option<ConversionSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<ConversionReport>,
+}
+
+#[derive(serde::Serialize)]
+struct BuiltInReply {
+    success: bool,
+    message: &'static str,
+    cortical_area_count: u32,
+    brain_region_count: u32,
+    genome_id: &'static str,
+    genome_title: &'static str,
 }
 
 fn download(routes: &GenomeRoutes, _query: &str, _body: Vec<u8>) -> FileResponse {
@@ -82,7 +201,7 @@ fn download(routes: &GenomeRoutes, _query: &str, _body: Vec<u8>) -> FileResponse
             body: bytes,
         },
         GenomeFileAnswer::Failed(error) => failure(error),
-        GenomeFileAnswer::Saved { .. } => failure(GenomeFileError::EngineGone),
+        GenomeFileAnswer::Saved { .. } | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => failure(GenomeFileError::EngineGone),
     }
 }
 
@@ -132,7 +251,7 @@ fn save(routes: &GenomeRoutes, _query: &str, body: Vec<u8>) -> FileResponse {
             },
         ),
         GenomeFileAnswer::Failed(error) => failure(error),
-        GenomeFileAnswer::File(_) => failure(GenomeFileError::EngineGone),
+        GenomeFileAnswer::File(_) | GenomeFileAnswer::Loaded(_) | GenomeFileAnswer::NotLoaded(_) => failure(GenomeFileError::EngineGone),
     }
 }
 
@@ -186,15 +305,76 @@ fn failure(error: GenomeFileError) -> FileResponse {
             "NoDataFolder",
             "FEAGI has no data folder to save to. Name a path. The brain is unchanged",
         ),
+        GenomeFileError::NoGenome => (409, "NoGenome", "There is no brain, as the last load failed. Load a genome"),
+        GenomeFileError::GenomeLoading => (409, "GenomeLoading", "A genome is being loaded. Try again when it is done"),
         GenomeFileError::GenomeIdNotSupported => (
             400,
             "GenomeIdNotSupported",
             "A genome file holds no genome ID. Save without genome_id. Nothing was written",
         ),
-        GenomeFileError::NoGenome => (409, "NoGenome", "There is no brain, as the last load failed. Load a genome"),
-        GenomeFileError::GenomeLoading => (409, "GenomeLoading", "A genome is being loaded. Try again when it is done"),
     };
     error_reply(status, name, message)
+}
+
+fn conversion_failure(error: ConversionError) -> FileResponse {
+    match error {
+        ConversionError::NotAGenome => load_failure(GenomeLoadError::NotAGenome),
+        ConversionError::Invalid { step } => error_reply(
+            400,
+            "OldGenomeInvalid",
+            &format!(
+                "The old genome could not be converted, at the step `{step}`. Open it in the old FEAGI and save it again. The brain is unchanged"
+            ),
+        ),
+        #[cfg(not(feature = "legacy-genomes"))]
+        ConversionError::NotSupported => error_reply(
+            400,
+            "OldGenomesNotSupported",
+            "This FEAGI was built without the converter of old genomes. The brain is unchanged",
+        ),
+    }
+}
+
+/// The status, name and sentence of every reason a genome was not loaded
+fn load_failure(error: GenomeLoadError) -> FileResponse {
+    const UNCHANGED: &str = "The brain is unchanged";
+    let unchanged = |status: u16, name: &str, sentence: &str| error_reply(status, name, &format!("{sentence}. {UNCHANGED}"));
+    match error {
+        GenomeLoadError::TransitionInProgress => unchanged(409, "TransitionInProgress", "Another load is running. Wait for it"),
+        GenomeLoadError::NotAGenome => unchanged(400, "NotAGenome", "This is not a genome file. Choose another file"),
+        GenomeLoadError::FileDamaged => unchanged(400, "FileDamaged", "The file is damaged. Download or copy it again, or convert the original again"),
+        GenomeLoadError::UnsupportedVersion { found, expected } => unchanged(
+            400,
+            "UnsupportedVersion",
+            &format!("The file has layout {found} and this FEAGI reads {expected}. Update FEAGI, or convert the original again"),
+        ),
+        GenomeLoadError::WrongIndexSize { found, expected } => unchanged(
+            400,
+            "WrongIndexSize",
+            &format!("The file was made for index size {found} and this FEAGI uses {expected}. Convert the original again"),
+        ),
+        GenomeLoadError::IsAGenomePlus => unchanged(400, "IsAGenomePlus", "This is a Genome+ file, which can't be loaded yet"),
+        GenomeLoadError::GenomeWithoutCorticalAreas => unchanged(400, "GenomeWithoutCorticalAreas", "The genome has no cortical areas. Choose another file"),
+        GenomeLoadError::FileTooLarge => unchanged(
+            413,
+            "FileTooLarge",
+            &format!("The genome is larger than the limit of {} MB", MOST_GENOME_FILE_BYTES / (1024 * 1024)),
+        ),
+        GenomeLoadError::BuiltInGenomeMissing => {
+            unchanged(400, "BuiltInGenomeMissing", "The program that runs FEAGI gave no such genome. Upload a file instead")
+        }
+        GenomeLoadError::BrainTooLarge { limit_mb } => error_reply(
+            400,
+            "BrainTooLarge",
+            &format!("The genome is too big: it needs more than the {limit_mb} MB of memory the brain may use. No brain is running now. Load a smaller genome"),
+        ),
+        GenomeLoadError::BuildFailed { part } => error_reply(
+            500,
+            "BuildFailed",
+            &format!("The {part} of the genome could not be built, and there is no brain now. Load another genome. The log has the reason"),
+        ),
+        GenomeLoadError::EngineGone => error_reply(500, "EngineGone", "The engine doesn't answer any more, so there is no brain. Restart FEAGI"),
+    }
 }
 
 fn refused(_routes: &GenomeRoutes, refusal: FileRefusal) -> FileResponse {

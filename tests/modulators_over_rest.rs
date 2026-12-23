@@ -116,6 +116,7 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
         initial_genome: GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite()),
         run_seed: 0,
         data_folder: None,
+        built_in_genomes: Default::default(),
         genome_gate: new_gate(),
     };
     let (mut server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts");

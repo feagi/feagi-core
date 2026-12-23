@@ -3,13 +3,21 @@
 #![cfg(all(feature = "runtime_feagi_design_server", feature = "legacy-genomes"))]
 
 use core::time::Duration;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
@@ -98,6 +106,7 @@ impl Brain {
             initial_genome: genome,
             run_seed: 0,
             data_folder,
+            built_in_genomes: Default::default(),
             genome_gate: new_gate(),
         };
         let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
@@ -386,6 +395,69 @@ fn a_downloaded_genome_holds_every_edit() {
     );
     assert!(different.is_empty() && before.len() == after.len(), "{}", different.join("\n"));
     assert_eq!(bytes, again);
+}
+
+/// The essentials with one area of 200 million neurons, which the engine can't hold
+fn essentials_with_200_million_neurons() -> Genome {
+    let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(100.0).unwrap());
+    let root = *builder.get_root_region_id();
+    let region = builder
+        .add_brain_region(
+            GenomeObjectMetadata::new("Inner".to_string(), String::new()),
+            Default::default(),
+            root,
+            BrainRegionIDBuilder::default(),
+        )
+        .unwrap();
+    let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+        FIQ,
+        <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+    >();
+    generator.neuron_layout =
+        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
+            2000, 1000, 100, 1,
+        ]));
+    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<
+        NMNeurogenesisGeneratorTag<FIQ>,
+    >(generator);
+    let request = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
+    builder
+        .add_cortical_area_with_spawning_request(
+            GenomeObjectMetadata::new("Too large".to_string(), String::new()),
+            Default::default(),
+            region,
+            request,
+        )
+        .unwrap();
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+}
+
+#[test]
+fn a_brain_too_large_is_named_and_the_one_before_loads_again() {
+    let brain = Brain::start(essentials(), None);
+    let before = brain.download();
+    // Listed in no particular order
+    let ids = || {
+        let mut ids: Vec<String> =
+            serde_json::from_value(ok(brain.address, "GET", "/v1/cortical_area/cortical_area_id_list", None)["cortical_ids"].clone()).unwrap();
+        ids.sort();
+        ids
+    };
+    let areas = ids();
+
+    let file = essentials_with_200_million_neurons().to_file_bytes().unwrap();
+    let (status, _, reply) = raw(brain.address, "POST", "/v1/genome/upload", &file);
+    let reply = String::from_utf8_lossy(&reply);
+    assert_eq!(status, 400, "{reply}");
+    assert!(
+        reply.contains("BrainTooLarge") && reply.contains("too big") && reply.contains("No brain is running now"),
+        "{reply}"
+    );
+
+    let (status, _, reply) = raw(brain.address, "POST", "/v1/genome/upload", &before);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    assert_eq!(ids(), areas);
+    brain.stop();
 }
 
 #[test]

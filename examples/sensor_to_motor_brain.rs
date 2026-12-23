@@ -50,6 +50,7 @@ fn main() -> Result<(), ExampleError> {
         initial_genome: genome,
         run_seed: 0,
         data_folder: None,
+        built_in_genomes: Default::default(),
         genome_gate: &GENOME_GATE,
     };
     // Kept so that the brain server keeps running

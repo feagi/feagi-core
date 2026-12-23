@@ -95,6 +95,7 @@ fn start_brain_with_genome(
         initial_genome,
         run_seed: 0,
         data_folder: None,
+        built_in_genomes: Default::default(),
         genome_gate: new_gate(),
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0

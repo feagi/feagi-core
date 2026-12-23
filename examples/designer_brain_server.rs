@@ -43,7 +43,7 @@ fn main() {
     let genome_frequency = TargetFrequency::new_from_frequency(GENOME_BURST_FREQUENCY_HZ).expect("genome burst frequency is valid");
     let initial_genome = GenomeStorageLiteOrFull::Lite(GenomeBuilder::init_essentials_genome(genome_frequency).export_as_storage_genome_lite());
 
-    let builder = DesignerBrainServerWorkerBuilder { rest_server_socket: address, rest_web_page_access: WebPageAccess::default(), zenoh_configuration, initial_genome, run_seed: RUN_SEED, data_folder: None, genome_gate: &GENOME_GATE };
+    let builder = DesignerBrainServerWorkerBuilder { rest_server_socket: address, rest_web_page_access: WebPageAccess::default(), zenoh_configuration, initial_genome, run_seed: RUN_SEED, data_folder: None, built_in_genomes: Default::default(), genome_gate: &GENOME_GATE };
     // Kept so the brain server keeps running. It is never stopped, Ctrl+C ends the process
     let (_brain_server, ()) = builder
         .build_worker(&FeagiStdThreadSpawner, ())

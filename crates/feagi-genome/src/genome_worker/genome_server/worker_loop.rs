@@ -5,9 +5,11 @@ use crate::genome_worker::genome_server::brain_summary::{
     answer_brain_summary, brain_numbers, BrainSummary, BrainSummaryResponder, EngineState, GenomeState,
 };
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
-use crate::genome_worker::genome_server::genome_file::{GenomeFileError, GenomeFileResponder};
-use crate::genome_worker::genome_server::genome_file_answers::GenomeFiles;
-use crate::genome_worker::genome_server::genome_load::{GateState, GenomeGate};
+use crate::genome_worker::genome_server::genome_file::{GenomeFileAnswer, GenomeFileError, GenomeFileReply, GenomeFileResponder};
+use crate::genome_worker::genome_server::genome_file_answers::{Asked, GenomeFiles};
+use crate::genome_worker::genome_server::genome_load::{
+    start_loader, GateState, GenomeGate, GenomeLoadError, GenomeLoaded, BuiltInGenomes, Loader, LoaderInput, LoaderMessage,
+};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
@@ -32,7 +34,7 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
-use feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
+use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 
 /// How long the genome manager sleeps when no command or request is waiting. Bounds how late a
 /// request is answered while idle
@@ -57,10 +59,33 @@ struct Brain<FIQ: FeagiIndexQuantization> {
     loaded_at: std::time::SystemTime,
 }
 
+/// How far a load is
+enum LoadStage {
+    /// The loader checks the genome, and the old brain runs
+    Checking,
+    /// Whoever connects bodies has to hear that the areas are gone, and confirm it
+    TellingBodies { told: bool },
+    /// The loader builds the new brain
+    Building,
+}
+
+/// The load that runs. One at a time
+struct Load<FIQ: FeagiIndexQuantization> {
+    loader: Loader<FIQ>,
+    stage: LoadStage,
+    /// None for the genome FEAGI starts with
+    reply: Option<GenomeFileReply>,
+    file_name: Option<String>,
+}
+
 /// Owns the running brain, or none
 struct GenomeManager<FIQ: FeagiIndexQuantization> {
     brain: Option<Brain<FIQ>>,
+    load: Option<Load<FIQ>>,
+    /// Its own requester, used to pause the engine, and cloned for each loader and brain
+    connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     unit_areas: Option<UnitAreasResponder<FIQ>>,
+    built_in_genomes: BuiltInGenomes,
     /// Whether the brain can be read and edited
     state: GateState,
     /// Where that is told to the REST server
@@ -80,7 +105,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
 
     /// The brain that requests reach. None while it is being replaced
     fn open_brain(&mut self) -> Option<&mut Brain<FIQ>> {
-        if self.state == GateState::Running {
+        if matches!(self.state, GateState::Running | GateState::Checking) {
             self.brain.as_mut()
         } else {
             None
@@ -95,7 +120,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             GateState::Running if self.files.is_saving() => GenomeState::Saving,
             GateState::Running => GenomeState::Loaded,
         };
-        let brain = self.brain.as_ref().filter(|_| gate == GateState::Running);
+        let brain = self.brain.as_ref().filter(|_| matches!(gate, GateState::Running | GateState::Checking));
         let engine_state = match brain.map(|brain| brain.designer.get_current_state()) {
             Some(DesignerGenomeState::Running) => EngineState::Running,
             Some(DesignerGenomeState::Paused) => EngineState::Paused,
@@ -109,6 +134,134 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             genome_num: (gate != GateState::Replacing && (self.genome_num > 0 || gate == GateState::NoBrain)).then_some(self.genome_num),
             brain: brain.map(|brain| brain_numbers(&brain.designer, &brain.burst_metrics, brain.loaded_at)),
         }
+    }
+
+    /// Starts to load, unless a load runs already
+    fn start_load(&mut self, input: LoaderInput<FIQ>, reply: Option<GenomeFileReply>, file_name: Option<String>) {
+        let refuse = |reply: Option<GenomeFileReply>, error| {
+            if let Some(reply) = reply {
+                reply.send(GenomeFileAnswer::NotLoaded(error));
+            }
+        };
+        if self.load.is_some() {
+            return refuse(reply, GenomeLoadError::TransitionInProgress);
+        }
+        match start_loader(input, self.built_in_genomes, self.connectome.clone()) {
+            Ok(loader) => {
+                if self.state == GateState::Running {
+                    self.set_state(GateState::Checking);
+                }
+                self.load = Some(Load { loader, stage: LoadStage::Checking, reply, file_name });
+            }
+            Err(error) => {
+                feagi_error!(component::GENOME, "A thread to load a genome can't be started. {error}");
+                refuse(reply, GenomeLoadError::EngineGone);
+            }
+        }
+    }
+
+    /// Takes the load one step further. Returns whether something happened
+    async fn step_load(&mut self) -> bool {
+        let Some(mut load) = self.load.take() else { return false };
+        match load.stage {
+            LoadStage::Checking => match load.loader.messages.try_recv() {
+                Ok(LoaderMessage::Checked(Ok(()))) => {
+                    // From here on the old brain can't come back
+                    self.set_state(GateState::Replacing);
+                    if self.brain.is_some() && !self.pause_engine().await {
+                        return self.fail(load, GenomeLoadError::EngineGone);
+                    }
+                    load.stage = if self.brain.is_some() && self.unit_areas.is_some() {
+                        LoadStage::TellingBodies { told: false }
+                    } else {
+                        self.drop_brain(&load);
+                        LoadStage::Building
+                    };
+                }
+                Ok(LoaderMessage::Checked(Err(error))) => {
+                    // Nothing changed
+                    self.set_state(if self.brain.is_some() { GateState::Running } else { GateState::NoBrain });
+                    if let Some(reply) = load.reply {
+                        reply.send(GenomeFileAnswer::NotLoaded(error));
+                    }
+                    return true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.load = Some(load);
+                    return false;
+                }
+                Ok(LoaderMessage::Built(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return self.fail(load, GenomeLoadError::EngineGone);
+                }
+            },
+            LoadStage::TellingBodies { told } => {
+                let Some(unit_areas) = &self.unit_areas else { return self.fail(load, GenomeLoadError::EngineGone) };
+                let told = told || unit_areas.tell_areas_changed();
+                load.stage = LoadStage::TellingBodies { told };
+                let look = unit_areas.answer_next_without_brain();
+                // Without whoever connects bodies, as when FEAGI stops, nothing is waited for
+                if look == LookWithoutBrain::Gone || (told && look == LookWithoutBrain::AreasChangedSeen) {
+                    self.drop_brain(&load);
+                    load.stage = LoadStage::Building;
+                } else {
+                    self.load = Some(load);
+                    return look != LookWithoutBrain::Nothing;
+                }
+            }
+            LoadStage::Building => match load.loader.messages.try_recv() {
+                Ok(LoaderMessage::Built(Ok((designer, loaded)))) => return self.put_in_place(load, designer, loaded).await,
+                Ok(LoaderMessage::Built(Err(error))) => return self.fail(load, error),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.load = Some(load);
+                    return false;
+                }
+                Ok(LoaderMessage::Checked(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return self.fail(load, GenomeLoadError::EngineGone);
+                }
+            },
+        }
+        self.load = Some(load);
+        true
+    }
+
+    /// Lets go of the old brain, and has the loader build the new one
+    fn drop_brain(&mut self, load: &Load<FIQ>) {
+        self.brain = None;
+        // Fails only if the loader is gone, which the next step sees
+        let _ = load.loader.go.send(());
+    }
+
+    /// Whether the engine is paused
+    async fn pause_engine(&mut self) -> bool {
+        matches!(self.connectome.make_request(NeuralProcessingUnitRequest::Pause).await, Ok(NeuralProcessingUnitResultant::Paused))
+    }
+
+    async fn put_in_place(&mut self, load: Load<FIQ>, mut designer: GenomeDesigner<FIQ>, loaded: GenomeLoaded) -> bool {
+        // Its own clone, used for nothing else
+        let burst_metrics = BurstMetricsAsker::new(self.connectome.clone());
+        if let Err(error) = designer.resume_connectome().await {
+            feagi_error!(component::GENOME, "The new brain does not run. {error}");
+            return self.fail(load, GenomeLoadError::BuildFailed { part: "start" });
+        }
+        self.genome_num = self.genome_num.saturating_add(1);
+        self.brain = Some(Brain { designer, burst_metrics, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
+        self.files.set_file_name(load.file_name.unwrap_or_default());
+        self.set_state(GateState::Running);
+        if let Some(reply) = load.reply {
+            reply.send(GenomeFileAnswer::Loaded(loaded));
+        }
+        true
+    }
+
+    /// The load failed after the old brain was stopped, so there is none
+    fn fail(&mut self, load: Load<FIQ>, error: GenomeLoadError) -> bool {
+        feagi_error!(component::GENOME, "A genome could not be loaded, so there is no brain. {error:?}");
+        self.brain = None;
+        self.set_state(GateState::NoBrain);
+        if let Some(reply) = load.reply {
+            reply.send(GenomeFileAnswer::NotLoaded(error));
+        }
+        true
     }
 }
 
@@ -124,36 +277,34 @@ pub(crate) struct GenomeManagerStart<FIQ: FeagiIndexQuantization> {
     pub unit_areas: Option<UnitAreasResponder<FIQ>>,
     pub brain_summary: Option<BrainSummaryResponder>,
     pub genome_files: Option<GenomeFileResponder>,
+    pub built_in_genomes: BuiltInGenomes,
     pub gate: Option<&'static GenomeGate>,
 }
 
 /// The actual genome manager loop. Listens for various requests on the state of the genome, or
-/// for edits, and then acts upon them. Starts by loading `initial_genome`. If that fails there is no brain
+/// for edits, and then acts upon them. Starts by loading `initial_genome`. If that fails there is no brain until one is loaded
 pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
     start: GenomeManagerStart<FIQ>,
 )
 {
-    let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_files, gate } = start;
-    let mut manager = GenomeManager { brain: None, unit_areas, state: GateState::Replacing, gate, files: GenomeFiles::new(genome_files), genome_num: 0 };
-    manager.set_state(GateState::Replacing);
-    // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
-    let burst_metrics = BurstMetricsAsker::new(connectome.clone());
-    let loaded = match GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await {
-        Ok(mut designer) => designer.resume_connectome().await.map(|()| designer).map_err(|error| error.to_string()),
-        Err(error) => Err(error.to_string()),
+    let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_files, built_in_genomes, gate } = start;
+    let mut manager = GenomeManager {
+        brain: None,
+        load: None,
+        connectome,
+        unit_areas,
+        built_in_genomes,
+        state: GateState::Replacing,
+        gate,
+        files: GenomeFiles::new(genome_files),
+        genome_num: 0,
     };
-    match loaded {
-        Ok(designer) => {
-            manager.brain = Some(Brain { designer, burst_metrics, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
-            manager.genome_num = 1;
-            manager.set_state(GateState::Running);
-        }
-        Err(error) => {
-            feagi_error!(component::GENOME, "The genome could not be loaded, so there is no brain. {error}");
-            manager.set_state(GateState::NoBrain);
-        }
+    manager.set_state(GateState::Replacing);
+    manager.start_load(LoaderInput::Genome(initial_genome), None, None);
+    if manager.load.is_none() {
+        manager.set_state(GateState::NoBrain);
     }
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
@@ -164,11 +315,21 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             break;
         };
 
+        busy |= manager.step_load().await;
+
         let no_brain = if manager.state == GateState::Replacing { GenomeFileError::GenomeLoading } else { GenomeFileError::NoGenome };
         let is_open = manager.open_brain().is_some();
         let designer = manager.brain.as_ref().filter(|_| is_open).map(|brain| &brain.designer).ok_or(no_brain);
-        busy |= manager.files.answer_next(designer);
+        match manager.files.answer_next(designer) {
+            Asked::Nothing => {}
+            Asked::Answered => busy = true,
+            Asked::Load { source, file_name, reply } => {
+                busy = true;
+                manager.start_load(LoaderInput::Source(source), Some(reply), file_name);
+            }
+        }
 
+        let is_telling_bodies = matches!(manager.load.as_ref().map(|load| &load.stage), Some(LoadStage::TellingBodies { .. }));
         if is_open {
             let GenomeManager { brain, unit_areas, files, .. } = &mut manager;
             let Some(Brain { designer, burst_metrics, learned_mapping_log, .. }) = brain else { continue };
@@ -195,7 +356,8 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= neuroplasticity_response(&neuroplasticity).await;
             busy |= training_response(&training).await;
             busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(designer));
-        } else {
+        } else if manager.genome_num > 0 || manager.state == GateState::NoBrain {
+            // While FEAGI starts, requests from inside the program wait for the first brain. The gate refuses those over REST
             busy |= without_brain::<BurstEngineRequestCategory>(&burst_engine).await;
             busy |= without_brain::<AgentRequestCategory>(&agent).await;
             busy |= without_brain::<ConnectomeRequestCategory>(&connectome).await;
@@ -210,8 +372,11 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= feagi_genome_response(&feagi_genome).await;
             busy |= neuroplasticity_response(&neuroplasticity).await;
             busy |= training_response(&training).await;
-            let look = manager.unit_areas.as_ref().map(UnitAreasResponder::answer_next_without_brain);
-            busy |= matches!(look, Some(LookWithoutBrain::Answered | LookWithoutBrain::AreasChangedSeen));
+            // While the bodies are told, their questions are read by the step above
+            if !is_telling_bodies {
+                let look = manager.unit_areas.as_ref().map(UnitAreasResponder::answer_next_without_brain);
+                busy |= matches!(look, Some(LookWithoutBrain::Answered | LookWithoutBrain::AreasChangedSeen));
+            }
         }
         if let Some(brain_summary) = &brain_summary {
             busy |= answer_brain_summary(brain_summary, || manager.summary()).await;
@@ -222,4 +387,36 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         }
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use feagi_basis::parallelism::block_on_thread;
+    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+
+    #[test]
+    fn a_refused_genome_leaves_no_brain_when_there_was_none() {
+        let (connectome, _engine) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
+        let (tell, messages) = std::sync::mpsc::channel();
+        let (go, _wait_for_go) = std::sync::mpsc::sync_channel(1);
+        // As after a start whose loader thread could not be started: no brain, and no load has failed
+        let mut manager = GenomeManager::<FeagiIndexQuantizationStandard> {
+            brain: None,
+            load: Some(Load { loader: Loader { messages, go }, stage: LoadStage::Checking, reply: None, file_name: None }),
+            connectome,
+            unit_areas: None,
+            built_in_genomes: BuiltInGenomes::default(),
+            state: GateState::NoBrain,
+            gate: None,
+            files: GenomeFiles::new(None),
+            genome_num: 0,
+        };
+        assert!(tell.send(LoaderMessage::Checked(Err(GenomeLoadError::FileTooLarge))).is_ok());
+
+        assert!(block_on_thread(manager.step_load()));
+
+        assert!(manager.state == GateState::NoBrain);
+        assert!(manager.load.is_none());
+    }
 }

@@ -4,7 +4,7 @@ use crate::genome_worker::genome_server::requests::categories::neuroplasticity::
 use crate::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use crate::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
 use crate::genome_worker::genome_server::genome_file::GenomeFileResponder;
-use crate::genome_worker::genome_server::genome_load::GenomeGate;
+use crate::genome_worker::genome_server::genome_load::{GenomeGate, BuiltInGenomes};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::category_structs::{GenomeManagerRequesters, GenomeManagerResponders};
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
@@ -34,6 +34,7 @@ pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     unit_areas: Option<UnitAreasResponder<FIQ>>,
     brain_summary: Option<BrainSummaryResponder>,
     genome_files: Option<GenomeFileResponder>,
+    built_in_genomes: BuiltInGenomes,
     gate: Option<&'static GenomeGate>,
 }
 
@@ -46,6 +47,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
             unit_areas: None,
             brain_summary: None,
             genome_files: None,
+            built_in_genomes: BuiltInGenomes::default(),
             gate: None,
         }
     }
@@ -65,6 +67,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
     /// Also gives and saves whole genome files
     pub fn with_genome_files(mut self, genome_files: GenomeFileResponder) -> Self {
         self.genome_files = Some(genome_files);
+        self
+    }
+
+    /// The genomes that are part of the program
+    pub fn with_built_in_genomes(mut self, built_in_genomes: BuiltInGenomes) -> Self {
+        self.built_in_genomes = built_in_genomes;
         self
     }
 
@@ -119,10 +127,11 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         let unit_areas = self.unit_areas;
         let brain_summary = self.brain_summary;
         let genome_files = self.genome_files;
+        let built_in_genomes = self.built_in_genomes;
         let gate = self.gate;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let handle = spawner.spawn_worker(move || {
-            let start = GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_files, gate };
+            let start = GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_files, built_in_genomes, gate };
             run_genome_manager::<FIQ>(cmd_responder, responders, start)
         }).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))

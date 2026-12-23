@@ -2,6 +2,7 @@
 //! open at once. So each question carries the sender of its own answer
 
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::genome_worker::genome_server::genome_load::{GenomeLoadError, GenomeLoaded, GenomeSource};
 use feagi_basis::feagi_error;
 use feagi_basis::observability::component;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -14,8 +15,13 @@ pub const GENOME_FILE_EXTENSION: &str = "genome";
 const DEFAULT_SAVE_FOLDER: [&str; 2] = ["cache", ".genome"];
 
 /// What can be asked
-#[derive(Debug)]
 pub enum GenomeFileRequest {
+    /// Loads a genome in place of the running one
+    Load {
+        source: GenomeSource,
+        /// What the sender calls the file
+        file_name: Option<String>,
+    },
     /// The running genome as a genome file
     Give,
     /// Writes the running genome to FEAGI's disk
@@ -28,8 +34,9 @@ pub enum GenomeFileRequest {
     },
 }
 
-#[derive(Debug)]
 pub enum GenomeFileAnswer {
+    Loaded(GenomeLoaded),
+    NotLoaded(GenomeLoadError),
     File(Vec<u8>),
     Saved { file_path: String },
     Failed(GenomeFileError),

@@ -141,6 +141,11 @@ required-features = ["legacy-genomes", "runtime_feagi_design_server"]
 name = "genome_files_over_rest"
 required-features = ["legacy-genomes", "runtime_feagi_design_server"]
 
+# Loading another genome into a running brain
+[[test]]
+name = "genome_load_over_rest"
+required-features = ["legacy-genomes", "runtime_feagi_design_server"]
+
 # A genome loaded into a cleared engine fires as in one started with it
 [[test]]
 name = "genome_after_clear"
