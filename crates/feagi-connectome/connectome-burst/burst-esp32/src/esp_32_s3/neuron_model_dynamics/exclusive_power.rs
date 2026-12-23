@@ -1,0 +1,21 @@
+use super::{NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
+use crate::esp_32_s3::neuron_block::NeuronMask;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+use connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
+
+impl<FIQ: FeagiIndexQuantization, NM: NMExclusivePowerTrait> NeuronS3Dynamics<FIQ, NM> for S3NeuronDynamics<FIQ, NMExclusivePowerQuantKind> {
+    type AreaValues = ();
+
+    fn process_model_cortical_area_properties(_cortical_properties: &NM::CorticalDataProperties) {}
+
+    fn process_model_block_dynamics(
+        block: &mut NeuronBlock<'_, NM>,
+        _got_input: NeuronMask,
+        _cortical_properties: &NM::CorticalDataProperties,
+        _area_values: &(),
+    ) -> NeuronMask {
+        // Power always fires, with or without input
+        block.all()
+    }
+}

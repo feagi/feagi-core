@@ -1,0 +1,168 @@
+//! What the neurons of each model do in a burst. Follows `neuron_model_dynamics` of `burst-cpu`, but a call is for a block
+//! of neurons, and what an area's settings decide is decided once, when they are set
+
+pub mod exclusive_power;
+pub mod feagi_legacy;
+
+use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
+use super::potential_loops::PotentialLoops;
+use super::seeded_random::SeededRandom;
+use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::spike_train::SpikeTrain;
+use feagi_basis::create_wrapped_quantized_decimal;
+use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+
+create_wrapped_quantized_decimal!(
+    /// What a neuron multiplies its outgoing potential with where its synapses share it: 1 divided by how many it has
+    pub InverseOutgoingConnectionCount
+);
+
+impl<Q: QuantizedDecimalUnwrappedTrait> InverseOutgoingConnectionCount<Q> {
+    /// A neuron without synapses counts as having one
+    pub fn new_from_count<FIQ: FeagiIndexQuantization>(number_connections: FIQ::SynapseIndexCountQuant) -> Self {
+        let at_least_one = if number_connections == FIQ::SynapseIndexCountQuant::QUANT_ZERO {
+            FIQ::SynapseIndexCountQuant::QUANT_ONE
+        } else {
+            number_connections
+        };
+        Self(Q::from_quantized_unsigned_integer(at_least_one).reciprocal())
+    }
+}
+
+/// The spike trains of a block, one after another and all of the same number of words
+#[derive(Clone, Copy, Debug)]
+pub struct BlockSpikeTrains<'a> {
+    words: &'a [u32],
+    words_per_neuron: usize,
+}
+
+impl<'a> BlockSpikeTrains<'a> {
+    /// For areas that nobody keeps spike trains of
+    pub const NONE: Self = Self {
+        words: &[],
+        words_per_neuron: 0,
+    };
+
+    pub const fn new(words: &'a [u32], words_per_neuron: usize) -> Self {
+        Self { words, words_per_neuron }
+    }
+
+    fn of_neuron(&self, neuron: usize) -> SpikeTrain<'a> {
+        let start = neuron * self.words_per_neuron;
+        SpikeTrain::new(&self.words[start..start + self.words_per_neuron])
+    }
+
+    /// One word per neuron. None where they have another number of them, which is also so in an area whose limit was longer once
+    fn single_words(&self) -> Option<&'a [u32]> {
+        (self.words_per_neuron == 1).then_some(self.words)
+    }
+}
+
+/// What the neurons of a block leave to chance in a burst. The same numbers as in every other engine, if each neuron has
+/// the same position there
+#[derive(Clone, Copy, Debug)]
+pub struct BlockRandom {
+    burst: SeededRandom,
+    first_neuron: usize,
+}
+
+impl BlockRandom {
+    /// `first_neuron` is the position of the first neuron of the block among all neurons of the engine
+    pub const fn new(burst: SeededRandom, first_neuron: usize) -> Self {
+        Self { burst, first_neuron }
+    }
+
+    fn of_neuron(&self, neuron: usize) -> SeededRandom {
+        self.burst.with_position(self.first_neuron + neuron)
+    }
+}
+
+/// The data of up to [`NEURONS_PER_BLOCK`] neurons in a row of one area. Slices have one element per neuron
+pub struct NeuronBlock<'a, NM: NeuronModel> {
+    /// Goes in as the charge kept plus the input. Comes out as the outgoing potential of a neuron that fires, and as the
+    /// charge kept by one that doesn't
+    pub potentials: &'a mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+    pub internal: &'a mut [NM::NeuronDataInternal],
+    /// Or none, where all neurons of the area have the default
+    pub variance: &'a [NM::NeuronDataVariance],
+    pub inverse_outgoing_connection_counts: &'a [InverseOutgoingConnectionCount<NM::MembranePotentialQuant>],
+    /// Which neurons can change without input. All of them once a brain is loaded or edited, then the rules keep it up to
+    /// date. A block with neither input nor busy neurons can be passed over: nothing in it changes and none of it fires
+    pub busy: &'a mut NeuronMask,
+    /// Up to the burst before
+    pub spike_trains: BlockSpikeTrains<'a>,
+    pub random: BlockRandom,
+}
+
+impl<NM: NeuronModel> NeuronBlock<'_, NM> {
+    fn all(&self) -> NeuronMask {
+        NeuronMask::first(self.potentials.len())
+    }
+}
+
+/// Marker type the rules of each neuron model are implemented on. `Kind` is the `NM*QuantKind` of the model, so each model
+/// gets one implementation for all of its quantizations
+pub struct S3NeuronDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);
+
+pub trait NeuronS3Dynamics<FIQ, NM>
+where
+    FIQ: FeagiIndexQuantization,
+    NM: NeuronModel,
+{
+    /// What the neurons of an area would otherwise each work out from its properties
+    type AreaValues;
+
+    /// Called per area whenever its properties are set
+    fn process_model_cortical_area_properties(cortical_properties: &NM::CorticalDataProperties) -> Self::AreaValues;
+
+    /// How many bursts back the neurons of an area look at their own fires
+    fn spike_train_bursts(_cortical_properties: &NM::CorticalDataProperties) -> usize {
+        0
+    }
+
+    /// If inputs that add up to less than nothing lower the charge of a neuron
+    fn is_lowered_by_negative_input(_cortical_properties: &NM::CorticalDataProperties) -> bool {
+        true
+    }
+
+    /// Called per block. Gives which neurons fire. `got_input` has those that got any input, also if it adds up to nothing
+    fn process_model_block_dynamics(
+        block: &mut NeuronBlock<'_, NM>,
+        got_input: NeuronMask,
+        cortical_properties: &NM::CorticalDataProperties,
+        area_values: &Self::AreaValues,
+    ) -> NeuronMask;
+
+    /// Called per block. Runs the model, then sets the outgoing potentials of the neurons that fire. DO NOT override
+    /// this implementation!
+    fn process_block_dynamics_for_psp(
+        block: &mut NeuronBlock<'_, NM>,
+        got_input: NeuronMask,
+        cortical_properties: &NM::CorticalDataProperties,
+        area_values: &Self::AreaValues,
+        universal_properties: &NeuronModelUniversalCorticalProperties<NM>,
+    ) -> NeuronMask
+    where
+        NM::MembranePotentialQuant: PotentialLoops,
+    {
+        let neurons = block.potentials.len();
+        debug_assert!(neurons <= NEURONS_PER_BLOCK);
+        debug_assert!(neurons == block.internal.len());
+        debug_assert!(block.variance.is_empty() || neurons == block.variance.len());
+        debug_assert!(neurons == block.inverse_outgoing_connection_counts.len());
+
+        let firing = Self::process_model_block_dynamics(block, got_input, cortical_properties, area_values);
+        let (potentials, shares) = (&mut *block.potentials, block.inverse_outgoing_connection_counts);
+        let of_the_area = universal_properties.cortical_level_psp;
+        match (universal_properties.is_psp_using_neuron_potential, universal_properties.is_psp_uniform) {
+            (true, true) => {}
+            (true, false) => PotentialLoops::take_shares(potentials, firing, shares),
+            (false, true) => PotentialLoops::set(potentials, firing, of_the_area),
+            (false, false) => PotentialLoops::set_to_shares(potentials, firing, of_the_area, shares),
+        }
+        firing
+    }
+}
