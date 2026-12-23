@@ -12,6 +12,9 @@ description = "Various structures used to describe the structure and state of th
 
 [features]
 
+# The mappings of a genome are held in vectors, so there is no genome without `alloc`
+default = ["alloc"]
+
 std = [
     "alloc",
     "serde/std", "serde_json/std", "base64/std", "thiserror/std", "half/std", "uuid/std", "uuid/v7", "uuid/js",  # js for WASM support

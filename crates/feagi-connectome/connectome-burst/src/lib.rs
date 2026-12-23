@@ -1,6 +1,8 @@
 //! Burst engines, which run a connectome on a given kind of hardware. Each engine is a sub crate
 //! toggled by a feature of the same name
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
 pub mod npu_workers;
 pub mod worker_commands;
 
