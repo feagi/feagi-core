@@ -49,3 +49,28 @@ pub mod impl_std {
         }
     }
 }
+
+#[cfg(feature = "embassy")]
+pub mod impl_embassy {
+    use super::{FeagiWorkerSpawnError, WorkerSpawnerImplementation};
+    use embassy_executor::{SpawnError, SpawnToken, Spawner};
+
+    /// Runs each worker as a task of the executor that this spawner is of
+    #[derive(Clone, Copy)]
+    pub struct FeagiEmbassySpawner(pub Spawner);
+
+    impl WorkerSpawnerImplementation for FeagiEmbassySpawner {
+        /// Tasks can't be waited for
+        type WorkerInternalHandle = ();
+    }
+
+    impl FeagiEmbassySpawner {
+        /// Starts a task. `task` is what calling a function with `#[embassy_executor::task]` gives
+        ///
+        /// Errors with `NoCapacity` if as many of that task run as it has room for
+        pub fn spawn_worker<S>(&self, task: Result<SpawnToken<S>, SpawnError>) -> Result<(), FeagiWorkerSpawnError> {
+            self.0.spawn(task.map_err(|SpawnError::Busy| FeagiWorkerSpawnError::NoCapacity)?);
+            Ok(())
+        }
+    }
+}
