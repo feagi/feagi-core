@@ -14,6 +14,7 @@ use connectome_basis::spike_train::SpikeTrain;
 use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy::spike_train_bursts;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, SeededRandom};
+use connectome_burst::burst_cpu::spike_train::fires_in_a_row;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
@@ -164,7 +165,7 @@ fn run_counting(properties: &Properties, inputs: &[f32]) -> (String, Vec<u32>) {
         .map(|input| {
             let is_firing = neuron.burst(properties, *input);
             let spacing = properties.refractory_period.quant_to_f32().ceil() as usize + 1;
-            counts.push(SpikeTrain::new(&neuron.train).fires_in_a_row(spacing, properties.consecutive_fire_count_max as usize) as u32);
+            counts.push(fires_in_a_row(SpikeTrain::new(&neuron.train), spacing, properties.consecutive_fire_count_max as usize) as u32);
             if is_firing { '1' } else { '_' }
         })
         .collect();

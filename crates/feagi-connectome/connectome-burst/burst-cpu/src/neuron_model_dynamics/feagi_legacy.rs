@@ -76,7 +76,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
             // The fires in a row come from the spike train, which ends with the burst before. Fires forced by
             // stimulation or replay are in it, so they count too
             let fire_limit = cortical_scratch.fire_limit;
-            let fires_in_a_row = fire_limit.map_or(0, |limit| spike_train.fires_in_a_row(limit.spacing, limit.most_fires));
+            let fires_in_a_row = fire_limit.map_or(0, |limit| crate::spike_train::fires_in_a_row(spike_train, limit.spacing, limit.most_fires));
             if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, after which the train has a gap and the count starts again

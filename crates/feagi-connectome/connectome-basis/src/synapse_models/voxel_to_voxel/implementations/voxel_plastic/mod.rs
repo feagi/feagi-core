@@ -1,11 +1,11 @@
 //! The `VoxelPlastic` synapse model: a voxel to voxel model in which every synapse has a weight of its
-//! own, and learns it by the rule in [`crate::synapse_models::plasticity`]
+//! own, and learns it by the settings in [`crate::synapse_models::plasticity`]
 
 pub mod float_32;
 
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::plasticity::{PlasticityRule, PlasticityRuleError, PlasticityRuleSettings, PlasticityStep, SynapseLearning};
+use crate::synapse_models::plasticity::{PlasticityRuleError, PlasticityRuleSettings, SynapseLearning};
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
 use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use crate::synapse_models::voxel_to_voxel::implementations::SMV2VData;
@@ -21,7 +21,7 @@ use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::Vo
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
 
 /// The Plastic V2V synapse passes on what it gets by a weight, which changes with what both of its ends do
 pub trait SMV2VPlasticDefinition:
@@ -225,37 +225,70 @@ pub struct SMV2VPlasticDataAxonBundleInternal {
 
 impl<SM: SMV2VPlasticDefinition> SynapseV2VModelParameter<SM> for SMV2VPlasticDataAxonBundleInternal {}
 
+/// What the synapses of an axon bundle do in a burst
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BurstLearning {
+    /// Nothing, not even their traces change
+    #[default]
+    Rests,
+    /// Their traces change, their weights don't
+    TracesOnly,
+    Reward,
+    Punishment,
+}
+
+/// What a burst engine works out from the settings for the burst it runs, anew in every burst
 #[derive(Clone, Copy, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
-#[serde(bound = "")]
+#[serde(from = "ScratchSaved", into = "ScratchSaved", bound = "")]
 pub struct SMV2VPlasticDataAxonBundleScratch<SM: SMV2VPlasticDefinition> {
-    rule: PlasticityRule<SM::Weight>,
-    /// None in bursts in which nothing is learned
-    step: Option<PlasticityStep<SM::Weight>>,
+    pub learning: BurstLearning,
+    /// What is left of a trace after this burst
+    pub trace_decay: SM::Weight,
+    /// Learning rate and signal together
+    pub scale: SM::Weight,
+    pub step_up: SM::Weight,
+    pub step_down: SM::Weight,
+    /// What the trace goes down by if only one end fired: 1 or 0
+    pub apart: SM::Weight,
+    /// Raising a weight stops here. Infinity for no limit, which is why none of this is saved
+    pub max_weight: SM::Weight,
+    /// Times what a synapse passes on: -1 for inhibitory synapses, else 1
+    pub sign: SM::Weight,
+}
+
+impl<SM: SMV2VPlasticDefinition> Default for SMV2VPlasticDataAxonBundleScratch<SM> {
+    fn default() -> Self {
+        let zero = SM::Weight::QUANT_ZERO;
+        Self {
+            learning: BurstLearning::Rests,
+            trace_decay: zero,
+            scale: zero,
+            step_up: zero,
+            step_down: zero,
+            apart: zero,
+            max_weight: zero,
+            sign: zero,
+        }
+    }
+}
+
+/// The saved form of the scratch: nothing
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+struct ScratchSaved;
+
+impl<SM: SMV2VPlasticDefinition> From<ScratchSaved> for SMV2VPlasticDataAxonBundleScratch<SM> {
+    fn from(_: ScratchSaved) -> Self {
+        Self::default()
+    }
+}
+
+impl<SM: SMV2VPlasticDefinition> From<SMV2VPlasticDataAxonBundleScratch<SM>> for ScratchSaved {
+    fn from(_: SMV2VPlasticDataAxonBundleScratch<SM>) -> Self {
+        ScratchSaved
+    }
 }
 
 impl<SM: SMV2VPlasticDefinition> SynapseV2VModelParameter<SM> for SMV2VPlasticDataAxonBundleScratch<SM> {}
-
-impl<SM: SMV2VPlasticDefinition> SMV2VPlasticDataAxonBundleScratch<SM> {
-    /// Must be made anew whenever the properties change
-    pub fn new(properties: &SMV2VPlasticDataAxonBundleProperties) -> Result<Self, PlasticityRuleError> {
-        Ok(Self { rule: PlasticityRule::new(&properties.rule)?, step: None })
-    }
-
-    pub fn rule(&self) -> &PlasticityRule<SM::Weight> {
-        &self.rule
-    }
-
-    /// What the synapses do in this burst to learn. None if they don't
-    #[inline]
-    pub fn step(&self) -> Option<&PlasticityStep<SM::Weight>> {
-        self.step.as_ref()
-    }
-
-    /// Sets what the synapses do in this burst. `signal` is None if they must not learn
-    pub fn start_burst(&mut self, signal: Option<f32>) {
-        self.step = signal.and_then(|signal| self.rule.this_burst(signal));
-    }
-}
 
 impl<SM: SMV2VPlasticDefinition> SynapseV2VModelParameter<SM> for SynapseLearning<SM::Weight> {}
 
@@ -281,11 +314,11 @@ pub fn plastic_generator_parameters<SM: SMV2VPlasticDefinition>(
     if !(properties.start_weight >= 0.0 && properties.start_weight.is_finite()) {
         return Err(SMV2VPlasticPropertiesError::InvalidStartWeight(properties.start_weight));
     }
-    let axon_bundle_scratch = SMV2VPlasticDataAxonBundleScratch::new(&properties)?;
+    properties.rule.check::<SM::Weight>()?;
     Ok(VoxelToVoxelSynaptogenesisGeneratorParameters {
         axon_bundle_properties: properties,
         axon_bundle_internal: SMV2VPlasticDataAxonBundleInternal::default(),
-        axon_bundle_scratch,
+        axon_bundle_scratch: SMV2VPlasticDataAxonBundleScratch::default(),
         axon_bundle_variance: (),
     })
 }
