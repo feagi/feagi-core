@@ -9,8 +9,13 @@
 // more than the default depth to lay out its async body
 #![recursion_limit = "256"]
 
+#[cfg(feature = "runtime_feagi_design_server")]
 pub mod runtimes;
 pub extern crate feagi_basis;
+pub extern crate feagi_connectome;
+pub extern crate feagi_genome;
+pub extern crate feagi_interop;
+pub extern crate feagi_migrator;
 
 /*
 picoserve should be spawning the right request type
