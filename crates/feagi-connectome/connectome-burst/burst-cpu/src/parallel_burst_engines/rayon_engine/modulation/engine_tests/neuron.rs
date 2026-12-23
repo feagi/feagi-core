@@ -175,7 +175,7 @@ fn an_edit_of_the_properties_keeps_the_area_modulated() {
     assert!(without.iter().all(|fires| **fires == vec![true]), "{without:?}");
 }
 
-/// The list taken away again: the area goes back to its own properties in the next burst, and nothing is worked out for it any more
+/// The list taken away again: the area goes back to its own properties in the next burst
 #[test]
 fn an_area_that_lost_its_list_uses_its_own_threshold() {
     let (mut rig, target, driver) = modulated_target(ModulatorKind::FiringThreshold, 100.0, 1.5, 1, 0.0, &[3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
@@ -190,10 +190,6 @@ fn an_area_that_lost_its_list_uses_its_own_threshold() {
         rig.run_burst();
     }
     assert_eq!(terms(&rig), (2.0, 0.0, 1.0), "modulated while the driver fires");
-    assert_eq!(
-        rig.engine.rayon_data.phase_1_cortical_dynamics.cortical_indexes_dynamics.store(),
-        &[target]
-    );
     assert!(!rig.fires(target)[0], "the factor 2 keeps 1.5 under the threshold");
     // The same modulator, but no area lists it any more
     let modulator = settings(
@@ -204,9 +200,8 @@ fn an_area_that_lost_its_list_uses_its_own_threshold() {
     );
     rig.replace(plan(vec![placement(modulator, driver, Some(0))], vec![vec![0]], vec![]))
         .unwrap();
-    assert_eq!(terms(&rig), (1.0, f32::NEG_INFINITY, 1.0));
-    assert!(rig.engine.rayon_data.phase_1_cortical_dynamics.cortical_indexes_dynamics.is_empty());
     rig.run_burst();
+    assert_eq!(terms(&rig), (1.0, f32::NEG_INFINITY, 1.0));
     assert!(rig.fires(target)[0], "back to its own threshold of 1");
 }
 

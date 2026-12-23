@@ -27,13 +27,9 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
     ) -> () {
-        // Worked out once for the area, and read by each of its neurons
-        set_firing_terms::<NM>(modulators.signals(), cortical_properties, cortical_scratch);
-    }
-
-    fn process_model_cortical_area_properties(cortical_properties: &NM::CorticalDataProperties, cortical_scratch: &mut NM::CorticalDataScratch) {
+        // Worked out once for the area in every burst, and read by each of its neurons
         cortical_scratch.fire_spacing = fire_spacing::<NM>(cortical_properties);
-        set_firing_terms::<NM>(core::iter::empty(), cortical_properties, cortical_scratch);
+        set_firing_terms::<NM>(modulators.signals(), cortical_properties, cortical_scratch);
     }
 
     const READS_SPIKE_TRAIN: bool = true;

@@ -20,7 +20,7 @@ where
     FIQ: FeagiIndexQuantization,
     NM: NeuronModel,
 {
-    /// called per area. Called before neuron call
+    /// called per area in every burst, before its neurons
     fn process_model_cortical_area_dynamics(
         // TODO does this need BurstDelta?
         layout_context: &NeuronLayoutOf<FIQ, NM>,
@@ -32,9 +32,6 @@ where
         // TODO should it be able to read/write neuron data? Other data? This question is relevant for memory
         // TODO may be best to have the ability to read prior neuron spiking data for memory
     ) -> (); // TODO return type?
-
-    /// called per area when its properties are set or the modulators replaced. Fills what its neurons read, as without modulators
-    fn process_model_cortical_area_properties(_cortical_properties: &NM::CorticalDataProperties, _cortical_scratch: &mut NM::CorticalDataScratch) {}
 
     /// called per neuron, outputs the firing potential (to processing buffer) to be further post processed (or ignored) and if we are firing
     fn process_model_neuron_dynamics(
