@@ -4,8 +4,6 @@
 #![cfg(feature = "allow-reshape-edits")]
 
 use crate::connectome_editing::{AxonBundleRemovalRefusal, CorticalAreaRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings};
 use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -121,7 +119,6 @@ create_step_and_result_enums! {
     MemoryInputRemove: ConnectomeReshapeStepMemoryInputRemove<FIQ> => ConnectomeReshapeResultantMemoryInputRemove,
     MemoryTemporalDepthSet: ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ> => ConnectomeReshapeResultantMemoryTemporalDepthSet<FIQ>,
     ModulationReplace: ConnectomeReshapeStepModulationReplace<FIQ> => ConnectomeReshapeResultantModulationReplace,
-    LeakRegulationSet: ConnectomeReshapeStepLeakRegulationSet<FIQ> => ConnectomeReshapeResultantLeakRegulationSet,
     CorticalAreaRemove: ConnectomeReshapeStepCorticalAreaRemove<FIQ> => ConnectomeReshapeResultantVisualizationMoved<FIQ>,
     CorticalAreaResize: ConnectomeReshapeStepCorticalAreaResize<FIQ> => ConnectomeReshapeResultantCorticalAreaResize<FIQ>,
     AxonBundleRemove: ConnectomeReshapeStepAxonBundleRemove<FIQ> => ConnectomeReshapeResultantAxonBundleRemove,
@@ -374,20 +371,6 @@ pub struct ConnectomeReshapeResultantModulationReplace;
 
 //endregion
 
-//region Set Leak Regulation
-
-/// Sets the constant leak and the self-tuning leak of one area, or takes them away (`None`). Only for areas of the legacy
-/// neuron model. Everything is checked first, so an error means nothing was changed
-pub struct ConnectomeReshapeStepLeakRegulationSet<FIQ: FeagiIndexQuantization> {
-    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub settings: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
-}
-
-#[derive(Debug)]
-pub struct ConnectomeReshapeResultantLeakRegulationSet;
-
-//endregion
-
 //region Add Learned Mapping
 
 /// Adds a learned mapping from a memory area; links form as both fire. Takes one input slot per destination neuron, one per pair of areas at most.
@@ -480,10 +463,6 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ModulationTargetListDoesNotFit,
     #[error("The modulator plan gives one target two lists. Nothing was changed")]
     ModulationTargetNamedTwice,
-    #[error("The leak settings are refused: {0}. Nothing was changed")]
-    LeakRegulationRefused(LeakRegulationError),
-    #[error("Area {0} has a neuron model that has no regulated leak. Nothing was changed")]
-    LeakRegulationNeuronModelHasNone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The mapping needs more synapses or axon bundles than can be indexed. Nothing was changed")]
     TooManySynapses,
     #[error("Cortical area {0} is not a memory area, so it can't take a memory input. Nothing was changed")]

@@ -46,6 +46,8 @@ use crate::data::genomes::genome_builder::tests::{
 };
 use core::num::NonZeroU32;
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMapping;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
@@ -215,12 +217,12 @@ fn homeostat(rule: LeakRule, target: LeakTarget, set_point: LeakSetPoint, silent
         gain: 0.25,
         min: 0.375,
         max: 0.75,
-        update_every_n_bursts: 3,
-        arm_bursts: 200,
+        update_every_n_bursts: 3.0,
+        arm_bursts: 200.0,
         arm_tau_bursts: Some(40.0),
         min_target_firing_per_burst: 0.0625,
-        leak_levels: 5,
-        counter_timeout_bursts: 7,
+        leak_levels: 5.0,
+        counter_timeout_bursts: 7.0,
     }
 }
 
@@ -773,7 +775,7 @@ fn damaged_headers_are_errors() {
     changed[MARKER_LENGTH] += 1;
     assert!(matches!(
         load(&changed),
-        Err(GenomeFileLoadError::UnsupportedSchema { found: 11, expected: 10 })
+        Err(GenomeFileLoadError::UnsupportedSchema { found: 12, expected: 11 })
     ));
     let mut changed = file.clone();
     changed[INDEX_SIZE_OFFSET] = FeagiIndexQuantizationStandard::LEVEL as u8;
@@ -1538,7 +1540,7 @@ fn clone_region(region: &SavedInnerRegion) -> SavedInnerRegion {
 }
 
 fn clone_area(area: &SavedArea<Fiq>) -> SavedArea<Fiq> {
-    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area, leak: area.leak, modulators: area.modulators.clone(), visible: area.visible, sub_group: area.sub_group.clone() }
+    SavedArea { id: area.id, metadata: area.metadata.clone(), positioning: area.positioning, parent: area.parent, neurogenesis: area.neurogenesis.clone(), unit_area: area.unit_area, modulators: area.modulators.clone(), visible: area.visible, sub_group: area.sub_group.clone() }
 }
 
 fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {
@@ -1576,11 +1578,15 @@ fn the_leak_settings_are_these_bytes_in_a_file() {
         for number in [0.125f32, 16.0, 0.25, 0.375, 0.75] {
             wanted.extend_from_slice(&number.to_le_bytes());
         }
-        // update_every_n_bursts, then arm_bursts as a varint
-        wanted.extend_from_slice(&[3, 0xC8, 0x01, 1]);
+        // update_every_n_bursts and arm_bursts, which are periods
+        for period in [3.0f32, 200.0] {
+            wanted.extend_from_slice(&period.to_le_bytes());
+        }
+        wanted.push(1);
         wanted.extend_from_slice(&40.0f32.to_le_bytes());
         wanted.extend_from_slice(&0.0625f32.to_le_bytes());
-        wanted.extend_from_slice(&[5, 7]);
+        wanted.extend_from_slice(&5.0f32.to_le_bytes());
+        wanted.extend_from_slice(&7.0f32.to_le_bytes());
         assert_eq!(postcard::to_allocvec(&leak).unwrap(), wanted, "{choices:?}");
         assert_eq!(postcard::from_bytes::<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>(&wanted).unwrap(), leak, "{choices:?}");
     }
@@ -1617,11 +1623,21 @@ fn a_delay_of_0_in_a_file_is_an_error() {
     assert!(matches!(load(&resealed(&file, &content)), Err(GenomeFileLoadError::Decode(_))));
 }
 
+/// Writes a leak into the properties of a saved area of the legacy model, past what the builder checks
+fn set_saved_leak(area: &mut SavedArea<Fiq>, leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>) {
+    let properties = area.neurogenesis.copy_editable_cortical_properties();
+    let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(mut properties)) = properties else { panic!("not of the legacy model") };
+    properties.cortical_properties.constant_leak = CorticalAreaNeuronPotential::new(leak.constant_leak);
+    properties.cortical_properties.homeostat = leak.homeostat;
+    let properties = NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties));
+    area.neurogenesis = area.neurogenesis.with_editable_cortical_properties(properties).unwrap();
+}
+
 #[test]
 fn a_leak_the_engine_would_refuse_is_an_error() {
     let refused = |leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>| builder_error(damaged_by(|saved| {
         let area = leaking_area(saved);
-        saved.areas[area].leak = Some(leak);
+        set_saved_leak(&mut saved.areas[area], leak);
     })
     .err()
     .unwrap());
@@ -1637,17 +1653,6 @@ fn a_leak_the_engine_would_refuse_is_an_error() {
             GenomeBuilderError::LeakRefused(_, LeakRegulationError::BaseNotValid)
         ), "{constant_leak}");
     }
-}
-
-#[test]
-fn a_leak_on_a_power_area_in_a_file_is_an_error() {
-    let error = damaged_by(|saved| {
-        let power = saved.areas.iter().position(|area| area.id == power_id()).unwrap();
-        saved.areas[power].leak = Some(LeakRegulationSettings { constant_leak: 0.5, homeostat: None });
-    })
-    .err()
-    .unwrap();
-    assert!(matches!(builder_error(error), GenomeBuilderError::LeakNotOfThisNeuronModel(id) if id == power_id()));
 }
 
 //endregion

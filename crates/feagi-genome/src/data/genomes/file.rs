@@ -21,8 +21,6 @@ use crate::data::containers::cortical_area::CorticalAreaContainer;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTiming};
 use feagi_io_units::UnitArea;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
@@ -49,7 +47,7 @@ pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
 
 /// The schema number of the layout of the saved form. Files are made again from their originals
 /// when it changes, until the first launch
-pub const GENOME_FILE_SCHEMA: u16 = 10;
+pub const GENOME_FILE_SCHEMA: u16 = 11;
 
 /// The kind byte of a genome that holds generators only
 const GENOME_FILE_KIND_LITE: u8 = 0;
@@ -201,7 +199,6 @@ struct SavedArea<FIQ: FeagiIndexQuantization> {
     parent: BrainRegionID,
     neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>,
     unit_area: Option<UnitArea>,
-    leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     modulators: Vec<ModulatorID>,
     visible: bool,
     sub_group: Option<String>,
@@ -216,7 +213,6 @@ impl<FIQ: FeagiIndexQuantization> SavedArea<FIQ> {
             parent: area.parent_region,
             neurogenesis: area.neurogenesis.clone(),
             unit_area: area.unit_area,
-            leak: area.leak,
             modulators: area.modulators.clone(),
             visible: area.visible,
             sub_group: area.sub_group.clone(),
@@ -618,9 +614,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                     area.unit_area,
                 )
                 .map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
-            if let Some(leak) = area.leak {
-                builder.set_area_leak(area.id, leak).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
-            }
             builder.set_area_display(area.id, area.visible, area.sub_group).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
             area_contexts.insert(area.id, context);
             area_lists.push((area.id, area.modulators));
@@ -640,9 +633,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                     builder
                         .add_modulator_with_own_driver(Some(id), modulator.name, settings, area.id, area.metadata, area.positioning, area.parent, neurogenesis)
                         .map_err(refused)?;
-                    if let Some(leak) = area.leak {
-                        builder.set_area_leak(area.id, leak).map_err(refused)?;
-                    }
                     builder.set_area_display(area.id, area.visible, area.sub_group).map_err(|error| GenomeFileLoadError::CorticalArea { area: area.id, error })?;
                     id
                 }

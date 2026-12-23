@@ -166,7 +166,6 @@ fn saved(brain: &TestBrain) -> Vec<u8> {
                     area.parent_region,
                     neurogenesis,
                     area.unit_area,
-                    area.leak,
                     area.modulators.clone(),
                 );
                 (*id, copy)

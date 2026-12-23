@@ -164,7 +164,6 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_5b_learned_links(&current_burst);
         self.rayon_data.burst_phase_5c_learned_links(&current_burst);
         self.rayon_data.burst_phase_5d_learned_links();
-        self.rayon_data.burst_phase_leak_count();
         self.rayon_data.burst_phase_6_synapse_consolidation();
         self.rayon_data.burst_phase_modulators();
 

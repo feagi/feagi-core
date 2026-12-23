@@ -378,6 +378,8 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
                 consecutive_fire_count_max: model.consecutive_fire_count_max,
                 snooze_period: Period::new(model.snooze_period),
                 is_accumulating_charge: model.is_accumulating_charge,
+                constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+                homeostat: None,
             },
             cortical_internal: Default::default(),
             cortical_variance: NMFeagiLegacyDataCorticalVariance {

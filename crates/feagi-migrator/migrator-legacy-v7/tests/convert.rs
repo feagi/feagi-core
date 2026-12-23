@@ -1658,12 +1658,12 @@ fn every_setting_of_a_block_that_is_on_is_carried() {
             gain: 0.5,
             min: 1.5,
             max: 2.5,
-            update_every_n_bursts: 3,
-            arm_bursts: 70,
+            update_every_n_bursts: 3.0,
+            arm_bursts: 70.0,
             arm_tau_bursts: Some(9.0),
             min_target_firing_per_burst: 0.125,
-            leak_levels: 4,
-            counter_timeout_bursts: 6,
+            leak_levels: 4.0,
+            counter_timeout_bursts: 6.0,
         })
     );
     assert!(notes.is_empty());
@@ -1684,12 +1684,12 @@ fn a_block_that_only_switches_on_has_the_defaults_of_the_old_core() {
             gain: 0.2,
             min: 0.02,
             max: 0.5,
-            update_every_n_bursts: 1,
-            arm_bursts: 500,
+            update_every_n_bursts: 1.0,
+            arm_bursts: 500.0,
             arm_tau_bursts: None,
             min_target_firing_per_burst: 0.001,
-            leak_levels: 2,
-            counter_timeout_bursts: 1,
+            leak_levels: 2.0,
+            counter_timeout_bursts: 1.0,
         })
     );
     assert_eq!(notes, vec![NOTE_LEAK_BETWEEN_INPUTS.to_string()]);

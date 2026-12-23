@@ -44,6 +44,8 @@ fn properties() -> Properties {
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
@@ -104,6 +106,7 @@ impl Neuron {
                 &cortical_scratch,
                 &mut self.internal,
                 &mut self.scratch,
+                &[],
             );
             false
         } else {
@@ -119,6 +122,7 @@ impl Neuron {
                 &mut self.internal,
                 &mut self.scratch,
                 &mut self.variance,
+                &[],
                 SpikeTrain::new(&self.train),
                 NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst), self.index.quant_to_usize()),
             )

@@ -212,6 +212,8 @@ impl CorticalSubTypeNM<CSTProcessingModulatorDriver> for NMFeagiLegacyQuantStand
                 consecutive_fire_count_max: 0,
                 snooze_period: Period::QUANT_ZERO,
                 is_accumulating_charge: false,
+                constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+                homeostat: None,
             },
             cortical_internal: Default::default(),
             cortical_variance: NMFeagiLegacyDataCorticalVariance {

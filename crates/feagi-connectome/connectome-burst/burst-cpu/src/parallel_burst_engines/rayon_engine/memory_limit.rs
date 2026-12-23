@@ -129,7 +129,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         sum = vector(sum, &synapses.voxel_multiplier_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32_destination_neurons);
-        sum.bytes(self.delayed_inputs.bytes_held())
+        sum.bytes(self.delayed_inputs.bytes_held()).bytes(self.leak_regulation.held_bytes())
             .bytes(self.firing.bytes_held())
             .bytes(self.learned_mappings.bytes_held())
             .bytes(self.areas_with_charges.charges.bytes_held())
@@ -178,9 +178,15 @@ pub(super) fn bytes_of_bundle_table_element<FIQ: FeagiIndexQuantization>() -> us
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod tests {
     use super::*;
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
     use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 
     type Error = ConnectomeReshapeError<FeagiIndexQuantizationLegacy>;
+
+    #[test]
+    fn a_plain_legacy_neuron_takes_no_more_than_it_did() {
+        assert_eq!(bytes_per_neuron::<FeagiIndexQuantizationLegacy, NMFeagiLegacyQuantStandard32Bit>(), 29);
+    }
 
     #[test]
     fn a_sum_that_overflows_is_refused_with_the_largest_number() {

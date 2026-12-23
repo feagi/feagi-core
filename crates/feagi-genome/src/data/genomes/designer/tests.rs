@@ -525,7 +525,6 @@ impl TestBrain {
                 region,
                 container.neurogenesis.copy_neurogenesis_as_generator::<F>(),
                 None,
-                None,
                 Vec::new(),
             );
             // Not the areas that only the genome of this test could give a place
@@ -1428,7 +1427,7 @@ fn a_clone_has_the_leak_of_its_source() {
         }
     }
     let clone = brain.clone_area(driven, true).unwrap();
-    assert_eq!(brain.designer.cortical_areas[&clone].0.leak, Some(both_leaks()));
+    assert_eq!(brain.designer.cortical_areas[&clone].0.get_leak(), Some(both_leaks()));
     brain.check_counts();
     brain.stop();
 }
@@ -1926,12 +1925,12 @@ fn homeostat_current() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>
         gain: 1.0e6,
         min: 0.375,
         max: 0.625,
-        update_every_n_bursts: 1,
-        arm_bursts: 1,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 1.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.0,
-        leak_levels: 2,
-        counter_timeout_bursts: 1,
+        leak_levels: 2.0,
+        counter_timeout_bursts: 1.0,
     }
 }
 

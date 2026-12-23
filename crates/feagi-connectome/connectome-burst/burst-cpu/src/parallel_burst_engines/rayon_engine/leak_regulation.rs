@@ -1,241 +1,252 @@
-//! Constant, modulated and self-tuning leak. Such areas leak in phase 6 instead of phase 2, still exactly once per neuron and burst.
-//! Leak modulators act with the previous burst's signals, one burst later than in the previous engine.
+//! The state of the self-tuning leak of the areas that have one, and what the burst and the edits do with it. The settings are properties
+//! of the neuron model, which does the maths: a neuron reads its state in its own step, and the state takes that burst in before the next
 
-use super::allocator::CorticalAreaDetails;
 use super::connectome::RayonConnectome;
-#[cfg(feature = "allow-reshape-edits")]
-use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantLeakRegulationSet, ConnectomeReshapeStepLeakRegulationSet,
-};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakHomeostatSettings, LeakRegulationError, LeakTarget};
+use super::firing::NEURONS_PER_GROUP;
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{new_leak_state, step_area_leak};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakNeuronState;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{
-    homeostat_burst, leak_charge, leak_homeostat, new_leak_state, restart_from_base, step_leak_homeostat, LeakRegulation,
-    LeakRegulationIndex,
-};
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::modulator_dynamics::LeakModulation;
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::create_wrapped_quantized_unsigned_integer;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
-use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
-create_wrapped_quantized_unsigned_integer!(
-    /// Index of the homeostat of one neuron, in the one list of all areas
-    HomeostatNeuronIndex
-);
+/// The legacy model is the only one with such a leak
+pub(super) type LeakState = LeakNeuronState<NMFeagiLegacyQuantStandard32Bit>;
 
-/// One area with a leak that is not just a fixed share
-struct AreaRegulation {
-    /// The engine cortical index of the area
-    cortical: usize,
-    regulation: LeakRegulation,
-    /// What its homeostat was made from, to make it again if the base leak changes
-    homeostat_settings: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
-    /// The bursts the engine had run when the homeostat was set up
-    bursts_before: u64,
-    /// Where its neurons are in `neurons`. Empty without a homeostat
-    neurons_start: usize,
-    number_neurons: usize,
+/// The states of all areas with a homeostat, area after area without gaps
+pub struct RayonLeakRegulation<FIQ: FeagiIndexQuantization> {
+    states: Vec<LeakState>,
+    /// By engine cortical index: where the states of an area start and how many they are. None for areas without
+    places: Vec<Option<(FIQ::NeuronIndexCountQuant, FIQ::NeuronIndexCountQuant)>>,
 }
 
-/// What the genome set for an area
-struct AreaSettings {
-    cortical: usize,
-    constant_leak: f32,
-    homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
+impl<FIQ: FeagiIndexQuantization> Default for RayonLeakRegulation<FIQ> {
+    fn default() -> Self {
+        Self { states: Vec::new(), places: Vec::new() }
+    }
 }
 
-#[derive(Default)]
-pub struct RayonLeakRegulation {
-    /// Entry `i` is `LeakRegulationIndex` `i + 1`
-    areas: Vec<AreaRegulation>,
-    /// The homeostats of all neurons that have one
-    neurons: QuantIndexedVector<HomeostatNeuronIndex<u32>, LeakNeuronState<NMFeagiLegacyQuantStandard32Bit>>,
-    /// Bursts the engine ran, the current one included once its neurons leak
-    bursts: u64,
-    /// Set by the edit of the leak settings
-    settings: Vec<AreaSettings>,
-    /// The areas whose list holds a modulator of the leak or of the constant leak
-    modulated: Vec<usize>,
-}
-
-impl RayonLeakRegulation {
-    /// Once per burst, before its neurons leak
-    pub(super) fn count_burst(&mut self) {
-        self.bursts += 1;
+impl<FIQ: FeagiIndexQuantization> RayonLeakRegulation<FIQ> {
+    /// The state of one neuron, or nothing if its area has none
+    #[inline]
+    pub(super) fn state_of(&self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>) -> &[LeakState] {
+        match self.places.get(area.quant_to_usize()) {
+            Some(Some((start, _))) => core::slice::from_ref(&self.states[start.quant_to_usize() + neuron.quant_to_usize()]),
+            _ => &[],
+        }
     }
 
-    /// Leaks one neuron with regulation `index`; its homeostat first takes in whether it fired.
-    /// Must be called exactly once per neuron and burst, and not for the same neuron in parallel.
-    pub(super) fn leak<Q: QuantizedUnsignedIntegerUnwrappedTrait, P: QuantizedDecimalUnwrappedTrait>(
-        &self,
-        index: LeakRegulationIndex<Q>,
-        local_neuron: usize,
-        is_firing: bool,
-        modulation: &LeakModulation,
-        potential: &mut CorticalAreaNeuronPotential<P>,
-    ) {
-        let area = &self.areas[index.quant_to_usize() - 1];
-        let (mut share, mut current) = (area.regulation.base_leak(), 0.0);
-        if let Some(homeostat) = area.regulation.homeostat() {
-            let neuron = HomeostatNeuronIndex::quant_from_usize_unchecked(area.neurons_start + local_neuron);
-            // SAFETY: every neuron has its own element, and this is called once per neuron and burst
-            let neuron = unsafe { self.neurons.get_mut_par(neuron) };
-            let driven = step_leak_homeostat(homeostat, &homeostat_burst(homeostat, self.bursts - area.bursts_before), neuron, is_firing);
-            match homeostat.target {
-                LeakTarget::Coefficient => share = driven,
-                LeakTarget::Current => current = driven,
+    pub(super) fn has_states(&self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> bool {
+        self.places.get(area.quant_to_usize()).is_some_and(Option::is_some)
+    }
+
+    /// Gives an area that many states like the one given, or takes its states away with None. Those of other areas stay as they are
+    pub(super) fn set(&mut self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, like: Option<(FIQ::NeuronIndexCountQuant, LeakState)>) {
+        if like.is_none() && !self.has_states(area) {
+            return;
+        }
+        let cortical = area.quant_to_usize();
+        if self.places.len() <= cortical {
+            self.places.resize(cortical + 1, None);
+        }
+        let number = |value: usize| FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(value);
+        let mut states = Vec::new();
+        for (index, place) in self.places.iter_mut().enumerate() {
+            let first = states.len();
+            if index == cortical {
+                let Some((neurons, state)) = like else {
+                    *place = None;
+                    continue;
+                };
+                states.resize(first + neurons.quant_to_usize(), state);
+            } else if let Some((start, neurons)) = *place {
+                states.extend_from_slice(&self.states[start.quant_to_usize()..][..neurons.quant_to_usize()]);
+            } else {
+                continue;
             }
+            *place = Some((number(first), number(states.len() - first)));
         }
-        // Modulators act on the share and on the constant leak of the area, never on the current of a homeostat
-        let constant = modulation.modulate_constant_leak(area.regulation.constant_leak()) + current;
-        let charge = leak_charge(potential.quant_to_f32(), modulation.modulate_leak(share), constant, 1);
-        *potential = CorticalAreaNeuronPotential::new(P::from_quantization(charge));
+        self.states = states;
     }
 
-    /// Whether the leak settings of an area, if it has any, accept `new_leak` as its leak coefficient
-    pub(super) fn check_new_leak(&self, cortical: usize, new_leak: f32) -> Result<(), LeakRegulationError> {
-        match self.settings.iter().find(|settings| settings.cortical == cortical) {
-            Some(settings) => regulation_of(new_leak, settings.constant_leak, settings.homeostat).map(|_| ()),
-            None => Ok(()),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn neuron_state(&self, cortical: usize, local_neuron: usize) -> Option<(f32, f32)> {
-        let area = self.areas.iter().find(|area| area.cortical == cortical && area.regulation.homeostat().is_some())?;
-        let neuron = self.neurons.get(HomeostatNeuronIndex::quant_from_usize_unchecked(area.neurons_start + local_neuron))?;
-        let homeostat = area.regulation.homeostat()?;
-        let burst = homeostat_burst(homeostat, self.bursts - area.bursts_before);
-        Some((neuron.average, crate::neuron_model_dynamics::feagi_legacy::leak_regulation::current_leak(homeostat, &burst, neuron)))
+    /// What the states and their places take
+    pub(super) fn held_bytes(&self) -> usize {
+        core::mem::size_of_val(self.states.as_slice()) + core::mem::size_of_val(self.places.as_slice())
     }
 }
 
-fn regulation_of(base_leak: f32, constant_leak: f32, homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>) -> Result<LeakRegulation, LeakRegulationError> {
-    let homeostat = homeostat.map(|settings| leak_homeostat(&settings, base_leak)).transpose()?;
-    LeakRegulation::new(base_leak, constant_leak, homeostat)
-}
-
-/// Rebuilds the area table and tells every area where it leaks; cannot fail. Homeostat state stays if its settings stay.
-/// If only an area's leak coefficient changed, its neurons' leak restarts from the new one.
-fn rebuild<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>, areas: &[Option<CorticalAreaDetails<FIQ>>]) {
-    let RayonConnectome { leak_regulation, table_cortical, cortical_model_data, .. } = data;
-    let old_areas = std::mem::take(&mut leak_regulation.areas);
-    let old_neurons = std::mem::take(&mut leak_regulation.neurons).into_vec();
-    let mut neurons = Vec::new();
-
-    for (cortical, (table, details)) in table_cortical.cortical_lookups.iter_mut().zip(areas).enumerate() {
-        table.leak_regulation = LeakRegulationIndex::NONE;
-        let Some(details) = details.as_ref().filter(|details| matches!(details.neuron_model, NMKind::FeagiLegacy(_))) else { continue };
-        let model = cortical_model_data.feagi_legacy_32_bit.get_mut(table.model_cortical_quant_start).expect("every area has its cortical data");
-        let settings = leak_regulation.settings.iter().find(|settings| settings.cortical == cortical);
-        model.scratch.leaks_with_inputs = settings.is_some() || leak_regulation.modulated.contains(&cortical);
-        if !model.scratch.leaks_with_inputs {
-            continue;
-        }
-
-        let base_leak = model.properties.leak_coefficient.quant_to_f32();
-        let homeostat_settings = settings.and_then(|settings| settings.homeostat);
-        let regulation = regulation_of(base_leak, settings.map_or(0.0, |settings| settings.constant_leak), homeostat_settings).expect("checked when it was set");
-        let (start, end) = details.occupied_phase_2_engine_neuron_slots;
-        let mut area = AreaRegulation {
-            cortical,
-            regulation,
-            homeostat_settings,
-            bursts_before: leak_regulation.bursts,
-            neurons_start: neurons.len(),
-            number_neurons: end.quant_to_usize() - start.quant_to_usize(),
-        };
-        if let Some(homeostat) = area.regulation.homeostat() {
-            let old = old_areas
-                .iter()
-                .find(|old| old.cortical == cortical && old.homeostat_settings == homeostat_settings && old.number_neurons == area.number_neurons);
-            match old {
-                Some(old) => {
-                    area.bursts_before = old.bursts_before;
-                    neurons.extend_from_slice(&old_neurons[old.neurons_start..old.neurons_start + old.number_neurons]);
-                    if old.regulation.base_leak().to_bits() != base_leak.to_bits() {
-                        neurons[area.neurons_start..].iter_mut().for_each(|neuron| restart_from_base(homeostat, neuron));
-                    }
-                }
-                None => neurons.resize(neurons.len() + area.number_neurons, new_leak_state(homeostat)),
-            }
-        }
-        leak_regulation.areas.push(area);
-        table.leak_regulation = LeakRegulationIndex::quant_from_usize_unchecked(leak_regulation.areas.len());
-    }
-    leak_regulation.neurons = QuantIndexedVector::from_vec(neurons);
-}
-
-/// After the properties of an area were replaced, as the leak coefficient is one, and as that makes the scratch of the area anew
-pub(super) fn after_property_edit<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>, areas: &[Option<CorticalAreaDetails<FIQ>>]) {
-    if !data.leak_regulation.areas.is_empty() {
-        rebuild(data, areas);
-    }
-}
-
-/// Sets which areas have a modulator of their leak
-#[cfg(feature = "allow-reshape-edits")]
-pub(super) fn set_modulated_areas<FIQ: FeagiIndexQuantization>(
-    areas: &[Option<CorticalAreaDetails<FIQ>>],
-    modulated: Vec<usize>,
+/// Starts the leak of a legacy area over, with a state for each of its `neurons` if it has a homeostat and with none else. Areas of
+/// other neuron models are left alone
+pub(super) fn start_area<FIQ: FeagiIndexQuantization>(
     data: &mut RayonConnectome<FIQ>,
+    area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    neurons: FIQ::NeuronIndexCountQuant,
 ) {
-    data.leak_regulation.modulated = modulated;
-    rebuild(data, areas);
+    let RayonConnectome { leak_regulation, table_cortical, cortical_model_data, .. } = data;
+    let Some(table) = table_cortical.cortical_lookups.get(area) else { return };
+    if !matches!(table.neuron_model_quant_identifier, NMKind::FeagiLegacy(_)) {
+        return;
+    }
+    let Some(model) = cortical_model_data.feagi_legacy_32_bit.get_mut(table.model_cortical_quant_start) else { return };
+    model.internal.leak_bursts = 0;
+    model.internal.restart_leak = false;
+    let state = model.scratch.homeostat.as_ref().map(new_leak_state);
+    leak_regulation.set(area, state.map(|state| (neurons, state)));
 }
 
-/// An area was removed, and its details are already gone from `areas`. Its settings go, and the table is made again, so that nothing of it is
-/// left for the next area that takes its slot. What other areas measured stays
-#[cfg(feature = "allow-reshape-edits")]
-pub(super) fn forget_area<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>, areas: &[Option<CorticalAreaDetails<FIQ>>], cortical: usize) {
-    let had_settings = data.leak_regulation.settings.iter().any(|settings| settings.cortical == cortical);
-    data.leak_regulation.settings.retain(|settings| settings.cortical != cortical);
-    if had_settings || !data.leak_regulation.areas.is_empty() {
-        rebuild(data, areas);
+/// Once per burst, before its neurons: every area with a homeostat takes in what its neurons did in the burst before
+pub(super) fn step_areas<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) {
+    let RayonConnectome { leak_regulation, table_cortical, cortical_model_data, firing, .. } = data;
+    let fired = firing.fired().store().as_slice();
+    for (cortical, place) in leak_regulation.places.iter().enumerate() {
+        let Some((start, neurons)) = *place else { continue };
+        let area = EngineCorticalIndex::quant_from_usize_unchecked(cortical);
+        // An area with states is in both tables, as the edits that move it move its states
+        let Some(table) = table_cortical.cortical_lookups.get(area) else { continue };
+        let Some(model) = cortical_model_data.feagi_legacy_32_bit.get_mut(table.model_cortical_quant_start) else { continue };
+        let neurons = neurons.quant_to_usize();
+        let first_word = table.first_group.quant_to_usize();
+        step_area_leak::<NMFeagiLegacyQuantStandard32Bit>(
+            &mut model.scratch,
+            &mut model.internal,
+            &fired[first_word..first_word + neurons.div_ceil(NEURONS_PER_GROUP)],
+            &mut leak_regulation.states[start.quant_to_usize()..][..neurons],
+        );
     }
 }
 
-/// The neurons of an area were made again, and its details are back in `areas`. Its settings stay, and its homeostat starts over for the new
-/// neurons, however many there are. What other areas measured stays
-#[cfg(feature = "allow-reshape-edits")]
-pub(super) fn restart_area<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>, areas: &[Option<CorticalAreaDetails<FIQ>>], cortical: usize) {
-    let had_homeostat = data.leak_regulation.areas.iter().any(|area| area.cortical == cortical);
-    data.leak_regulation.areas.retain(|area| area.cortical != cortical);
-    let has_settings = data.leak_regulation.settings.iter().any(|settings| settings.cortical == cortical);
-    if had_homeostat || has_settings || !data.leak_regulation.areas.is_empty() {
-        rebuild(data, areas);
+//region Tests
+
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+pub(in crate::parallel_burst_engines::rayon_engine) mod tests {
+    use super::*;
+    use super::super::plastic_synapses_tests::{add_area_with, new_engine};
+    use burst_basis::burst_engine::BurstEngine;
+    use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditEnum};
+    use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+        LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    };
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+    use connectome_basis::neuron_models::neuron_models::NMEnum;
+    use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{current_leak, homeostat_burst, step_leak_homeostat};
+    use feagi_basis::neurons::CorticalAreaNeuronPotential;
+    use feagi_basis::parallelism::block_on_thread;
+
+    type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
+
+    /// The edit that gives an area of the legacy model this constant leak and homeostat, and leaves the rest of it as it is
+    pub(in crate::parallel_burst_engines::rayon_engine) fn leak_edit<FIQ: FeagiIndexQuantization>(
+        data: &RayonConnectome<FIQ>,
+        area: Area<FIQ>,
+        constant_leak: f32,
+        homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
+    ) -> ConnectomeEditCorticalAreaProperties<FIQ> {
+        let table = data.table_cortical.cortical_lookups.get(area).unwrap();
+        let element = data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap();
+        let mut cortical_properties = element.properties.clone();
+        cortical_properties.constant_leak = CorticalAreaNeuronPotential::new(constant_leak);
+        cortical_properties.homeostat = homeostat;
+        let universal_properties = NeuronModelUniversalCorticalProperties {
+            cortical_level_psp: element.cortical_level_psp,
+            is_psp_uniform: table.cortical_flags.property_is_psp_uniform(),
+            is_psp_using_neuron_potential: table.cortical_flags.property_is_psp_using_neuron_potential(),
+        };
+        let properties = NeuronModelEditableCorticalProperties { universal_properties, cortical_properties, cortical_variance: element.variance.clone() };
+        ConnectomeEditCorticalAreaProperties {
+            engine_cortical_index: area,
+            new_properties: NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)),
+        }
+    }
+
+    /// As `neuron_state`, with the last burst taken in as the engine does it before the next one
+    pub(in crate::parallel_burst_engines::rayon_engine) fn state_after_last_burst<FIQ: FeagiIndexQuantization>(
+        data: &RayonConnectome<FIQ>,
+        area: Area<FIQ>,
+        neuron: usize,
+    ) -> Option<(f32, f32)> {
+        let local = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
+        let mut state = [*data.leak_regulation.state_of(area, local).first()?];
+        let table = data.table_cortical.cortical_lookups.get(area)?;
+        let element = data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start)?;
+        let homeostat = element.scratch.homeostat.as_ref()?;
+        let mut burst = element.internal.leak_bursts;
+        let mut leak = None;
+        if burst > 0 {
+            let word = table.first_group.quant_to_usize() + neuron / NEURONS_PER_GROUP;
+            let fired = data.firing.fired().store()[word] >> (neuron % NEURONS_PER_GROUP) & 1 == 1;
+            leak = Some(step_leak_homeostat::<NMFeagiLegacyQuantStandard32Bit>(homeostat, &element.scratch.homeostat_burst, &mut state[0], fired));
+        } else {
+            burst = 1;
+        }
+        let leak = leak.unwrap_or_else(|| current_leak::<NMFeagiLegacyQuantStandard32Bit>(homeostat, &homeostat_burst(homeostat, burst - 1), &state[0]));
+        Some((state[0].average, leak))
+    }
+
+    /// The firing average and the driven leak of one neuron, as of the burst before the last: its state takes a burst in before the next
+    pub(in crate::parallel_burst_engines::rayon_engine) fn neuron_state<FIQ: FeagiIndexQuantization>(
+        data: &RayonConnectome<FIQ>,
+        area: Area<FIQ>,
+        neuron: usize,
+    ) -> Option<(f32, f32)> {
+        let local = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
+        let state = data.leak_regulation.state_of(area, local).first()?;
+        let table = data.table_cortical.cortical_lookups.get(area)?;
+        let element = data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start)?;
+        let homeostat = element.scratch.homeostat.as_ref()?;
+        let burst = homeostat_burst(homeostat, element.internal.leak_bursts.saturating_sub(1));
+        Some((state.average, current_leak::<NMFeagiLegacyQuantStandard32Bit>(homeostat, &burst, state)))
+    }
+
+    #[test]
+    fn a_homeostat_takes_16_bytes_per_neuron_and_an_area_without_one_takes_none() {
+        let homeostat = LeakHomeostatSettings {
+            rule: LeakRule::Proportional,
+            target: LeakTarget::Coefficient,
+            set_point: LeakSetPoint::Area,
+            silent_neurons: SilentNeurons::OneSided,
+            target_firing_per_burst: 0.1,
+            rate_ema_tau_bursts: 50.0,
+            gain: 0.2,
+            min: 0.02,
+            max: 0.5,
+            update_every_n_bursts: 1.0,
+            arm_bursts: 20.0,
+            arm_tau_bursts: None,
+            min_target_firing_per_burst: 0.001,
+            leak_levels: 2.0,
+            counter_timeout_bursts: 1.0,
+        };
+        let mut engine = new_engine();
+        let [first, second, third] = [3, 5, 7].map(|neurons| add_area_with(&mut engine, neurons, 1.0, |_| {}));
+        let run = |engine: &mut super::super::plastic_synapses_tests::Engine, edit: ConnectomeEditEnum<_>| {
+            block_on_thread(engine.run_connectome_edit(edit)).expect("the engine takes the edit")
+        };
+        let before = engine.rayon_data.estimate_held().needed();
+        let edit = leak_edit(&engine.rayon_data, third, 0.5, None);
+        run(&mut engine, edit.into());
+        assert_eq!(engine.rayon_data.estimate_held().needed(), before, "a constant leak takes nothing");
+
+        for (area, homeostat) in [(third, Some(homeostat)), (first, Some(homeostat))] {
+            let edit = leak_edit(&engine.rayon_data, area, 0.0, homeostat);
+            run(&mut engine, edit.into());
+        }
+        let data = &engine.rayon_data;
+        let place = data.leak_regulation.held_bytes() - 16 * data.leak_regulation.states.len();
+        assert_eq!(data.leak_regulation.states.len(), 3 + 7);
+        assert_eq!(data.estimate_held().needed(), before + (16 * (3 + 7) + place) as u64);
+        assert!(neuron_state(data, second, 0).is_none());
+
+        // Taking the first away moves the states of the third up
+        engine.rayon_data.leak_regulation.states[3].silent_bursts = 9.0;
+        let edit = leak_edit(&engine.rayon_data, first, 0.0, None);
+        run(&mut engine, edit.into());
+        let states = &engine.rayon_data.leak_regulation;
+        assert_eq!(states.states.len(), 7);
+        assert_eq!(states.state_of(third, CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0))[0].silent_bursts, 9.0);
     }
 }
 
-/// Sets the leak of an area, as the edit step says. Everything is checked first, so an error changes nothing
-#[cfg(feature = "allow-reshape-edits")]
-pub(super) fn set<FIQ: FeagiIndexQuantization>(
-    areas: &[Option<CorticalAreaDetails<FIQ>>],
-    step: ConnectomeReshapeStepLeakRegulationSet<FIQ>,
-    data: &mut RayonConnectome<FIQ>,
-) -> Result<ConnectomeReshapeResultantLeakRegulationSet, ConnectomeReshapeError<FIQ>> {
-    let missing = ConnectomeReshapeError::InvalidCorticalAreaIndex(step.area);
-    let cortical = step.area.quant_to_usize();
-    let Some(Some(details)) = areas.get(cortical) else { return Err(missing) };
-    if !matches!(details.neuron_model, NMKind::FeagiLegacy(_)) {
-        return Err(ConnectomeReshapeError::LeakRegulationNeuronModelHasNone(step.area));
-    }
-    let Some(table) = data.table_cortical.cortical_lookups.get(step.area) else { return Err(missing) };
-    let Some(model) = data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start) else { return Err(missing) };
-    if let Some(LeakRegulationSettings { constant_leak, homeostat }) = step.settings {
-        regulation_of(model.properties.leak_coefficient.quant_to_f32(), constant_leak, homeostat).map_err(ConnectomeReshapeError::LeakRegulationRefused)?;
-    }
-
-    let settings = &mut data.leak_regulation.settings;
-    settings.retain(|settings| settings.cortical != cortical);
-    settings.extend(step.settings.map(|LeakRegulationSettings { constant_leak, homeostat }| AreaSettings { cortical, constant_leak, homeostat }));
-    rebuild(data, areas);
-    Ok(ConnectomeReshapeResultantLeakRegulationSet)
-}
+//endregion

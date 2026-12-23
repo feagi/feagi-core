@@ -194,6 +194,8 @@ fn legacy_properties(refractory_period: f32) -> NMFeagiLegacyDataCorticalPropert
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 

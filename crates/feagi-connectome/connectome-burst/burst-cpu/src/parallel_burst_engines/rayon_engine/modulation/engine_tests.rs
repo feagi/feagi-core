@@ -192,6 +192,8 @@ impl Rig {
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: spec.accumulating,
+            constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+            homeostat: None,
         };
         let countdowns = countdowns.unwrap_or_else(|| vec![0.0; spec.neurons]);
         let storage = NeurogenesisByStorage::<Fiq, NMFeagiLegacyQuantStandard32Bit>::new(

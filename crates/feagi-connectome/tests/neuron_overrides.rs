@@ -45,6 +45,8 @@ fn properties() -> Properties {
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
@@ -100,6 +102,7 @@ impl Neuron {
             &mut self.internal,
             &mut Default::default(),
             &mut neuron_variance,
+            &[],
             &self.cortical_flags,
             &potential(PSP),
             &InverseOutgoingConnectionCount::new_from_count::<FIQ>(1),

@@ -231,6 +231,8 @@ impl Brain {
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: false,
+            constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+            homeostat: None,
         }
     }
 
@@ -974,6 +976,7 @@ fn dynamics(
         internal,
         &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
         &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
+        &[],
         SpikeTrain::new(&[]),
         NeuronRandom::new(SeededRandom::from_seed(0), 0),
     )

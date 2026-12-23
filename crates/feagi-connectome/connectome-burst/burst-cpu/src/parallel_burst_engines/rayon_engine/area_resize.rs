@@ -7,6 +7,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
     RayonPhase3Visualization, RayonSynapseModel, RayonVisualizedAreaKind,
 };
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
+use crate::parallel_burst_engines::rayon_engine::leak_regulation::{self, LeakState};
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, Endpoint, fits, give_back, number_neurons, take_first_fit_or_end, needs_dynamics};
 use crate::parallel_burst_engines::rayon_engine::memory_limit::{
     bytes_per_input_slot, bytes_per_neuron, bytes_per_spike_train, bytes_per_synapse, Estimate,
@@ -21,7 +22,6 @@ use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLa
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
@@ -32,7 +32,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVox
 use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseModelAxonBundleQuantIndex, SynapseV2VModelDefinition};
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 use core::ops::Range;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 
 type Bundle<FIQ> = EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>;
@@ -172,24 +172,20 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
     /// What the new neurons of one area come to, if their neurogenesis is sound
     fn plan_area(&self, area: Area<FIQ>, neurogenesis: &Neurogenesis<FIQ>, data: &RayonConnectome<FIQ>) -> Result<PlannedArea<FIQ>, ConnectomeReshapeError<FIQ>> {
-        // The leak settings of the area stay, so they have to accept a leak coefficient that comes with the new neurons
-        if let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(neurogenesis)) = neurogenesis {
-            let leak = properties_of(neurogenesis).leak_coefficient;
-            data.leak_regulation
-                .check_new_leak(area.quant_to_usize(), leak.quant_to_f32())
-                .map_err(ConnectomeReshapeError::LeakRegulationRefused)?;
-        }
         let old_neurons = number_neurons(self.area_details(&area)?);
         let kind = neurogenesis.kind();
         with_neurogenesis!(neurogenesis, neurogenesis, NM => {
             let layout = checked_layout(neurogenesis).ok_or(ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
+            let keeps_states =
+                NM::checked_homeostat(properties_of(neurogenesis)).map_err(|_| ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
+            let state_bytes = if keeps_states { size_of::<LeakState>() } else { 0 };
             Ok(PlannedArea {
                 area,
                 kind,
                 new_neurons: layout.get_number_neurons_to_allocate_for().quant_to_usize(),
                 new_layout: layout.into_enum(),
                 old_neurons,
-                bytes_per_neuron: bytes_per_neuron::<FIQ, NM>(),
+                bytes_per_neuron: bytes_per_neuron::<FIQ, NM>() + state_bytes,
                 level: <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
                 // The new properties may have the neuron model look further back
                 spike_bursts: data.firing.spike_train_bursts(&area).max(NM::spike_train_bursts(properties_of(neurogenesis))),
@@ -509,8 +505,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
 
         for PlannedArea { area, new_neurons, level, .. } in &planned {
-            // The leak settings stay, the homeostat starts over
-            crate::parallel_burst_engines::rayon_engine::leak_regulation::restart_area(data, &self.cortical_areas, area.quant_to_usize());
+            // The homeostat starts over
+            leak_regulation::start_area(data, *area, FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(*new_neurons));
 
             // Nothing is on its way to the new neurons: the rings of the area start over, with a place for each. What the area sent before
             // stays in the rings of the areas it sent to, and arrives as usual where those have the neurons they had

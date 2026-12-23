@@ -1,3 +1,4 @@
+use crate::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakHomeostat, LeakHomeostatBurst, LeakHomeostatSettings, LeakTerms};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -50,6 +51,13 @@ pub struct NMFeagiLegacyDataCorticalProperties<NM: NMFeagiLegacyTrait> {
 
     #[doc = " If a neuron keeps its membrane potential between bursts"]
     pub is_accumulating_charge: bool,
+
+    #[doc = " Charge lost per burst by every neuron, besides the leak share. 0 or more"]
+    pub constant_leak: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+
+    #[doc = " How the leak tunes itself. None: it stays as set"]
+    #[serde(bound = "")]
+    pub homeostat: Option<LeakHomeostatSettings<NM>>,
 }
 
 impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalProperties<NM> {
@@ -72,6 +80,8 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalProperties<NM> {
             consecutive_fire_count_max: QuantizedUnsignedIntegerTrait::try_from_quantization(self.consecutive_fire_count_max)?,
             snooze_period: QuantizedDecimalTrait::try_to_quantization(self.snooze_period)?,
             is_accumulating_charge: self.is_accumulating_charge,
+            constant_leak: QuantizedDecimalTrait::try_to_quantization(self.constant_leak)?,
+            homeostat: self.homeostat.as_ref().map(LeakHomeostatSettings::try_to_quantization).transpose()?,
         })
     }
 }
@@ -87,6 +97,12 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Cort
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct NMFeagiLegacyDataCorticalInternal<NM: NMFeagiLegacyTrait> {
+    /// Bursts the homeostat of the area has set the leak of: a running total, so of a fixed width. Not saved
+    #[serde(skip)]
+    pub leak_bursts: u64,
+    /// The leak share of the area changed, so each neuron restarts its leak from it
+    #[serde(skip)]
+    pub restart_leak: bool,
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -103,7 +119,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalInternal<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalInternal<NM> {
     fn default() -> Self {
-        Self { _p: Default::default() }
+        Self { leak_bursts: 0, restart_leak: false, _p: Default::default() }
     }
 }
 
@@ -117,12 +133,20 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Cort
 //region Cortical Scratch
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
+// Nothing of it is saved, so no part of it asks the model to be
+#[serde(bound = "")]
 pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
-    /// Whether a neuron leaks where its inputs are added up and not at the end of its own step. The engine sets this for an
-    /// area whose leak can change from burst to burst, when the area is edited
+    /// The leak of the area in this burst where it is more than a fixed share, taken by each neuron that did not fire. The engine
+    /// keeps this and the next five
     #[serde(skip)]
-    pub leaks_with_inputs: bool,
-    /// What the threshold of each neuron, its offset included, is multiplied with in this burst. The engine keeps this and the next two
+    pub leak: Option<LeakTerms<NM::MembranePotentialQuant>>,
+    /// None where the leak of the area does not tune itself
+    #[serde(skip)]
+    pub homeostat: Option<LeakHomeostat<NM>>,
+    /// What this burst means to the homeostat
+    #[serde(skip)]
+    pub homeostat_burst: LeakHomeostatBurst,
+    /// What the threshold of each neuron, its offset included, is multiplied with in this burst
     #[serde(skip)]
     pub threshold_factor: NM::MembranePotentialQuant,
     /// The lowest that product counts as: 0 if a modulator of the threshold is listed, else minus infinity
@@ -154,7 +178,9 @@ impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalScratch<NM> {
         use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
         let one = CorticalAreaNeuronPotential::<NM::MembranePotentialQuant>::QUANT_ONE.deref();
         Self {
-            leaks_with_inputs: false,
+            leak: None,
+            homeostat: None,
+            homeostat_burst: LeakHomeostatBurst::default(),
             threshold_factor: one,
             threshold_floor: CorticalAreaNeuronPotential::new(QuantizedDecimalTrait::from_quantization(f32::NEG_INFINITY)),
             excitability: one,

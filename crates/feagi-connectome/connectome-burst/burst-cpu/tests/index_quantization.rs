@@ -105,6 +105,8 @@ fn legacy<FIQ: FeagiIndexQuantization>(dimensions: [usize; 4], threshold: f32) -
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: false,
+            constant_leak: zero,
+            homeostat: None,
         },
         cortical_internal: Default::default(),
         cortical_variance: NMFeagiLegacyDataCorticalVariance {
