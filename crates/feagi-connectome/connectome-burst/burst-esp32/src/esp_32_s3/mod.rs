@@ -4,7 +4,10 @@
 //! A brain is a set of arrays it is handed (`connectome`), and runs on one core. Loops over potentials can run on the vector
 //! unit
 
+pub mod burst;
 pub mod connectome;
+pub mod edits;
+pub mod engine;
 pub mod neuron_block;
 pub mod neuron_model_dynamics;
 #[cfg(feature = "alloc")]
