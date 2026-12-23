@@ -104,6 +104,7 @@ fn a_genome_the_engine_refuses_gives_errors_instead_of_waiting_forever() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: genome_with_an_area_that_is_too_large(),
         run_seed: 0,
+        data_folder: None,
     };
     let (mut brain, ()) = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts");
 

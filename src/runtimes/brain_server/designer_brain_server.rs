@@ -1,3 +1,4 @@
+use crate::runtimes::brain_server::genome_files::genome_rest_files;
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::{
@@ -26,6 +27,7 @@ use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
+use feagi_genome::genome_worker::genome_server::genome_file::create_genome_file_channel;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::genome_worker::genome_server::unit_areas::create_unit_areas_channels;
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
@@ -108,6 +110,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     /// Decides everything left to chance while the genome runs. The same one at every start makes runs
     /// comparable, another one varies them
     pub run_seed: u64,
+    /// Where `genome/save` without a path writes to, below `cache/.genome`. Without one, a path has to be named
+    pub data_folder: Option<std::path::PathBuf>,
 }
 
 /// The brain server worker. Stopping it stops the worker for connected bodies, the zenoh worker, the REST server, the genome
@@ -143,7 +147,12 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         // The genome manager makes the request channels of its categories, and keeps the responders
         let (unit_areas_requester, unit_areas_responder) = create_unit_areas_channels();
         let (brain_summary_requester, brain_summary_responder) = create_brain_summary_channels();
+        let (genome_file_requester, mut genome_file_responder) = create_genome_file_channel();
+        if let Some(data_folder) = self.data_folder {
+            genome_file_responder = genome_file_responder.with_data_folder(data_folder);
+        }
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
+            .with_genome_files(genome_file_responder)
             .with_unit_areas(unit_areas_responder)
             .with_brain_summary(brain_summary_responder);
         let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
@@ -175,6 +184,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
+            .with_files(genome_rest_files(genome_file_requester))
             .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 

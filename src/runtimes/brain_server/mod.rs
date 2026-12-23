@@ -1,5 +1,6 @@
 #[cfg(feature = "std")]
 pub mod designer_brain_server;
+mod genome_files;
 #[cfg(feature = "std")]
 mod health;
 #[cfg(feature = "std")]

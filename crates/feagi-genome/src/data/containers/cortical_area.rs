@@ -32,7 +32,7 @@ where
     pub(crate) visible: bool,
     /// Free text of whoever made it, kept and given back. None for none
     pub(crate) sub_group: Option<String>,
-    _p: core::marker::PhantomData<FIQ>,
+    pub(crate) _p: core::marker::PhantomData<FIQ>,
 }
 
 impl<FIQ, NeurogenesisTag> CorticalAreaContainer<FIQ, NeurogenesisTag>
