@@ -4,11 +4,29 @@ use super::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, Link, NotConfi
 use crate::frames::{place_of, FrameWriter, SensorHeader};
 use crate::registry::is_newer;
 use core::time::Duration;
-use feagi_io_units::{PercentageLayout, Voxel};
+use feagi_io_units::{PercentageLayout, ValueCount, Voxel};
 use std::time::Instant;
 
 /// [`FeagiAgent::send_confirmed`] sends a value again after this many bursts without it being used
 const SEND_AGAIN_AFTER_BURSTS: u32 = 5;
+
+/// The values of one area
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueShape {
+    Numbers { channels: u16, values: ValueCount, signed: bool },
+    Servo { channels: u16 },
+}
+
+impl ValueShape {
+    pub(super) fn of(layout: &PercentageLayout) -> Self {
+        Self::Numbers {
+            channels: layout.channels().get(),
+            values: layout.values(),
+            signed: layout.signed(),
+        }
+    }
+}
 
 pub(super) struct SensorArea {
     pub(super) layout: PercentageLayout,
@@ -21,6 +39,14 @@ pub(super) struct SensorArea {
 
 impl FeagiAgent {
     //region Sensors
+
+    /// What an area of a sensor takes. Answers before any connection
+    pub fn sensor_shape(&self, unit: usize, area: usize) -> Option<ValueShape> {
+        match self.units.get(unit)? {
+            UnitState::Sensor { areas, .. } => Some(ValueShape::of(&areas.get(area)?.layout)),
+            _ => None,
+        }
+    }
 
     /// Keeps the values of a channel for the next [`Self::send`]. `unit` is the place of the unit in the list the agent
     /// was made with

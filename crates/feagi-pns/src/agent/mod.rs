@@ -3,6 +3,7 @@
 
 mod motors;
 mod sensors;
+pub use sensors::ValueShape;
 
 use crate::connection::{Connection, ConnectionError};
 use crate::frames::{BrainHeader, BrainState, FrameError, SENSOR_HEADER_BYTES};
@@ -60,6 +61,8 @@ pub struct BurstReport {
     pub refused: Option<(u32, FrameError)>,
     /// The Death area fired in this burst. Only for an agent with a motor
     pub is_dead: bool,
+    /// The time between bursts, as the brain reports it
+    pub burst_period_us: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +346,7 @@ impl FeagiAgent {
                             newest_sensor_frame: header.newest_sensor_frame,
                             refused: header.refused,
                             is_dead,
+                            burst_period_us: header.microseconds_between_bursts,
                         }))
                     }
                     BrainState::Replaced => Some(self.lose(LostReason::Replaced)),
@@ -434,4 +438,31 @@ fn silence_of(header: &BrainHeader, motor_rate_hz: Option<f32>) -> Duration {
     let between_frames = motor_rate_hz.and_then(|rate| Duration::try_from_secs_f32(rate.recip()).ok());
     let between = between_frames.map_or(between_bursts, |between| between.max(between_bursts));
     between.saturating_mul(SILENT_AFTER_BURSTS).max(MIN_SILENCE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use feagi_io_units::{MotorUnit, SensorUnit};
+
+    #[test]
+    fn values_sized_by_the_shape_are_accepted() {
+        let requests = [
+            CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)),
+            CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)),
+        ];
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target("127.0.0.1:1".parse().unwrap()); // Never connected to
+        let network = network.build().unwrap();
+        let id = FeagiAgentIdentifier::try_new("shapes").unwrap();
+        let mut agent = FeagiAgent::new(network, id, &requests, SafeStop::LeftToController).unwrap();
+        let Some(ValueShape::Numbers { values, .. }) = agent.sensor_shape(0, 0) else {
+            panic!("a sensor has numbers")
+        };
+        assert!(agent.set_sensor(0, 0, 0, &vec![0.0; values.count() as usize]).is_ok());
+        assert!(matches!(agent.motor_shape(1, 0), Some(ValueShape::Servo { channels: 1 })));
+        assert_eq!(agent.motor_shape(1, agent.area_count(1).unwrap()), None);
+        assert_eq!(agent.sensor_shape(1, 0), None);
+    }
 }

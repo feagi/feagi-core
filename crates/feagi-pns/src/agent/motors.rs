@@ -1,6 +1,6 @@
 //! The motor side of [`FeagiAgent`]: decoding what fired and reading the values
 
-use super::{FeagiAgent, UnitState};
+use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use feagi_io_units::{PercentageLayout, ServoState, Voxel};
 
@@ -64,6 +64,25 @@ impl UnitState {
 
 impl FeagiAgent {
     //region Motors
+
+    /// What an area of a motor gives. All areas of a servo have the servo's shape
+    pub fn motor_shape(&self, unit: usize, area: usize) -> Option<ValueShape> {
+        match self.units.get(unit)? {
+            UnitState::Percentages { motors, .. } => Some(ValueShape::of(&motors.get(area)?.layout)),
+            UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
+                channels: layout.channels().get(),
+            }),
+            UnitState::Sensor { .. } => None,
+        }
+    }
+
+    /// How many areas a unit has
+    pub fn area_count(&self, unit: usize) -> Option<usize> {
+        Some(match self.units.get(unit)? {
+            UnitState::Sensor { areas, .. } => areas.len(),
+            UnitState::Percentages { areas, .. } | UnitState::Servo { areas, .. } => areas.len(),
+        })
+    }
 
     /// The values of all channels of an area, if the unit is a motor other than a servo
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {

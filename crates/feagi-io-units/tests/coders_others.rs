@@ -123,6 +123,23 @@ fn servo_incremental_moves_by_the_step_and_stays_in_range() {
 }
 
 #[test]
+fn servo_tells_which_area_fired_and_how_far_it_stepped() {
+    let l = servo(Some(10)).with_step(0.1).unwrap();
+    let mut run = ServoRun::new(2);
+    let fired = |s: &ServoState| (s.absolute_fired(), s.incremental_fired(), s.speed_fired());
+    run.decode(&l, &[], &[], &[(0, 4)]);
+    assert_eq!((fired(&run.states[0]), run.states[0].step()), ((false, false, true), 0.0));
+    run.decode(&l, &[(0, 0)], &[], &[]);
+    assert_eq!((fired(&run.states[0]), run.states[0].step()), ((true, false, false), 0.0));
+    let before = run.states[0].target();
+    run.decode(&l, &[], &[(1, 0)], &[]);
+    assert_eq!(fired(&run.states[0]), (false, true, false));
+    assert_eq!(run.states[0].step(), run.states[0].target() - before);
+    run.decode(&l, &[], &[], &[]);
+    assert_eq!((fired(&run.states[0]), run.states[0].step()), ((false, false, false), 0.0));
+}
+
+#[test]
 fn servo_step_can_be_set_and_is_checked() {
     let l = servo(None).with_step(0.1).unwrap();
     let mut run = ServoRun::new(2);
