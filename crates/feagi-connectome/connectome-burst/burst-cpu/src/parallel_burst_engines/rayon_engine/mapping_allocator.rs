@@ -397,10 +397,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         if is_delayed {
             let area = data.table_cortical.cortical_lookups.get_mut(*destination_index).ok_or(ConnectomeReshapeError::UnknownFailure)?;
-            let (neurons, bursts_run) = (plan.inputs_per_neuron.len(), data.bursts_run);
+            let neurons = plan.inputs_per_neuron.len();
             let delayed_inputs = data
                 .delayed_inputs
-                .lay_out_area(area.delayed_inputs, plan.level, neurons, plan.slots.start, delays, plan.longest_delay, bursts_run)
+                .lay_out_area(area.delayed_inputs, plan.level, neurons, plan.slots.start, delays, plan.longest_delay)
                 .ok_or(ConnectomeReshapeError::UnknownFailure)?;
             area.delayed_inputs = Some(delayed_inputs);
         }

@@ -3,6 +3,7 @@
 //! two of them meet
 
 use super::plastic_synapses_tests::{
+    burst_index_before_end,
     add_area, add_area_with, add_cortical_area, add_mapping, add_plastic_mapping, all_to_all, fire, layout, new_engine, run_burst, Area, Engine, Fiq,
 };
 use burst_basis::burst_engine::BurstEngine;
@@ -475,6 +476,12 @@ fn a_modulator_keeps_a_memory_area_from_learning_what_fires_together_with_its_dr
 /// One brain with all of it: a source that pauses, a memory area with a twin, synapses that learn behind a gate, a driver
 /// with a timing of its own, a memory area that stops learning at times, and neurons that fire by chance
 fn run_everything(threads: usize, asks: bool) -> (Vec<Vec<Vec<usize>>>, Vec<u32>) {
+    run_everything_with(threads, asks, 0.5, None)
+}
+
+/// [`run_everything`], with the chance of the source to fire, and the burst before which the burst index is set close
+/// to its end
+fn run_everything_with(threads: usize, asks: bool, excitability: f32, near_the_end_from: Option<usize>) -> (Vec<Vec<Vec<usize>>>, Vec<u32>) {
     const BURSTS: usize = 120;
     let run = || {
         let mut engine = new_engine();
@@ -482,7 +489,7 @@ fn run_everything(threads: usize, asks: bool) -> (Vec<Vec<Vec<usize>>>, Vec<u32>
         let source = add_area_with(&mut engine, 5, 1.0, |properties| {
             properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
             properties.is_accumulating_charge = false;
-            properties.excitability = CorticalAreaNeuronPotential::new(0.5);
+            properties.excitability = CorticalAreaNeuronPotential::new(excitability);
             properties.consecutive_fire_count_max = 3;
             properties.snooze_period = Period::new(2.0);
         });
@@ -524,6 +531,9 @@ fn run_everything(threads: usize, asks: bool) -> (Vec<Vec<Vec<usize>>>, Vec<u32>
                 };
                 assert_eq!((answer.0.bursts, answer.0.late_bursts), (burst as u64, burst as u64));
             }
+            if near_the_end_from == Some(burst) {
+                engine.rayon_data.burst_index = burst_index_before_end(3);
+            }
             if burst % 11 != 10 {
                 fire(&mut engine, &input, 0);
             }
@@ -550,4 +560,12 @@ fn everything_at_once_is_the_same_on_any_number_of_threads_and_while_it_is_measu
     for (threads, asks) in [(1, true), (2, false), (8, false), (8, true)] {
         assert_eq!(run_everything(threads, asks), expected, "{threads} threads, asks: {asks}");
     }
+}
+
+/// Delays, modulators, a memory area with its twin and learning go on as before when the burst index starts over. Without
+/// chance, as that goes round with the index
+#[test]
+fn everything_goes_on_across_the_turn_of_the_burst_index() {
+    let expected = run_everything_with(1, false, 1.0, None);
+    assert_eq!(run_everything_with(1, false, 1.0, Some(60)), expected);
 }

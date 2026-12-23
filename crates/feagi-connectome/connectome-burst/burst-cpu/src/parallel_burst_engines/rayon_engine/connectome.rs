@@ -45,7 +45,7 @@ use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
-use feagi_basis::BurstIndex;
+use feagi_basis::{BurstDelta, BurstIndex};
 use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
@@ -61,10 +61,12 @@ use half::{bf16, f16};
 // TODO Macroize all this
 
 pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
-    /// Bursts finished since the first cortical area was added, the only count of them. What neurons leave to chance and
-    /// where delayed inputs are both follow from it. Nothing but adding the first area to an empty engine may start it over,
-    /// or other neurons would fire
-    pub(super) bursts_run: u64,
+    /// Of the burst being run, and between bursts of the next one. What neurons leave to chance follows from how far it
+    /// is from its start. Nothing but its own end and adding the first area to an empty engine may start it over, or
+    /// other neurons would fire
+    pub(super) burst_index: BurstIndex,
+    /// If the burst index started over since the first area was added, so more bursts ran than it can tell
+    pub(super) burst_index_started_over: bool,
     pub measurements: BurstMeasurements,
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
@@ -99,7 +101,8 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
     fn default() -> Self {
         Self {
-            bursts_run: 0,
+            burst_index: BurstIndex::default(),
+            burst_index_started_over: false,
             measurements: BurstMeasurements::default(),
             phase_1_cortical_dynamics: RayonPhase1CorticalDynamics { cortical_indexes_dynamics: QuantIndexedVector::default() },
             phase_2_neuron_dynamics: RayonPhase2NeuronDynamics { neuron_indexes_dynamics: QuantIndexedVector::default(), neuron_flags: QuantIndexedVector::default() },
@@ -169,16 +172,28 @@ impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonConnectome<
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
-    /// Counts the burst that started at `started`, once all of its phases ran
+    /// Counts the burst that started at `started` and moves on to the next one, once all of its phases ran
     pub(super) fn finish_burst(&mut self, started: std::time::Instant) {
-        self.bursts_run = self.bursts_run.saturating_add(1);
-        self.measurements.finish_burst(started, self.bursts_run);
+        self.measurements.finish_burst(started);
+        // Increment burst at the end after we send everything, because rollovers take a while to manage
+        if self.burst_index.increment_with_rollover() {
+            self.burst_index_started_over = true;
+        }
+    }
+
+    /// How far the burst index is from its start. Goes round with it
+    pub(super) fn burst_index_from_start(&self) -> u32 {
+        *BurstDelta::from_burst_indexes(&self.burst_index, &BurstIndex::HALF_WAY).get_u32()
     }
 
     /// The bursts whose neurons have fired, the current one included, for the phases behind the firing phase. A spike
     /// train holds no fire from before it was kept, so nothing older than this is in any of them
     pub(super) fn bursts_fired(&self) -> u32 {
-        u32::try_from(self.bursts_run.saturating_add(1)).unwrap_or(u32::MAX)
+        if self.burst_index_started_over {
+            u32::MAX
+        } else {
+            self.burst_index_from_start() + 1
+        }
     }
 
     /// For checks: how many bursts back the firing phase keeps the spike trains of an area, 0 for none
@@ -205,11 +220,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             firing,
             delayed_inputs,
             learned_mappings,
-            bursts_run,
+            burst_index,
+            burst_index_started_over,
             ..
         } = self;
         // Before the first burst there is nothing to remember
-        if *bursts_run == 0 {
+        if *burst_index == BurstIndex::HALF_WAY && !*burst_index_started_over {
             return;
         }
         memory_areas.run_phase_1(
@@ -832,8 +848,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// Every neuron adds up the input slots its synapses wrote to, as the potential it starts the next
     /// burst with. Must run after all synapses, as it clears the outgoing potential they read
     pub(super) fn burst_phase_6_synapse_consolidation(&mut self) {
-        self.delayed_inputs.find_places_in_rings(self.bursts_run);
-
         // Per neuron data is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;
 
@@ -848,6 +862,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 _ => panic!("Unsupported QuantKind")
             );
         });
+
+        self.delayed_inputs.move_rings_on();
     }
 
     /// [`Self::burst_phase_6_synapse_consolidation`] for a single neuron. Must not run for the same

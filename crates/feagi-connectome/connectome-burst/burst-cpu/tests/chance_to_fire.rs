@@ -230,9 +230,9 @@ fn neurons_fire_as_often_as_they_should_and_nothing_fires_together() {
     are_independent("engines", a, &Circuit::in_engine(1, 1, 0, NEURONS, 1).fires(51)[0][1..]);
 }
 
-/// The burst index of the engine starts over after 32,769 bursts. Chance must not
+/// Chance must not come round with a count of two bytes
 #[test]
-fn fires_do_not_come_round_with_the_burst_index() {
+fn fires_do_not_come_round_after_32_769_bursts() {
     const ROUND: usize = 32_769;
     const COMPARED: usize = 500;
     let mut circuit = Circuit::new(1, 0, 100, 1);

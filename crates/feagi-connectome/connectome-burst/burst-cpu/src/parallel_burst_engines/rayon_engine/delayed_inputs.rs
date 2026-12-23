@@ -6,8 +6,8 @@
 //! slots to the place of the burst it arrives in, and takes what arrives now. So only the neuron itself
 //! writes to its ring, and what a synapse sends is fixed when its source fires.
 //!
-//! Which place belongs to which burst follows from the number of bursts run, so nothing has to move on
-//! after a burst
+//! Each area keeps which place of its rings belongs to the burst being run, and moves it on by one after each
+//! burst. Nothing depends on a count of bursts
 
 use super::connectome::{RayonDataNeuronInputSlotsCollection, RayonInputSlotQuant};
 use crate::shared_structs::{NeuronInputSlotIndex, NeuronInputSlots};
@@ -38,7 +38,7 @@ struct AreaWithDelayedInputs<FIQ: FeagiIndexQuantization> {
     delays: Vec<SynapticDelay>,
     /// Places of the ring of each neuron. The longest delay into the area, in bursts
     ring_length: usize,
-    /// The place of every ring that belongs to the burst being run. Only right in phase 6
+    /// The place of every ring that belongs to the burst being run, and between bursts to the next one
     now: usize,
     /// What is on its way, ring after ring. Only those of the quantization of the
     /// area's membrane potential are in use
@@ -56,11 +56,10 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonDelayedInputs<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
-    /// Finds where the current burst is in the rings of each area. `bursts_run` doesn't count the current burst. Must run
-    /// in every burst, before `take_arriving`
-    pub fn find_places_in_rings(&mut self, bursts_run: u64) {
+    /// Moves the rings of each area on to the next burst. Must run once in every burst, after `take_arriving`
+    pub fn move_rings_on(&mut self) {
         for area in self.areas.store_mut().iter_mut() {
-            area.now = area.place_in_ring(bursts_run);
+            area.now = (area.now + 1) % area.ring_length;
         }
     }
 
@@ -137,7 +136,6 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         slots_start: usize,
         delays: Vec<SynapticDelay>,
         longest_delay: SynapticDelay,
-        bursts_run: u64,
     ) -> Option<DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>> {
         let old_ring_length = area.and_then(|index| self.areas.get(index)).map_or(0, |old| old.ring_length);
         let ring_length = usize::from(longest_delay.bursts()).max(old_ring_length);
@@ -155,7 +153,9 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         };
 
         let old = self.areas.get_mut(index)?;
-        let (old_ring_length, old_now, now) = (old.ring_length, old.place_in_ring(bursts_run), new.place_in_ring(bursts_run));
+        // Any place will do for the next burst, as long as what arrives moves along with it
+        new.now = old.now;
+        let (old_ring_length, old_now, now) = (old.ring_length, old.now, new.now);
         let moves = (0..neurons).flat_map(|neuron| {
             (1..=old_ring_length).map(move |bursts| {
                 let from = neuron * old_ring_length + (old_now + bursts) % old_ring_length;
@@ -219,14 +219,6 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
                 pending + area.has_pending.len() * core::mem::size_of::<bool>() + area.delays.len() * core::mem::size_of::<SynapticDelay>()
             })
             .sum()
-    }
-}
-
-impl<FIQ: FeagiIndexQuantization> AreaWithDelayedInputs<FIQ> {
-    /// The place of every ring that belongs to the burst running after this many others
-    #[inline]
-    fn place_in_ring(&self, bursts_run: u64) -> usize {
-        (bursts_run % self.ring_length as u64) as usize
     }
 }
 

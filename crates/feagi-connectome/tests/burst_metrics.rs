@@ -132,9 +132,9 @@ fn metrics_count_the_bursts_run() {
     assert_eq!(metrics(&mut engine), measured);
 }
 
-/// The burst index of the engine starts over twice in this many bursts. The count must not
+/// The count goes on past what two bytes hold
 #[test]
-fn the_count_goes_on_past_two_restarts_of_the_burst_index() {
+fn the_count_goes_on_past_65_535_bursts() {
     const BURSTS: u64 = 70_000;
     let (mut engine, _receiver) = engine();
     let start = Instant::now();

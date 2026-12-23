@@ -92,7 +92,6 @@ use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
-use feagi_basis::BurstIndex;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::shared_structs::SeededRandom;
@@ -103,7 +102,6 @@ pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisu
     rayon_data: RayonConnectome<FIQ>,
     connectome_allocator: RayonConnectomeAllocator<FIQ>,
     burst_engine_index: BurstEngineIndex,
-    burst_index: BurstIndex,
     /// What everything that neurons leave to chance starts from
     run_random: SeededRandom,
 }
@@ -121,7 +119,6 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
            rayon_data: Default::default(),
            connectome_allocator: RayonConnectomeAllocator::with_most_bytes(parameters.most_bytes),
            burst_engine_index: engine_index,
-           burst_index: BurstIndex::default(),
            // Engines number their neurons alike, so without its own index two of them would be in step
            run_random: SeededRandom::from_seed(parameters.run_seed).with(CHANCE_OF_NEURONS).with(u32::from(engine_index.0)),
        })
@@ -139,10 +136,10 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_1b_kept_charges();
         self.rayon_data.burst_phase_1c_graded_drivers();
         self.rayon_data.burst_phase_1d_area_dynamics();
-        // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then
-        // repeat what they did by chance. Only the low 32 bits of the count go in
-        let burst_random = self.run_random.with(self.rayon_data.bursts_run as u32);
-        self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, burst_random);
+        let current_burst = self.rayon_data.burst_index;
+        // Chance goes round with the burst index: after 2^31 + 1 bursts it is that of the first burst again
+        let burst_random = self.run_random.with(self.rayon_data.burst_index_from_start());
+        self.rayon_data.burst_phase_2_neuron_dynamics(&current_burst, burst_random);
         self.rayon_data.burst_phase_2c_memory_sources();
 
         let mut is_firing_done = false;
@@ -160,22 +157,16 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
             self.rayon_data.burst_phase_3_firing(None);
         }
 
-        self.rayon_data.burst_phase_4_axon_bundle_dynamics(&self.burst_index);
-        self.rayon_data.burst_phase_5_synapse_dynamics(&self.burst_index);
-        self.rayon_data.burst_phase_5b_learned_links(&self.burst_index);
-        self.rayon_data.burst_phase_5c_learned_links(&self.burst_index);
+        self.rayon_data.burst_phase_4_axon_bundle_dynamics(&current_burst);
+        self.rayon_data.burst_phase_5_synapse_dynamics(&current_burst);
+        self.rayon_data.burst_phase_5b_learned_links(&current_burst);
+        self.rayon_data.burst_phase_5c_learned_links(&current_burst);
         self.rayon_data.burst_phase_5d_learned_links();
         self.rayon_data.burst_phase_leak_count();
         self.rayon_data.burst_phase_6_synapse_consolidation();
         self.rayon_data.burst_phase_modulators();
 
         self.rayon_data.finish_burst(started);
-
-        // Increment burst at the end after we send everything, because rollovers take a while to manage
-        let rolled_over = self.burst_index.increment_with_rollover();
-        if rolled_over {
-            // TODO manage rollover
-        }
     }
 }
 
