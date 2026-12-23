@@ -12,8 +12,6 @@ use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMExclusiveDeathQuantKind> where NM: NMExclusiveDeathTrait {
-    type NeuronSideState = ();
-
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         _modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
@@ -35,7 +33,6 @@ for CPUParallelNeuronDynamics<FIQ, NMExclusiveDeathQuantKind> where NM: NMExclus
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
-        _neuron_state: &[Self::NeuronSideState],
         _spike_train: SpikeTrain<'_>,
         _random: NeuronRandom,
     ) -> bool {

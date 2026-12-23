@@ -51,7 +51,7 @@ fn generator<FIQ: FeagiIndexQuantization>(mut generator: Generator<FIQ>, size: [
         firing_threshold_increment_y: CorticalAreaNeuronPotential::QUANT_ZERO,
         firing_threshold_increment_z: CorticalAreaNeuronPotential::QUANT_ZERO,
     };
-    generator.neuron_internal = NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO };
+    generator.neuron_internal = NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO);
     generator
 }
 

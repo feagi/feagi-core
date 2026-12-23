@@ -67,7 +67,6 @@ fn a_rest_and_snooze_above_65_535_bursts_run_in_full() {
             neuron,
             &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
             &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
-            &[],
             SpikeTrain::new(&[]),
             NeuronRandom::new(SeededRandom::from_seed(0), 0),
         )

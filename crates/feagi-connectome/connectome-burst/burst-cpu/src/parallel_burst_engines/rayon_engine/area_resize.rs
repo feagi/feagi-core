@@ -7,7 +7,6 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
     RayonPhase3Visualization, RayonSynapseModel, RayonVisualizedAreaKind,
 };
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
-use crate::parallel_burst_engines::rayon_engine::leak_regulation::{self, LeakState};
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, Endpoint, fits, give_back, number_neurons, take_first_fit_or_end, needs_dynamics};
 use crate::parallel_burst_engines::rayon_engine::memory_limit::{
     bytes_per_input_slot, bytes_per_neuron, bytes_per_spike_train, bytes_per_synapse, Estimate,
@@ -176,16 +175,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let kind = neurogenesis.kind();
         with_neurogenesis!(neurogenesis, neurogenesis, NM => {
             let layout = checked_layout(neurogenesis).ok_or(ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
-            let keeps_states =
-                NM::checked_homeostat(properties_of(neurogenesis)).map_err(|_| ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
-            let state_bytes = if keeps_states { size_of::<LeakState>() } else { 0 };
             Ok(PlannedArea {
                 area,
                 kind,
                 new_neurons: layout.get_number_neurons_to_allocate_for().quant_to_usize(),
                 new_layout: layout.into_enum(),
                 old_neurons,
-                bytes_per_neuron: bytes_per_neuron::<FIQ, NM>() + state_bytes,
+                bytes_per_neuron: bytes_per_neuron::<FIQ, NM>(),
                 level: <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
                 // The new properties may have the neuron model look further back
                 spike_bursts: data.firing.spike_train_bursts(&area).max(NM::spike_train_bursts(properties_of(neurogenesis))),
@@ -505,9 +501,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
 
         for PlannedArea { area, new_neurons, level, .. } in &planned {
-            // The homeostat starts over
-            leak_regulation::start_area(data, *area, FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(*new_neurons));
-
             // Nothing is on its way to the new neurons: the rings of the area start over, with a place for each. What the area sent before
             // stays in the rings of the areas it sent to, and arrives as usual where those have the neurons they had
             if let Some(index) = data.table_cortical.cortical_lookups.get(*area).and_then(|table| table.delayed_inputs) {

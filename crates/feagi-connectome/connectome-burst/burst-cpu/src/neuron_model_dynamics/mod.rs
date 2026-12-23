@@ -20,10 +20,7 @@ where
     FIQ: FeagiIndexQuantization,
     NM: NeuronModel,
 {
-    /// What the engine keeps of a neuron in a second array, only for areas that need it. `()` for models without
-    type NeuronSideState;
-
-    /// called per area. Called before neuron call
+    /// called per area in every burst, before its neurons
     fn process_model_cortical_area_dynamics(
         // TODO does this need BurstDelta?
         layout_context: &NeuronLayoutOf<FIQ, NM>,
@@ -35,9 +32,6 @@ where
         // TODO should it be able to read/write neuron data? Other data? This question is relevant for memory
         // TODO may be best to have the ability to read prior neuron spiking data for memory
     ) -> (); // TODO return type?
-
-    /// called per area when its properties are set or the modulators replaced. Fills what its neurons read, as without modulators
-    fn process_model_cortical_area_properties(_cortical_properties: &NM::CorticalDataProperties, _cortical_scratch: &mut NM::CorticalDataScratch) {}
 
     /// called per neuron, outputs the firing potential (to processing buffer) to be further post processed (or ignored) and if we are firing
     fn process_model_neuron_dynamics(
@@ -53,8 +47,6 @@ where
         neuron_internal:&mut NM::NeuronDataInternal,
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
-        // Of this neuron: one element, or none if its area keeps none
-        neuron_state: &[Self::NeuronSideState],
         // What the neuron did up to the burst before, as far back as its model or anything else asked for. Empty if
         // nothing asked (`RayonNeuronModel::spike_train_bursts`) or its model does not read it (`READS_SPIKE_TRAIN`)
         spike_train: SpikeTrain<'_>,
@@ -86,7 +78,7 @@ where
         _cortical_scratch: &NM::CorticalDataScratch,
         _neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
-        _neuron_state: &[Self::NeuronSideState],
+        _spike_train: SpikeTrain<'_>,
     ) {
     }
 
@@ -112,7 +104,6 @@ where
         neuron_internal:&mut NM::NeuronDataInternal,
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
-        neuron_state: &[Self::NeuronSideState],
         cortical_flags: &CorticalAreaUbiquitousFlags,
         cortical_level_psp: &CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         neuron_inversed_outgoing_connection_count: &InverseOutgoingConnectionCount<NM::MembranePotentialQuant>,
@@ -132,7 +123,7 @@ where
             // The model may change the buffer, so what a forced neuron sends is kept from before
             let forced_potential = (neuron_override == NeuronOverride::Fire).then_some(*processing_buffer);
             if Self::FIRES_ONLY_WITH_INPUT && !neuron_flags.scratch_is_getting_incoming_fire() {
-                Self::process_model_neuron_without_input(processing_buffer, cortical_properties, cortical_scratch, neuron_internal, neuron_scratch, neuron_state);
+                Self::process_model_neuron_without_input(processing_buffer, cortical_properties, cortical_scratch, neuron_internal, neuron_scratch, spike_train);
             } else {
                 model_is_firing = Self::process_model_neuron_dynamics(
                     processing_buffer,
@@ -145,7 +136,6 @@ where
                     neuron_internal,
                     neuron_scratch,
                     neuron_variance,
-                    neuron_state,
                     spike_train,
                     random,
                 );

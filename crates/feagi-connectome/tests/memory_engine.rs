@@ -254,7 +254,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }
@@ -278,7 +278,7 @@ impl Brain {
             },
             countdowns
                 .iter()
-                .map(|countdown| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new(*countdown) })
+                .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(*countdown)))
                 .collect(),
         );
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))), countdowns.len())
@@ -976,7 +976,6 @@ fn dynamics(
         internal,
         &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
         &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
-        &[],
         SpikeTrain::new(&[]),
         NeuronRandom::new(SeededRandom::from_seed(0), 0),
     )
@@ -1105,7 +1104,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }

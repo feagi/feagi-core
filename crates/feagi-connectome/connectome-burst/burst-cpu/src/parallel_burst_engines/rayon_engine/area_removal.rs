@@ -19,6 +19,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCou
 use core::ops::Range;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
 use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, NEURONS_PER_GROUP};
+use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaRemove<FIQ>, RayonConnectome<FIQ>>
@@ -116,7 +117,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let (freed_start, freed_bytes) = self.cut_neurons(area, &details, data)?;
 
         //region The area's own places
-        data.leak_regulation.set(area, None);
         let level = with_neuron_model!(
             kind,
             NM => <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
@@ -133,6 +133,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         // What was on its way to the area goes with it, and the areas behind it in that list move up
         data.drop_delayed_inputs_of(area);
         self.give_free_area(area, kind, model_slot);
+        // It runs no cortical level dynamics any more
+        let listed = &mut data.phase_1_cortical_dynamics.cortical_indexes_dynamics;
+        *listed = QuantIndexedVector::from_vec(listed.iter().copied().filter(|other| *other != area).collect());
         //endregion
 
         // Its learned mappings go with it. Those into areas that stay give back their slots there, and the sources count again

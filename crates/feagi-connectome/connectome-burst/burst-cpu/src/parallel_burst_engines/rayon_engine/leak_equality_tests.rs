@@ -1,7 +1,7 @@
 //! Charges and fires of legacy neurons with a self-tuning leak, over 500 bursts for each of its 8 kinds of settings. Recorded with
 //! the leak kept apart from the neuron model: moving or reshaping it must give the same bits
 
-use super::leak_regulation::tests::leak_edit;
+use super::leak_regulation_tests::leak_edit;
 use super::plastic_synapses_tests::{add_cortical_area, add_mapping, all_to_all, area_neurogenesis_with, layout, new_engine, run_burst, Area, Engine};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};

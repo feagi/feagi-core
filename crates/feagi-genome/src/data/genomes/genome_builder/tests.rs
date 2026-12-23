@@ -785,7 +785,24 @@ fn a_leak_is_held_as_given_and_none_if_it_does_nothing() {
 }
 
 #[test]
-fn a_leak_the_engine_would_refuse_is_refused_and_changes_nothing() {
+fn a_leak_share_that_is_not_finite_is_refused_for_an_area_without_other_leak() {
+    let (mut builder, region) = builder_with_region();
+    let plain = add_interconnect(&mut builder, region, "A", 1, [2, 2, 1], [0, 0, 0]);
+    for (number, share) in [(2, f32::NAN), (3, f32::INFINITY), (4, f32::NEG_INFINITY)] {
+        let neurogenesis = &builder.cortical_areas[&plain].neurogenesis;
+        let properties = neurogenesis.copy_neurogenesis_as_generator::<Fiq>().copy_editable_cortical_properties();
+        let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(mut properties)) = properties else { panic!("a legacy area") };
+        properties.cortical_properties.leak_coefficient = CorticalAreaNeuronPotential::new(share);
+        let neurogenesis = neurogenesis.with_editable_cortical_properties(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties))).unwrap();
+        let id = id_of::<CSTProcessingInterconnect>(number);
+        let error = builder.add_cortical_area_with_neurogenesis_and_specific_id(meta("Bad"), Default::default(), region, id, neurogenesis).unwrap_err();
+        assert!(matches!(error, GenomeBuilderError::LeakRefused(area, LeakRegulationError::BaseNotValid) if area == id), "{error}");
+        assert!(!builder.cortical_areas.contains_key(&id), "nothing is added");
+    }
+}
+
+#[test]
+fn a_leak_that_is_not_valid_is_refused_and_changes_nothing() {
     let (mut builder, region) = builder_with_region();
     let area = add_interconnect(&mut builder, region, "A", 1, [2, 2, 1], [0, 0, 0]);
     builder.set_area_leak(area, constant_leak(0.5)).unwrap();

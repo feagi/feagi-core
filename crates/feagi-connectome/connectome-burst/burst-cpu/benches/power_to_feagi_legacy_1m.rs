@@ -162,7 +162,7 @@ fn add_legacy_area(engine: &mut Engine, dimensions: [usize; 4]) -> CorticalIndex
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ONE },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE),
         }),
     )))
 }

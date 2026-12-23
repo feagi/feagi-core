@@ -425,7 +425,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(())
     }
 
-    /// Adds a leak besides the model's leak share, refusing what the engine would; no constant leak or homeostat is stored as none.
+    /// Adds a leak besides the model's leak share, refusing settings that are not valid; no constant leak or homeostat is stored as none.
     /// Nothing changes on an error.
     pub fn set_area_leak(&mut self, id: CorticalIdentifier, settings: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>) -> Result<(), GenomeBuilderError> {
         let area = self.cortical_areas.get_mut(&id).ok_or(GenomeBuilderError::MissingCorticalID(id))?;
@@ -1183,16 +1183,17 @@ pub(crate) fn modulator_kinds_of_area(id: &CorticalIdentifier, properties: &NMEn
     }
 }
 
-/// Refuses neurogenesis whose leak settings the engine would refuse
+/// Refuses neurogenesis with a leak setting that is not valid, which the engine would take unchecked
 fn check_leak_of<FIQ: FeagiIndexQuantization>(id: CorticalIdentifier, neurogenesis: &CorticalTypedStorageOrGenerator<FIQ>) -> Result<(), GenomeBuilderError> {
     let properties = neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties();
     let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = properties else { return Ok(()) };
     let constant_leak = properties.cortical_properties.constant_leak.quant_to_f32();
     let homeostat = properties.cortical_properties.homeostat;
-    if constant_leak == 0.0 && homeostat.is_none() {
+    let leak_share = properties.cortical_properties.leak_coefficient.quant_to_f32();
+    // A leak that is only a share is refused if it is not finite, and else left as it is
+    if constant_leak == 0.0 && homeostat.is_none() && leak_share.is_finite() {
         return Ok(());
     }
-    let leak_share = properties.cortical_properties.leak_coefficient.quant_to_f32();
     LeakRegulationSettings { constant_leak, homeostat }.check(leak_share).map_err(|error| GenomeBuilderError::LeakRefused(id, error))
 }
 

@@ -512,9 +512,7 @@ pub mod unit_area {
                         firing_threshold_increment_y: CorticalAreaNeuronPotential::QUANT_ZERO,
                         firing_threshold_increment_z: CorticalAreaNeuronPotential::QUANT_ZERO,
                     },
-                    neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                        refractory_countdown: Period::QUANT_ONE,
-                    }
+                    neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE)
                 }
             }
 

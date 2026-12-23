@@ -9,7 +9,6 @@ use crate::synapse_cpu_parallel_dynamics::plasticity::{
 use super::measurements::BurstMeasurements;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
 use burst_basis::connectome_editing::EngineConnectomeData;
-use super::leak_regulation::RayonLeakRegulation;
 use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::modulation::ModulatorListIndex;
@@ -46,7 +45,6 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPoten
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use feagi_basis::{BurstDelta, BurstIndex};
-use crate::parallel_burst_engines::rayon_engine::leak_regulation;
 use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
@@ -58,7 +56,6 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{BurstLearning, SMV2VPlasticQuantDefinition};
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationError;
 use half::{bf16, f16};
 // TODO Macroize all this
 
@@ -74,8 +71,6 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub phase_3_visualization: RayonPhase3Visualization<FIQ>,
     /// The modulators and their signals, written only by the phase of the modulators
     pub modulation: RayonModulation,
-    /// The state of the self-tuning leak, per neuron of the areas that have it
-    pub leak_regulation: RayonLeakRegulation<FIQ>,
     pub phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics<FIQ>,
     pub phase_5_synapse_dynamics: RayonPhase5SynapseDynamics<FIQ>,
     pub phase_6_consolidator_dynamics: RayonPhase6Consolidator<FIQ>,
@@ -113,7 +108,6 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 change_counter: VisualizationStructureChangeCounter(0),
             },
             modulation: RayonModulation::default(),
-            leak_regulation: RayonLeakRegulation::default(),
             phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics { axon_bundle_indexes_dynamics: QuantIndexedVector::default() },
             phase_5_synapse_dynamics: RayonPhase5SynapseDynamics { synapses: QuantIndexedVector::default() },
             phase_6_consolidator_dynamics: RayonPhase6Consolidator { neuron_inputs: QuantIndexedVector::default() },
@@ -248,8 +242,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.modulation.keep_graded_charges(&self.table_cortical, &self.neuron_potentials);
     }
 
-    /// What is worked out for all neurons of an area before they run: for areas with a modulator of their terms, and for those whose leak
-    /// tunes itself, whose neurons take in the burst before. Must run before the neurons, while who fired is still that of the burst before
+    /// What every area works out for all of its neurons before they run. Each area does it in its own neuron model
     pub(super) fn burst_phase_1d_area_dynamics(&mut self) {
         // The data of an area is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;
@@ -262,7 +255,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 _ => panic!("Unsupported QuantKind")
             );
         });
-        leak_regulation::step_areas(self);
     }
 
     /// [`Self::burst_phase_1d_area_dynamics`] for a single area. Must not run for the same one in parallel!
@@ -293,7 +285,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             neuron_model_data,
             neuron_potentials,
             firing,
-            leak_regulation,
             ..
         } = self;
 
@@ -303,7 +294,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let neuron_model_data = &*neuron_model_data;
         let neuron_potentials = &*neuron_potentials;
         let firing = &*firing;
-        let leak_regulation = &*leak_regulation;
 
         let neuron_flags = &phase_2_neuron_dynamics.neuron_flags;
 
@@ -355,7 +345,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
-                            &[],
                             &this_cortical_area_table.cortical_flags,
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
@@ -392,7 +381,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
-                            leak_regulation.state_of(*cortical_index_of_neuron, neuron_local_index),
                             &this_cortical_area_table.cortical_flags,
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
@@ -429,7 +417,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
-                            &[],
                             &this_cortical_area_table.cortical_flags,
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
@@ -466,7 +453,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
-                            &[],
                             &this_cortical_area_table.cortical_flags,
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
@@ -509,7 +495,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
-                            &[],
                             &this_cortical_area_table.cortical_flags,
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
@@ -938,8 +923,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 // These single vectors are parallelized on to do a phase
 //region Phases
 
-/// Iterating over all cortical areas with cortical level dynamics, which are those that list a modulator of the threshold, of the chance to
-/// fire or of the leak. Memory areas have a loop of their own
+/// Iterating over all cortical areas, each once, for their cortical level dynamics. The edits that add and remove areas keep it
 pub struct RayonPhase1CorticalDynamics<FIQ: FeagiIndexQuantization> {
     pub cortical_indexes_dynamics: QuantIndexedVector<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>
 }
@@ -1562,23 +1546,11 @@ pub trait RayonNeuronModel: NeuronModel {
     fn spike_train_bursts(_cortical_properties: &Self::CorticalDataProperties) -> usize {
         0
     }
-
-    /// Whether an area with these properties keeps a homeostat for its neurons, or why its leak is refused. False for models without one
-    fn checked_homeostat(_cortical_properties: &Self::CorticalDataProperties) -> Result<bool, LeakRegulationError> {
-        Ok(false)
-    }
-
-    /// The scratch of an area with these properties, with what the dynamics work out from them filled in
-    fn settled_cortical_scratch<FIQ: FeagiIndexQuantization>(
-        layout: &NeuronLayoutOf<FIQ, Self>,
-        properties: &Self::CorticalDataProperties,
-        internal: &Self::CorticalDataInternal,
-    ) -> Self::CorticalDataScratch;
 }
 
-/// `[function]` after a model names what answers `spike_train_bursts` for it, and `{function}` what answers `checked_homeostat`
+/// `[function]` after a model names what answers `spike_train_bursts` for it
 macro_rules! impl_rayon_neuron_model {
-    ($($nm:ty => $field:ident $([$spike_train_bursts:path])? $({$checked_homeostat:path})?),* $(,)?) => {
+    ($($nm:ty => $field:ident $([$spike_train_bursts:path])?),* $(,)?) => {
         $(
             impl RayonNeuronModel for $nm {
                 fn collections_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) -> RayonNeuronModelCollectionsMut<'_, FIQ, Self> {
@@ -1601,30 +1573,12 @@ macro_rules! impl_rayon_neuron_model {
                     &data.$field
                 }
 
-                fn settled_cortical_scratch<FIQ: FeagiIndexQuantization>(
-                    layout: &NeuronLayoutOf<FIQ, Self>,
-                    properties: &Self::CorticalDataProperties,
-                    internal: &Self::CorticalDataInternal,
-                ) -> Self::CorticalDataScratch {
-                    let mut scratch = <Self as NeuronModel>::generate_cortical_scratch::<FIQ>(layout, properties, internal);
-                    <CPUParallelNeuronDynamics<FIQ, <Self as NeuronModel>::QuantKind> as NeuronCPUParallelDynamics<FIQ, Self>>::process_model_cortical_area_properties(
-                        properties,
-                        &mut scratch,
-                    );
-                    scratch
-                }
-
                 $(
                     fn spike_train_bursts(cortical_properties: &Self::CorticalDataProperties) -> usize {
                         $spike_train_bursts(cortical_properties)
                     }
                 )?
 
-                $(
-                    fn checked_homeostat(cortical_properties: &Self::CorticalDataProperties) -> Result<bool, LeakRegulationError> {
-                        $checked_homeostat(cortical_properties)
-                    }
-                )?
             }
         )*
     };
@@ -1798,7 +1752,7 @@ impl_rayon_neuron_model!(
     NMExclusivePowerQuantFloat64 => exclusive_power_float_64,
     NMFeagiSimpleQuantStandard32Bit => feagi_simple_32_bit,
     NMFeagiAdvancedQuantStandard32Bit => feagi_advanced_32_bit,
-    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::neuron_model_dynamics::feagi_legacy::spike_train_bursts] {crate::neuron_model_dynamics::feagi_legacy::checked_homeostat},
+    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::neuron_model_dynamics::feagi_legacy::spike_train_bursts],
     NMFeagiLegacyMemoryQuantStandard32Bit => feagi_legacy_memory_32_bit,
 );
 

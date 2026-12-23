@@ -11,9 +11,8 @@ use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRegulationError, LeakRegulationSettings, LeakTarget, LeakTerms};
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakNeuronState;
-use self::leak_regulation::{leak_by_share, leak_charge, leak_homeostat, step_leak_homeostat};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakNeuronState, LeakTarget, LeakTerms};
+use self::leak_regulation::{leak_by_share, leak_charge, leak_homeostat, step_area_leak, step_leak_homeostat, take_in_burst};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
@@ -22,8 +21,6 @@ use feagi_basis::BurstDelta;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLegacyTrait {
-    type NeuronSideState = LeakNeuronState<NM>;
-
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
@@ -31,16 +28,13 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
     ) -> () {
-        // Worked out once for the area, and read by each of its neurons
-        set_area_terms::<NM>(modulators.signals(), cortical_properties, cortical_scratch);
-    }
-
-    fn process_model_cortical_area_properties(cortical_properties: &NM::CorticalDataProperties, cortical_scratch: &mut NM::CorticalDataScratch) {
+        // Worked out once for the area in every burst, and read by each of its neurons
         cortical_scratch.fire_spacing = fire_spacing::<NM>(cortical_properties);
-        let base_leak = cortical_properties.leak_coefficient.deref();
         // Settings are checked before they are set, so none are refused here
+        let base_leak = cortical_properties.leak_coefficient.deref();
         cortical_scratch.homeostat = cortical_properties.homeostat.and_then(|settings| leak_homeostat(&settings, base_leak).ok());
-        set_area_terms::<NM>(core::iter::empty(), cortical_properties, cortical_scratch);
+        set_area_terms::<NM>(modulators.signals(), cortical_properties, cortical_scratch);
+        step_area_leak::<NM>(cortical_properties, cortical_scratch, cortical_internal);
     }
 
     const READS_SPIKE_TRAIN: bool = true;
@@ -56,7 +50,6 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
-        neuron_state: &[Self::NeuronSideState],
         spike_train: SpikeTrain<'_>,
         random: NeuronRandom,
     ) -> bool {
@@ -70,6 +63,9 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         // added up (see `is_lowered_by_negative_input`), as that is the only place that has the sum apart
         // from the charge kept.
         // The leak variability is not used, but neither did the previous engine
+
+        // Before anything can end the step, so that a resting neuron takes its bursts in too
+        take_in_burst::<NM>(cortical_scratch, &mut neuron_internal.leak_state, spike_train);
 
         // Fired recently, so all input is lost. There is no charge to keep, as firing left it at 0
         if rest_for_a_burst::<NM>(neuron_internal) {
@@ -104,7 +100,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
 
         // Not firing, with a burst in which it did not rest either. It leaves no fire in the train, so a run of
         // fires is over
-        keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch, neuron_state);
+        keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch, &neuron_internal.leak_state);
         false
     }
 
@@ -116,12 +112,13 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         cortical_scratch: &NM::CorticalDataScratch,
         neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
-        neuron_state: &[Self::NeuronSideState],
+        spike_train: SpikeTrain<'_>,
     ) {
+        take_in_burst::<NM>(cortical_scratch, &mut neuron_internal.leak_state, spike_train);
         // A resting neuron only counts down. One that is not resting has a quiet burst, which leaves a gap in
         // its train and so ends a run
         if !rest_for_a_burst::<NM>(neuron_internal) {
-            keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch, neuron_state);
+            keep_or_clear_charge::<NM>(processing_buffer, cortical_properties, cortical_scratch, &neuron_internal.leak_state);
         }
     }
 
@@ -140,17 +137,6 @@ fn scale_threshold<NM: NMFeagiLegacyTrait>(
     let scaled = CorticalAreaNeuronPotential::new(own_threshold.deref() * scratch.threshold_factor);
     // The floor also stands for a product that is not a number (infinity times 0)
     if scaled >= scratch.threshold_floor { scaled } else { scratch.threshold_floor }
-}
-
-/// Whether an area with these properties keeps a homeostat for its neurons, or why its leak is refused
-pub fn checked_homeostat<NM: NMFeagiLegacyTrait>(properties: &NMFeagiLegacyDataCorticalProperties<NM>) -> Result<bool, LeakRegulationError> {
-    let homeostat = properties.homeostat;
-    // A leak that is only a share is not checked here
-    if properties.constant_leak != CorticalAreaNeuronPotential::QUANT_ZERO || homeostat.is_some() {
-        let constant_leak = properties.constant_leak.deref();
-        LeakRegulationSettings { constant_leak, homeostat }.check(properties.leak_coefficient.deref())?;
-    }
-    Ok(homeostat.is_some())
 }
 
 /// What the neurons of an area read to decide whether to fire and what they keep. As in the previous engine, a value with a modulator
@@ -182,12 +168,17 @@ fn set_area_terms<NM: NMFeagiLegacyTrait>(
     scratch.excitability = number(excitability);
 
     let own_constant = properties.constant_leak.quant_to_f32();
-    // Any of these makes the leak more than the fixed share that `keep_or_clear_charge` takes by itself
-    let is_more_than_a_share = own_constant != 0.0 || scratch.homeostat.is_some() || leak.is_some() || constant.is_some();
+    let own_share = properties.leak_coefficient.quant_to_f32();
+    // Any of these makes the leak more than the fixed share that `keep_or_clear_charge` takes by itself. So does a share that
+    // is not finite, which would leave a charge that is no number
+    let is_more_than_a_share =
+        own_constant != 0.0 || !own_share.is_finite() || scratch.homeostat.is_some() || leak.is_some() || constant.is_some();
     scratch.leak = is_more_than_a_share.then(|| {
         let share_factor = leak.unwrap_or(1.0);
+        let share = own_share * share_factor;
         LeakTerms {
-            share: number((properties.leak_coefficient.quant_to_f32() * share_factor).clamp(0.0, 1.0)),
+            // `clamp` keeps what is not a number
+            share: number(if share.is_nan() { 0.0 } else { share.clamp(0.0, 1.0) }),
             share_factor: number(share_factor),
             constant_leak: number((own_constant * constant.unwrap_or(1.0)).max(0.0)),
         }
@@ -203,11 +194,12 @@ fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(neuron_internal: &mut NM::NeuronData
     true
 }
 
-/// How many bursts back a neuron of the legacy model looks at its own fires: as many as its fire limit needs. 0 where
-/// the limit does nothing
+/// How many bursts back a neuron of the legacy model looks at its own fires: as many as its fire limit needs, and the
+/// burst before for a homeostat. 0 where there is neither
 pub fn spike_train_bursts<NM: NMFeagiLegacyTrait>(cortical_properties: &NMFeagiLegacyDataCorticalProperties<NM>) -> usize {
     let most_fires = cortical_properties.consecutive_fire_count_max.quant_to_usize();
-    fire_spacing::<NM>(cortical_properties).map_or(0, |spacing| (spacing.quant_to_f32() as usize).saturating_mul(most_fires))
+    let of_fire_limit = fire_spacing::<NM>(cortical_properties).map_or(0, |spacing| (spacing.quant_to_f32() as usize).saturating_mul(most_fires));
+    of_fire_limit.max(usize::from(cortical_properties.homeostat.is_some()))
 }
 
 /// An area's fire limit as read from a spike train: at most `most_fires` fires in a row, `spacing` bursts apart
@@ -247,12 +239,12 @@ fn keep_or_clear_charge<NM: NMFeagiLegacyTrait>(
     processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
     cortical_properties: &NM::CorticalDataProperties,
     cortical_scratch: &NM::CorticalDataScratch,
-    neuron_state: &[LeakNeuronState<NM>],
+    leak_state: &LeakNeuronState<NM>,
 ) {
     if !cortical_properties.is_accumulating_charge {
         *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
     } else if let Some(terms) = &cortical_scratch.leak {
-        let charge = leaked::<NM>(processing_buffer.quant_to_f32(), terms, cortical_scratch, neuron_state);
+        let charge = leaked::<NM>(processing_buffer.quant_to_f32(), terms, cortical_scratch, leak_state);
         *processing_buffer = CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization(charge));
     } else {
         leak_by_share(processing_buffer, CorticalAreaNeuronPotential::QUANT_ONE, cortical_properties.leak_coefficient);
@@ -260,16 +252,16 @@ fn keep_or_clear_charge<NM: NMFeagiLegacyTrait>(
 }
 
 /// The charge after a leak that is more than a fixed share. A homeostat gives the leak of a neuron that did not fire in this burst. Its
-/// state is only read here, and takes the burst in before the next one
+/// state is only read here, and takes the burst in at the start of the next one
 fn leaked<NM: NMFeagiLegacyTrait>(
     charge: f32,
     terms: &LeakTerms<NM::MembranePotentialQuant>,
     cortical_scratch: &NM::CorticalDataScratch,
-    neuron_state: &[LeakNeuronState<NM>],
+    leak_state: &LeakNeuronState<NM>,
 ) -> f32 {
     let (mut share, mut current) = (terms.share.quant_to_f32(), 0.0);
-    if let (Some(state), Some(homeostat)) = (neuron_state.first(), &cortical_scratch.homeostat) {
-        let driven = step_leak_homeostat(homeostat, &cortical_scratch.homeostat_burst, &mut { *state }, false);
+    if let Some(homeostat) = &cortical_scratch.homeostat {
+        let driven = step_leak_homeostat(homeostat, &cortical_scratch.homeostat_burst, &mut { *leak_state }, false);
         // Modulators act on a driven share, never on a driven current
         match homeostat.target {
             LeakTarget::Coefficient => share = (driven * terms.share_factor.quant_to_f32()).clamp(0.0, 1.0),

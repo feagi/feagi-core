@@ -15,7 +15,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulatio
     LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use super::leak_regulation::tests::{leak_edit, neuron_state};
+use super::leak_regulation_tests::{leak_edit, neuron_state};
 use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat};
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
@@ -363,7 +363,7 @@ fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neur
         run_burst(&mut engine);
         assert_eq!(!fired(&engine, area).is_empty(), fires, "burst {burst}");
         assert_eq!(neuron_state(&engine.rayon_data, area, 0), Some(held), "burst {burst}");
-        held = (neuron.average, leak);
+        held = (neuron.average.deref(), leak);
     }
     assert!(number_rests > 30, "it rests often: {number_rests}");
     assert_ne!(leak, LEAK, "its leak moved");

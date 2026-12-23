@@ -115,7 +115,7 @@ impl Circuit {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         })));
         let (area, first_byte) = Self::add_area(&mut engine, excitable);
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(1), layout(NEURONS), ()).unwrap().into_enum();

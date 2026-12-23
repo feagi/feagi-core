@@ -2,6 +2,7 @@
 //! The firing rules of the legacy model on the real engine: a fire limit, negative input, and firing only with input.
 //! The one-burst overrides are checked on a single neuron, as the engine has no way to set them yet
 
+use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::NeuronModel;
@@ -37,6 +38,7 @@ use connectome_burst::burst_basis::connectome_reshaping::{
 };
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
+use connectome_burst::burst_cpu::modulator_dynamics::ModulationLevels;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, SeededRandom, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -142,7 +144,7 @@ fn add_legacy(engine: &mut Engine, psp: f32, properties: Properties) -> (EngineC
         cortical_properties: properties,
         cortical_internal: Default::default(),
         cortical_variance: NMFeagiLegacyDataCorticalVariance { firing_threshold_increment_x: zero, firing_threshold_increment_y: zero, firing_threshold_increment_z: zero },
-        neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+        neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
     };
     add_area(
         engine,
@@ -268,7 +270,7 @@ impl Neuron {
             layout: layout(1),
             index: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0),
             properties,
-            internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
             scratch: Default::default(),
             train: [0],
             flags: PerNeuronUbiquitousFlags::default(),
@@ -288,7 +290,8 @@ impl Neuron {
         };
         let mut neuron_variance = Nm::generate_neuron_variance::<FIQ>(&self.index, &self.layout, &cortical_variance);
         let mut cortical_scratch = Default::default();
-        <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_model_cortical_area_properties(&self.properties, &mut cortical_scratch);
+        let no_modulators = ModulationLevels::new(&[], &[0, 0], &[]).list(ModulatorListIndex::NONE);
+        <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_model_cortical_area_dynamics(&self.layout, no_modulators, &self.properties, &mut Default::default(), &mut cortical_scratch);
         <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_neuron_dynamics_for_psp(
             &mut buffer,
             &BurstIndex::default(),
@@ -301,7 +304,6 @@ impl Neuron {
             &mut self.internal,
             &mut self.scratch,
             &mut neuron_variance,
-            &[],
             &self.cortical_flags,
             &potential(1.0),
             &InverseOutgoingConnectionCount::new_from_count::<FIQ>(1),
