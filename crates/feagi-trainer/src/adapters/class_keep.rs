@@ -90,7 +90,7 @@ pub fn apply_max_samples<T>(samples: Vec<T>, max_samples: Option<u64>, draw_seed
     if samples.is_empty() {
         return Err(TrainerError::Parse("max_samples cannot be applied to an empty sample list".to_string()));
     }
-    let keep = (max as usize).min(samples.len());
+    let keep = usize::try_from(max).unwrap_or(usize::MAX).min(samples.len());
     let Some(seed) = draw_seed else {
         let mut kept = samples;
         kept.truncate(keep);
@@ -135,7 +135,7 @@ pub fn apply_balanced_max_samples<T>(
     if samples.is_empty() {
         return Err(TrainerError::Parse("max_samples cannot be applied to an empty sample list".to_string()));
     }
-    let keep = (max as usize).min(samples.len());
+    let keep = usize::try_from(max).unwrap_or(usize::MAX).min(samples.len());
     let mut groups: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (index, sample) in samples.iter().enumerate() {
         groups.entry(class_id(sample)?).or_default().push(index);

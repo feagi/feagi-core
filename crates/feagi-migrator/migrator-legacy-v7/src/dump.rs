@@ -42,7 +42,7 @@ pub struct ConnectionDump<'a> {
     /// The old id, found from the new id the built mapping names
     pub source: String,
     pub destination: String,
-    pub position: usize,
+    pub position: u32,
     pub morphology_id: &'a str,
     /// The connectivity rule id of the built entry
     pub rule: String,
@@ -51,7 +51,7 @@ pub struct ConnectionDump<'a> {
     pub inhibitory: bool,
     /// Bursts until the output of a synapse arrives
     pub delay: u8,
-    pub pair_count: usize,
+    pub pair_count: u64,
     /// Each pair as source x, y, z and rank, then destination x, y, z and rank
     pub pairs: PairsDump<'a>,
 }
@@ -62,7 +62,7 @@ pub struct PairsDump<'a>(&'a ConnectivityRuleMapperEnum<Fiq>);
 impl Serialize for PairsDump<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mapper = self.0;
-        let mut sequence = serializer.serialize_seq(Some(connection_pairs(mapper)))?;
+        let mut sequence = serializer.serialize_seq(usize::try_from(connection_pairs(mapper)).ok())?;
         let (source, destination) = (mapper.source_layout(), mapper.destination_layout());
         let mut failure = None;
         visit_pairs(mapper, |from, to| {
@@ -131,7 +131,7 @@ fn area_dump(area: &ConvertedArea) -> AreaDump<'_> {
 }
 
 /// How many pairs the mapper holds
-fn connection_pairs(mapper: &ConnectivityRuleMapperEnum<Fiq>) -> usize {
+fn connection_pairs(mapper: &ConnectivityRuleMapperEnum<Fiq>) -> u64 {
     use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-    mapper.number_of_neuron_pairs().quant_to_usize()
+    mapper.number_of_neuron_pairs().quant_to_u64_unchecked()
 }

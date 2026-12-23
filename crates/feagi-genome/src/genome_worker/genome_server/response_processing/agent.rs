@@ -79,7 +79,7 @@ fn stimulate<FIQ: FeagiIndexQuantization>(
         }
         stimuli.areas.push(BurstInputArea {
             area: area.engine_index,
-            number_signals: neurons.len(),
+            number_signals: neurons.len() as u64,
             is_held_for_a_burst: false,
             is_forced: mode == FORCE_FIRE,
         });

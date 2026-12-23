@@ -9,7 +9,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// The axis (0 to 2 for X to Z) of the other area that each axis is paired with. Works in both directions, as at
 /// most 2 axes are swapped
-const OTHER_AXIS: [usize; 3] = [1, 0, 2];
+const OTHER_AXIS: [u8; 3] = [1, 0, 2];
 
 /// Connectivity Generator (Voxel to Voxel) that scales the source area onto the destination area,
 /// with X and Y swapped. Several source voxels share a destination voxel along an axis that gets

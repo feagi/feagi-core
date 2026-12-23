@@ -665,7 +665,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         let replay = self.areas.iter_mut().find(|area| area.cortical_index == memory)?.replay.as_mut()?;
         let total = replay.blocks.len();
         let pool = ReplayPool::new(&mut replay.blocks, &mut replay.first_free, &mut replay.first_of_slot);
-        Some((total, pool.free_blocks()))
+        Some((total, pool.free_blocks() as usize))
     }
 
     /// After the properties of a memory area were replaced. A new temporal depth gives the window the new length, and it starts empty,

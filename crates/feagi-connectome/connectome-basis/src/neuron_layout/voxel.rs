@@ -32,7 +32,7 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
     pub fn contains_voxel(&self, voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>) -> bool {
         // Zipping stops after XYZ, since voxels have no density axis
         voxel.as_slice().iter().zip(self.spatial_indexer.get_dimensions().as_slice().iter())
-            .all(|(position, size)| position.quant_to_usize() < size.quant_to_usize())
+            .all(|(position, size)| position.quant_to_u64_unchecked() < size.quant_to_u64_unchecked())
     }
 
     /// Gets the index of the neuron at the given density position within the given voxel.
@@ -40,12 +40,11 @@ impl<FIQ: FeagiIndexQuantization> NeuronLayoutVoxel<FIQ> {
     pub fn voxel_neuron_to_index(
         &self,
         voxel: &CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
-        density_position: usize,
+        density_position: u32,
     ) -> CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant> {
-        let [x, y, z] = voxel.as_slice().map(|axis| axis.quant_to_usize());
-        self.spatial_indexer.coordinate_to_linear_index_unchecked(
-            DimensionalCorticalAreaNeuronCoordinates::new_from_usizes_unchecked([x, y, z, density_position])
-        )
+        let [x, y, z] = voxel.as_slice().map(|axis| QuantizedUnsignedIntegerTrait::from_quantization_unchecked(axis));
+        let density_position = QuantizedUnsignedIntegerTrait::from_quantization_unchecked(density_position);
+        self.spatial_indexer.coordinate_to_linear_index_unchecked(DimensionalCorticalAreaNeuronCoordinates::new([x, y, z, density_position]))
     }
 }
 

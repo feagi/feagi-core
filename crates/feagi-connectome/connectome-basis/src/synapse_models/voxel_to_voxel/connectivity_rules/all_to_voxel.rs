@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, clamped_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -35,9 +35,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperAllToVoxel<FIQ> {
     ) -> Result<Self, ConnectivityRuleMapperInitError> {
         // A destination voxel outside the destination area leaves no valid voxel pairs
         let number_pairs = checked_pair_count::<FIQ>(&[
-            usize::from(destination_layout.contains_voxel(&destination)),
-            source_layout.get_cortical_layout_context().number_contained_elements().quant_to_usize(),
-            destination_layout.get_cortical_layout_context().as_slice()[3].quant_to_usize(),
+            u64::from(destination_layout.contains_voxel(&destination)),
+            source_layout.get_cortical_layout_context().number_contained_elements().quant_to_u64_unchecked(),
+            destination_layout.get_cortical_layout_context().as_slice()[3].quant_to_u64_unchecked(),
         ])?;
 
         Ok(Self {
@@ -84,9 +84,9 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
         if self.destination_layout.contains_voxel(&self.destination) {
             SynapseCount::QUANT_ZERO
         } else {
-            let source_neurons = self.source_dims().number_contained_elements().quant_to_usize();
-            let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
-            SynapseCount::quant_from_usize_unchecked(source_neurons.saturating_mul(destination_density))
+            let source_neurons = self.source_dims().number_contained_elements().quant_to_u64_unchecked();
+            let destination_density = self.destination_dims().as_slice()[3].quant_to_u64_unchecked();
+            clamped_count::<FIQ>(source_neurons.saturating_mul(destination_density))
         }
     }
 
@@ -96,13 +96,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 
     fn iter(&self) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
         let destination_layout = &self.destination_layout;
-        let destination_density = self.destination_dims().as_slice()[3].quant_to_usize();
+        let destination_density = self.destination_dims().as_slice()[3].quant_to_u64_unchecked();
         let destination_voxel = self.destination;
 
         numbered_synapses((0..self.number_pairs.quant_to_usize()).map(move |pair_index| {
+            let pair_index = pair_index as u64;
             (
-                CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(pair_index / destination_density),
-                destination_layout.voxel_neuron_to_index(&destination_voxel, pair_index % destination_density),
+                CorticalAreaNeuronLocalIndex::from_quantization_unchecked(pair_index / destination_density),
+                destination_layout.voxel_neuron_to_index(&destination_voxel, (pair_index % destination_density) as u32),
             )
         }))
     }

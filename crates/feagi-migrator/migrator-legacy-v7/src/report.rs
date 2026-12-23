@@ -20,27 +20,27 @@ pub struct ChainSummary {
 /// Counts of what the genome held and what converted
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Counts {
-    pub areas_total: usize,
-    pub areas_converted: usize,
-    pub connections_total: usize,
-    pub connections_converted: usize,
-    pub regions_total: usize,
-    pub regions_converted: usize,
-    pub rules_made: usize,
+    pub areas_total: u32,
+    pub areas_converted: u32,
+    pub connections_total: u32,
+    pub connections_converted: u32,
+    pub regions_total: u32,
+    pub regions_converted: u32,
+    pub rules_made: u32,
     /// Connected neuron pairs of all converted connections
     pub pairs_total: u64,
     /// Converted connections that were plastic and are built at their starting strength
-    pub plastic_connections: usize,
+    pub plastic_connections: u32,
     /// Learned mappings built, from learned connections (`associative_memory`). Apart from the plastic and the fixed ones
-    pub learned_mappings: usize,
+    pub learned_mappings: u32,
     /// Memory areas converted
-    pub memory_areas: usize,
+    pub memory_areas: u32,
     /// Memory inputs built, with the twins the file named and the twins the converter made
-    pub memory_inputs: usize,
-    pub twins_in_file: usize,
-    pub twins_made: usize,
-    pub modulators_total: usize,
-    pub modulators_converted: usize,
+    pub memory_inputs: u32,
+    pub twins_in_file: u32,
+    pub twins_made: u32,
+    pub modulators_total: u32,
+    pub modulators_converted: u32,
 }
 
 /// One modulator
@@ -58,7 +58,7 @@ pub struct ModulatorEntry {
     pub duration_bursts: Option<u16>,
     pub pause_bursts: Option<u16>,
     /// How many areas and connections of the new genome list it
-    pub users: usize,
+    pub users: u32,
     pub notes: Vec<String>,
 }
 
@@ -79,7 +79,7 @@ pub struct AreaEntry {
 pub struct ConnectionEntry {
     pub source: String,
     pub destination: String,
-    pub position: usize,
+    pub position: u32,
     pub morphology_id: Option<String>,
     pub converted: bool,
     pub skip_reason: Option<String>,
@@ -126,7 +126,7 @@ pub struct RuleEntry {
 pub struct IgnoredKey {
     pub scope: String,
     pub key: String,
-    pub count: usize,
+    pub count: u64,
     pub reason: String,
 }
 
@@ -135,7 +135,7 @@ pub struct IgnoredKey {
 pub struct UnaccountedKey {
     pub scope: String,
     pub key: String,
-    pub count: usize,
+    pub count: u64,
 }
 
 /// Every old id and its new one
@@ -165,7 +165,7 @@ pub struct MigrationReport {
     /// The old core's replacement of its core rule definitions, and what it changed for this genome
     pub core_rules: CoreRulesReport,
     /// How many areas and connections each skip reason holds
-    pub skipped_by_reason: BTreeMap<String, usize>,
+    pub skipped_by_reason: BTreeMap<String, u64>,
     pub ignored_keys: Vec<IgnoredKey>,
     pub unaccounted_keys: Vec<UnaccountedKey>,
     /// Facts about the conversion as a whole

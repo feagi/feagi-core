@@ -411,6 +411,7 @@ pub const SKIP_CONNECTION_PLASTIC_NUMBER_MISSING: &str = "the connection learns 
 pub const SKIP_CONNECTION_PLASTIC_MODE_UNKNOWN: &str = "the plasticity mode is not off, stdp or rstdp, so the old core refuses it";
 pub const SKIP_CONNECTION_PLASTIC_VALUE_REFUSED: &str =
     "a plasticity value is one the old core refuses (a multiplier outside -128 to 127, an eta or maximum weight that is not above 0, an option that is not decrement or ignore)";
+pub const SKIP_CONNECTION_PLASTIC_DECAY_TOO_LONG: &str = "eligibility_decay_bursts is more than 32 bits hold";
 pub const SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE: &str =
     "an eligibility decay is set without rstdp, or a maximum weight or eta is set with the mode off, which the old core refuses";
 pub const SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES: &str =

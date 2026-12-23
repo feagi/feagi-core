@@ -440,7 +440,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     fn stimulate_by_hand(&mut self, stimuli: &Stimuli<FIQ>) {
         let mut signals = stimuli.signals.as_slice();
         for area in &stimuli.areas {
-            let (of_area, rest) = signals.split_at(area.number_signals);
+            let (of_area, rest) = signals.split_at(usize::try_from(area.number_signals).expect("a length of a list of this host"));
             signals = rest;
             if area.is_forced {
                 self.waiting_input.force(area.area, of_area);
@@ -769,7 +769,7 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
             .areas
             .iter()
             .filter(|output| output.area == area.link.engine_index)
-            .map(|output| output.number_fired)
+            .map(|output| usize::try_from(output.number_fired).expect("a length of a list of this host"))
             .sum::<usize>()
     };
     let max_bytes = BRAIN_HEADER_BYTES
@@ -790,9 +790,10 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
         has_charges,
     } in &output.areas
     {
-        let (of_area, rest) = fired.split_at(*number_fired);
+        let number_fired = usize::try_from(*number_fired).expect("a length of a list of this host");
+        let (of_area, rest) = fired.split_at(number_fired);
         fired = rest;
-        let (charges_of_area, rest) = charges.split_at(if *has_charges { *number_fired } else { 0 });
+        let (charges_of_area, rest) = charges.split_at(if *has_charges { number_fired } else { 0 });
         charges = rest;
         if of_area.is_empty() {
             continue;
