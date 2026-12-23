@@ -2,7 +2,7 @@
 //! never a burst index, so nothing that reads it has to know when burst indexes start over
 
 /// Bursts per word of a spike train
-pub const BURSTS_PER_WORD: usize = u32::BITS as usize;
+pub const BURSTS_PER_WORD: u32 = u32::BITS;
 
 /// The last bursts of one neuron: bit 0 of the first word is the burst that ran last, bit 31 the burst 31
 /// before it, and bit 0 of the next word the one before that. Bursts further back than its words reach
@@ -23,13 +23,13 @@ impl<'a> SpikeTrain<'a> {
     }
 
     /// How many bursts it reaches back
-    pub const fn bursts(&self) -> usize {
-        self.words.len() * BURSTS_PER_WORD
+    pub const fn bursts(&self) -> u32 {
+        (self.words.len() as u32).saturating_mul(BURSTS_PER_WORD)
     }
 
     /// If the neuron fired that many bursts before the newest one, 0 being the newest
-    pub fn fired_ago(&self, bursts: usize) -> bool {
-        self.words.get(bursts / BURSTS_PER_WORD).is_some_and(|word| word >> (bursts % BURSTS_PER_WORD) & 1 == 1)
+    pub fn fired_ago(&self, bursts: u32) -> bool {
+        self.words.get((bursts / BURSTS_PER_WORD) as usize).is_some_and(|word| word >> (bursts % BURSTS_PER_WORD) & 1 == 1)
     }
 }
 
@@ -43,7 +43,7 @@ mod tests {
     #[test]
     fn bursts_are_found_by_how_long_ago_they_were() {
         let train = SpikeTrain::new(&WORDS);
-        let fired: Vec<usize> = (0..100).filter(|bursts| train.fired_ago(*bursts)).collect();
+        let fired: Vec<u32> = (0..100).filter(|bursts| train.fired_ago(*bursts)).collect();
         assert_eq!(fired, [0, 31, 32, 33, 70]);
         assert_eq!(train.bursts(), 96);
     }

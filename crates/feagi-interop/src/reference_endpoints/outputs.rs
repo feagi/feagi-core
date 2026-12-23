@@ -17,7 +17,7 @@ pub struct MotorTapSample {
 pub struct MotorTapArea {
     pub cortical_id: String,
     pub cortical_idx: u32,
-    pub neuron_count: usize,
+    pub neuron_count: u32,
     pub samples: Vec<MotorTapSample>,
 }
 
@@ -27,7 +27,7 @@ pub struct MotorTapAgent {
     pub agent_id: String,
     pub burst_num: u64,
     pub timestamp_ms: i64,
-    pub byte_count: usize,
+    pub byte_count: u64,
     pub published: bool,
     pub last_error: String,
     pub subscribed_cortical_ids: Vec<String>,
@@ -37,11 +37,11 @@ pub struct MotorTapAgent {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ActivitySummary {
     /// Number of areas that fired at least one neuron this burst (after any filter).
-    pub active_area_count: usize,
+    pub active_area_count: u32,
     /// Total fired neurons across the (filtered) areas this burst.
-    pub total_fired_neurons: usize,
+    pub total_fired_neurons: u64,
     /// Largest single-area fired-neuron count this burst.
-    pub peak_area_fired_neurons: usize,
+    pub peak_area_fired_neurons: u32,
     /// Mean fired neurons per active area (0.0 when none fired).
     pub mean_area_fired_neurons: f64,
     /// Mean potential across captured firing samples (0.0 when none).
@@ -75,8 +75,8 @@ define_request_message_category! {
                 burst_num: u64, "Burst counter when the snapshot was captured; 0 if no motor activity recorded yet",
                 timestamp_ms: i64, "Wall-clock millisecond timestamp when the snapshot was captured",
                 has_data: bool, "True when at least one area was captured",
-                total_areas: usize, "Total motor cortical areas seen this burst",
-                total_neurons: usize, "Total firing neurons across all motor areas this burst",
+                total_areas: u32, "Total motor cortical areas seen this burst",
+                total_neurons: u64, "Total firing neurons across all motor areas this burst",
                 activity_summary: ActivitySummary, "Spike-cost / activity-intensity aggregate over the (filtered) areas",
                 areas: Vec<MotorTapArea>, "Per-area activity, ordered as captured by the burst loop",
                 agents: Vec<MotorTapAgent>, "Per-agent publish summary; empty if no agent has published yet",

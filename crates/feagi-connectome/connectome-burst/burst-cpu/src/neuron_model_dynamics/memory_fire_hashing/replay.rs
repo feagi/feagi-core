@@ -68,7 +68,7 @@ pub fn pack_fired(newest: u32, trains: &[u32], words_per_neuron: usize, out: &mu
     for (bit, words) in trains.chunks_exact(words_per_neuron.max(1)).enumerate() {
         let train = SpikeTrain::new(words);
         for age in 1..depth {
-            out[depth - 1 - age] |= u32::from(train.fired_ago(age)) << bit;
+            out[depth - 1 - age] |= u32::from(train.fired_ago(age as u32)) << bit;
         }
     }
     if let Some(last) = out.last_mut() {
@@ -99,7 +99,7 @@ impl<'a, FIQ: FeagiIndexQuantization> ReplayPool<'a, FIQ> {
     /// Puts the blocks from `from` to the end into the free list: for the first use (0), and after the caller gave the pool a longer
     /// slice (the old length). Blocks before `from` are not touched
     pub fn link_new_blocks(&mut self, from: usize) {
-        self.blocks.link_new_records(from);
+        self.blocks.link_new_records(from as u32);
     }
 
     /// How many blocks `neurons` neurons of one burst and source take
@@ -109,7 +109,7 @@ impl<'a, FIQ: FeagiIndexQuantization> ReplayPool<'a, FIQ> {
 
     /// How many blocks are free. Walks the free list, so it is for checks, not for every burst
     pub fn free_blocks(&self) -> usize {
-        self.blocks.free_records()
+        self.blocks.free_records() as usize
     }
 
     /// Adds one burst of one source to a slot. `burst` is the position in the window. On `ReplayPoolFull` the slot keeps **nothing**, not

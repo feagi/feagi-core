@@ -101,7 +101,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
     pub fn force(&mut self, area: AreaIndex<FIQ>, signals: &[NeuronSignal<FIQ>]) {
         self.forced_areas.push(BurstInputArea {
             area,
-            number_signals: signals.len(),
+            number_signals: signals.len() as u64,
             is_held_for_a_burst: false,
             is_forced: true,
         });
@@ -146,7 +146,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
             }
             input.areas.push(BurstInputArea {
                 area: stimulus.area,
-                number_signals: input.signals.len() - before,
+                number_signals: (input.signals.len() - before) as u64,
                 // The stimulus would be given twice
                 is_held_for_a_burst: false,
                 is_forced: false,
@@ -160,7 +160,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
             sensor.sent_in = Some(number);
             input.areas.push(BurstInputArea {
                 area: sensor.area,
-                number_signals: sensor.signals.len(),
+                number_signals: sensor.signals.len() as u64,
                 is_held_for_a_burst: sensor.is_held_for_a_burst,
                 is_forced: false,
             });
@@ -233,7 +233,7 @@ mod tests {
             .areas
             .iter()
             .map(|sent| {
-                let of_area = signals.by_ref().take(sent.number_signals).collect();
+                let of_area = signals.by_ref().take(usize::try_from(sent.number_signals).expect("a length of a list of this host")).collect();
                 (sent.area.quant_to_usize(), of_area, sent.is_held_for_a_burst)
             })
             .collect()

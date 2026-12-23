@@ -14,12 +14,14 @@
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
+use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD as WORD_BURSTS};
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
+
+const BURSTS_PER_WORD: usize = WORD_BURSTS as usize;
 
 /// The neurons of a group. Their bits make one 32-bit word
 pub const NEURONS_PER_GROUP: usize = u32::BITS as usize;

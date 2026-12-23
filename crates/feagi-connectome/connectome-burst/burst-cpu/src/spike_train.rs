@@ -2,13 +2,15 @@
 
 use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
 
+const WORD_BURSTS: usize = BURSTS_PER_WORD as usize;
+
 /// If the neuron fired in any of the last `window` bursts, the newest one included. Only those bursts
 /// count, not all that the train holds
 pub fn fired_within(train: SpikeTrain<'_>, window: usize) -> bool {
-    debug_assert!(window <= train.bursts(), "a train is kept for as far back as anyone asked");
+    debug_assert!(window <= train.bursts() as usize, "a train is kept for as far back as anyone asked");
     let words = train.words();
-    let whole = window / BURSTS_PER_WORD;
-    let rest = window % BURSTS_PER_WORD;
+    let whole = window / WORD_BURSTS;
+    let rest = window % WORD_BURSTS;
     words.iter().take(whole).any(|word| *word != 0) || (rest > 0 && words.get(whole).is_some_and(|word| word & ((1u32 << rest) - 1) != 0))
 }
 
@@ -18,7 +20,7 @@ pub fn fired_within(train: SpikeTrain<'_>, window: usize) -> bool {
 /// where it starts, so a run that ended long ago doesn't count. `spacing` is at least 1
 pub fn fires_in_a_row(train: SpikeTrain<'_>, spacing: usize, at_most: usize) -> usize {
     debug_assert!(spacing >= 1, "fires are at least one burst apart");
-    debug_assert!(spacing * at_most <= train.bursts(), "a train is kept for as far back as anyone asked");
+    debug_assert!(spacing * at_most <= train.bursts() as usize, "a train is kept for as far back as anyone asked");
     if spacing == 1 {
         // Fires in every burst: the ones at the start of the words, word after word
         let mut count = 0;
@@ -30,7 +32,7 @@ pub fn fires_in_a_row(train: SpikeTrain<'_>, spacing: usize, at_most: usize) -> 
         }
         return count.min(at_most);
     }
-    (1..=at_most).take_while(|fire| train.fired_ago(fire * spacing - 1)).count()
+    (1..=at_most).take_while(|fire| train.fired_ago((fire * spacing - 1) as u32)).count()
 }
 
 #[cfg(test)]

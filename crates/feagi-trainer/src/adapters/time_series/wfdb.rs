@@ -59,8 +59,8 @@ fn load_wfdb_record(dir: &Path, record: &str, annotation_suffix: &str, channel_m
             channel_map.len()
         )));
     }
-    let mut expected: Vec<usize> = (0..header.signals.len()).collect();
-    let mut mapped: Vec<usize> = channel_map.iter().map(|m| m.source_index).collect();
+    let mut expected: Vec<u32> = (0..).take(header.signals.len()).collect();
+    let mut mapped: Vec<u32> = channel_map.iter().map(|m| m.source_index).collect();
     expected.sort_unstable();
     mapped.sort_unstable();
     if expected != mapped {
@@ -93,7 +93,7 @@ fn load_wfdb_record(dir: &Path, record: &str, annotation_suffix: &str, channel_m
 
     let mut streams = BTreeMap::new();
     for mapping in channel_map {
-        let spec = &header.signals[mapping.source_index];
+        let spec = &header.signals[mapping.source_index as usize];
         if spec.gain == 0.0 {
             return Err(TrainerError::Parse(format!(
                 "record '{record}': signal {} has gain 0",
@@ -102,7 +102,7 @@ fn load_wfdb_record(dir: &Path, record: &str, annotation_suffix: &str, channel_m
         }
         let mut physical = Vec::with_capacity(header.sample_count);
         for sample_i in 0..header.sample_count {
-            let adu_value = adu[sample_i * header.signals.len() + mapping.source_index];
+            let adu_value = adu[sample_i * header.signals.len() + mapping.source_index as usize];
             physical.push((f64::from(adu_value) - spec.baseline) / spec.gain);
         }
         let as_f32: Vec<f32> = physical.iter().map(|v| *v as f32).collect();

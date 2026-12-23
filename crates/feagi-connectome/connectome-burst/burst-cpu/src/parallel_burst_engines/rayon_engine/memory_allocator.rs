@@ -211,7 +211,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         if is_taken {
             return Err(ConnectomeReshapeError::MemoryReplayTwinTaken(step.twin_index));
         }
-        if area.replay.as_ref().is_some_and(|replay| replay.twins.len() >= MOST_REPLAY_TWINS) {
+        if area.replay.as_ref().is_some_and(|replay| replay.twins.len() >= usize::from(MOST_REPLAY_TWINS)) {
             return Err(ConnectomeReshapeError::MemoryReplayTooManyTwins);
         }
 

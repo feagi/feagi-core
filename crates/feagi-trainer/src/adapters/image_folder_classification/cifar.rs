@@ -330,10 +330,10 @@ fn file_matches_stride(path: &Path, stride: usize) -> Result<bool, TrainerError>
     let length = path
         .metadata()
         .map_err(|error| TrainerError::Parse(format!("cannot stat '{}': {error}", path.display())))?
-        .len() as usize;
+        .len();
     // `is_multiple_of` needs Rust 1.87. Workspace MSRV is 1.75.
     #[allow(clippy::manual_is_multiple_of)]
-    Ok(length > 0 && length % stride == 0)
+    Ok(length > 0 && length % stride as u64 == 0)
 }
 
 fn existing_file(dir: &Path, name: &str) -> Vec<PathBuf> {

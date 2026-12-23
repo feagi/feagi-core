@@ -98,13 +98,13 @@ impl<'a> LearnedLinkStore<'a> {
     /// Puts the records from `from` to the end into the free list: for the first use (0), and after the caller gave the store a longer
     /// slice (the old length)
     pub fn link_new_links(&mut self, from: usize) {
-        self.pool.link_new_records(from);
+        self.pool.link_new_records(from as u32);
     }
 
     /// How many records are free. Walks the free list, so it is for checks, not for every burst
     #[cfg(test)]
     pub fn free_links(&self) -> usize {
-        self.pool.free_records()
+        self.pool.free_records() as usize
     }
 
     /// The list of a source slot

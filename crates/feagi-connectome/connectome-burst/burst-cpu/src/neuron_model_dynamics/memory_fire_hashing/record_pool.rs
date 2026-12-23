@@ -33,24 +33,24 @@ impl<'a, R: PoolRecord> RecordPool<'a, R> {
 
     /// Puts the records from `from` to the end into the free list: for the first use (0), and after the caller gave the pool a longer
     /// slice (the old length). Records before `from` are not touched. The first of the new records is the first to be taken
-    pub fn link_new_records(&mut self, from: usize) {
+    pub fn link_new_records(&mut self, from: u32) {
         // A link is an index, so a pool can't have more records than that
-        let end = self.records.len().min(NO_RECORD as usize);
+        let end = u32::try_from(self.records.len()).unwrap_or(u32::MAX).min(NO_RECORD);
         for place in from..end {
-            self.records[place] = R::EMPTY;
-            let next = if place + 1 < end { (place + 1) as u32 } else { *self.first_free };
-            self.records[place].set_next(next);
+            self.records[place as usize] = R::EMPTY;
+            let next = if place + 1 < end { place + 1 } else { *self.first_free };
+            self.records[place as usize].set_next(next);
         }
         if from < end {
-            *self.first_free = from as u32;
+            *self.first_free = from;
         }
     }
 
     /// How many records are free. Walks the free list, so it is for checks, not for every burst
-    pub fn free_records(&self) -> usize {
+    pub fn free_records(&self) -> u32 {
         let mut count = 0;
         let mut at = *self.first_free;
-        while at != NO_RECORD && count <= self.records.len() {
+        while at != NO_RECORD && u64::from(count) <= self.records.len() as u64 {
             count += 1;
             at = self.records[at as usize].next();
         }

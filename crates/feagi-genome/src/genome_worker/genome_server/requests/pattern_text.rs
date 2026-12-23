@@ -45,7 +45,7 @@ pub enum PatternTextElementError {
 #[error("The {side} {axis} of pattern pair {pair} {reason}")]
 pub struct PatternTextError {
     /// Counted from 1
-    pub pair: usize,
+    pub pair: u32,
     pub side: MappingEnd,
     pub axis: PatternAxis,
     pub reason: PatternTextElementError,
@@ -89,17 +89,18 @@ impl TryFrom<&PatternTexts> for ConnectivityRulePatternParameters {
     type Error = PatternTextError;
 
     fn try_from(patterns: &PatternTexts) -> Result<Self, Self::Error> {
-        patterns.0.iter().enumerate()
-            .map(|(index, [source, destination])| Ok(ConnectivityRulePatternPair {
-                source: read_pattern(index + 1, MappingEnd::Source, source)?,
-                destination: read_pattern(index + 1, MappingEnd::Destination, destination)?,
+        patterns.0.iter()
+            .zip(1u32..)
+            .map(|([source, destination], pair)| Ok(ConnectivityRulePatternPair {
+                source: read_pattern(pair, MappingEnd::Source, source)?,
+                destination: read_pattern(pair, MappingEnd::Destination, destination)?,
             }))
             .collect::<Result<Vec<_>, _>>()
             .map(ConnectivityRulePatternParameters)
     }
 }
 
-fn read_pattern(pair: usize, side: MappingEnd, [x, y, z]: &[PatternTextElement; 3]) -> Result<[PatternElementValue; 3], PatternTextError> {
+fn read_pattern(pair: u32, side: MappingEnd, [x, y, z]: &[PatternTextElement; 3]) -> Result<[PatternElementValue; 3], PatternTextError> {
     let read = |axis: PatternAxis, element: &PatternTextElement| {
         PatternElementValue::try_from(element).map_err(|reason| PatternTextError { pair, side, axis, reason })
     };
