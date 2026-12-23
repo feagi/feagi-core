@@ -26,6 +26,7 @@ alloc = [
 # TODO seperate features for PSRAM amount?
 
 
+
 [dependencies]
 # Sub Crates
 
@@ -40,3 +41,8 @@ feagi-basis = {path = "../../../feagi-basis", default-features = false }
 paste = { workspace = true}
 serde = {workspace = true} # Required by FeagiError
 heapless = {workspace = true, default-features = false}
+half = {workspace = true, default-features = false, features = ["serde"]} # Required by wrapped decimals
+
+[dev-dependencies]
+# The rules of each engine are compared with those of the CPU engine
+burst-cpu = { path = "../burst-cpu" }
