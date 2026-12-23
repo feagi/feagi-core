@@ -404,7 +404,8 @@ impl TestBrain {
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester))?;
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester))?;
+        block_on_thread(designer.resume_connectome()).unwrap();
         Ok(Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) })
     }
 
@@ -1247,6 +1248,8 @@ impl OwnedEngine {
                 NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
                 NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,
                 NeuralProcessingUnitRequest::Resume => NeuralProcessingUnitResultant::Resumed,
+                // This stand in never loads another genome
+                NeuralProcessingUnitRequest::Clear => NeuralProcessingUnitResultant::CannotClear,
                 NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
                     let result = engine.run_connectome_edit(edit).await;
                     NeuralProcessingUnitResultant::ConnectomeEdit(index, result)
@@ -1256,7 +1259,8 @@ impl OwnedEngine {
             {}
             engine
         });
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        block_on_thread(designer.resume_connectome()).unwrap();
         Self { designer, engine, frames }
     }
 

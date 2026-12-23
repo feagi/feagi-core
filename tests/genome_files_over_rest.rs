@@ -11,6 +11,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_migrator::migrate_genome;
@@ -20,6 +21,11 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+
+/// Its own gate for each server, kept for as long as the tests run
+fn new_gate() -> &'static GenomeGate {
+    &vec![GenomeGate::new()].leak()[0]
+}
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Genome = GenomeStorageLiteOrFull<FIQ>;
@@ -92,6 +98,7 @@ impl Brain {
             initial_genome: genome,
             run_seed: 0,
             data_folder,
+            genome_gate: new_gate(),
         };
         let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
         let start = Instant::now();

@@ -156,6 +156,11 @@ pub fn load(migrated: Migrated) -> Result<Brain, String> {
             let mut resumed = false;
             let answered = block_on_thread(connectome_responder.async_process_next(async |request| match request {
                 NeuralProcessingUnitRequest::Nothing => NeuralProcessingUnitResultant::Nothing,
+                NeuralProcessingUnitRequest::Clear => {
+                    assert!(BurstEngine::<FIQ, Visualization>::clear(&mut engine));
+                    added.clear();
+                    NeuralProcessingUnitResultant::Cleared
+                }
                 NeuralProcessingUnitRequest::BurstRate(_) => NeuralProcessingUnitResultant::BurstRate,
                 NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
                 NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,

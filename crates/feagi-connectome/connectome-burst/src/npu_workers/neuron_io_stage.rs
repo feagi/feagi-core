@@ -115,6 +115,18 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
         }
     }
 
+    /// Forgets everything that names an area, as the connectome is gone: input that waits, also what was sent but not taken yet, and the
+    /// watched areas
+    pub fn forget(&mut self) {
+        if let Some(channels) = &mut self.channels {
+            // Fails once empty, or if whatever sends is gone
+            while channels.input.try_recv_ref().is_ok() {}
+        }
+        self.staged.clear();
+        self.watched = None;
+        self.with_charges.clear();
+    }
+
     fn receive(&mut self, engine: &mut impl BurstEngineNeuronIo<FIQ>, is_used: bool) {
         // Taken out while the rest of self is changed
         let Some(channels) = self.channels.take() else { return };

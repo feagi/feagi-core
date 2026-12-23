@@ -1,5 +1,6 @@
 //! Samples through a real brain server on free ports with the remote runtime: Count Input voxels drive Count Output one to one.
 
+use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -61,6 +62,11 @@ use feagi_trainer::run_config::{
     SUPPORTED_NONE_REWARD_ID,
 };
 use serde_json::json;
+
+/// Its own gate for each server, kept for as long as the tests run
+fn new_gate() -> &'static GenomeGate {
+    &vec![GenomeGate::new()].leak()[0]
+}
 
 type Fiq = FeagiIndexQuantizationLegacy;
 
@@ -174,6 +180,7 @@ fn start_brain_of(genome: GenomeStorageLiteOrFull<Fiq>, address: SocketAddr, res
         initial_genome: genome,
         run_seed: 0,
         data_folder: None,
+        genome_gate: new_gate(),
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }

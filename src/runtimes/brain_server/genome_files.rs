@@ -1,10 +1,22 @@
 //! The file routes of genomes: the REST side of the genome manager's channel for them
 
 use feagi_genome::genome_worker::genome_server::genome_file::{GenomeFileAnswer, GenomeFileError, GenomeFileRequest, GenomeFileRequester};
+use feagi_genome::genome_worker::genome_server::genome_load::{GateState, GenomeGate};
 use feagi_interop::transport::rest::server::file_routes::{FileBody, FileRefusal, FileResponse, FileRoute, RestFiles};
 
 /// Longest body of a request that isn't a genome file
 const MOST_BODY_BYTES: u32 = 1024 * 1024;
+/// The requests the genome manager answers, which the gate looks at
+const GENOME_MANAGER_PATHS: [&str; 7] = [
+    "/v1/burst_engine",
+    "/v1/connectome",
+    "/v1/cortical_area",
+    "/v1/cortical_mapping",
+    "/v1/genome",
+    "/v1/modulator",
+    "/v1/morphology",
+];
+const REGION_PATH: &str = "/v1/region";
 /// The type of a new genome file
 const GENOME_CONTENT_TYPE: &str = "application/vnd.feagi.genome";
 const JSON_CONTENT_TYPE: &str = "application/json";
@@ -13,17 +25,18 @@ const JSON_CONTENT_TYPE: &str = "application/json";
 #[derive(Clone)]
 pub(crate) struct GenomeRoutes {
     genome_files: GenomeFileRequester,
+    gate: &'static GenomeGate,
 }
 
 /// The file routes of the brain server
-pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester) -> RestFiles<GenomeRoutes> {
+pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'static GenomeGate) -> RestFiles<GenomeRoutes> {
     let small = FileBody::Taken {
         most: MOST_BODY_BYTES,
         most_by_start: None,
         length_required: false,
     };
     RestFiles {
-        context: GenomeRoutes { genome_files },
+        context: GenomeRoutes { genome_files, gate },
         routes: vec![
             FileRoute {
                 method: "GET",
@@ -38,8 +51,25 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester) -> RestFiles<
                 handle: save,
             },
         ],
-        gate: |_, _, _| None,
+        gate: refuse_by_state,
         refused,
+    }
+}
+
+/// Refuses what the state of the genome doesn't allow
+fn refuse_by_state(routes: &GenomeRoutes, method: &str, path: &str) -> Option<FileResponse> {
+    let is_of = |root: &str| {
+        path.strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
+    };
+    if !GENOME_MANAGER_PATHS.iter().copied().chain([REGION_PATH]).any(is_of) {
+        return None;
+    }
+    match routes.gate.look() {
+        GateState::Running => None,
+        GateState::Checking if method == "GET" => None,
+        GateState::Checking | GateState::Replacing => Some(failure(GenomeFileError::GenomeLoading)),
+        GateState::NoBrain => Some(failure(GenomeFileError::NoGenome)),
     }
 }
 
@@ -161,6 +191,8 @@ fn failure(error: GenomeFileError) -> FileResponse {
             "GenomeIdNotSupported",
             "A genome file holds no genome ID. Save without genome_id. Nothing was written",
         ),
+        GenomeFileError::NoGenome => (409, "NoGenome", "There is no brain, as the last load failed. Load a genome"),
+        GenomeFileError::GenomeLoading => (409, "GenomeLoading", "A genome is being loaded. Try again when it is done"),
     };
     error_reply(status, name, message)
 }

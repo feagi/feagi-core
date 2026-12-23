@@ -63,6 +63,12 @@ impl BurstEngine<Fiq, Visualization> for Mirror {
         self.real.get_connectome_allocator_and_connectome_data()
     }
 
+    fn clear(&mut self) -> bool {
+        self.input.clear();
+        self.last_burst.clear();
+        self.real.clear()
+    }
+
     async fn run_burst(&mut self, _send_visualization: bool) {
         self.last_burst = core::mem::take(&mut self.input);
     }
@@ -337,6 +343,30 @@ fn a_pause_is_reported_and_input_from_it_is_never_used() {
     assert!(seen.iter().all(|seen| seen.fired.iter().all(Vec::is_empty)), "old input was used");
     assert_eq!(seen[7].state, BurstLoopState::Running);
     assert_eq!(seen[7].time_between_bursts, Duration::from_millis(20), "the new burst rate");
+    rig.send(&[0], 1, false);
+    assert!((0..5).any(|_| rig.next().fired[0] == [1]), "new input is used");
+    rig.stop();
+}
+
+/// The areas of input and of what is watched are named by their place in the engine, which belongs to another area afterwards
+#[test]
+fn a_clear_forgets_the_input_that_waits_and_the_watched_areas() {
+    let mut rig = Rig::start(50.0);
+    rig.watch(&[0]);
+    rig.next();
+    // Some of it not taken yet when the request comes
+    for _ in 0..2 {
+        rig.send(&[0], 5, true);
+        rig.force(0, 4);
+    }
+    rig.request(NeuralProcessingUnitRequest::Clear);
+    while rig.next_within(Duration::from_millis(50)).is_some() {}
+    rig.request(NeuralProcessingUnitRequest::Resume);
+    assert!(rig.next_within(Duration::from_millis(200)).is_none(), "an area is still watched");
+    rig.watch(&[0]);
+    for _ in 0..5 {
+        assert_eq!(rig.next().fired, [Vec::<usize>::new()], "old input was used");
+    }
     rig.send(&[0], 1, false);
     assert!((0..5).any(|_| rig.next().fired[0] == [1]), "new input is used");
     rig.stop();

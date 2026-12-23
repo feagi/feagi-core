@@ -178,7 +178,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         
         // TODO vectorize
-        let adds_cortical_areas = !cortical_areas.is_empty();
         // In the order of their IDs, so that the neurons of a genome are numbered the same way at every start. Which of
         // them fire by chance depends on that number
         let mut cortical_areas: Vec<(CorticalIdentifier, _)> = cortical_areas.into_iter().collect();
@@ -224,11 +223,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             designer.send_modulators().await.map_err(LoadGenomeError::Modulators)?;
         }
 
-        // Every edit above pauses the connectome. Without areas there are no mappings either
-        if adds_cortical_areas {
-            designer.resume_connectome().await.map_err(LoadGenomeError::Resume)?;
-        }
-
+        // Every edit above pauses the connectome. Whoever loads resumes it
         designer.refresh_ports();
 
         Ok(designer)
@@ -918,8 +913,6 @@ pub(crate) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
     LearnedMapping(GenomeConnectomeEditError<FIQ>),
     #[error("The modulators can't be added: {}", edit_error_reason(.0))]
     Modulators(GenomeConnectomeEditError<FIQ>),
-    #[error("The connectome does not run after loading: {0}")]
-    Resume(GenomeConnectomeEditError<FIQ>),
 }
 
 /// Why an edit failed, as text. The connectome's own error for a refused reshape only says that it was a reshape

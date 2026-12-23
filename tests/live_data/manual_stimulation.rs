@@ -71,10 +71,24 @@ impl Watcher {
         Self { seen, last }
     }
 
+    /// The next frame, of a wait that began at `start`. Frames keep coming while the brain is paused, so the whole wait has a limit
+    fn next_frame(&self, start: Instant) -> (u32, BrainState, Vec<u32>) {
+        let frame = self.seen.recv_timeout(LIMIT).expect("a burst or a pause");
+        let paused = frame.1 == BrainState::Paused;
+        assert!(
+            start.elapsed() < LIMIT,
+            "still waiting after {LIMIT:?}: paused {paused}, burst {}, last burst that ran {}",
+            frame.0,
+            self.last
+        );
+        frame
+    }
+
     /// The bursts in which the servo's target fired, of those until now and the next few
     fn fired(&mut self, bursts_from_now: u32) -> Vec<u32> {
         let mut fired = Vec::new();
         let mut left = None;
+        let start = Instant::now();
         while left != Some(0) {
             // Whatever waits is from before now
             let (burst, state, voxels) = match self.seen.try_recv() {
@@ -84,7 +98,7 @@ impl Watcher {
                     if left == Some(0) {
                         break;
                     }
-                    self.seen.recv_timeout(LIMIT).expect("a burst")
+                    self.next_frame(start)
                 }
             };
             if state != BrainState::Running {
@@ -103,8 +117,9 @@ impl Watcher {
 
     /// Reads until bursts are paused, and the target must not fire until then
     fn wait_for_pause(&mut self) {
+        let start = Instant::now();
         loop {
-            let (burst, state, voxels) = self.seen.recv_timeout(LIMIT).expect("a burst or a pause");
+            let (burst, state, voxels) = self.next_frame(start);
             if state == BrainState::Paused {
                 return;
             }

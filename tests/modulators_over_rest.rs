@@ -10,12 +10,18 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_core::runtimes::brain_server::designer_brain_server::DesignerBrainServerWorkerBuilder;
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Instant;
+
+/// Its own gate for each server, kept for as long as the tests run
+fn new_gate() -> &'static GenomeGate {
+    &vec![GenomeGate::new()].leak()[0]
+}
 
 fn free_address() -> SocketAddr {
     TcpListener::bind("127.0.0.1:0")
@@ -110,6 +116,7 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
         initial_genome: GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite()),
         run_seed: 0,
         data_folder: None,
+        genome_gate: new_gate(),
     };
     let (mut server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts");
     let brain = Brain(address);

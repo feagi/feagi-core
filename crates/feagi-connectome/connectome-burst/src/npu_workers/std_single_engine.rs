@@ -156,6 +156,8 @@ where
     visualization_frequency: TargetFrequency,
     /// While paused, no bursts run and the worker only waits for commands and connectome requests
     paused: bool,
+    /// The connectome was just dropped, and the loop has to forget what it holds about it
+    has_cleared: bool,
     burst_engine: Engine,
     _types: PhantomData<fn() -> (FIQ, VIS)>,
 }
@@ -171,6 +173,7 @@ where
             burst_frequency,
             visualization_frequency,
             paused,
+            has_cleared: false,
             burst_engine,
             _types: PhantomData,
         }
@@ -208,6 +211,14 @@ where
 
                 // index is irrelevant, just return it
                 NeuralProcessingUnitResultant::ConnectomeEdit(i, self.burst_engine.run_connectome_edit(edit).await)
+            }
+            NeuralProcessingUnitRequest::Clear => {
+                if !self.burst_engine.clear() {
+                    return NeuralProcessingUnitResultant::CannotClear;
+                }
+                self.paused = true;
+                self.has_cleared = true;
+                NeuralProcessingUnitResultant::Cleared
             }
             // TODO Vectorization
             /*
@@ -282,7 +293,7 @@ async fn burst_loop<FIQ, VIS, Engine>(
         tell_time_budget(&mut command_router.processor_mut().burst_engine, burst_frequency, &mut told_rate, false).await;
 
         loop {
-            match try_handle_next(&mut command_router, &connectome_responder).await {
+            match try_handle_next(&mut command_router, &connectome_responder, &mut neuron_io).await {
                 ControlFlow::Continue(true) => continue, // may be more in queue, process immediately
                 ControlFlow::Continue(false) => break,   // nothing in queue
                 ControlFlow::Break(_) => return,         // stopped or command channel killed
@@ -295,7 +306,7 @@ async fn burst_loop<FIQ, VIS, Engine>(
             while command_router.processor_mut().paused {
                 let processor = command_router.processor_mut();
                 neuron_io.while_paused(&mut processor.burst_engine, processor.burst_frequency);
-                match try_handle_next(&mut command_router, &connectome_responder).await {
+                match try_handle_next(&mut command_router, &connectome_responder, &mut neuron_io).await {
                     ControlFlow::Continue(true) => {}
                     ControlFlow::Continue(false) => std::thread::sleep(PAUSED_POLL_INTERVAL),
                     ControlFlow::Break(_) => return,
@@ -340,6 +351,7 @@ where
 async fn try_handle_next<FIQ, VIS, Engine>(
     command_router: &mut FeagiWorkerCommandRouter<FeagiRequestResponseChannelsAllocBackend, SingleEngineWorkerProcessor<FIQ, VIS, Engine>>,
     connectome_responder: &ConnectomeResponder<FIQ, SingleEngineIndexing>,
+    neuron_io: &mut NeuronIoStage<FIQ>,
 ) -> ControlFlow<FeagiWorkerExit, bool>
 where
     FIQ: FeagiIndexQuantization,
@@ -355,6 +367,10 @@ where
         .try_process_next(async |request| processor.handle_connectome_request(request).await)
         .await
         .is_ok();
+    // Right after the request that dropped the connectome, as areas are named by their place in the engine
+    if core::mem::take(&mut processor.has_cleared) {
+        neuron_io.forget();
+    }
 
     ControlFlow::Continue(handled_command || handled_request)
 }

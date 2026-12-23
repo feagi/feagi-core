@@ -6,6 +6,7 @@ use picoserve::io::Read;
 use picoserve::request::{Path, Request, RequestBody};
 use picoserve::response::{IntoResponse, Response, ResponseWriter, StatusCode};
 use picoserve::routing::PathRouterService;
+use picoserve::url_encoded::UrlEncodedString;
 use picoserve::ResponseSent;
 
 /// A body this many times over its limit is not read to be thrown away: the connection is closed
@@ -263,4 +264,16 @@ async fn write<R: Read, W: ResponseWriter<Error = R::Error>>(
         Some((name, value)) => response.with_header(name, value).write_to(connection, response_writer).await,
         None => response.write_to(connection, response_writer).await,
     }
+}
+
+/// The value of `name` in the query of a URL, decoded. None if the query doesn't name it, or it can't be read
+pub fn query_value(query: &str, name: &str) -> Option<String> {
+    let (_, value) = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(found, _)| *found == name)?;
+    UrlEncodedString(value)
+        .chars()
+        .map(|character| character.map(|character| character.into_char()).ok())
+        .collect()
 }

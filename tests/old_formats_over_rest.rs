@@ -247,6 +247,7 @@ fn started() -> Brain {
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
         data_folder: None,
+        genome_gate: &vec![feagi_genome::genome_worker::genome_server::genome_load::GenomeGate::new()].leak()[0],
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let start = std::time::Instant::now();

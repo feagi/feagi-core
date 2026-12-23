@@ -1,4 +1,5 @@
 use crate::runtimes::brain_server::genome_files::genome_rest_files;
+use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::{
@@ -112,6 +113,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     pub run_seed: u64,
     /// Where `genome/save` without a path writes to, below `cache/.genome`. Without one, a path has to be named
     pub data_folder: Option<std::path::PathBuf>,
+    /// A `static` of the program that runs this server, one for each server
+    pub genome_gate: &'static GenomeGate,
 }
 
 /// The brain server worker. Stopping it stops the worker for connected bodies, the zenoh worker, the REST server, the genome
@@ -151,7 +154,9 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         if let Some(data_folder) = self.data_folder {
             genome_file_responder = genome_file_responder.with_data_folder(data_folder);
         }
+        let genome_gate = self.genome_gate;
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
+            .with_gate(genome_gate)
             .with_genome_files(genome_file_responder)
             .with_unit_areas(unit_areas_responder)
             .with_brain_summary(brain_summary_responder);
@@ -184,7 +189,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .with_files(genome_rest_files(genome_file_requester))
+            .with_files(genome_rest_files(genome_file_requester, genome_gate))
             .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 

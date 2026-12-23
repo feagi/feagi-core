@@ -32,6 +32,9 @@ pub enum NeuralProcessingUnitRequest<FIQ: FeagiIndexQuantization, BEI: EngineInd
     Resume,
     /// Sends connectome edit a specific burst engine
     ConnectomeEdit(BEI, ConnectomeEditEnum<FIQ>),
+    /// Drops the whole connectome, so that another brain can be loaded. Pauses like an edit. What waits as input and which areas are watched is
+    /// forgotten
+    Clear,
     
     // TODO vectorization
     /*
@@ -55,6 +58,10 @@ pub enum NeuralProcessingUnitResultant<FIQ: FeagiIndexQuantization, BEI: EngineI
     Resumed,
     /// What a single connectome edit returned
     ConnectomeEdit(BEI, Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>>),
+    /// The connectome is gone, and bursting is paused
+    Cleared,
+    /// This engine can't drop its connectome. Nothing changed
+    CannotClear,
     // TODO Vectorization
     /*
     #[cfg(feature = "alloc")]

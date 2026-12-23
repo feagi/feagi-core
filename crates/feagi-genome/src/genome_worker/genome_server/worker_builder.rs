@@ -4,10 +4,11 @@ use crate::genome_worker::genome_server::requests::categories::neuroplasticity::
 use crate::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use crate::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
 use crate::genome_worker::genome_server::genome_file::GenomeFileResponder;
+use crate::genome_worker::genome_server::genome_load::GenomeGate;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::category_structs::{GenomeManagerRequesters, GenomeManagerResponders};
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
-use crate::genome_worker::genome_server::worker_loop::{run_genome_manager, GenomeManagerCommandHandler};
+use crate::genome_worker::genome_server::worker_loop::{run_genome_manager, GenomeManagerCommandHandler, GenomeManagerStart};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
@@ -33,6 +34,7 @@ pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     unit_areas: Option<UnitAreasResponder<FIQ>>,
     brain_summary: Option<BrainSummaryResponder>,
     genome_files: Option<GenomeFileResponder>,
+    gate: Option<&'static GenomeGate>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
@@ -44,6 +46,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
             unit_areas: None,
             brain_summary: None,
             genome_files: None,
+            gate: None,
         }
     }
 
@@ -62,6 +65,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
     /// Also gives and saves whole genome files
     pub fn with_genome_files(mut self, genome_files: GenomeFileResponder) -> Self {
         self.genome_files = Some(genome_files);
+        self
+    }
+
+    /// Where the genome manager says whether the brain can be read and edited
+    pub fn with_gate(mut self, gate: &'static GenomeGate) -> Self {
+        self.gate = Some(gate);
         self
     }
 
@@ -110,8 +119,12 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         let unit_areas = self.unit_areas;
         let brain_summary = self.brain_summary;
         let genome_files = self.genome_files;
+        let gate = self.gate;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
-        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas, brain_summary, genome_files)).unwrap(); // TODO actual error handling
+        let handle = spawner.spawn_worker(move || {
+            let start = GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_files, gate };
+            run_genome_manager::<FIQ>(cmd_responder, responders, start)
+        }).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))
     }
 

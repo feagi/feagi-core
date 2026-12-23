@@ -79,6 +79,8 @@ impl Rig {
                 NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
                 NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,
                 NeuralProcessingUnitRequest::Resume => NeuralProcessingUnitResultant::Resumed,
+                // This stand in never loads another genome
+                NeuralProcessingUnitRequest::Clear => NeuralProcessingUnitResultant::CannotClear,
                 NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
                     pending.extend(to_refuse.try_iter().flat_map(|steps: Vec<Refused>| steps.into_iter().rev()));
                     let result = match pending.pop_if(|refused| step_of(&edit) == Some(*refused)) {
@@ -94,7 +96,8 @@ impl Rig {
             .is_ok()
             {}
         });
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        block_on_thread(designer.resume_connectome()).unwrap();
         Self {
             designer,
             frames,

@@ -48,6 +48,10 @@ pub enum GenomeFileError {
     NoDataFolder,
     /// A new genome file holds no genome ID
     GenomeIdNotSupported,
+    /// A load failed, and there is no brain
+    NoGenome,
+    /// The brain is being replaced
+    GenomeLoading,
 }
 
 pub struct GenomeFileQuestion {

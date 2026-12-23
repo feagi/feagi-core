@@ -12,6 +12,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_adva
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMKind;
+use feagi_genome::genome_worker::genome_server::genome_load::{GateState, GenomeGate};
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::CorticalSubType;
@@ -20,6 +21,11 @@ use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBu
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
+
+/// Its own gate for each server, kept for as long as the tests run
+fn new_gate() -> &'static GenomeGate {
+    &vec![GenomeGate::new()].leak()[0]
+}
 
 /// A genome with nothing but the root region
 fn void_builder(root_name: &str) -> GenomeBuilder<FIQ> {
@@ -92,12 +98,23 @@ fn worker_starts_with_a_genome_holding_mappings() {
     assert_eq!(region_titles_of_worker_with(GenomeStorageLiteOrFull::Full(full)), [ROOT_NAME]);
 }
 
+/// A stop during the load ends the genome manager at once, so a test of what was loaded waits for its end
+fn wait_until_loaded(gate: &GenomeGate) {
+    let start = std::time::Instant::now();
+    while gate.look() != GateState::Running {
+        assert!(start.elapsed().as_secs() < 30, "the genome was never loaded");
+        std::thread::yield_now();
+    }
+}
+
 /// What a connectome is asked to do when a worker starts with the given genome, apart from its rate
 fn edits_on_start(genome: GenomeStorageLite<FIQ>) -> Vec<ConnectomeAsked> {
     let (connectome_requester, connectome) = stand_in_connectome();
-    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));
+    let gate = new_gate();
+    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome)).with_gate(gate);
     let (_requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
+    wait_until_loaded(gate);
     block_on_thread(worker.stop()).unwrap();
     worker.join().unwrap();
     connectome.join().unwrap().into_iter().filter(|asked| !matches!(asked, ConnectomeAsked::BurstRate(_))).collect()

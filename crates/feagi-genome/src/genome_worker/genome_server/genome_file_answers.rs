@@ -12,8 +12,10 @@ pub(crate) struct GenomeFiles {
     responder: Option<GenomeFileResponder>,
     /// Of the last save
     file_name: String,
-    /// The names of the files that helper threads have saved
-    saved: (mpsc::Sender<String>, mpsc::Receiver<String>),
+    /// The names of the files that helper threads have saved, or none for one that failed
+    saved: (mpsc::Sender<Option<String>>, mpsc::Receiver<Option<String>>),
+    /// How many files are being written
+    saving: u32,
 }
 
 impl GenomeFiles {
@@ -22,6 +24,7 @@ impl GenomeFiles {
             responder,
             file_name: String::new(),
             saved: mpsc::channel(),
+            saving: 0,
         }
     }
 
@@ -30,15 +33,29 @@ impl GenomeFiles {
         &self.file_name
     }
 
-    /// Answers the next question, if there is one. Returns whether there was one. The copy of the genome is made here, between two
-    /// edits, and the file is written on a thread of its own
-    pub(crate) fn answer_next<FIQ: FeagiIndexQuantization>(&mut self, designer: &GenomeDesigner<FIQ>) -> bool {
+    pub(crate) fn is_saving(&self) -> bool {
+        self.saving > 0
+    }
+
+    /// Answers the next question, if there is one. The copy of the genome is made here, between two edits, and the file is written
+    /// on a thread of its own. Without a brain, the reason is given
+    pub(crate) fn answer_next<FIQ: FeagiIndexQuantization>(&mut self, designer: Result<&GenomeDesigner<FIQ>, GenomeFileError>) -> bool {
         if let Ok(name) = self.saved.1.try_recv() {
-            self.file_name = name;
+            self.saving -= 1;
+            if let Some(name) = name {
+                self.file_name = name;
+            }
         }
         let Some(responder) = &self.responder else { return false };
         let Ok(question) = responder.questions.try_recv() else { return false };
         let (request, reply) = question.into_parts();
+        let designer = match designer {
+            Ok(designer) => designer,
+            Err(error) => {
+                reply.send(GenomeFileAnswer::Failed(error));
+                return true;
+            }
+        };
         match request {
             GenomeFileRequest::Give => {
                 let genome = designer.to_storage();
@@ -70,20 +87,24 @@ impl GenomeFiles {
                     genome.set_title(title);
                 }
                 let saved = self.saved.0.clone();
-                spawn("feagi-genome-save", move || {
+                let started = spawn("feagi-genome-save", move || {
                     let written = file_bytes(genome).and_then(|bytes| write_genome_file(&target, &bytes));
                     reply.send(match written {
                         Ok(()) => {
                             let name = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
                             // Before the answer, so that whoever asks next is told the new name
-                            let _ = saved.send(name);
+                            let _ = saved.send(Some(name));
                             GenomeFileAnswer::Saved {
                                 file_path: target.display().to_string(),
                             }
                         }
-                        Err(error) => GenomeFileAnswer::Failed(error),
+                        Err(error) => {
+                            let _ = saved.send(None);
+                            GenomeFileAnswer::Failed(error)
+                        }
                     });
                 });
+                self.saving += u32::from(started);
             }
         }
         true
@@ -91,11 +112,13 @@ impl GenomeFiles {
 }
 
 /// A thread that isn't waited for. If the system refuses one, the work is dropped with its reply, which the asker is told of
-fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
-    if let Err(error) = std::thread::Builder::new().name(name.to_string()).spawn(work) {
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> bool {
+    let started = std::thread::Builder::new().name(name.to_string()).spawn(work);
+    if let Err(error) = &started {
         feagi_basis::feagi_error!(
             feagi_basis::observability::component::GENOME,
             "A thread for a genome file can't be started. {error}"
         );
     }
+    started.is_ok()
 }
