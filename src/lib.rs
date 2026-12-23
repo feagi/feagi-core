@@ -9,6 +9,8 @@
 // more than the default depth to lay out its async body
 #![recursion_limit = "256"]
 
+#[cfg(feature = "std")]
+pub mod agent;
 pub mod runtimes;
 pub extern crate feagi_basis;
 
