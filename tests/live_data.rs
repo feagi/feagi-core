@@ -20,6 +20,8 @@ mod genome;
 mod manual_stimulation;
 #[path = "live_data/motor_strengths.rs"]
 mod motor_strengths;
+#[path = "live_data/pictures.rs"]
+mod pictures;
 #[path = "live_data/slow_genome_manager.rs"]
 mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]
