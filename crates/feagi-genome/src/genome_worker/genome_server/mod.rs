@@ -4,6 +4,7 @@
 
 pub mod brain_summary;
 pub mod change_hashes;
+pub mod change_log;
 pub mod genome_file;
 pub(crate) mod genome_file_answers;
 pub mod genome_load;

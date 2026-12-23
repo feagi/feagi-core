@@ -2,6 +2,7 @@
 //!
 //! Converted from the old `genome` endpoints.
 
+use crate::genome_worker::genome_server::change_log::GenomeChange;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
@@ -91,6 +92,25 @@ define_request_message_category! {
     base_path: "v1/genome",
     category_description: "Loading, saving, inspecting and amalgamating genomes",
     read: {
+        "Changes": {
+            path: "changes",
+            description: "List the changes made to the brain after a given point, oldest first, with who made each",
+            alloc_only: true,
+            payload: {
+                since: u64, "Sequence of the newest change already read, 0 for all that are held",
+                limit: Option<u32>, "Most changes to return, 1 to 10000, which is the default",
+            },
+            response: {
+                changes: Vec<GenomeChange>,
+                latest_sequence: u64, "Of the newest change made, 0 if there is none",
+                oldest_available_sequence: Option<u64>, "Of the oldest change still held",
+                gap: bool, "Changes after `since` were dropped, so the genome has to be read in full",
+                has_more: bool, "There are changes after those returned",
+            },
+            error: {
+                InvalidLimit: "The limit must be between 1 and 10000",
+            },
+        },
         "FileName": {
             path: "file_name",
             description: "Get the current genome file name",

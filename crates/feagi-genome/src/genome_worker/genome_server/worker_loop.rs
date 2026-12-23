@@ -1,4 +1,5 @@
 use crate::data::containers::GenomeObjectMetadata;
+use crate::genome_worker::genome_server::change_log::ChangeLog;
 use crate::data::genomes::designer::{DesignerGenomeState, GenomeDesigner};
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::brain_summary::{
@@ -93,6 +94,8 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     files: GenomeFiles,
     /// How many brains have run
     genome_num: i32,
+    /// Kept when another brain is loaded, as its sequence is the cursor of this process
+    changes: ChangeLog,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
@@ -243,6 +246,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             feagi_error!(component::GENOME, "The new brain does not run. {error}");
             return self.fail(load, GenomeLoadError::BuildFailed { part: "start" });
         }
+        // The first brain replaces nothing
+        if self.genome_num > 0 {
+            self.changes.genome_loaded(load.file_name.as_deref().unwrap_or_default());
+        }
         self.genome_num = self.genome_num.saturating_add(1);
         self.brain = Some(Brain { designer, burst_metrics, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
         self.files.set_file_name(load.file_name.unwrap_or_default());
@@ -257,6 +264,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
     fn fail(&mut self, load: Load<FIQ>, error: GenomeLoadError) -> bool {
         feagi_error!(component::GENOME, "A genome could not be loaded, so there is no brain. {error:?}");
         self.brain = None;
+        // The old brain is gone all the same
+        if self.genome_num > 0 {
+            self.changes.genome_loaded("");
+        }
         self.set_state(GateState::NoBrain);
         if let Some(reply) = load.reply {
             reply.send(GenomeFileAnswer::NotLoaded(error));
@@ -300,6 +311,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         gate,
         files: GenomeFiles::new(genome_files),
         genome_num: 0,
+        changes: ChangeLog::default(),
     };
     manager.set_state(GateState::Replacing);
     manager.start_load(LoaderInput::Genome(initial_genome), None, None);
@@ -331,7 +343,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 
         let is_telling_bodies = matches!(manager.load.as_ref().map(|load| &load.stage), Some(LoadStage::TellingBodies { .. }));
         if is_open {
-            let GenomeManager { brain, unit_areas, files, .. } = &mut manager;
+            let GenomeManager { brain, unit_areas, files, changes, .. } = &mut manager;
             let Some(Brain { designer, burst_metrics, learned_mapping_log, .. }) = brain else { continue };
             // Looking is not work, or the loop would never sleep
             burst_metrics.look(std::time::Instant::now(), designer.get_target_frequency().duration_between_ticks());
@@ -347,9 +359,9 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= connectome_response(&connectome, designer).await;
             busy |= cortical_area_response(&cortical_area, designer).await;
             busy |= cortical_mapping_response(&cortical_mapping, designer).await;
-            busy |= genome_response(&genome, designer, files.file_name()).await;
+            busy |= genome_response(&genome, designer, files.file_name(), changes).await;
             busy |= modulator_response(&modulator, designer).await;
-            busy |= morphology_response(&morphology, designer).await;
+            busy |= morphology_response(&morphology, designer, changes).await;
             busy |= region_response(&region, designer).await;
             busy |= evolution_response(&evolution).await;
             busy |= feagi_genome_response(&feagi_genome).await;
@@ -411,6 +423,7 @@ mod tests {
             gate: None,
             files: GenomeFiles::new(None),
             genome_num: 0,
+            changes: ChangeLog::default(),
         };
         assert!(tell.send(LoaderMessage::Checked(Err(GenomeLoadError::FileTooLarge))).is_ok());
 
