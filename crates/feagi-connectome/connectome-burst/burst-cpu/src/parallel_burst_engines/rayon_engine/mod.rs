@@ -62,6 +62,8 @@ mod memory_inspection_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod firing_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
+mod leak_equality_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_resize_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_edit_fingerprint_tests;

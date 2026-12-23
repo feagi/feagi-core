@@ -4,7 +4,8 @@ use crate::basis::modulator::ModulatorID;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
@@ -25,7 +26,7 @@ where
     /// What a sensor or motor area is for. None for any other area
     pub(crate) unit_area: Option<UnitArea>,
     /// The leak besides the leak share of the neuron model. None for an area that has only its share
-    pub(crate) leak: Option<LeakRegulationSettings>,
+    pub(crate) leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     /// The modulators that act on it, in the order their effects are combined
     pub(crate) modulators: Vec<ModulatorID>,
     /// Whether visualizers draw it
@@ -46,7 +47,7 @@ where
         parent_id: BrainRegionID,
         neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
         unit_area: Option<UnitArea>,
-        leak: Option<LeakRegulationSettings>,
+        leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
         modulators: Vec<ModulatorID>,
     ) -> Self {
         Self {
@@ -69,7 +70,7 @@ where
     }
 
     /// The leak besides the leak share of the neuron model, if the area has one
-    pub fn get_leak(&self) -> Option<LeakRegulationSettings> {
+    pub fn get_leak(&self) -> Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>> {
         self.leak
     }
 

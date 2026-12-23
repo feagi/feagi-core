@@ -11,10 +11,11 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
-use connectome_basis::leak_regulation::{
-    leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint,
-    LeakTarget, SilentNeurons,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat};
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
@@ -335,8 +336,9 @@ fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neur
     edit(&mut engine, ConnectomeReshapeStepLeakRegulationSet { area, settings }.into());
 
     // The same by hand: the neuron decides, then its homeostat takes that in, then it leaks, then it gets its input
-    let homeostat = LeakHomeostat::new(&homeostat, LEAK).unwrap();
-    let mut leak = LeakHomeostatNeuron::new(&homeostat);
+    let homeostat = leak_homeostat(&homeostat, LEAK).unwrap();
+    let mut neuron = new_leak_state::<NMFeagiLegacyQuantStandard32Bit>(&homeostat);
+    let mut leak = LEAK;
     let (mut charge, mut fires_in_a_row, mut rest) = (0.0f32, 0, 0);
     let mut number_rests = 0;
     for burst in 1..=80 {
@@ -351,17 +353,17 @@ fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neur
         if fires_in_a_row == FIRE_LIMIT {
             (fires_in_a_row, rest) = (0, SNOOZE);
         }
-        step_leak_homeostat(&homeostat, &homeostat.burst(burst), &mut leak, fires);
-        charge = leak_charge(if fires { 0.0 } else { charge }, leak.leak(), CONSTANT_LEAK, 1) + INPUT;
+        leak = step_leak_homeostat(&homeostat, &homeostat_burst(&homeostat, burst), &mut neuron, fires);
+        charge = leak_charge(if fires { 0.0 } else { charge }, leak, CONSTANT_LEAK, 1) + INPUT;
 
         fire(&mut engine, &input, 0);
         run_burst(&mut engine);
         assert_eq!(!fired(&engine, area).is_empty(), fires, "burst {burst}");
         let state = engine.rayon_data.leak_regulation.neuron_state(area.quant_to_usize(), 0);
-        assert_eq!(state, Some((leak.average(), leak.leak())), "burst {burst}");
+        assert_eq!(state, Some((neuron.average, leak)), "burst {burst}");
     }
     assert!(number_rests > 30, "it rests often: {number_rests}");
-    assert_ne!(leak.leak(), LEAK, "its leak moved");
+    assert_ne!(leak, LEAK, "its leak moved");
 }
 
 /// The source pauses after 3 fires in a row. The memory area sees the fires and the pauses, and its twin fires without

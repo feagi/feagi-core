@@ -2,6 +2,7 @@
 //! The input is constant, so from burst 1 firing depends only on the factors.
 
 use super::*;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 

@@ -12,10 +12,10 @@ use super::memory::{
     RayonMemorySource, RayonMemoryVector,
 };
 use super::modulation::RayonModulation;
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
-use connectome_basis::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::NeuronLayoutEnum;

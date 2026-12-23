@@ -36,7 +36,8 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{Connecti
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
@@ -526,7 +527,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     async fn set_leak_in_connectome(
         &mut self,
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        settings: LeakRegulationSettings,
+        settings: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>,
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         let set = ConnectomeReshapeStepLeakRegulationSet { area, settings: Some(settings) };
         match self.request_edit(set.into()).await? {
@@ -540,7 +541,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     pub(crate) async fn set_editable_leak(
         &mut self,
         cortical_id: &CorticalIdentifier,
-        leak: Option<LeakRegulationSettings>,
+        leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     ) -> Result<(), SetCorticalPropertiesError<FIQ>> {
         if self.is_engine_damaged {
             return Err(GenomeConnectomeEditError::EngineDamaged.into());

@@ -8,10 +8,13 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantLeakRegulationSet, ConnectomeReshapeStepLeakRegulationSet,
 };
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::leak_regulation::LeakRegulationSettings;
-use connectome_basis::leak_regulation::{
-    leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulation, LeakRegulationError, LeakRegulationIndex,
-    LeakTarget,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakHomeostatSettings, LeakRegulationError, LeakTarget};
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakNeuronState;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{
+    homeostat_burst, leak_charge, leak_homeostat, new_leak_state, restart_from_base, step_leak_homeostat, LeakRegulation,
+    LeakRegulationIndex,
 };
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -33,7 +36,7 @@ struct AreaRegulation {
     cortical: usize,
     regulation: LeakRegulation,
     /// What its homeostat was made from, to make it again if the base leak changes
-    homeostat_settings: Option<LeakHomeostatSettings>,
+    homeostat_settings: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
     /// The bursts the engine had run when the homeostat was set up
     bursts_before: u64,
     /// Where its neurons are in `neurons`. Empty without a homeostat
@@ -45,7 +48,7 @@ struct AreaRegulation {
 struct AreaSettings {
     cortical: usize,
     constant_leak: f32,
-    homeostat: Option<LeakHomeostatSettings>,
+    homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
 }
 
 #[derive(Default)]
@@ -53,7 +56,7 @@ pub struct RayonLeakRegulation {
     /// Entry `i` is `LeakRegulationIndex` `i + 1`
     areas: Vec<AreaRegulation>,
     /// The homeostats of all neurons that have one
-    neurons: QuantIndexedVector<HomeostatNeuronIndex<u32>, LeakHomeostatNeuron>,
+    neurons: QuantIndexedVector<HomeostatNeuronIndex<u32>, LeakNeuronState<NMFeagiLegacyQuantStandard32Bit>>,
     /// Bursts the engine ran, the current one included once its neurons leak
     bursts: u64,
     /// Set by the edit of the leak settings
@@ -84,10 +87,10 @@ impl RayonLeakRegulation {
             let neuron = HomeostatNeuronIndex::quant_from_usize_unchecked(area.neurons_start + local_neuron);
             // SAFETY: every neuron has its own element, and this is called once per neuron and burst
             let neuron = unsafe { self.neurons.get_mut_par(neuron) };
-            step_leak_homeostat(homeostat, &homeostat.burst(self.bursts - area.bursts_before), neuron, is_firing);
-            match homeostat.target() {
-                LeakTarget::Coefficient => share = neuron.leak(),
-                LeakTarget::Current => current = neuron.leak(),
+            let driven = step_leak_homeostat(homeostat, &homeostat_burst(homeostat, self.bursts - area.bursts_before), neuron, is_firing);
+            match homeostat.target {
+                LeakTarget::Coefficient => share = driven,
+                LeakTarget::Current => current = driven,
             }
         }
         // Modulators act on the share and on the constant leak of the area, never on the current of a homeostat
@@ -108,12 +111,14 @@ impl RayonLeakRegulation {
     pub(super) fn neuron_state(&self, cortical: usize, local_neuron: usize) -> Option<(f32, f32)> {
         let area = self.areas.iter().find(|area| area.cortical == cortical && area.regulation.homeostat().is_some())?;
         let neuron = self.neurons.get(HomeostatNeuronIndex::quant_from_usize_unchecked(area.neurons_start + local_neuron))?;
-        Some((neuron.average(), neuron.leak()))
+        let homeostat = area.regulation.homeostat()?;
+        let burst = homeostat_burst(homeostat, self.bursts - area.bursts_before);
+        Some((neuron.average, crate::neuron_model_dynamics::feagi_legacy::leak_regulation::current_leak(homeostat, &burst, neuron)))
     }
 }
 
-fn regulation_of(base_leak: f32, constant_leak: f32, homeostat: Option<LeakHomeostatSettings>) -> Result<LeakRegulation, LeakRegulationError> {
-    let homeostat = homeostat.map(|settings| LeakHomeostat::new(&settings, base_leak)).transpose()?;
+fn regulation_of(base_leak: f32, constant_leak: f32, homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>) -> Result<LeakRegulation, LeakRegulationError> {
+    let homeostat = homeostat.map(|settings| leak_homeostat(&settings, base_leak)).transpose()?;
     LeakRegulation::new(base_leak, constant_leak, homeostat)
 }
 
@@ -156,10 +161,10 @@ fn rebuild<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>, areas: 
                     area.bursts_before = old.bursts_before;
                     neurons.extend_from_slice(&old_neurons[old.neurons_start..old.neurons_start + old.number_neurons]);
                     if old.regulation.base_leak().to_bits() != base_leak.to_bits() {
-                        neurons[area.neurons_start..].iter_mut().for_each(|neuron| neuron.restart_from_base(homeostat));
+                        neurons[area.neurons_start..].iter_mut().for_each(|neuron| restart_from_base(homeostat, neuron));
                     }
                 }
-                None => neurons.resize(neurons.len() + area.number_neurons, LeakHomeostatNeuron::new(homeostat)),
+                None => neurons.resize(neurons.len() + area.number_neurons, new_leak_state(homeostat)),
             }
         }
         leak_regulation.areas.push(area);
