@@ -6679,7 +6679,8 @@ fn run_phase_attempts(
     session.harness_h_stand = harness_run.as_ref().map(|run| run.state.h_stand_m).filter(|h| *h > 0.0);
     let support_possible = support_can_exceed_zero(&mode, support, brain_only, adaptive_on || harness_run.is_some());
     let mut dev_assist = (!brain_only).then(|| saved.deviation.clone().unwrap_or_default());
-    let offset = saved.attempts_done as usize;
+    let offset = usize::try_from(saved.attempts_done)
+        .map_err(|_| TrainerError::Validation(format!("{} attempts done are more than this host counts", saved.attempts_done)))?;
     let probe_every = if brain_only { 0 } else { criterion.probe_every };
     let planned_probes = if probe_every == 0 {
         0
