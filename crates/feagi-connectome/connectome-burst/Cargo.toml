@@ -33,6 +33,11 @@ allow-reshape-edits = [
     "burst-esp32?/allow-reshape-edits",
 ]
 
+# The burst loop as part of an Embassy task
+embassy = [
+    "dep:embassy-time", "dep:heapless", "feagi-basis/embassy",
+]
+
 # Multithreaded CPU engine (rayon)
 burst-cpu = [
     "std",
@@ -61,17 +66,26 @@ connectome-basis = { path = "../connectome-basis", default-features = false }
 
 # External Crates
 thiserror = {workspace = true}
+embassy-time = {workspace = true, optional = true}
+heapless = {workspace = true, optional = true}
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+critical-section = {workspace = true, features = ["std"]}
+embassy-sync = {workspace = true}
+embassy-time = {workspace = true, features = ["mock-driver", "generic-queue-8"]} # A clock that tests move
 heapless = {workspace = true}
 criterion = { version = "0.8.2", features = ["html_reports"] }
 
 [[test]]
 name = "esp_32_s3_engine_matches_burst_cpu"
 required-features = ["burst-cpu", "burst-esp32", "allow-reshape-edits"]
+
+[[test]]
+name = "embassy_burst_loop"
+required-features = ["burst-esp32", "embassy", "std"]
 
 [[bench]]
 name = "burst_loop"

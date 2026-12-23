@@ -12,3 +12,4 @@ pub mod memory_inspection;
 pub mod metrics;
 
 pub mod neuron_io;
+pub mod neuron_io_fixed;

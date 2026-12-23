@@ -26,6 +26,8 @@ pub extern crate feagi_migrator;
 pub mod connectome {
     pub use feagi_connectome::connectome_basis;
     pub use feagi_connectome::connectome_burst::burst_esp32;
+    #[cfg(feature = "embassy")]
+    pub use feagi_connectome::connectome_burst::{burst_basis, npu_workers, worker_commands};
 }
 
 /*
