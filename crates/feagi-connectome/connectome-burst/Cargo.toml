@@ -68,6 +68,10 @@ workspace = true
 [dev-dependencies]
 criterion = { version = "0.8.2", features = ["html_reports"] }
 
+[[test]]
+name = "esp_32_s3_engine_matches_burst_cpu"
+required-features = ["burst-cpu", "burst-esp32", "allow-reshape-edits"]
+
 [[bench]]
 name = "burst_loop"
 harness = false
