@@ -21,16 +21,15 @@ use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::{
     MemoryArea, MemoryGate, MemoryNeuronDynamics, MemoryNeuronRemoved, MemoryNeuronSlots, MemoryRecallDynamics, MemoryStepOutcome,
     MEMORY_FIRE_DELAY_BURSTS,
 };
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
+use crate::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{
-    BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey,
-};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use core::num::NonZeroU16;
@@ -116,11 +115,11 @@ pub struct RayonMemoryArea<FIQ: FeagiIndexQuantization> {
     pub(super) window: Vec<u64>,
     pub(super) window_position: PatternWindowPosition,
     /// The pattern index, `PatternIndex::table_length(slots)` entries
-    pub(super) index: Vec<u32>,
+    pub(super) index: Vec<FIQ::NeuronIndexCountQuant>,
     /// The slots of the short-term neurons, `slots` entries
-    pub(super) short_term: Vec<u32>,
+    pub(super) short_term: Vec<FIQ::NeuronIndexCountQuant>,
     /// Neurons that went in the last step. Cleared before every step, never freed
-    pub(super) removed: Vec<MemoryNeuronRemoved>,
+    pub(super) removed: Vec<MemoryNeuronRemoved<FIQ>>,
     /// Only in memory areas with a twin
     pub(super) replay: Option<RayonMemoryReplay<FIQ>>,
     /// Which memory a pattern makes fire, by clock modulo its length. One longer than the longest window of the learned mappings at either
@@ -142,9 +141,14 @@ pub struct RayonMemoryTwin<FIQ: FeagiIndexQuantization> {
 pub struct RayonMemoryReplay<FIQ: FeagiIndexQuantization> {
     /// At most `MOST_REPLAY_TWINS`, as `ReplayBlock::source` is a `u8`. A block holds the place in here
     pub(super) twins: Vec<RayonMemoryTwin<FIQ>>,
-    pub(super) blocks: Vec<ReplayBlock>,
+    pub(super) blocks: Vec<ReplayBlock<FIQ>>,
     pub(super) first_free: u32,
     pub(super) first_of_slot: Vec<u32>,
+}
+
+/// A slot or neuron number as the learned mappings and the firing phase give it, in the neuron index type
+fn slot_index<FIQ: FeagiIndexQuantization>(number: u32) -> FIQ::NeuronIndexCountQuant {
+    FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(number as usize)
 }
 
 /// Blocks a pool gets when it is full for the first time, at the least
@@ -192,25 +196,25 @@ struct SharedMemoryNeurons<'a, FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> SharedMemoryNeurons<'_, FIQ> {
-    fn model_index(&self, slot: u32) -> NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant> {
-        NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(self.start + slot as usize)
+    fn model_index(&self, slot: FIQ::NeuronIndexCountQuant) -> NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant> {
+        NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(self.start + slot.quant_to_usize())
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> MemoryNeuronSlots for SharedMemoryNeurons<'_, FIQ> {
+impl<FIQ: FeagiIndexQuantization> MemoryNeuronSlots<FIQ> for SharedMemoryNeurons<'_, FIQ> {
     fn len(&self) -> usize {
         self.slots
     }
 
-    fn neuron(&self, slot: u32) -> &MemoryNeuron {
-        debug_assert!((slot as usize) < self.slots);
+    fn neuron(&self, slot: FIQ::NeuronIndexCountQuant) -> &MemoryNeuron {
+        debug_assert!(slot.quant_to_usize() < self.slots);
         // SAFETY: the slot is one of this area's (slots are below `len`). Only the task of this area writes the neurons of its slots,
         // and it is the one holding `self`, so nothing writes this element while the reference lives
         unsafe { &self.neurons.get_par(self.model_index(slot)).internal.memory }
     }
 
-    fn neuron_mut(&mut self, slot: u32) -> &mut MemoryNeuron {
-        debug_assert!((slot as usize) < self.slots);
+    fn neuron_mut(&mut self, slot: FIQ::NeuronIndexCountQuant) -> &mut MemoryNeuron {
+        debug_assert!(slot.quant_to_usize() < self.slots);
         // SAFETY: the slot is one of this area's. Areas have slots of their own (the allocator gives every area its own range of the
         // model's neurons), phase 2 does not run during phase 1, and `&mut self` means this task holds no other reference to the element
         unsafe { &mut self.neurons.get_mut_par(self.model_index(slot)).internal.memory }
@@ -233,8 +237,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemorySource<FIQ> {
                     if flags.scratch_is_firing() {
                         let local = first + offset;
                         fingerprint.add(match self.memory_neuron_start {
-                            Some(start) => neurons[start + local].internal.memory.birth_number,
-                            None => u32::try_from(local).unwrap_or(u32::MAX),
+                            Some(start) => u64::from(neurons[start + local].internal.memory.birth_number),
+                            None => local as u64,
                         });
                     }
                 }
@@ -262,16 +266,16 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     }
 
     /// The inverse of the number of links that leave a neuron, for the neurons of this area
-    fn write_inverse_count(&self, neurons: &MemoryNeuronData<FIQ>, slot: u32, count: u32) {
-        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot as usize);
+    fn write_inverse_count(&self, neurons: &MemoryNeuronData<FIQ>, slot: FIQ::NeuronIndexCountQuant, count: u32) {
+        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot.quant_to_usize());
         let inverse = InverseOutgoingConnectionCount::<f32>::new_from_count::<FIQ>(FIQ::SynapseIndexCountQuant::quant_from_usize_unchecked(count as usize));
         // SAFETY: as in `clear_slot`: the slot is one of this area's, and only this area's task touches its neurons in phase 1
         unsafe { neurons.get_mut_par(index).inversed_outgoing_connection_count = inverse };
     }
 
     /// Sets the neuron's slot back to nothing it collected: recall state, and the input waiting for it
-    fn clear_slot(&self, neurons: &MemoryNeuronData<FIQ>, potentials: &MemoryPotentialData<FIQ>, slot: u32) {
-        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot as usize);
+    fn clear_slot(&self, neurons: &MemoryNeuronData<FIQ>, potentials: &MemoryPotentialData<FIQ>, slot: FIQ::NeuronIndexCountQuant) {
+        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot.quant_to_usize());
         // SAFETY: the slot is one of this area's. Only this area's task touches its neurons and potentials in phase 1, and phase 2, 5
         // and 6 don't run now
         unsafe {
@@ -282,8 +286,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 
     /// Empties what the slot's neuron before it left in the places that look back: its spike train, and the ring of delayed input on its
     /// way. A slot that is reused must not count as having fired, or receive, what the neuron before it did
-    fn forget_history(&self, fires: &PastFires<'_, FIQ>, delayed: &RayonDelayedInputs<FIQ>, slot: u32) {
-        let neuron = slot as usize;
+    fn forget_history(&self, fires: &PastFires<'_, FIQ>, delayed: &RayonDelayedInputs<FIQ>, slot: FIQ::NeuronIndexCountQuant) {
+        let neuron = slot.quant_to_usize();
         // SAFETY: the neuron is one of this area's. In phase 1 only the area itself reads its own spike trains (its replay ran before, in
         // this task), and no other area reads them: a source with a twin is never a memory area (`memory_allocator.rs` refuses it). The
         // firing phase, which writes them, doesn't run now
@@ -298,8 +302,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 
     /// The neuron fires in `MEMORY_FIRE_DELAY_BURSTS` bursts after the burst of its pattern. This runs at the start of the burst after
     /// the pattern, so one burst is already gone
-    fn schedule_fire(&self, neurons: &MemoryNeuronData<FIQ>, slot: u32) {
-        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot as usize);
+    fn schedule_fire(&self, neurons: &MemoryNeuronData<FIQ>, slot: FIQ::NeuronIndexCountQuant) {
+        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(self.model_neuron_start + slot.quant_to_usize());
         // SAFETY: as in `clear_slot`
         unsafe { neurons.get_mut_par(index).internal.memory.schedule_fire(MEMORY_FIRE_DELAY_BURSTS - 1) };
     }
@@ -340,7 +344,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         } else {
             let high_water = internal.counters.slots_high_water as usize;
             let everything = core::mem::take(&mut self.count_again);
-            learned.for_each_count(self.cortical_index, high_water, everything, |slot, count| self.write_inverse_count(neurons, slot, count));
+            learned.for_each_count(self.cortical_index, high_water, everything, |slot, count| self.write_inverse_count(neurons, slot_index::<FIQ>(slot), count));
         }
 
         self.removed.clear();
@@ -361,7 +365,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
             };
             if !gate.is_frozen {
                 learned.for_each_long_term_note(self.cortical_index, |slot| {
-                    memory.promote(slot);
+                    memory.promote(slot_index::<FIQ>(slot));
                 });
             }
             memory.step(pattern, &settings, gate, |gone| removed.push(gone))
@@ -404,12 +408,12 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     }
 
     /// Notes that the memory in `slot` fires by its pattern in the next burst, whose clock is one more than `clock`
-    fn note_pattern_fire(&mut self, neurons: &MemoryNeuronData<FIQ>, clock: u32, slot: u32) {
+    fn note_pattern_fire(&mut self, neurons: &MemoryNeuronData<FIQ>, clock: u32, slot: FIQ::NeuronIndexCountQuant) {
         let slots: SharedMemoryNeurons<'_, FIQ> = SharedMemoryNeurons { neurons, start: self.model_neuron_start, slots: self.slots };
         let birth = slots.neuron(slot).birth_number;
         let at = clock.wrapping_add(1);
         let length = self.pattern_fires.len();
-        self.pattern_fires[at as usize % length] = PatternFire { clock: at, slot, birth };
+        self.pattern_fires[at as usize % length] = PatternFire { clock: at, slot: slot.quant_to_usize() as u32, birth };
     }
 
     /// Plays back, in every twin, what the neurons of this area that fired in the last `depth` bursts saw: a neuron that fired `k` bursts
@@ -459,7 +463,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     /// Stores the window of the neuron just made in `slot`: for each twin and each position `p` of the window (0 is the oldest), the neurons
     /// of the source that fired `depth - 1 - p` bursts before the last one. If the pool is full it doubles, here, in the task of this area
     /// alone. If it can't grow, the neuron stays without a replay
-    fn store_window(&mut self, slot: u32, sources: &[RayonMemorySource<FIQ>], fires: &PastFires<'_, FIQ>) {
+    fn store_window(&mut self, slot: FIQ::NeuronIndexCountQuant, sources: &[RayonMemorySource<FIQ>], fires: &PastFires<'_, FIQ>) {
         let depth = self.window.len();
         let Some(replay) = self.replay.as_mut() else {
             return;
@@ -478,7 +482,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
             } = &mut *replay;
             let mut pool = ReplayPool::new(blocks, first_free, first_of_slot);
             let is_stored = twins.iter().enumerate().all(|(place, twin)| {
-                (0..depth).all(|position| pool.store(slot, position as u16, place as u8, fired(twin, position)).is_ok())
+                (0..depth).all(|position| pool.store(slot, position as u16, place as u8, fired(twin, position).map(slot_index::<FIQ>)).is_ok())
             });
             if is_stored {
                 return;
@@ -489,7 +493,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
                 let needed: usize = replay
                     .twins
                     .iter()
-                    .map(|twin| (0..depth).map(|position| ReplayPool::blocks_for(fired(twin, position).count())).sum::<usize>())
+                    .map(|twin| (0..depth).map(|position| ReplayPool::<FIQ>::blocks_for(fired(twin, position).count())).sum::<usize>())
                     .sum();
                 needed.max(FIRST_POOL_BLOCKS)
             } else {
@@ -560,7 +564,7 @@ impl<FIQ: FeagiIndexQuantization> PastFires<'_, FIQ> {
 /// Plays the windows of the neurons of one memory area that fired, into one twin of neuron model `NM`
 #[allow(clippy::too_many_arguments)]
 fn play_into_twin<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
-    pool: &ReplayPool<'_>,
+    pool: &ReplayPool<'_, FIQ>,
     place: u8,
     slots: &SharedMemoryNeurons<'_, FIQ>,
     own: &OwnFires<FIQ>,
@@ -570,9 +574,9 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
     ctx: &ReplayReads<'_, FIQ>,
 ) {
     let potentials = NM::potentials(ctx.all_potentials);
-    let force = |local: u32| {
-        let engine = EngineNeuronIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(target.engine_neuron_start.quant_to_usize() + local as usize);
-        let model = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(target.model_neuron_quant_start.quant_to_usize() + local as usize);
+    let force = |local: FIQ::NeuronIndexCountQuant| {
+        let engine = EngineNeuronIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(target.engine_neuron_start.quant_to_usize() + local.quant_to_usize());
+        let model = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(target.model_neuron_quant_start.quant_to_usize() + local.quant_to_usize());
         // SAFETY: a twin is written by one memory area only (the reshape step refuses a second one), and each area runs in one task, so nobody
         // else writes this neuron's flags or potential. Nobody reads them either: in phase 1 an area reads fire flags only of its own neurons,
         // and twins are never memory areas. Phases 2 to 6 don't run now
@@ -586,7 +590,7 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
     };
     for k in (0..depth).rev() {
         let age_clock = clock.wrapping_sub(k as u32);
-        for slot in ctx.fires.of(&own.area, own.high_water, k) {
+        for slot in ctx.fires.of(&own.area, own.high_water, k).map(slot_index::<FIQ>) {
             let neuron = slots.neuron(slot);
             if neuron.is_in_use() && neuron.was_created_before(age_clock) {
                 pool.play(slot, k as u16, |source, local| {

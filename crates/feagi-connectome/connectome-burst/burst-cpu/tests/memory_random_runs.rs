@@ -6,10 +6,10 @@
 mod support;
 
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryNeuron, MemorySettings};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
-use support::{pattern_of, settings, AreaStorage, Removed, TestRng};
+use support::{pattern_of, settings, AreaStorage, Fiq, Removed, TestRng};
 
 const BURSTS: usize = 10_000;
 /// How often a rebuild is compared
@@ -392,8 +392,8 @@ fn compare_rebuild(burst: usize, storage: &AreaStorage, differences: &mut Vec<St
     }
     for one in [storage, &rebuilt] {
         let mut table = one.table.clone();
-        let index = PatternIndex::new(&mut table).expect("a power of two");
-        let filled = one.table.iter().filter(|&&entry| entry != PatternIndex::EMPTY).count();
+        let index = PatternIndex::<Fiq>::new(&mut table).expect("a power of two");
+        let filled = one.table.iter().filter(|&&entry| entry != PatternIndex::<Fiq>::EMPTY).count();
         if filled != one.counters.in_use as usize {
             differences.push(format!("burst {burst}: index entries"));
         }

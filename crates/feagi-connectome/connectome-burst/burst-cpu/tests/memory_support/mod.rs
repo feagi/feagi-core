@@ -2,17 +2,20 @@
 #![allow(dead_code)]
 
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryNeuronRemoved};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
+use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use core::num::NonZeroU32;
 
-// What tests of the stored parts need too
-#[path = "../../../../connectome-basis/tests/memory_support/mod.rs"]
+// What tests of fingerprints and windows need too
 mod stored;
 // Each test uses its own few of them
 #[allow(unused_imports)]
 pub use stored::*;
+
+/// The index quantization most tests use
+pub type Fiq = FeagiIndexQuantizationLegacy;
 
 pub fn non_zero(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).expect("a non-zero number")
@@ -41,13 +44,13 @@ impl AreaStorage {
     pub fn new(slots: usize) -> Self {
         Self {
             neurons: vec![MemoryNeuron::default(); slots],
-            table: vec![PatternIndex::EMPTY; PatternIndex::table_length(slots)],
+            table: vec![PatternIndex::<Fiq>::EMPTY; PatternIndex::<Fiq>::table_length(slots)],
             short_term: vec![0; slots],
             counters: MemoryCounters::default(),
         }
     }
 
-    pub fn area(&mut self) -> MemoryArea<'_, [MemoryNeuron]> {
+    pub fn area(&mut self) -> MemoryArea<'_, Fiq, [MemoryNeuron]> {
         MemoryArea::new(
             &mut self.neurons[..],
             PatternIndex::new(&mut self.table).expect("a power of two"),
@@ -113,4 +116,4 @@ pub fn parse_old_memory_line(line: &str) -> OldMemoryLine {
     }
 }
 
-pub type Removed = MemoryNeuronRemoved;
+pub type Removed = MemoryNeuronRemoved<Fiq>;

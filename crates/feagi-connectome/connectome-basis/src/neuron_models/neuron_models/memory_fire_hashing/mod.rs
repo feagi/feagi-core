@@ -6,7 +6,6 @@ pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
 pub mod pattern;
-pub mod pattern_index;
 pub mod lifecycle;
 pub mod replay;
 

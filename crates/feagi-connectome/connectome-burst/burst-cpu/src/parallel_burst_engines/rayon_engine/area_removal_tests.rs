@@ -26,10 +26,10 @@ use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::ReplayBlock;
+use crate::neuron_model_dynamics::memory_fire_hashing::replay::ReplayBlock;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
     NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
     NMMemoryFireHashingDataNeuronInternal,
@@ -438,7 +438,7 @@ pub(super) struct MemoryState {
     pub(super) inputs: Vec<(usize, String)>,
     /// Twin id and the place of its input
     pub(super) twins: Option<Vec<(usize, usize)>>,
-    pub(super) blocks: Option<(Vec<ReplayBlock>, u32, Vec<u32>)>,
+    pub(super) blocks: Option<(Vec<ReplayBlock<Fiq>>, u32, Vec<u32>)>,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -1371,7 +1371,7 @@ pub(super) fn markers(brain: &mut Brain) -> (Fingerprints, Fingerprints) {
     brain.engine.rayon_data.memory_areas.fingerprints = (0..sources)
         .map(|place| {
             let mut fingerprint = FiringFingerprint::default();
-            fingerprint.add(1000 + place as u32);
+            fingerprint.add(1000 + place as u64);
             fingerprint
         })
         .collect();

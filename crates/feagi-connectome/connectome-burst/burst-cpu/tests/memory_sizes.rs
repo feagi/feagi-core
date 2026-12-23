@@ -2,18 +2,17 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::ReplayBlock;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryNeuron;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{
-    BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey,
-};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::ReplayBlock;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
 use core::mem::size_of;
-use support::{burst_of, pattern_of};
+use support::{burst_of, pattern_of, Fiq};
 
 fn fingerprint(tokens: &[u32]) -> FiringFingerprint {
     let mut fires = FiringFingerprint::default();
     for &token in tokens {
-        fires.add(token);
+        fires.add(token.into());
     }
     fires
 }
@@ -21,7 +20,7 @@ fn fingerprint(tokens: &[u32]) -> FiringFingerprint {
 #[test]
 fn stored_types_have_the_planned_sizes() {
     assert_eq!(size_of::<MemoryNeuron>(), 40);
-    assert_eq!(size_of::<ReplayBlock>(), 32);
+    assert_eq!(size_of::<ReplayBlock<Fiq>>(), 32);
 }
 
 #[test]

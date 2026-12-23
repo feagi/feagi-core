@@ -547,8 +547,8 @@ fn an_ordinary_destination_resized_across_a_piece_boundary_gets_the_pieces_its_s
 fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of_threads() {
     use super::memory::RayonMemorySource;
     use super::plastic_synapses_tests::Fiq;
+    use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
     use crate::shared_structs::PerNeuronUbiquitousFlags;
-    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
     use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
     // Chunks of 4,096 neurons: a source of several, the last one not full, placed after other neurons and followed by some
@@ -560,7 +560,7 @@ fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of
             let fires = local % 4_096 == 0 || local + 1 == neurons || (local as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59 == 3;
             flags[before + local].set_scratch_is_firing(fires);
             if fires {
-                plain.add(local as u32);
+                plain.add(local as u64);
             }
         }
         // A neuron of another area next to it fires too, which the source must not see

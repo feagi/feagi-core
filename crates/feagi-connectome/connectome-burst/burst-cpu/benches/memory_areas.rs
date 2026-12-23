@@ -37,8 +37,9 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
@@ -204,7 +205,7 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
 /// The neurons of a full area: every slot holds a long-term neuron of a pattern no source will make. Made by the lifecycle itself
 fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>> {
     let mut neurons = vec![MemoryNeuron::default(); MEMORY_SLOTS];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(MEMORY_SLOTS)];
+    let mut table = vec![PatternIndex::<FIQ>::EMPTY; PatternIndex::<FIQ>::table_length(MEMORY_SLOTS)];
     let mut short_term = vec![0u32; MEMORY_SLOTS];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];
@@ -217,10 +218,16 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
         most_neurons: None,
         makes_room: false,
     };
-    let mut area = MemoryArea::new(&mut neurons[..], PatternIndex::new(&mut table).unwrap(), &mut short_term, &mut counters).unwrap();
+    let mut area = MemoryArea::new(
+        &mut neurons[..],
+        PatternIndex::<FIQ>::new(&mut table).unwrap(),
+        &mut short_term,
+        &mut counters,
+    )
+    .unwrap();
     for token in 0..MEMORY_SLOTS as u32 {
         let mut fires = FiringFingerprint::default();
-        fires.add(token);
+        fires.add(token.into());
         let mut burst = BurstFingerprint::default();
         burst.add_source(SourceKey::new(u64::MAX), fires);
         let pattern = PatternWindow::new(&mut ring, &mut position).push(burst);
