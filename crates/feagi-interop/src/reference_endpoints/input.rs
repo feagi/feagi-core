@@ -17,7 +17,7 @@ pub struct SensorTapSample {
 pub struct SensorTapArea {
     pub cortical_id: String,
     pub cortical_idx: u32,
-    pub neuron_count: usize,
+    pub neuron_count: u32,
     pub samples: Vec<SensorTapSample>,
 }
 
@@ -53,8 +53,8 @@ define_request_message_category! {
                 burst_num: u64, "Burst counter when the snapshot was captured; 0 if no sensory traffic received yet",
                 timestamp_ms: i64, "Wall-clock millisecond timestamp when the snapshot was captured",
                 has_data: bool, "True when at least one area was captured",
-                total_areas: usize, "Total cortical areas with sensory input this burst",
-                total_neurons: usize, "Total samples across all sensory areas this burst",
+                total_areas: u32, "Total cortical areas with sensory input this burst",
+                total_neurons: u64, "Total samples across all sensory areas this burst",
                 areas: Vec<SensorTapArea>, "Per-area sensory samples, ordered as decoded by the burst loop",
             },
         },

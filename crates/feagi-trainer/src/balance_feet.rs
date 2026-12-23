@@ -2532,7 +2532,7 @@ pub struct DeviationAssist {
     /// Least-squares intercept of assistance on deviation. Null without deviation variance.
     pub intercept: Option<f64>,
     /// Points in the timeline.
-    pub n: usize,
+    pub n: u32,
     /// Means over the first 20% of the timeline.
     pub early: DeviationAssistMeans,
     /// Means over the last 20% of the timeline.
@@ -2572,7 +2572,7 @@ impl DeviationAssist {
             r,
             slope,
             intercept,
-            n,
+            n: u32::try_from(n).unwrap_or(u32::MAX),
             timeline,
         })
     }
@@ -16641,8 +16641,8 @@ mod tests {
             run.add((i % 10) as f64 / 10.0, 0.5, 1, 1.0);
         }
         let out = run.finish().expect("block");
-        assert!(out.n <= ASSIST_TIMELINE_MAX_POINTS);
-        assert!(out.n > ASSIST_TIMELINE_MAX_POINTS / 2);
+        assert!(out.n as usize <= ASSIST_TIMELINE_MAX_POINTS);
+        assert!(out.n as usize > ASSIST_TIMELINE_MAX_POINTS / 2);
         assert!(out.timeline.windows(2).all(|w| w[1].t_s > w[0].t_s));
         assert!(out.timeline.last().expect("last").t_s >= ASSIST_TIMELINE_MAX_POINTS as f64);
     }
