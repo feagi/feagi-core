@@ -90,3 +90,26 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     wait_for(&brain, LIST, json!([]));
     brain.stop();
 }
+
+#[test]
+fn programs_read_what_an_agent_registered_also_after_it_left() {
+    let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
+    let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
+
+    let all = ask(&brain, "/v1/agent/capabilities/all");
+    assert_eq!(
+        all,
+        json!({ "sends": { "agent_name": "sends", "capabilities": { "send_sensor_data": true, "sensory": true } } })
+    );
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=motor"), json!({}));
+    let with_units = ask(&brain, "/v1/agent/capabilities/all?include_device_registrations=true");
+    let registered = &with_units["sends"]["device_registrations"];
+    assert!(registered["input_units_and_encoder_properties"]["Proximity"].is_array(), "{with_units}");
+
+    sends.close();
+    wait_for(&brain, LIST, json!([]));
+    let stored = ask(&brain, "/v1/agent/sends/device_registrations");
+    assert_eq!(stored, json!({ "device_registrations": registered, "agent_id": "sends" }));
+    let unknown = ask(&brain, "/v1/agent/nobody/device_registrations");
+    assert_eq!(unknown["device_registrations"]["input_units_and_encoder_properties"], json!({}));
+}

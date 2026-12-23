@@ -1,9 +1,9 @@
 #[cfg(feature = "std")]
+mod agent_store;
+#[cfg(feature = "std")]
 pub mod designer_brain_server;
 #[cfg(feature = "std")]
 mod health;
-#[cfg(feature = "std")]
-pub mod legacy_registration;
 #[cfg(feature = "std")]
 pub mod old_formats;
 #[cfg(feature = "std")]
