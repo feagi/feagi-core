@@ -52,13 +52,14 @@ pub(super) async fn create_memory_input<FIQ: FeagiIndexQuantization>(
     source: CorticalIdentifier,
     memory: CorticalIdentifier,
     rules: &[MappingRule],
+    twin: Option<CorticalIdentifier>,
 ) -> Result<MappingApplied, EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let [rule] = rules else { return Err(Error::MemoryInputTakesNoSettings) };
     if !asks_for_nothing_else(rule) {
         return Err(Error::MemoryInputTakesNoSettings);
     }
-    let made = graph.create_memory_input(source, memory).await.map_err(|error| match error {
+    let made = graph.create_memory_input(source, memory, twin).await.map_err(|error| match error {
         CreateMemoryInputError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         CreateMemoryInputError::DestinationNotMemory(_) | CreateMemoryInputError::OwnSource(_) | CreateMemoryInputError::NoTwinPossible(_) => {
             Error::InvalidMapping

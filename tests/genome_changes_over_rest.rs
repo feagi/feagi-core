@@ -224,12 +224,9 @@ fn a_load_leaves_only_that_a_genome_was_loaded() {
 
 #[test]
 fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
-    let (_server, address) = start_server(start_genome());
+    let genome = start_genome().to_file_bytes().unwrap();
+    let (_server, address) = start_server(StorageGenome::from_file_bytes(&genome).unwrap());
     let health = || call(address, "GET", "/v1/system/health_check", None, None).1;
-    let start = std::time::Instant::now();
-    while health()["brain_regions_root"].is_null() {
-        assert!(start.elapsed() < std::time::Duration::from_secs(60), "{}", health());
-    }
     let root = health()["brain_regions_root"].clone();
     let mut last = 0;
     // Makes one request, and gives its reply and the entries it added
@@ -277,7 +274,7 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
     one(
         "PUT",
         mapping,
-        json!({"src_cortical_area": b, "dst_cortical_area": a, "mapping_string": [rule]}),
+        json!({"src_cortical_area": b, "dst_cortical_area": a, "mapping_string": [rule.clone()]}),
         "update_cortical_mapping",
     );
     let (_, copy) = one(
@@ -321,6 +318,58 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
         "set_simulation_timestep",
     );
 
+    let memory = json!({"cortical_name": "M", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [60, 0, 0], "brain_region_id": holder, "sub_group_id": "MEMORY"});
+    let m = one("POST", custom, memory, "create_cortical_areas").0["cortical_id"].clone();
+    let mut remember = rule.clone();
+    remember["morphology_id"] = json!("episodic_memory");
+    let (_, change) = one(
+        "PUT",
+        mapping,
+        json!({"src_cortical_area": a, "dst_cortical_area": m, "mapping_string": [remember]}),
+        "update_cortical_mapping",
+    );
+    assert!(change["operation"]["twin_cortical_id"].is_string(), "{change}");
+    let shape = |offset: i32| json!({"morphology_name": "w", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[offset, 0, 0]]}});
+    one("POST", "/v1/morphology/morphology", shape(1), "create_morphology");
+    one("PUT", "/v1/morphology/morphology", shape(2), "update_morphology");
+    one(
+        "PUT",
+        "/v1/morphology/rename",
+        json!({"old_morphology_id": "w", "new_morphology_id": "x"}),
+        "rename_morphology",
+    );
+    one(
+        "DELETE",
+        "/v1/morphology/morphology",
+        json!({"morphology_name": "x"}),
+        "delete_morphology",
+    );
+    let random = json!({"morphology_name": "y", "morphology_type": "randomizer", "morphology_parameters": {}});
+    one("POST", "/v1/morphology/morphology", random, "create_morphology");
+    let ports = json!({"title": "Q", "parent_region_id": root, "coordinate_2d": [9, 9], "coordinate_3d": [9, 9, 9]});
+    let q = one("POST", region, ports, "create_brain_region").0["region_id"].clone();
+    let inside = json!({"cortical_name": "D", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [80, 0, 0], "brain_region_id": q});
+    let d = one("POST", custom, inside, "create_cortical_areas").0["cortical_id"].clone();
+    let port = json!({d.as_str().unwrap(): {"kind": "Percentage"}});
+    one(
+        "PUT",
+        region,
+        json!({"region_id": q, "designated_inputs": [d], "port_encoding": port}),
+        "update_brain_region",
+    );
+    one(
+        "PUT",
+        region,
+        json!({"region_id": q, "port_encoding": {d.as_str().unwrap(): null}}),
+        "update_brain_region",
+    );
+    one(
+        "POST",
+        "/v1/modulator/modulator?modulator_id=Kept",
+        json!({"type": "synaptic.gate", "magnitude_percent": 50.0, "effect_duration_bursts": 2, "rest_bursts": 1, "graded": false}),
+        "create_modulator",
+    );
+
     let (_, change) = one("DELETE", area, json!({"cortical_id": a}), "delete_cortical_area");
     assert!(change["before"]["area"]["area_type"].is_string(), "{change}");
     // A refused edit and one of nothing add no entry
@@ -332,4 +381,175 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
     assert_eq!(edit("DELETE", "/v1/cortical_mapping/mapping", nothing).2.len(), 0);
     let (_, page) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
     assert_eq!(health()["genome_change_sequence"], page["latest_sequence"], "{page}");
+
+    // Replayed in order on a copy of the start genome, the changes make the same brain, and only once
+    let (_, page) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
+    let recorded = page["changes"].as_array().expect("a page");
+    let (_other_server, other) = start_server(StorageGenome::from_file_bytes(&genome).unwrap());
+    let apply = |change: &Value| call(other, "POST", "/v1/genome/changes/apply", Some(change), None);
+    for change in recorded {
+        let (status, reply) = apply(change);
+        assert_eq!((status, &reply["status"]), (200, &json!("applied")), "{reply} {change}");
+    }
+    let seen = |address: SocketAddr| {
+        let health = call(address, "GET", "/v1/system/health_check", None, None).1;
+        let hashes = ["brain_regions", "cortical_areas", "brain_geometry", "morphologies", "cortical_mappings"];
+        let hashes: Vec<Value> = hashes.iter().map(|part| health[format!("{part}_hash")].clone()).collect();
+        let modulators = call(address, "GET", "/v1/modulator/modulators", None, None);
+        let timestep = call(address, "GET", "/v1/burst_engine/simulation_timestep", None, None);
+        assert_eq!((modulators.0, timestep.0), (200, 200), "{modulators:?} {timestep:?}");
+        (hashes, modulators, timestep)
+    };
+    let start = std::time::Instant::now();
+    while seen(address) != seen(other) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "{:?} {:?}",
+            seen(address),
+            seen(other)
+        );
+    }
+    for change in recorded {
+        assert_eq!(apply(change).1, json!({"status": "already_applied", "sequence": null}), "{change}");
+    }
+    let (_, copied) = call(other, "GET", "/v1/genome/changes?since=0", None, None);
+    assert_eq!(copied["latest_sequence"], page["latest_sequence"], "{copied}");
+    assert_eq!(copied["changes"][0]["origin"], "replayed", "{copied}");
+    assert_eq!(copied["changes"][0]["change_id"], recorded[0]["change_id"], "{copied}");
+    // A change that doesn't fit is refused and records nothing
+    let mut misfit = recorded[0].clone();
+    misfit["change_id"] = json!("another");
+    let (status, reply) = apply(&misfit);
+    assert_eq!(status, 409, "{reply}");
+    assert!(reply["error_data"]["Conflict"].is_string(), "{reply}");
+    let (_, after) = call(other, "GET", "/v1/genome/changes?since=0", None, None);
+    assert_eq!(after["latest_sequence"], copied["latest_sequence"], "{after}");
+}
+
+/// Replays all of `from` on `to`, and waits until both brains read the same
+fn replay_matches(from: SocketAddr, to: SocketAddr) {
+    let (_, page) = call(from, "GET", "/v1/genome/changes?since=0", None, None);
+    assert_eq!(page["has_more"], false, "{page}");
+    for change in page["changes"].as_array().expect("a page") {
+        let (status, reply) = call(to, "POST", "/v1/genome/changes/apply", Some(change), None);
+        assert_eq!((status, &reply["status"]), (200, &json!("applied")), "{reply} {change}");
+    }
+    let seen = |address: SocketAddr| {
+        let health = call(address, "GET", "/v1/system/health_check", None, None).1;
+        let hashes = ["brain_regions", "cortical_areas", "brain_geometry", "morphologies", "cortical_mappings"];
+        let hashes: Vec<Value> = hashes.iter().map(|part| health[format!("{part}_hash")].clone()).collect();
+        let areas = call(address, "GET", "/v1/cortical_area/cortical_area_id_list", None, None).1;
+        let mut ids: Vec<String> = areas["cortical_ids"].as_array().expect("ids").iter().map(Value::to_string).collect();
+        ids.sort();
+        let properties: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                let body = json!({"cortical_id": serde_json::from_str::<Value>(id).unwrap()});
+                let (status, reply) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&body), None);
+                assert_eq!(status, 200, "{reply}");
+                reply
+            })
+            .collect();
+        (hashes, ids, properties)
+    };
+    let start = std::time::Instant::now();
+    while seen(from) != seen(to) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}\n{:?}", seen(from), seen(to));
+    }
+}
+
+#[test]
+fn several_deletes_group_moves_and_unit_resizes_replay() {
+    let genome = start_genome().to_file_bytes().unwrap();
+    let (_server, address) = start_server(StorageGenome::from_file_bytes(&genome).unwrap());
+    let root = call(address, "GET", "/v1/system/health_check", None, None).1["brain_regions_root"].clone();
+    let ok = |method: &str, path: &str, body: Value| -> Value {
+        let (status, reply) = call(address, method, path, Some(&body), None);
+        assert_eq!(status, 200, "{method} {path} {body} {reply}");
+        reply
+    };
+    let area = "/v1/cortical_area/cortical_area";
+
+    let holder = json!({"title": "P", "parent_region_id": root, "coordinate_2d": [50, 0], "coordinate_3d": [50, 0, 0]});
+    let holder = ok("POST", "/v1/region/region", holder)["region_id"].clone();
+    let new_area = |name: &str, x: i32, kind: Option<&str>| {
+        let mut body = json!({"cortical_name": name, "cortical_dimensions": [1, 1, 1], "coordinates_3d": [x, 0, 0], "brain_region_id": holder});
+        if let Some(kind) = kind {
+            body["sub_group_id"] = json!(kind);
+        }
+        ok("POST", "/v1/cortical_area/custom_cortical_area", body)["cortical_id"].clone()
+    };
+    let (a, b, m) = (new_area("A", 0, None), new_area("B", 20, None), new_area("M", 40, Some("MEMORY")));
+    let rule =
+        |name: &str| json!({"morphology_id": name, "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false});
+    let mapping = "/v1/cortical_mapping/mapping_properties";
+    ok(
+        "PUT",
+        mapping,
+        json!({"src_cortical_area": a, "dst_cortical_area": m, "mapping_string": [rule("episodic_memory")]}),
+    );
+    ok(
+        "PUT",
+        mapping,
+        json!({"src_cortical_area": b, "dst_cortical_area": a, "mapping_string": [rule("All to All")]}),
+    );
+
+    // Two groups of a unit of one area, then they swap, and both are made larger
+    let unit = |key: &str, group: u16, devices: u32, extra: Value| {
+        let mut body = json!({
+            "cortical_id": key, "cortical_type": "IPU", "group_id": group, "device_count": devices,
+            "coordinates_3d": [0, 20 + 40 * i32::from(group), 0], "data_type_configs_by_subunit": {},
+        });
+        for (name, value) in extra.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        ok("POST", area, body)
+    };
+    let sized = |x: u32| json!({"per_device_dimensions": [x, 1, 10], "data_type_configs_by_subunit": {"0": 10}});
+    let first = unit("imis", 0, 1, sized(4))["cortical_id"].clone();
+    let second = unit("imis", 1, 1, sized(2))["cortical_id"].clone();
+    let moves = json!({"moves": [{"cortical_id": first, "group_id": 1}, {"cortical_id": second, "group_id": 0}]});
+    let moved = ok("POST", "/v1/cortical_area/move_groups", moves);
+    assert_eq!(moved["moved"].as_array().map(Vec::len), Some(2), "{moved}");
+    unit("imis", 1, 3, sized(4));
+    unit("imis", 0, 1, sized(5));
+    // A unit of several areas
+    let every_area = json!({"data_type_configs_by_subunit": (0..9).map(|area| (area.to_string(), 9)).collect::<std::collections::BTreeMap<_, _>>()});
+    unit("isvi", 0, 1, every_area.clone());
+    unit("isvi", 0, 2, every_area);
+
+    let several = json!({"cortical_ids": [b, a, m]});
+    ok("DELETE", "/v1/cortical_area/multi/cortical_area", several);
+
+    let (_, page) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
+    println!(
+        "{}",
+        page["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|change| format!("{}\n", change["operation"]))
+            .collect::<String>()
+    );
+    let (_other_server, other) = start_server(StorageGenome::from_file_bytes(&genome).unwrap());
+    replay_matches(address, other);
+}
+
+#[test]
+fn a_change_from_before_a_load_that_no_longer_fits_is_refused() {
+    let genome = start_genome().to_file_bytes().unwrap();
+    let (_server, address) = start_server(StorageGenome::from_file_bytes(&genome).unwrap());
+    let shape = |offset: i32| json!({"morphology_name": "v", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[offset, 0, 0]]}});
+    for (method, offset) in [("POST", 0), ("PUT", 1)] {
+        let (status, reply) = call(address, method, "/v1/morphology/morphology", Some(&shape(offset)), None);
+        assert_eq!(status, 200, "{reply}");
+    }
+    let update = call(address, "GET", "/v1/genome/changes?since=1", None, None).1["changes"][0].clone();
+    let (status, reply) = send(address, "POST", "/v1/genome/upload", &genome, None);
+    assert_eq!(status, 200, "{reply}");
+    let (status, reply) = call(address, "POST", "/v1/genome/changes/apply", Some(&update), None);
+    assert_eq!(status, 409, "{reply}");
+    assert!(reply["error_data"]["Conflict"].is_string(), "{reply}");
+    let page = call(address, "GET", "/v1/genome/changes?since=0", None, None).1;
+    assert_eq!(page["latest_sequence"], 3, "{page}");
 }

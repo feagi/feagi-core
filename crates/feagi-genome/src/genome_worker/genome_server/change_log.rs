@@ -26,12 +26,15 @@ pub const MAX_ENTRY_BYTES: usize = 1024 * 1024;
 #[serde(rename_all = "snake_case")]
 pub enum ChangeOrigin {
     Local,
+    /// Made on another brain and replayed here
+    Replayed,
 }
 
 /// What made a change
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeSource {
+    #[default]
     Request,
 }
 
@@ -342,8 +345,25 @@ pub(crate) struct ChangesSince {
 
 struct StoredChange {
     sequence: u64,
+    change_id: String,
     /// A [`GenomeChange`] as JSON, so the limit on bytes is exact
     text: String,
+}
+
+/// What an entry is stamped with beside what it says
+struct Stamp {
+    change_id: String,
+    group_id: String,
+    timestamp_ms: i64,
+    agent_id: Option<String>,
+    origin: ChangeOrigin,
+    source: ChangeSource,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Held by the genome manager
@@ -352,9 +372,60 @@ pub(crate) struct ChangeLog {
     entries: VecDeque<StoredChange>,
     bytes: usize,
     latest_sequence: u64,
+    replaying: Option<Replaying>,
+}
+
+/// The change of another brain that is being replayed
+pub(crate) struct ReplayedChange {
+    pub change_id: String,
+    pub group_id: String,
+    pub timestamp_ms: i64,
+    pub agent_id: Option<String>,
+    pub source: ChangeSource,
+}
+
+struct Replaying {
+    change: ReplayedChange,
+    made: Vec<(GenomeChangeOperation, Option<ChangeSnapshot>, Option<ChangeSnapshot>)>,
 }
 
 impl ChangeLog {
+    /// Whether a change of this ID is held
+    pub fn contains(&self, change_id: &str) -> bool {
+        self.entries.iter().any(|change| change.change_id == change_id)
+    }
+
+    /// What is recorded from now until [`Self::finish_replay`] is what replaying `change` did
+    pub fn begin_replay(&mut self, change: ReplayedChange) {
+        self.replaying = Some(Replaying { change, made: Vec::new() });
+    }
+
+    /// Records what replaying did, and gives the sequence of the change. A change made only in part gets new IDs, so it isn't known
+    pub fn finish_replay(&mut self, completed: bool) -> Option<u64> {
+        let Replaying { change, made } = self.replaying.take()?;
+        let mut sequence = None;
+        for (number, (operation, before, after)) in made.into_iter().enumerate() {
+            let is_the_change = completed && number == 0;
+            let change_id = if is_the_change {
+                change.change_id.clone()
+            } else {
+                uuid::Uuid::now_v7().to_string()
+            };
+            let group_id = change.group_id.clone();
+            let stamp = Stamp {
+                change_id,
+                group_id,
+                timestamp_ms: change.timestamp_ms,
+                agent_id: change.agent_id.clone(),
+                origin: ChangeOrigin::Replayed,
+                source: change.source,
+            };
+            let added = self.add(stamp, operation, before, after);
+            sequence = sequence.or(is_the_change.then_some(added));
+        }
+        sequence
+    }
+
     /// What the changes of one request share
     pub fn new_group() -> String {
         uuid::Uuid::now_v7().to_string()
@@ -391,20 +462,36 @@ impl ChangeLog {
         before: Option<ChangeSnapshot>,
         after: Option<ChangeSnapshot>,
     ) {
-        let sequence = self.latest_sequence + 1;
+        if let Some(replaying) = &mut self.replaying {
+            replaying.made.push((operation, before, after));
+            return;
+        }
         let change_id = uuid::Uuid::now_v7().to_string();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX));
-        let mut change = GenomeChange {
-            sequence,
-            group_id: group_id.map_or_else(|| change_id.clone(), str::to_string),
+        let group_id = group_id.map_or_else(|| change_id.clone(), str::to_string);
+        let agent_id = agent_id.map(|id| id.as_str().to_string());
+        let stamp = Stamp {
             change_id,
-            timestamp_ms: now,
-            recorded_at_ms: now,
-            agent_id: agent_id.map(|id| id.as_str().to_string()),
+            group_id,
+            timestamp_ms: now_ms(),
+            agent_id,
             origin: ChangeOrigin::Local,
             source: ChangeSource::Request,
+        };
+        self.add(stamp, operation, before, after);
+    }
+
+    fn add(&mut self, stamp: Stamp, operation: GenomeChangeOperation, before: Option<ChangeSnapshot>, after: Option<ChangeSnapshot>) -> u64 {
+        let sequence = self.latest_sequence + 1;
+        let change_id = stamp.change_id.clone();
+        let mut change = GenomeChange {
+            sequence,
+            change_id: stamp.change_id,
+            group_id: stamp.group_id,
+            timestamp_ms: stamp.timestamp_ms,
+            recorded_at_ms: now_ms(),
+            agent_id: stamp.agent_id,
+            origin: stamp.origin,
+            source: stamp.source,
             replayable: !matches!(operation, GenomeChangeOperation::GenomeLoaded { .. }),
             targets: operation.targets(),
             operation,
@@ -424,7 +511,7 @@ impl ChangeLog {
         match text {
             Ok(text) => {
                 self.bytes += text.len();
-                self.entries.push_back(StoredChange { sequence, text });
+                self.entries.push_back(StoredChange { sequence, change_id, text });
             }
             Err(error) => feagi_error!(component::GENOME, "A genome change could not be recorded. {error}"),
         }
@@ -432,6 +519,7 @@ impl ChangeLog {
             let Some(oldest) = self.entries.pop_front() else { break };
             self.bytes -= oldest.text.len();
         }
+        sequence
     }
 
     /// At most `limit` entries after `since`, oldest first
@@ -556,8 +644,8 @@ mod tests {
     }
 
     #[test]
-    fn a_held_entry_is_a_number_and_a_text() {
-        assert_eq!(size_of::<StoredChange>(), size_of::<u64>() + size_of::<String>());
+    fn a_held_entry_is_a_number_and_two_texts() {
+        assert_eq!(size_of::<StoredChange>(), size_of::<u64>() + 2 * size_of::<String>());
     }
 }
 

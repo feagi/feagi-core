@@ -397,9 +397,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         positioning: GenomeObjectPositioning,
         parent_region: BrainRegionID,
         spawning_request: CorticalTypedSpawningRequest<FIQ>,
+        id: Option<CorticalIdentifier>,
     ) -> Result<CorticalIdentifier, CreateCorticalAreaError<FIQ>> {
         let result = self
-            .create_cortical_area_edit(metadata, positioning, parent_region, spawning_request)
+            .create_cortical_area_edit(metadata, positioning, parent_region, spawning_request, id)
             .await;
         self.refresh_ports();
         result
@@ -411,6 +412,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         positioning: GenomeObjectPositioning,
         parent_region: BrainRegionID,
         spawning_request: CorticalTypedSpawningRequest<FIQ>,
+        id: Option<CorticalIdentifier>,
     ) -> Result<CorticalIdentifier, CreateCorticalAreaError<FIQ>> {
         if self.is_engine_damaged {
             return Err(GenomeConnectomeEditError::EngineDamaged.into());
@@ -424,7 +426,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if !is_allowed {
             return Err(CreateCorticalAreaError::RegionNotAllowed(allowed_regions));
         }
-        let cortical_id = spawning_request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)?;
+        let cortical_id = match id {
+            Some(id) => id,
+            None => spawning_request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)?,
+        };
         if self.contains_cortical_area_id(&cortical_id) {
             return Err(CreateCorticalAreaError::CollidingCorticalID(cortical_id));
         }

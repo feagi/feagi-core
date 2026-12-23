@@ -2,7 +2,8 @@
 //!
 //! Converted from the old `genome` endpoints.
 
-use crate::genome_worker::genome_server::change_log::GenomeChange;
+use crate::genome_worker::genome_server::change_log::{ChangeSnapshot, ChangeSource, GenomeChange, GenomeChangeOperation};
+use crate::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
@@ -86,6 +87,37 @@ pub struct CorticalTemplate {
 }
 
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+
+/// What replaying a change did
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeApplyStatus {
+    Applied,
+    /// A change of this ID is held, so nothing was done
+    AlreadyApplied,
+}
+
+/// Why a change doesn't fit, cut off if it is longer
+pub type ChangeConflictReason = heapless::String<160>;
+
+/// Why a change could not be replayed. Written by hand, as one of them says why
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum ApplyChangeError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("change_id and group_id must have 1 to 128 bytes")]
+    InvalidId,
+    #[error("This change can't be replayed")]
+    NotReplayable,
+    /// An ID is taken, or something the change touches is not there
+    #[error("The change doesn't fit this brain: {0}")]
+    Conflict(ChangeConflictReason),
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ApplyChangeError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 
 define_request_message_category! {
     category_name: "Genome",
@@ -205,6 +237,26 @@ define_request_message_category! {
         },
     },
     create: {
+        "ChangesApply": {
+            path: "changes/apply",
+            description: "Make a change recorded on another brain, with the same IDs. An entry of genome/changes can be sent as it is",
+            alloc_only: true,
+            payload: {
+                change_id: String, "ID of the change. One that is held already does nothing",
+                group_id: String, "What the changes of one request share",
+                timestamp_ms: i64, "When it was made",
+                agent_id: Option<ChangeAuthorId>, "Who made it",
+                source: Option<ChangeSource>, "request if not given",
+                replayable: Option<bool>, "A change that says false is refused",
+                operation: GenomeChangeOperation, "What was done",
+                after: Option<ChangeSnapshot>, "What it was afterwards, for settings the operation doesn't hold",
+            },
+            response: {
+                status: ChangeApplyStatus, "applied or already_applied",
+                sequence: Option<u64>, "Where the change is recorded here, if it was applied now",
+            },
+            error: ApplyChangeError,
+        },
         "AmalgamationDestination": {
             path: "amalgamation_destination",
             description: "Confirm the pending amalgamation by placing it into a new brain region at the given origin",

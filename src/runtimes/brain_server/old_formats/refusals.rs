@@ -22,7 +22,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError, CreateResetFeagiRequestMessageError,
-    ReadChangesFeagiRequestMessageError,
+    ReadChangesFeagiRequestMessageError, ApplyChangeError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CreateAfferentsFeagiRequestMessageError, CreateEfferentsFeagiRequestMessageError, CreateManualStimulationFeagiRequestMessageError,
@@ -284,6 +284,17 @@ enum SizeData<'a, Error: Serialize> {
     },
     #[serde(untagged)]
     AsIs(&'a Error),
+}
+
+impl WriteRefusal<ApplyChangeError> for OldFormats {
+    fn write(error: &ApplyChangeError) -> Refusal {
+        let status = match error {
+            ApplyChangeError::Conflict(_) => 409,
+            ApplyChangeError::NotImplemented => 501,
+            ApplyChangeError::InvalidId | ApplyChangeError::NotReplayable => 400,
+        };
+        refusal(status, error, matches!(error, ApplyChangeError::Conflict(_)).then_some(error))
+    }
 }
 
 impl WriteRefusal<CreateCustomCorticalAreaFeagiRequestMessageError> for OldFormats {

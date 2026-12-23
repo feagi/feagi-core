@@ -2,6 +2,7 @@ pub mod agent;
 mod area_parameters;
 pub mod burst_engine;
 pub mod connectome;
+mod change_apply;
 pub mod cortical_area;
 pub mod cortical_mapping;
 pub mod genome;

@@ -2,6 +2,7 @@
 
 use crate::basis::cortical_unit::{AreaCoding, Frames, Unit};
 use crate::genome_worker::genome_server::change_log::{ChangeLog, MAX_ENTRIES};
+use crate::genome_worker::genome_server::response_processing::change_apply::apply_change;
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::requests::categories::genome::CreateCloneFeagiRequestMessageResponse;
@@ -13,15 +14,16 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 
 pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    designer: &GenomeDesigner<FIQ>,
+    graph: &mut GenomeDesigner<FIQ>,
     // Of the last upload or save, empty before one
     file_name: &str,
-    changes: &ChangeLog,
+    changes: &mut ChangeLog,
 ) -> bool {
     responder
         .try_process_next(async |request: GenomeRequests| match &request {
             GenomeRequests::Nothing => GenomeResponses::Nothing,
             GenomeRequests::ReadChanges(m) => GenomeResponses::ReadChanges(changes_after(changes, m.since, m.limit)),
+            GenomeRequests::CreateChangesApply(m) => GenomeResponses::CreateChangesApply(apply_change(graph, changes, m).await),
             GenomeRequests::ReadCorticalTemplate(_) => {
                 let templates = unit_codes::sensors()
                     .chain(unit_codes::motors())
@@ -50,7 +52,7 @@ pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
                 genome_file_name: file_name.to_string(),
             })),
             GenomeRequests::ReadName(_) => GenomeResponses::ReadName(Ok(ReadNameFeagiRequestMessageResponse {
-                name: designer.get_root_brain_region().0.get_metadata().name.clone(),
+                name: graph.get_root_brain_region().0.get_metadata().name.clone(),
             })),
             _ => GenomeRequestCategory::not_implemented_response(&request),
         })
