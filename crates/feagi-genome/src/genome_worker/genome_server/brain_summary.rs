@@ -27,8 +27,8 @@ pub struct BrainSummary {
     pub cortical_areas: u64,
     /// Counted as `connectome/stats` does
     pub neurons: u64,
-    /// Counted as `connectome/synapse_count` does
-    pub synapses: u64,
+    /// Counted as `connectome/synapse_count` does, with the learned ones as the engine last gave them. None until it first has
+    pub synapses: Option<u64>,
     /// Between two bursts, as asked for and not as measured
     pub simulation_timestep: Duration,
     /// Also true while the bursts are paused
@@ -50,7 +50,7 @@ impl Recyclable for BrainSummary {
         Self {
             cortical_areas: 0,
             neurons: 0,
-            synapses: 0,
+            synapses: None,
             simulation_timestep: Duration::ZERO,
             burst_engine_answers: false,
             genome_loaded_at: SystemTime::UNIX_EPOCH,
@@ -80,7 +80,7 @@ pub(crate) async fn answer_brain_summary<FIQ: FeagiIndexQuantization>(
         .try_process_next(async |_question| BrainSummary {
             cortical_areas: genome.get_cortical_areas().len() as u64,
             neurons: genome.get_cortical_areas().values().map(|(area, _)| neuron_count_of(area)).sum(),
-            synapses: genome.total_synapse_count(),
+            synapses: genome.knows_learned_synapses().then(|| genome.total_synapse_count()),
             simulation_timestep: genome.get_target_frequency().duration_between_ticks(),
             burst_engine_answers: burst_metrics.engine_answers(),
             genome_loaded_at,

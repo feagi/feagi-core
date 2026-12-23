@@ -76,6 +76,20 @@ pub(crate) struct CorticalAreaExtraProperties {
     /// Names of the modulators that act on the area, in the order their effects are combined. Left out if there are none
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
+    /// Memory areas only: each source area that is played back, to the area that plays it. Left out if there are none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_twin_areas: Option<HashMap<CorticalIdentifierBase64, CorticalIdentifierBase64>>,
+    /// Memory areas only: the synapses learned toward each area. Left out if there are none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub associative_mappings: Option<HashMap<CorticalIdentifierBase64, AssociativeMapping>>,
+}
+
+/// What a memory area has learned toward one area
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AssociativeMapping {
+    /// Both as wide as every other synapse count of a reply, whatever the brain is quantized with
+    pub synapse_count: u64,
+    pub synapse_limit: u64,
 }
 
 /// A mapping rule sent back by an edit of an area: the keys of [`MappingRule`], every whole number read as `f64` so 3.0 is 3
@@ -180,6 +194,11 @@ pub(crate) struct SentExtraProperties {
     pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<SentRule>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_twin_areas: Option<HashMap<CorticalIdentifierBase64, CorticalIdentifierBase64>>,
+    /// Accepted and not compared: the counts grow while the brain learns
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub associative_mappings: Option<HashMap<CorticalIdentifierBase64, AssociativeMapping>>,
     #[serde(flatten)]
     pub unknown: UnknownKeys,
 }
@@ -194,6 +213,7 @@ impl SentExtraProperties {
         };
         self.unknown.0.is_empty()
             && self.modulators == now.modulators
+            && self.memory_twin_areas == now.memory_twin_areas
             && self.cortical_mapping_dst.len() == now.cortical_mapping_dst.len()
             && self.cortical_mapping_dst.iter().all(same_rules)
     }

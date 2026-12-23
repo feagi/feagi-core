@@ -508,8 +508,26 @@ struct PlasticityChange<FIQ: FeagiIndexQuantization> {
 //endregion
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// How many synapses the mapping from one area to another has. 0 if they have none
+    /// How many synapses the mapping from one area to another has, the learned ones included. 0 if they have none
     pub(crate) fn mapping_synapse_count(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> u64 {
+        let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
+        let learned = self.learned_mappings.contains_key(&learned).then(|| self.learned_synapses.get(&learned)).flatten();
+        self.wired_synapse_count(source, destination) + learned.map_or(0, |&(count, _)| count.quant_to_u64_unchecked())
+    }
+
+    /// The synapses of the learned mapping of a pair and the most it holds. None if the pair has none
+    pub(crate) fn learned_synapse_counts(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<(FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)> {
+        let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
+        self.learned_mappings.contains_key(&learned).then(|| self.learned_synapses.get(&learned)).flatten().copied()
+    }
+
+    /// If an area is an end of a learned mapping, so that its counts grow while the brain learns
+    pub(crate) fn has_learned_synapses(&self, id: CorticalIdentifier) -> bool {
+        self.learned_mappings.keys().any(|pair| pair.source == id || pair.destination == id)
+    }
+
+    /// The synapses the rules made
+    fn wired_synapse_count(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> u64 {
         let Some((mapping, _)) = self.mappings_voxel_to_voxel.get(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) else { return 0 };
         mapping
             .get_mappings()
@@ -523,7 +541,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// How many synapses all mappings together have
     pub(crate) fn total_synapse_count(&self) -> u64 {
-        self.mappings_voxel_to_voxel.keys().map(|pair| self.mapping_synapse_count(pair.source, pair.destination)).sum()
+        let wired: u64 = self.mappings_voxel_to_voxel.keys().map(|pair| self.wired_synapse_count(pair.source, pair.destination)).sum();
+        let learned = self.learned_synapses.iter().filter(|(pair, _)| self.learned_mappings.contains_key(*pair));
+        wired + learned.map(|(_, &(count, _))| count.quant_to_u64_unchecked()).sum::<u64>()
     }
 
     /// The layout of the voxels of an area. None if it has none, or does not exist

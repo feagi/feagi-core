@@ -138,6 +138,7 @@ create_step_and_result_enums! {
     CheckRemovals: ConnectomeEditCheckRemovals<FIQ> => ConnectomeEditResultantCheckRemovals,
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
     QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
+    QueryLearnedSynapses: ConnectomeEditQueryLearnedSynapses => ConnectomeEditResultantQueryLearnedSynapses<FIQ>,
     QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
     QueryMemories: ConnectomeEditQueryMemories<FIQ> => ConnectomeEditResultantQueryMemories,
     QueryMemory: ConnectomeEditQueryMemory<FIQ> => ConnectomeEditResultantQueryMemory,
@@ -151,7 +152,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
     /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryMemoryArea(_) => {
+            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapses(_) | Self::QueryMemoryArea(_) => {
                 false
             }
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
@@ -288,6 +289,29 @@ pub struct LearnedMappingReport {
 /// None: there is no learned mapping between these two areas
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantQueryLearnedMapping(pub Option<LearnedMappingReport>);
+
+/// The most learned mappings in one answer
+pub const MOST_PER_LEARNED_PAGE: usize = 128;
+
+/// Asks how many synapses every learned mapping holds, a page at a time. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditQueryLearnedSynapses {
+    /// Mappings to pass over. A fixed type, as in the paged memory questions: a number of mappings has no quantization type
+    pub skip: u32,
+}
+
+/// The synapses of one learned mapping
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LearnedSynapses<FIQ: FeagiIndexQuantization> {
+    pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub count: FIQ::SynapseIndexCountQuant,
+    /// The most it holds
+    pub limit: FIQ::SynapseIndexCountQuant,
+}
+
+/// Fewer than a full page: there are no more
+pub struct ConnectomeEditResultantQueryLearnedSynapses<FIQ: FeagiIndexQuantization>(pub heapless::Vec<LearnedSynapses<FIQ>, MOST_PER_LEARNED_PAGE>);
 
 //endregion
 

@@ -169,6 +169,7 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
     if !CSTProcessingMemory::owns_cortical_identifier(&id) {
         return Err(Error::NotAMemoryArea);
     }
+    graph.refresh_learned_synapses().await;
     let info = cortical_area_info(graph, &id).ok_or(Error::CorticalAreaNotFound)?;
     let page = request.page.unwrap_or(0);
     let page_size = request.page_size.unwrap_or(PAGE_SIZE).clamp(1, LARGEST_PAGE_SIZE);
@@ -180,7 +181,6 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
         .flatten()
         .ok_or(Error::IntrospectionUnavailable)?;
     let report = held.area;
-    let (links_in, links_out) = links_of(graph, id).await.map_err(|_| Error::IntrospectionUnavailable)?;
     let mut upstream: Vec<u32> = graph
         .memory_inputs
         .keys()
@@ -205,8 +205,8 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
         upstream_cortical_area_indices: upstream,
         // Each memory is one pattern
         upstream_pattern_cache_size: u64::from(report.memories),
-        incoming_synapse_count: info.incoming_synapse_count + links_in,
-        outgoing_synapse_count: info.outgoing_synapse_count + links_out,
+        incoming_synapse_count: info.incoming_synapse_count,
+        outgoing_synapse_count: info.outgoing_synapse_count,
         total_memory_neuron_ids: u64::from(report.memories),
         page,
         page_size,
@@ -214,31 +214,4 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
         has_more: skip.saturating_add(page_size) < report.memories,
         memories: held.memories.iter().map(memory_item).collect(),
     })
-}
-
-/// Learned links into and out of an area
-async fn links_of<FIQ: FeagiIndexQuantization>(
-    graph: &mut GenomeDesigner<FIQ>,
-    id: CorticalIdentifier,
-) -> Result<(u64, u64), GenomeConnectomeEditError<FIQ>> {
-    let pairs: Vec<(CorticalIdentifier, CorticalIdentifier)> = graph
-        .get_learned_mappings()
-        .keys()
-        .filter(|pair| pair.source == id || pair.destination == id)
-        .map(|pair| (pair.source, pair.destination))
-        .collect();
-    let (mut links_in, mut links_out) = (0, 0);
-    for (source, destination) in pairs {
-        let links = graph
-            .query_learned_mapping(source, destination)
-            .await?
-            .map_or(0, |report| u64::from(report.links));
-        if destination == id {
-            links_in += links;
-        }
-        if source == id {
-            links_out += links;
-        }
-    }
-    Ok((links_in, links_out))
 }

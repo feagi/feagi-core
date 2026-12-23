@@ -218,7 +218,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         core::mem::size_of::<Self>() + pieces * Piece::<FIQ>::bytes_always(source_slots, destination_slots)
     }
 
-    fn report(&self) -> LearnedMappingReport {
+    pub(super) fn report(&self) -> LearnedMappingReport {
         LearnedMappingReport {
             links: self.links_in_use(),
             most_links: self.most_links,
