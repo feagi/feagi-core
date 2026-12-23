@@ -1,6 +1,7 @@
 //! The file routes of genomes: the REST side of the genome manager's channel for them
 
 use crate::runtimes::brain_server::genome_old::{convert, ConversionError, ConversionReport, ConversionSummary};
+use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
 use feagi_genome::genome_worker::genome_server::genome_file::{GenomeFileAnswer, GenomeFileError, GenomeFileRequest, GenomeFileRequester};
 use feagi_genome::genome_worker::genome_server::genome_load::{
@@ -27,6 +28,8 @@ const UPLOAD_PATH: &str = "/v1/genome/upload";
 /// The type of a new genome file
 const GENOME_CONTENT_TYPE: &str = "application/vnd.feagi.genome";
 const JSON_CONTENT_TYPE: &str = "application/json";
+/// What a downloaded region is to be called
+const REGION_FILE_HEADER: (&str, &str) = ("Content-Disposition", "attachment; filename=\"feagi_region.genome\"");
 
 /// What the file routes work with
 #[derive(Clone)]
@@ -64,6 +67,12 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
                 path: "/v1/genome/download",
                 body: FileBody::Ignored,
                 handle: download,
+            },
+            FileRoute {
+                method: "GET",
+                path: "/v1/genome/download_region",
+                body: FileBody::Ignored,
+                handle: download_region,
             },
             FileRoute {
                 method: "POST",
@@ -202,11 +211,27 @@ struct BuiltInReply {
 }
 
 fn download(routes: &GenomeRoutes, _query: &str, _body: Vec<u8>) -> FileResponse {
-    match routes.genome_files.ask(GenomeFileRequest::Give) {
+    genome_file(routes, GenomeFileRequest::Give, None)
+}
+
+fn download_region(routes: &GenomeRoutes, query: &str, _body: Vec<u8>) -> FileResponse {
+    let Some(region) = query_value(query, "region_id").filter(|region| !region.is_empty()) else {
+        return failure(GenomeFileError::RegionIdMissing);
+    };
+    let Ok(region) = BrainRegionID::try_from_uuid_str(&region) else {
+        return failure(GenomeFileError::UnknownRegion);
+    };
+    let (name, value) = REGION_FILE_HEADER;
+    genome_file(routes, GenomeFileRequest::GiveRegion { region }, Some((name, value.to_string())))
+}
+
+/// Asks for a genome file and answers with it
+fn genome_file(routes: &GenomeRoutes, request: GenomeFileRequest, header: Option<(&'static str, String)>) -> FileResponse {
+    match routes.genome_files.ask(request) {
         GenomeFileAnswer::File(bytes) => FileResponse {
             status: 200,
             content_type: GENOME_CONTENT_TYPE,
-            header: None,
+            header,
             body: bytes,
         },
         GenomeFileAnswer::Failed(error) => failure(error),
@@ -320,6 +345,12 @@ fn failure(error: GenomeFileError) -> FileResponse {
             400,
             "GenomeIdNotSupported",
             "A genome file holds no genome ID. Save without genome_id. Nothing was written",
+        ),
+        GenomeFileError::RegionIdMissing => (400, "RegionIdMissing", "Name the region with region_id. The brain is unchanged"),
+        GenomeFileError::UnknownRegion => (
+            400,
+            "UnknownRegion",
+            "The brain has no region with this region_id. The brain is unchanged",
         ),
     };
     error_reply(status, name, message)

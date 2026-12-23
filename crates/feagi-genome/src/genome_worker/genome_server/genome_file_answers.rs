@@ -1,6 +1,8 @@
 //! How the genome manager answers questions about genome files
 
+use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::storage::GenomeStorageLite;
 use crate::genome_worker::genome_server::genome_file::{
     file_bytes, save_target, write_genome_file, GenomeFileAnswer, GenomeFileError, GenomeFileReply, GenomeFileRequest, GenomeFileResponder,
 };
@@ -79,15 +81,8 @@ impl GenomeFiles {
         match request {
             // Handled above
             GenomeFileRequest::Load { .. } => {}
-            GenomeFileRequest::Give => {
-                let genome = designer.to_storage();
-                spawn("feagi-genome-download", move || {
-                    reply.send(match file_bytes(genome) {
-                        Ok(bytes) => GenomeFileAnswer::File(bytes),
-                        Err(error) => GenomeFileAnswer::Failed(error),
-                    });
-                });
-            }
+            GenomeFileRequest::Give => give(designer.to_storage(), None, reply),
+            GenomeFileRequest::GiveRegion { region } => give(designer.to_storage(), Some(region), reply),
             GenomeFileRequest::Save {
                 file_path,
                 genome_title,
@@ -131,6 +126,20 @@ impl GenomeFiles {
         }
         Asked::Answered
     }
+}
+
+/// Answers with the file of the genome, or of one region of it
+fn give<FIQ: FeagiIndexQuantization>(genome: GenomeStorageLite<FIQ>, region: Option<BrainRegionID>, reply: GenomeFileReply) {
+    spawn("feagi-genome-download", move || {
+        let genome = match region {
+            Some(region) => genome.into_region(&region).map_err(|_| GenomeFileError::UnknownRegion),
+            None => Ok(genome),
+        };
+        reply.send(match genome.and_then(file_bytes) {
+            Ok(bytes) => GenomeFileAnswer::File(bytes),
+            Err(error) => GenomeFileAnswer::Failed(error),
+        });
+    });
 }
 
 /// A thread that isn't waited for. If the system refuses one, the work is dropped with its reply, which the asker is told of

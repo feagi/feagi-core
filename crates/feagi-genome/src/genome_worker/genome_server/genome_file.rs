@@ -1,6 +1,7 @@
 //! Loading and saving whole genomes. Not a request category: a file is large, its answer can come late, and several of them can be
 //! open at once. So each question carries the sender of its own answer
 
+use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::genome_worker::genome_server::genome_load::{GenomeLoadError, GenomeLoaded, GenomeSource};
 use feagi_basis::feagi_error;
@@ -24,6 +25,8 @@ pub enum GenomeFileRequest {
     },
     /// The running genome as a genome file
     Give,
+    /// One region of the running genome as a genome file
+    GiveRegion { region: BrainRegionID },
     /// Writes the running genome to FEAGI's disk
     Save {
         /// Without one, a new file in the data folder
@@ -59,6 +62,8 @@ pub enum GenomeFileError {
     NoGenome,
     /// The brain is being replaced
     GenomeLoading,
+    RegionIdMissing,
+    UnknownRegion,
 }
 
 pub struct GenomeFileQuestion {
