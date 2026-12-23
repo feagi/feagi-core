@@ -819,6 +819,60 @@ fn memory_neurons_counters_and_fires_are_the_same_on_1_2_and_8_threads() {
     assert!(traces[0] == traces[2], "1 thread against 8");
 }
 
+/// Every burst: what the first twin fired, how many twins fired the same, and the counters and replay blocks of the memory area
+type ManyTwinsTrace = Vec<(Vec<usize>, usize, MemoryCounters, Option<(usize, usize)>)>;
+
+/// A memory area of 3 bursts with four twins of a source of 5,000 neurons. It makes a neuron in every burst, so that in the end it
+/// has enough slots for each twin to be replayed by a task of its own, and each window is packed in several parts
+fn many_twins_trace() -> ManyTwinsTrace {
+    const NEURONS: usize = 5_000;
+    const BURSTS: usize = 2_200;
+    let mut brain = Brain::new();
+    let source = brain.source(NEURONS);
+    let memory = brain.memory(&MemorySpec { depth: 3, initial_lifespan: 3_000, growth: 3, threshold: 100_000, most_neurons: None, slots: 4_096 });
+    brain.input(&source, &memory, 1);
+    let twins: Vec<Area> = (0..4)
+        .map(|_| {
+            let twin = brain.legacy_area(NEURONS, 1.0, false);
+            brain.twin(&source, &memory, &twin);
+            twin
+        })
+        .collect();
+    // A few neurons spread over the source, and now and then half of it
+    let pattern = |step: usize| -> Vec<usize> {
+        if step % 500 == 499 {
+            return (0..NEURONS).filter(|neuron| neuron % 2 == step % 2).collect();
+        }
+        let mut neurons = vec![step, (step * 7 + 100) % NEURONS, NEURONS - 1 - step];
+        neurons.sort_unstable();
+        neurons.dedup();
+        neurons
+    };
+    let firings: Vec<(usize, Vec<usize>)> = (0..BURSTS).map(|step| (step + 2, pattern(step))).collect();
+    brain.play(&source, &firings);
+    (0..BURSTS + 8)
+        .map(|_| {
+            let frame = brain.burst();
+            let first = frame.fired(&twins[0]);
+            let same = twins.iter().filter(|twin| frame.fired(twin) == first).count();
+            (first, same, brain.counters(&memory), brain.pool(&memory))
+        })
+        .collect()
+}
+
+#[test]
+fn many_twins_of_a_large_source_play_the_same_on_1_2_and_8_threads() {
+    let traces: Vec<ManyTwinsTrace> = [1, 2, 8]
+        .into_iter()
+        .map(|threads| rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(many_twins_trace))
+        .collect();
+    assert!(traces[0].iter().any(|row| row.0.len() > 2_000), "a large window is played");
+    assert!(traces[0].iter().any(|row| row.2.in_use > 2_048), "enough memories for every twin to be a task");
+    assert!(traces[0].iter().all(|row| row.1 == 4), "the four twins fire the same");
+    assert!(traces[0] == traces[1], "1 thread against 2");
+    assert!(traces[0] == traces[2], "1 thread against 8");
+}
+
 //endregion
 
 //region Errors of the memory input step

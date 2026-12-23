@@ -7,7 +7,9 @@
 //!
 //! Engines: the baseline, the baseline again, plus 1 and plus 10 memory areas of 50,000 slots that no mapping or input reaches (limit: at
 //! most 2% more per unused area), plus one full memory area of 50,000 long-term neurons that makes room in every burst, and plus one memory
-//! area of 20 bursts with a twin of each of its sources, that replays in every burst. The default is 100 rounds
+//! area of 20 bursts with a twin of each of its sources, that replays in every burst, and plus one full memory area of 20 bursts with five
+//! sources of 100,000 neurons and a twin of each, so that the replay passes over 50,000 slots five times and every new window packs large
+//! sources. The default is 100 rounds
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
@@ -77,6 +79,7 @@ const MEMORY_SLOTS: usize = 50_000;
 /// Source areas that make the patterns of the busy memory area. Each fires one neuron per burst, walking through its neurons with the
 /// period of its size. The periods are prime, so the whole pattern repeats only after about 1e10 bursts
 const SOURCE_PERIODS: [usize; 5] = [97, 101, 103, 107, 109];
+const LARGE_SOURCE_PERIODS: [usize; 5] = [100_003, 100_019, 100_043, 100_049, 100_057];
 
 fn layout(dimensions: [usize; 4]) -> NeuronLayoutVoxel<FIQ> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(dimensions))
@@ -245,9 +248,9 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
 }
 
 /// The areas that fire one neuron per burst each, walking through their neurons with their own period, as inputs of `memory`
-fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex) -> Vec<(CorticalIndex, usize)> {
+fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex, periods: [usize; 5]) -> Vec<(CorticalIndex, usize)> {
     let mut sources = Vec::new();
-    for (key, period) in SOURCE_PERIODS.iter().enumerate() {
+    for (key, period) in periods.iter().enumerate() {
         // Neuron `n` fires in burst `n + 1` and then every `period` bursts, as its refractory period is `period - 1`. Power reaches it in burst 1
         let countdowns = (0..*period).map(|neuron| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new((neuron + 1) as f32) }).collect();
         let storage = NeurogenesisByStorage::<FIQ, NMFeagiLegacyQuantStandard32Bit>::new(
@@ -272,18 +275,18 @@ fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex)
 }
 
 /// A memory area full of long-term neurons, that has every source area as input
-fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex) -> CorticalIndex {
+fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex, depth: u16, periods: [usize; 5]) -> (CorticalIndex, Vec<(CorticalIndex, usize)>) {
     let storage = NeurogenesisByStorage::<FIQ, MemoryModel>::new(
         memory_layout(),
         memory_universal(),
-        memory_properties(1),
+        memory_properties(depth),
         NMMemoryFireHashingDataCorticalInternal::default(),
         NMMemoryFireHashingDataCorticalVariance::new(),
         long_term_neurons(),
     );
     let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))));
-    add_sources(engine, power, memory);
-    memory
+    let sources = add_sources(engine, power, memory, periods);
+    (memory, sources)
 }
 
 /// An empty memory area of 20 bursts that has every source area as input and a twin of each. It makes a neuron in every burst (the
@@ -299,7 +302,14 @@ fn add_replaying_memory_area(engine: &mut Engine, power: CorticalIndex) -> Corti
         neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
     };
     let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))));
-    for (source, period) in add_sources(engine, power, memory) {
+    let sources = add_sources(engine, power, memory, SOURCE_PERIODS);
+    add_twins(engine, memory, sources);
+    memory
+}
+
+/// A twin of each source, with its layout
+fn add_twins(engine: &mut Engine, memory: CorticalIndex, sources: Vec<(CorticalIndex, usize)>) {
+    for (source, period) in sources {
         let twin = add_area(engine, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
             NeurogenesisGeneratorUniformDefault {
                 universal_properties: NeuronModelUniversalCorticalProperties {
@@ -317,7 +327,6 @@ fn add_replaying_memory_area(engine: &mut Engine, power: CorticalIndex) -> Corti
         let add_twin = ConnectomeReshapeStepMemoryReplayAdd { source_index: source, memory_index: memory, twin_index: twin };
         assert!(pollster::block_on(engine.run_connectome_edit(add_twin.into())).is_ok());
     }
-    memory
 }
 
 fn median(values: &mut [f64]) -> f64 {
@@ -344,8 +353,12 @@ fn main() {
         add(&format!("+{unused} unused memory areas"), engine);
     }
     let (mut engine, power) = power_to_feagi_legacy();
-    add_full_memory_area(&mut engine, power);
+    add_full_memory_area(&mut engine, power, 1, SOURCE_PERIODS);
     add("+1 full memory area making room every burst", engine);
+    let (mut engine, power) = power_to_feagi_legacy();
+    let (memory, sources) = add_full_memory_area(&mut engine, power, 20, LARGE_SOURCE_PERIODS);
+    add_twins(&mut engine, memory, sources);
+    add("+1 full memory area, depth 20, 5 twins of 100,000 neurons", engine);
     let (mut engine, power) = power_to_feagi_legacy();
     add_replaying_memory_area(&mut engine, power);
     add("+1 memory area with twins, depth 20, replaying every burst", engine);

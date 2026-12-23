@@ -68,6 +68,11 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
                 *fingerprint = FiringFingerprint::default();
             }
         }
+        // A larger source packs more words
+        let Self { standard_32_bit, sources, .. } = self;
+        for memory in &mut standard_32_bit.areas {
+            memory.keep_fired_words(sources);
+        }
     }
 }
 
@@ -121,6 +126,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 blocks,
                 first_free,
                 first_of_slot,
+                fired_words: _,
             } = replay;
             blocks.clear();
             *first_free = NO_REPLAY_BLOCK;

@@ -4,6 +4,7 @@
 //! on a chip, where the pool never grows, and on a desktop, where the caller may give it a larger slice and link the new blocks in.
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::record_pool::{PoolRecord, RecordPool, NO_RECORD};
+use connectome_basis::spike_train::SpikeTrain;
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +56,23 @@ impl<FIQ: FeagiIndexQuantization> PoolRecord for ReplayBlock<FIQ> {
 impl<FIQ: FeagiIndexQuantization> Default for ReplayBlock<FIQ> {
     fn default() -> Self {
         Self::EMPTY
+    }
+}
+
+/// Which of up to 32 neurons fired at each position of a window of `out.len()` bursts, 0 being the oldest: bit `i` of a word is the
+/// neuron `i`. `newest` is that word for the last burst. `trains` holds `words_per_neuron` words of spike train for each neuron, and is
+/// empty for neurons without, which count as silent before the last burst
+pub fn pack_fired(newest: u32, trains: &[u32], words_per_neuron: usize, out: &mut [u32]) {
+    let depth = out.len();
+    out.fill(0);
+    for (bit, words) in trains.chunks_exact(words_per_neuron.max(1)).enumerate() {
+        let train = SpikeTrain::new(words);
+        for age in 1..depth {
+            out[depth - 1 - age] |= u32::from(train.fired_ago(age)) << bit;
+        }
+    }
+    if let Some(last) = out.last_mut() {
+        *last = newest;
     }
 }
 
