@@ -1,8 +1,9 @@
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, voxel_count};
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
-    block_synapses, checked_pair_count, known_size_and_density, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
+    block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
@@ -21,11 +22,15 @@ pub struct ConnectivityRuleMapperSweeper<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperSweeper<FIQ> {
     /// Validates that the number of neuron pairs fits the synapse index quantization
     fn new(source_layout: NeuronLayoutVoxel<FIQ>, destination_layout: NeuronLayoutVoxel<FIQ>) -> Result<Self, ConnectivityRuleMapperInitError> {
-        let (source_size, source_density) = voxel_size_and_density(&source_layout)?;
-        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout)?;
-        let voxel_pairs = number_voxel_pairs(source_size, destination_size).ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
+        let (source_size, source_density) = voxel_size_and_density(&source_layout);
+        let (destination_size, destination_density) = voxel_size_and_density(&destination_layout);
+        let voxel_pairs = number_voxel_pairs::<_, FIQ::SynapseIndexCountQuant>(source_size, destination_size).ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
         // Every neuron of a source voxel connects to every neuron of its destination voxels
-        let number_pairs = checked_pair_count::<FIQ>(&[voxel_pairs, u64::from(source_density), u64::from(destination_density)])?;
+        let number_pairs = checked_pair_count::<FIQ, u64>(&[
+            voxel_pairs.quant_to_u64_unchecked(),
+            source_density.quant_to_u64_unchecked(),
+            destination_density.quant_to_u64_unchecked(),
+        ])?;
 
         Ok(Self { source_layout, destination_layout, number_pairs })
     }
@@ -70,8 +75,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = VoxelToVoxelGeneratedSynapseMapping<FIQ>> {
-        let (source_size, _) = known_size_and_density(&self.source_layout);
-        let (destination_size, _) = known_size_and_density(&self.destination_layout);
+        let (source_size, _) = voxel_size_and_density(&self.source_layout);
+        let (destination_size, _) = voxel_size_and_density(&self.destination_layout);
         // One block at most per source voxel, so nothing can be connected twice. Without any destination voxel there
         // are no pairs, and no block is ever asked for
         let blocks = every_voxel(source_size)
@@ -82,26 +87,28 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapper<FIQ> for ConnectivityRu
 
 //region Internal
 
-/// None if there are more than fit 64 bits
-fn number_voxel_pairs(source_size: [u32; 3], destination_size: [u32; 3]) -> Option<u64> {
-    if source_size.contains(&0) || destination_size.contains(&0) {
-        return Some(0);
+/// None if there are more than the count type holds
+fn number_voxel_pairs<N: QuantizedUnsignedIntegerTrait, C: QuantizedUnsignedIntegerTrait>(source_size: [N; 3], destination_size: [N; 3]) -> Option<C> {
+    if source_size.contains(&N::QUANT_ZERO) || destination_size.contains(&N::QUANT_ZERO) {
+        return Some(C::QUANT_ZERO);
     }
     // All but those at the last voxel of the destination, or past it, along every axis
-    let without_next = [0, 1, 2].map(|axis| source_size[axis].saturating_sub(destination_size[axis] - 1));
-    Some(voxel_count(source_size)? - voxel_count(without_next)?)
+    let without_next = [0, 1, 2].map(|axis| source_size[axis] - source_size[axis].min(destination_size[axis] - N::QUANT_ONE));
+    let pairs = voxel_count::<N, u64>(source_size)? - voxel_count::<N, u64>(without_next)?;
+    C::try_from_quantization(pairs).ok()
 }
 
 /// The voxel after the given one in an area of the given size, going along X first, then Y, then Z. A
 /// position past the end of an axis counts as being at its end. None after the last voxel
-fn next_voxel(voxel: [u32; 3], size: [u32; 3]) -> Option<[u32; 3]> {
-    let [x, y, z] = [0, 1, 2].map(|axis| voxel[axis].min(size[axis] - 1));
-    if x + 1 < size[0] {
-        Some([x + 1, y, z])
-    } else if y + 1 < size[1] {
-        Some([0, y + 1, z])
-    } else if z + 1 < size[2] {
-        Some([0, 0, z + 1])
+fn next_voxel<N: QuantizedUnsignedIntegerTrait>(voxel: [N; 3], size: [N; 3]) -> Option<[N; 3]> {
+    let (zero, one) = (N::QUANT_ZERO, N::QUANT_ONE);
+    let [x, y, z] = [0, 1, 2].map(|axis| voxel[axis].min(size[axis] - one));
+    if x + one < size[0] {
+        Some([x + one, y, z])
+    } else if y + one < size[1] {
+        Some([zero, y + one, z])
+    } else if z + one < size[2] {
+        Some([zero, zero, z + one])
     } else {
         None
     }

@@ -16,7 +16,8 @@ pub enum OneSidedFiring {
 
 /// How the synapses of an axon bundle learn.
 ///
-/// Genome files store the fields by position, so a change of the fields changes the genome file
+/// Genome files store the fields by position, so a change of the fields changes the genome file. Their number
+/// types are fixed, not quantized: they are what the old genomes hold, the same at every level
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlasticityRuleSettings {
     pub window: PlasticityWindow,

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// For how many bursts a fire counts for learning, the burst it happened in included
+/// For how many bursts a fire counts for learning, the burst it happened in included.
+/// A fixed 16 bits, not quantized, as genome files hold it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
 pub struct PlasticityWindow(u16);

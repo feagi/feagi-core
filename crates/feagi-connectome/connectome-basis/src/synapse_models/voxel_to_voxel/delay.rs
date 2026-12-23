@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 /// How many bursts after its source fired a synapse's output arrives. The same for all synapses of a
-/// mapping entry. What arrives is fixed when the source fires
+/// mapping entry. What arrives is fixed when the source fires.
+/// A fixed 8 bits, not quantized, as genome files hold it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub struct SynapticDelay(u8);

@@ -1,6 +1,7 @@
 //! What a burst asks of a spike train. The train itself is in `connectome_basis`
 
 use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 const WORD_BURSTS: usize = BURSTS_PER_WORD as usize;
 
@@ -18,21 +19,28 @@ pub fn fired_within(train: SpikeTrain<'_>, window: usize) -> bool {
 /// one: it looks `spacing` bursts back from there, counts one if the neuron fired then, and looks another
 /// `spacing` bursts back. Stops at the first gap, or at `at_most`. A fire closer than `spacing` bursts is never
 /// where it starts, so a run that ended long ago doesn't count. `spacing` is at least 1
-pub fn fires_in_a_row(train: SpikeTrain<'_>, spacing: usize, at_most: usize) -> usize {
+pub fn fires_in_a_row<P: QuantizedDecimalTrait, C: QuantizedUnsignedIntegerTrait>(train: SpikeTrain<'_>, spacing: P, at_most: C) -> C {
+    // A whole number of bursts, and no train reaches further than 32 bits count
+    let spacing = spacing.quant_to_f32() as u32;
+    let at_most = u32::try_from(at_most.quant_to_u64_unchecked()).unwrap_or(u32::MAX);
     debug_assert!(spacing >= 1, "fires are at least one burst apart");
-    debug_assert!(spacing * at_most <= train.bursts() as usize, "a train is kept for as far back as anyone asked");
+    debug_assert!(u64::from(spacing) * u64::from(at_most) <= u64::from(train.bursts()), "a train is kept for as far back as anyone asked");
     if spacing == 1 {
         // Fires in every burst: the ones at the start of the words, word after word
         let mut count = 0;
         for word in train.words() {
-            count += word.trailing_ones() as usize;
+            count += word.trailing_ones();
             if *word != u32::MAX || count >= at_most {
                 break;
             }
         }
-        return count.min(at_most);
+        return C::from_quantization_unchecked(count.min(at_most));
     }
-    (1..=at_most).take_while(|fire| train.fired_ago((fire * spacing - 1) as u32)).count()
+    let mut fires = 0;
+    while fires < at_most && train.fired_ago((fires + 1).saturating_mul(spacing) - 1) {
+        fires += 1;
+    }
+    C::from_quantization_unchecked(fires)
 }
 
 #[cfg(test)]
@@ -76,8 +84,8 @@ mod tests {
                     let train = SpikeTrain::new(&words);
                     for at_most in 0..=96 / spacing {
                         assert_eq!(
-                            fires_in_a_row(train, spacing, at_most),
-                            run.min(at_most),
+                            fires_in_a_row(train, spacing as f32, at_most as u32),
+                            run.min(at_most) as u32,
                             "spacing {spacing}, run {run}, at most {at_most}"
                         );
                     }
@@ -90,7 +98,7 @@ mod tests {
     #[test]
     fn an_old_run_doesnt_count() {
         let words = [!0b11u32, u32::MAX];
-        assert_eq!(fires_in_a_row(SpikeTrain::new(&words), 1, 64), 0);
-        assert_eq!(fires_in_a_row(SpikeTrain::new(&words), 2, 32), 0);
+        assert_eq!(fires_in_a_row(SpikeTrain::new(&words), 1.0f32, 64u32), 0);
+        assert_eq!(fires_in_a_row(SpikeTrain::new(&words), 2.0f32, 32u32), 0);
     }
 }

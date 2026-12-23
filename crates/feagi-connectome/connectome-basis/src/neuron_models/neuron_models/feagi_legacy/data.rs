@@ -1,4 +1,5 @@
 use crate::modulation::FiringFactors;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 
@@ -43,7 +44,7 @@ pub struct NMFeagiLegacyDataCorticalProperties<NM: NMFeagiLegacyTrait> {
     pub excitability: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
 
     #[doc = " How many times in a row a neuron can fire before it must snooze. 0 means no limit"]
-    pub consecutive_fire_count_max: u32,
+    pub consecutive_fire_count_max: NM::FireCount,
 
     #[doc = " How long a neuron snoozes after reaching the consecutive fire limit"]
     pub snooze_period: wrapped::Period<NM::Period>,
@@ -69,7 +70,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalProperties<NM> {
             degeneration: QuantizedDecimalTrait::try_to_quantization(self.degeneration)?,
             firing_threshold_limit: QuantizedDecimalTrait::try_to_quantization(self.firing_threshold_limit)?,
             excitability: QuantizedDecimalTrait::try_to_quantization(self.excitability)?,
-            consecutive_fire_count_max: self.consecutive_fire_count_max,
+            consecutive_fire_count_max: QuantizedUnsignedIntegerTrait::try_from_quantization(self.consecutive_fire_count_max)?,
             snooze_period: QuantizedDecimalTrait::try_to_quantization(self.snooze_period)?,
             is_accumulating_charge: self.is_accumulating_charge,
         })
@@ -116,13 +117,6 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Cort
 
 //region Cortical Scratch
 
-/// The fire limit of an area: at most `most_fires` fires in a row, `spacing` bursts apart
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FireLimit {
-    pub spacing: u32,
-    pub most_fires: u32,
-}
-
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// Whether a neuron leaks where its inputs are added up and not at the end of its own step. The engine sets this for an
@@ -133,9 +127,10 @@ pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// list such modulators only
     #[serde(skip)]
     pub firing_factors: Option<FiringFactors>,
-    /// None where the limit does nothing. The engine sets this whenever the properties of the area are set
+    /// Bursts from one fire of a run to the next, where the fire limit does something. The engine sets this whenever
+    /// the properties of the area are set
     #[serde(skip)]
-    pub fire_limit: Option<FireLimit>,
+    pub fire_spacing: Option<wrapped::Period<NM::Period>>,
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -152,7 +147,7 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalScratch<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalScratch<NM> {
     fn default() -> Self {
-        Self { leaks_with_inputs: false, firing_factors: None, fire_limit: None, _p: Default::default() }
+        Self { leaks_with_inputs: false, firing_factors: None, fire_spacing: None, _p: Default::default() }
     }
 }
 
