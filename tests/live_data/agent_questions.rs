@@ -30,6 +30,31 @@ fn stats(name: &str, frames: u64) -> Value {
     json!({ "source_id": name, "frames_received": frames, "sequential_frames_received": 0 })
 }
 
+/// How long to wait for what a sensor frame does before it is taken as lost
+const LOST_AFTER: Duration = Duration::from_millis(500);
+
+/// Sends the frame, and the same one again for as long as it has not had its effect. A sensor frame may be lost on the way
+fn send_until(sends: &Connection, frame: &[u8], mut has_arrived: impl FnMut() -> bool) {
+    let start = Instant::now();
+    loop {
+        sends.send_sensor_frame(frame);
+        let sent = Instant::now();
+        while sent.elapsed() < LOST_AFTER {
+            if has_arrived() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(start.elapsed() < LIMIT, "the frame had no effect");
+    }
+}
+
+/// Sends a right frame until that many are counted. A repeat counts once, as only newer sequence numbers do
+fn send_until_counted(brain: &Brain, sends: &Connection, sequence: u32, counted: u64) {
+    let expected = json!({ "frame_stats": [stats("sends", counted)] });
+    send_until(sends, &sensor_frame(sends, sequence, 0, 0), || ask(brain, INPUT) == expected);
+}
+
 #[test]
 fn programs_see_which_agents_are_there_and_what_they_sent() {
     let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
@@ -43,14 +68,14 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     for sequence in 1..=3 {
-        sends.send_sensor_frame(&sensor_frame(&sends, sequence, 0, 0));
+        send_until_counted(&brain, &sends, sequence, u64::from(sequence));
     }
-    wait_for(&brain, INPUT, json!({ "frame_stats": [stats("sends", 3)] }));
 
     // A frame that is refused is none that was received. The next right one is counted after it
-    sends.send_sensor_frame(&sensor_frame(&sends, 4, 0, DEPTH));
-    sends.send_sensor_frame(&sensor_frame(&sends, 5, 0, 0));
-    wait_for(&brain, INPUT, json!({ "frame_stats": [stats("sends", 4)] }));
+    // The brain says that it refused it, so it did arrive before the count is looked at
+    let refusal = Some(Some((4, FrameError::VoxelOutside)));
+    send_until(&sends, &sensor_frame(&sends, 4, 0, DEPTH), || sends.read_next(|header, _| header.refused).expect("connected") == refusal);
+    send_until_counted(&brain, &sends, 5, 4);
 
     listens.close();
     wait_for(&brain, LIST, json!(["sends"]));
