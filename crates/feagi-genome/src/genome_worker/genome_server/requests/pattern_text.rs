@@ -12,6 +12,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 };
 use serde::{Deserialize, Serialize};
 use crate::basis::cortical_mapping::MappingEnd;
+use crate::genome_worker::genome_server::requests::unread::Unread;
 
 /// The pairs of patterns of a rule: `[[source x, y, z], [destination x, y, z]]` each
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,7 +25,7 @@ pub enum PatternTextElement {
     Number(i64),
     Text(String),
     /// Never valid, only kept so that the error can say where it was found
-    Unreadable(serde_json::Value),
+    Unreadable(Unread),
 }
 
 /// Why an axis of a pattern could not be read

@@ -1,4 +1,3 @@
-use crate::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
 /// The struct that gets sent as the main request payload
 pub trait FeagiRequestPayload: serde::Serialize + serde::de::DeserializeOwned {}
 
@@ -34,45 +33,3 @@ impl FeagiMessageError for FeagiUnexpectedError {
 }
 
 //endregion
-
-/// How the old interface wrote the reply of a call that succeeded
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FeagiLegacyReplyShape {
-    /// As the message writes it
-    AsIs,
-    /// Only the value of the one field of the reply: a bare list, number, string or map
-    SoleField,
-    /// No body
-    Empty,
-    /// Without the fields of the reply that are null, for fields the old interface did not have
-    WithoutNulls,
-}
-
-/// A call whose reply the old interface shaped differently. Each crate that declares routes keeps a
-/// table of these for the REST server
-#[derive(Clone, Copy, Debug)]
-pub struct FeagiLegacyReply {
-    pub method: FeagiMessageEnum,
-    /// Without a leading slash. A segment that starts with `:` stands for any segment
-    pub path: &'static str,
-    pub shape: FeagiLegacyReplyShape,
-}
-
-/// What the old interface took as the body of a call, where the message's own body differs
-#[derive(Clone, Copy, Debug)]
-pub enum FeagiLegacyBody {
-    /// A body that is not an object is the value of this field: a bare list or number
-    BareAs(&'static str),
-    /// `(old name, name of the message)`: fields that may also be sent under their old names
-    Aliases(&'static [(&'static str, &'static str)]),
-}
-
-/// A call that takes an old form of its body. Each crate that declares routes keeps a table of these
-/// for the REST server
-#[derive(Clone, Copy, Debug)]
-pub struct FeagiLegacyRequest {
-    pub method: FeagiMessageEnum,
-    /// As in [`FeagiLegacyReply`]
-    pub path: &'static str,
-    pub body: FeagiLegacyBody,
-}

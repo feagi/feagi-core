@@ -25,14 +25,6 @@ define_request_message_category! {
                 queue_depth: i32,
             },
         },
-        "Transforming": {
-            path: "transforming",
-            description: "Get the areas that are transforming",
-            alloc_only: true,
-            response: {
-                areas: Vec<String>,
-            },
-        },
     },
     create: {
         "Configure": {

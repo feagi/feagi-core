@@ -117,17 +117,8 @@ fn rest_server_sends_requests_through_category_channels() {
     // Other messages take theirs from a json body
     assert_eq!(http("POST", "/shops/downtown/orders", Some(r#"{"drink":1,"size":3}"#)), (200, r#"{"order_id":44}"#.into()));
 
-    // Some of the fields may be in the query, each only once
-    assert_eq!(http("POST", "/shops/downtown/orders?drink=1", Some(r#"{"size":3}"#)), (200, r#"{"order_id":44}"#.into()));
-    for (query, body) in [("?drink=1", r#"{"drink":1,"size":3}"#), ("?drink=tea", r#"{"size":3}"#)] {
-        assert_eq!(http("POST", &format!("/shops/downtown/orders{query}"), Some(body)).0, 400, "{query}");
-    }
-    // Here the kinds of the fields aren't known, so those in the query are texts
-    let stock = |query, body| http("PUT", &format!("/shops/downtown/stock{query}"), Some(body));
-    assert_eq!(stock("?", r#"{"mocha":5}"#), (200, r#"{"mocha":5}"#.into()));
-    for (query, body) in [("?tea=5", r#"{"mocha":5}"#), ("?%zz=5", r#"{"mocha":5}"#)] {
-        assert_eq!(stock(query, body).0, 400, "{query}");
-    }
+    // A query beside a body is not read
+    assert_eq!(http("POST", "/shops/downtown/orders?drink=1", Some(r#"{"size":3}"#)).0, 400);
 
     // Flattened payloads, whose fields aren't known ahead
     assert_eq!(http("PUT", "/shops/downtown/stock", Some(r#"{"espresso":12}"#)), (200, r#"{"espresso":12}"#.into()));

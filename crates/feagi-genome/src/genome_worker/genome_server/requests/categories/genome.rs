@@ -175,22 +175,6 @@ define_request_message_category! {
                 genome: serde_json::Value, "Region genome JSON",
             },
         },
-        "Timestamp": {
-            path: "timestamp",
-            description: "Always zero, as in the old interface",
-            alloc_only: true,
-            response: {
-                timestamp: i64,
-            },
-        },
-        "GenomeNumber": {
-            path: "genome_number",
-            description: "Always zero, as in the old interface",
-            alloc_only: true,
-            response: {
-                genome_number: i32,
-            },
-        },
         "Diff": {
             path: "diff",
             description: "Always empty, as in the old interface",

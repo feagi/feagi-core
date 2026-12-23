@@ -1,3 +1,4 @@
+use crate::genome_worker::genome_server::requests::unread::Unread;
 use super::cortical_area::modulators_without_driver;
 use super::region_ports::{area_texts, board_violations, encoding_entries, ports_edit, EntryForm};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
@@ -261,7 +262,7 @@ fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, n
 /// Changes what was given. A blank title is as if not given, as in the old core. All or nothing: only the ports can be refused once
 /// the request was read, and they are changed first
 fn edit_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, edit: &RegionEdit) -> Result<RegionChanged, EditRegionError> {
-    if edit.others.values().any(|value| !value.is_null()) {
+    if edit.others.0.values().any(|value| *value == Unread::Given) {
         return Err(EditRegionError::FieldNotSupported(UnsupportedRegionField::Other));
     }
     let ports = ports_edit(edit.designated_inputs.as_ref(), edit.designated_outputs.as_ref(), edit.port_encoding.as_ref(), EntryForm::Stated)?;

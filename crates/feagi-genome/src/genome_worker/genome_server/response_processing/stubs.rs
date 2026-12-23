@@ -104,9 +104,6 @@ pub(crate) mod neuroplasticity {
                     transforming_areas: Vec::new(),
                     queue_depth: 0,
                 })),
-                NeuroplasticityRequests::ReadTransforming(_) => {
-                    NeuroplasticityResponses::ReadTransforming(Ok(ReadTransformingFeagiRequestMessageResponse { areas: Vec::new() }))
-                }
                 NeuroplasticityRequests::CreateConfigure(_) => {
                     NeuroplasticityResponses::CreateConfigure(Ok(CreateConfigureFeagiRequestMessageResponse {
                         message: "Neuroplasticity configuration updated".to_string(),

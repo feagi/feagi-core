@@ -1,5 +1,6 @@
 //! The old interface's evolution calls. It did nothing with them, and neither does this
 
+use crate::genome_worker::genome_server::requests::unread::Unread;
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 
@@ -25,7 +26,7 @@ define_request_message_category! {
             description: "Configure evolution",
             alloc_only: true,
             payload: {
-                config: Option<serde_json::Value>, "The configuration",
+                config: Option<Unread>, "The configuration",
             },
             response: {
                 message: String,

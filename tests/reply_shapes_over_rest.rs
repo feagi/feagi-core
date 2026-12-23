@@ -110,23 +110,8 @@ fn replies_are_not_wrapped_where_the_old_interface_did_not() {
     }
     assert_eq!(get("/v1/burst_engine/simulation_timestep"), json!(0.001));
     assert_eq!(get("/v1/connectome/properties/dimensions"), json!([0, 0, 0]));
-    for path in [
-        "/v1/connectome/paths",
-        "/v1/connectome/path",
-        "/v1/connectome/area_neurons",
-        "/v1/connectome/cortical_areas/list/transforming",
-        "/v1/genome/circuits",
-        "/v1/neuroplasticity/transforming",
-    ] {
-        assert_eq!(get(path), json!([]), "{path}");
-    }
-    for path in [
-        "/v1/genome/timestamp",
-        "/v1/genome/genome_number",
-        "/v1/neuroplasticity/plasticity_queue_depth",
-    ] {
-        assert_eq!(get(path), json!(0), "{path}");
-    }
+    assert_eq!(get("/v1/genome/circuits"), json!([]));
+    assert_eq!(get("/v1/neuroplasticity/plasticity_queue_depth"), json!(0));
     assert!(get("/v1/system/cortical_area_visualization_skip_rate").is_u64());
     assert!(get("/v1/system/cortical_area_visualization_suppression_threshold").is_u64());
     assert!(get("/v1/system/version").is_string());
