@@ -1,6 +1,7 @@
 //! Routes written by hand for bodies and answers that are files, and a gate in front of every
 //! route. Whoever adds them gives a context and plain functions
 
+use crate::transport::rest::server::form::keep_the_file;
 use core::cell::Cell;
 use picoserve::io::Read;
 use picoserve::request::{Path, Request, RequestBody};
@@ -37,8 +38,10 @@ pub enum FileRefusal {
     TooLarge {
         limit: u32,
     },
-    /// The file came inside a form
+    /// A form where none is taken, or one without a file or with another field
     FormNotSupported,
+    /// The form is cut off or not a form
+    FormBroken,
 }
 
 /// What a route does with the body of a request
@@ -53,6 +56,8 @@ pub enum FileBody {
         most_by_start: Option<(&'static [u8], u32)>,
         /// Refuse a request without a `Content-Length`
         length_required: bool,
+        /// Also take the file in the field `file` of a web form
+        takes_form: bool,
     },
 }
 
@@ -117,6 +122,15 @@ impl RestFiles<()> {
 /// Whether a body of `length` bytes is longer than `most`
 fn exceeds(length: usize, most: u32) -> bool {
     length as u64 > u64::from(most)
+}
+
+/// The file of a form, held to the lower limit by its own start, as the form's first bytes say nothing about it
+fn take_from_form(content_type: &str, body: &mut Vec<u8>, most_by_start: Option<(&[u8], u32)>) -> Result<(), FileRefusal> {
+    keep_the_file(content_type, body)?;
+    match most_by_start {
+        Some((start, limit)) if body.starts_with(start) && exceeds(body.len(), limit) => Err(FileRefusal::TooLarge { limit }),
+        _ => Ok(()),
+    }
 }
 
 /// Takes the body as `most` and `most_by_start` allow, and reads the rest of a longer one away
@@ -226,23 +240,28 @@ impl<State, Context, Inner: PathRouterService<State>> PathRouterService<State> f
                     most,
                     most_by_start,
                     length_required,
+                    takes_form,
                 } => {
                     let headers = request.parts.headers();
                     let unstated = headers.get("transfer-encoding").is_some() || (length_required && headers.get("content-length").is_none());
-                    let is_form = headers.get("content-type").is_some_and(|value| {
-                        value
-                            .as_str()
-                            .is_ok_and(|value| value.trim_start().to_ascii_lowercase().starts_with("multipart/"))
-                    });
+                    // Kept, as the headers are gone once the body is read
+                    let form = headers
+                        .get("content-type")
+                        .and_then(|value| value.as_str().ok())
+                        .filter(|value| value.trim_start().to_ascii_lowercase().starts_with("multipart/"))
+                        .map(String::from);
                     if unstated {
                         (self.files.refused)(&self.files.context, FileRefusal::LengthRequired)
-                    } else if is_form {
+                    } else if form.is_some() && !takes_form {
                         (self.files.refused)(&self.files.context, FileRefusal::FormNotSupported)
                     } else if close {
                         (self.files.refused)(&self.files.context, FileRefusal::TooLarge { limit: most })
                     } else {
                         match take_body(request.body_connection.body(), most, most_by_start).await? {
-                            Ok(body) => (route.handle)(&self.files.context, request.parts.query().map_or("", |query| query.0), body),
+                            Ok(mut body) => match form.map_or(Ok(()), |content_type| take_from_form(&content_type, &mut body, most_by_start)) {
+                                Ok(()) => (route.handle)(&self.files.context, request.parts.query().map_or("", |query| query.0), body),
+                                Err(refusal) => (self.files.refused)(&self.files.context, refusal),
+                            },
                             Err(refusal) => (self.files.refused)(&self.files.context, refusal),
                         }
                     }

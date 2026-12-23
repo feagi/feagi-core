@@ -41,11 +41,20 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
         most: MOST_BODY_BYTES,
         most_by_start: None,
         length_required: false,
+        takes_form: false,
     };
     let genome = FileBody::Taken {
         most: MOST_OLD_GENOME_BYTES,
         most_by_start: Some((&GENOME_FILE_MARKER, MOST_GENOME_FILE_BYTES)),
         length_required: true,
+        takes_form: false,
+    };
+    // As the old FEAGI takes it, from Studio and the Brain Visualizer
+    let genome_or_form = FileBody::Taken {
+        most: MOST_OLD_GENOME_BYTES,
+        most_by_start: Some((&GENOME_FILE_MARKER, MOST_GENOME_FILE_BYTES)),
+        length_required: true,
+        takes_form: true,
     };
     RestFiles {
         context: GenomeRoutes { genome_files, gate },
@@ -71,7 +80,7 @@ pub(crate) fn genome_rest_files(genome_files: GenomeFileRequester, gate: &'stati
             FileRoute {
                 method: "POST",
                 path: "/v1/genome/upload/file",
-                body: genome,
+                body: genome_or_form,
                 handle: upload,
             },
             FileRoute {
@@ -395,7 +404,12 @@ fn refused(_routes: &GenomeRoutes, refusal: FileRefusal) -> FileResponse {
         FileRefusal::FormNotSupported => error_reply(
             415,
             "FormNotSupported",
-            "A form is not supported. Send the file itself as the body. The brain is unchanged",
+            "A form is taken only with the file in the field `file`, and no other field. Or send the file itself as the body. The brain is unchanged",
+        ),
+        FileRefusal::FormBroken => error_reply(
+            400,
+            "FormBroken",
+            "The form is broken or cut off. Send the file again. The brain is unchanged",
         ),
     }
 }

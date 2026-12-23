@@ -74,6 +74,7 @@ fn refused(_context: &(), refusal: FileRefusal) -> FileResponse {
         FileRefusal::LengthRequired => 411,
         FileRefusal::TooLarge { .. } => 413,
         FileRefusal::FormNotSupported => 415,
+        FileRefusal::FormBroken => 400,
     };
     FileResponse {
         status,
@@ -97,10 +98,22 @@ fn files() -> RestFiles<()> {
         most: MOST as u32,
         most_by_start: Some((b"SMALL", MOST_SMALL as u32)),
         length_required: true,
+        takes_form: false,
     };
     RestFiles {
         context: (),
         routes: vec![
+            FileRoute {
+                method: "POST",
+                path: "/v1/form",
+                body: FileBody::Taken {
+                    most: MOST as u32,
+                    most_by_start: Some((b"SMALL", MOST_SMALL as u32)),
+                    length_required: true,
+                    takes_form: true,
+                },
+                handle: echo,
+            },
             FileRoute {
                 method: "POST",
                 path: "/v1/file",
@@ -215,6 +228,19 @@ fn bodies_the_server_refuses() {
         assert!(String::from_utf8_lossy(&answer.1).contains(&MOST_SMALL.to_string()));
         small[0] = b's';
         assert_eq!(post(18761, "/v1/file", "", &small).unwrap().0, 200);
+        // In a form the lower limit counts by the start of the file
+        let in_form = |file: &[u8]| {
+            let body = [
+                b"--x\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n".as_slice(),
+                file,
+                b"\r\n--x--\r\n",
+            ]
+            .concat();
+            post(18761, "/v1/form", "Content-Type: multipart/form-data; boundary=x\r\n", &body).unwrap()
+        };
+        assert_eq!(in_form(&small), (200, small.clone()));
+        small[0] = b'S';
+        assert_eq!(in_form(&small).0, 413);
         // The gate is asked first, and the generated routes stay as they were
         assert_eq!(
             post(18761, "/shops/downtown/orders", "", br#"{"drink":1,"size":3}"#).unwrap(),
