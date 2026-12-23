@@ -26,10 +26,14 @@ impl Brain {
     }
 
     pub(super) fn try_remove_bundle(&mut self, bundle: Bundle) -> Result<(), RemoveError> {
-        let edit: ConnectomeEditEnum<Fiq> = ConnectomeReshapeStepAxonBundleRemove { bundle }.into();
+        self.try_remove_bundles(&[bundle])
+    }
+
+    pub(super) fn try_remove_bundles(&mut self, bundles: &[Bundle]) -> Result<(), RemoveError> {
+        let edit: ConnectomeEditEnum<Fiq> = ConnectomeReshapeStepAxonBundleRemove { bundles: bundles.to_vec() }.into();
         match block_on_thread(self.engine.run_connectome_edit(edit)) {
             Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleRemove(_))) => {
-                self.links.retain(|link| link.bundle != bundle);
+                self.links.retain(|link| !bundles.contains(&link.bundle));
                 Ok(())
             }
             Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
@@ -91,26 +95,32 @@ fn build(specs: &[Spec], skip: &[usize], chance: bool) -> Brain {
     brain
 }
 
-/// Removes the connections `gone` of a brain made from `specs`, after `before` bursts, and compares it with a brain that never had them:
-/// right after, and in the bursts that follow. Connections that go after bursts have to leave a silent area, or they were not silent
+/// Removes the connections `gone` of a brain made from `specs` as one list, after `before` bursts, and compares it with a brain that
+/// never had them, right after and in the bursts that follow, and with one that lost them one by one. Connections that go after bursts have to leave a silent area, or they were not silent
 fn goes(specs: &[Spec], gone: &[usize], before: usize, chance: bool) {
     let mut edited = build(specs, &[], chance);
+    let mut single = build(specs, &[], chance);
     let mut reference = build(specs, gone, chance);
     if before > 0 {
         assert!(gone.iter().all(|number| specs[*number].from == SILENT), "only silent connections can go after bursts");
         let first = edited.run(before);
         let first_reference = reference.run(before);
         compare_runs(&first, &first_reference, "before the removal");
+        single.run(before);
     }
     edited.check_integrity();
     let synapses_before = edited.engine.rayon_data.phase_5_synapse_dynamics.synapses.len();
-    for number in gone {
-        // The links of the edited brain are in the order of the specs, and the ones removed before are gone from the list
-        let position = *number - gone.iter().filter(|other| *other < number).count();
-        edited.remove_bundle_of_link(position);
-        edited.check_integrity();
-        edited.check_visualization();
+    // The links are in the order of the specs
+    let bundles: Vec<Bundle> = gone.iter().map(|number| edited.links[*number].bundle).collect();
+    for bundle in &bundles {
+        single.remove_bundle_of_link(single.links.iter().position(|link| link.bundle == *bundle).unwrap());
     }
+    edited.try_remove_bundles(&bundles).unwrap();
+    edited.check_integrity();
+    edited.check_visualization();
+    assert_eq!(edited.state(), single.state(), "as one by one");
+    assert_eq!(edited.lengths(), single.lengths());
+    assert_eq!(edited.engine.connectome_allocator.next_free_axon_bundle(), single.engine.connectome_allocator.next_free_axon_bundle());
     assert!(edited.engine.rayon_data.phase_5_synapse_dynamics.synapses.len() < synapses_before, "synapses were cut");
     assert_eq!(edited.state().without_spike_trains(), reference.state().without_spike_trains(), "right after the removal");
     assert_eq!(edited.lengths(), reference.lengths(), "the arrays are as long as those of a brain that never had it");
@@ -235,22 +245,32 @@ fn the_last_input_of_an_area_goes_and_the_area_takes_a_new_one() {
 //region D: refusals
 
 #[test]
-fn a_bundle_that_does_not_exist_or_has_a_list_is_refused_and_nothing_changes() {
+fn a_bundle_that_does_not_exist_has_a_list_or_is_named_twice_refuses_the_whole_list() {
     let Refusals { mut brain } = refusals();
     brain.run(40);
     let listed = brain.bundle_of(GAIN_FROM, GAIN_TO);
     let missing: Bundle = EngineAxonBundleIndex::quant_from_usize_unchecked(999);
-    for (bundle, refusal) in [(listed, AxonBundleRemovalRefusal::HasMappingList), (missing, AxonBundleRemovalRefusal::Missing)] {
+    // Would go if it was named once, and with no bad one beside it
+    let free = brain.bundle_of(id::INPUT, FREE_SOURCE);
+    let cases = [
+        (vec![free, listed], Some(AxonBundleRemovalRefusal::HasMappingList)),
+        (vec![free, missing], Some(AxonBundleRemovalRefusal::Missing)),
+        (vec![free, free], None),
+    ];
+    for (bundles, refusal) in cases {
         let before = brain.state();
         let lengths = brain.lengths();
         let synapses = format!("{:?}", brain.engine.rayon_data.phase_5_synapse_dynamics.synapses.store());
         let allocator = (brain.engine.connectome_allocator.axon_bundles.len(), brain.engine.connectome_allocator.cortical_areas.len());
-        assert_eq!(brain.check_bundle(bundle), Some(refusal));
-        let error = brain.try_remove_bundle(bundle).expect_err("the engine refuses");
+        if let Some(refusal) = refusal {
+            assert_eq!(brain.check_bundle(bundles[1]), Some(refusal));
+        }
+        let error = brain.try_remove_bundles(&bundles).expect_err("the engine refuses");
         assert!(!error.is_corrupted(), "{error}");
         let matches = match refusal {
-            AxonBundleRemovalRefusal::HasMappingList => matches!(error, ConnectomeReshapeError::RemoveAxonBundleHasMappingList(_)),
-            AxonBundleRemovalRefusal::Missing => matches!(error, ConnectomeReshapeError::RemoveAxonBundleMissing(_)),
+            Some(AxonBundleRemovalRefusal::HasMappingList) => matches!(error, ConnectomeReshapeError::RemoveAxonBundleHasMappingList(_)),
+            Some(AxonBundleRemovalRefusal::Missing) => matches!(error, ConnectomeReshapeError::RemoveAxonBundleMissing(_)),
+            None => matches!(error, ConnectomeReshapeError::RemoveAxonBundleNamedTwice(_)),
         };
         assert!(matches, "{error}");
         assert_eq!(brain.state(), before, "nothing changed by the refusal");
@@ -259,8 +279,10 @@ fn a_bundle_that_does_not_exist_or_has_a_list_is_refused_and_nothing_changes() {
         assert_eq!(allocator, (brain.engine.connectome_allocator.axon_bundles.len(), brain.engine.connectome_allocator.cortical_areas.len()));
         brain.check_integrity();
     }
-    // One that is free goes, and the one with the list stays refused
-    let free = brain.bundle_of(id::INPUT, FREE_SOURCE);
+    // An empty list changes nothing. The free one goes, and the one with the list stays refused
+    let before = brain.state();
+    brain.try_remove_bundles(&[]).unwrap();
+    assert_eq!(brain.state(), before);
     assert_eq!(brain.check_bundle(free), None);
     brain.try_remove_bundle(free).unwrap();
     brain.check_integrity();

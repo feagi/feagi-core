@@ -201,12 +201,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .collect();
         // In the same order every time, as the connectome hands out freed places again
         mappings.sort_by_key(|(pair, _)| (pair.source.to_bytes(), pair.destination.to_bytes()));
-        for (pair, mut bundles) in mappings {
+        let mut all_bundles = Vec::new();
+        for (_, bundles) in &mut mappings {
             bundles.sort_by_key(|bundle| bundle.quant_to_usize());
-            for bundle in bundles {
-                self.remove_axon_bundle(bundle).await?;
-                *has_changed = true;
-            }
+            all_bundles.extend_from_slice(bundles);
+        }
+        // In one step, as each step moves every synapse behind what it cuts
+        let has_bundles = !all_bundles.is_empty();
+        self.remove_axon_bundles(all_bundles).await?;
+        *has_changed |= has_bundles;
+        for (pair, _) in mappings {
             self.forget_mapping(&pair);
         }
 

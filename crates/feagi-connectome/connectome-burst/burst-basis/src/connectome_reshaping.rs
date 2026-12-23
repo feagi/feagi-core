@@ -171,13 +171,14 @@ pub struct ConnectomeReshapeResultantVisualizationMoved<FIQ: FeagiIndexQuantizat
 
 //region Remove Axon Bundle
 
-/// Removes one axon bundle, its synapses and slots. Neurons, areas and other bundles keep their indexes.
+/// Removes axon bundles, their synapses and slots, in one cut. Neurons, areas and other bundles keep their indexes.
 /// All checks come before the first change, so an error changes nothing.
 pub struct ConnectomeReshapeStepAxonBundleRemove<FIQ: FeagiIndexQuantization> {
-    pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+    /// Each one once. None changes nothing
+    pub bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
 }
 
-/// Nothing to tell: the axon bundle is gone
+/// Nothing to tell: the axon bundles are gone
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantAxonBundleRemove;
 
@@ -515,6 +516,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     RemoveAxonBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("Axon bundle {0} can't be removed, as it has a list of modulators. Nothing was changed")]
     RemoveAxonBundleHasMappingList(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("Axon bundle {0} is named twice in the removal. Nothing was changed")]
+    RemoveAxonBundleNamedTwice(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The plasticity of axon bundle {0} can't be replaced, as it does not exist. Nothing was changed")]
     PlasticityReplaceBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The plasticity of axon bundle {0} can't be replaced, as it is not plastic. Nothing was changed")]

@@ -130,13 +130,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>],
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         self.leave_out_modulators(LeftOut::Mappings(pairs)).await?;
-        for bundle in bundles {
-            if let Err(error) = self.remove_axon_bundle(*bundle).await {
-                let _ = self.restore_modulators().await;
-                return Err(error);
-            }
+        let removed = self.remove_axon_bundles(bundles.to_vec()).await;
+        if removed.is_err() {
+            let _ = self.restore_modulators().await;
         }
-        Ok(())
+        removed
     }
 
     /// Asks the connectome, without pausing it, whether it removes every one of the axon bundles of a mapping, once its lists of modulators are
@@ -169,9 +167,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.memory_inputs.iter().any(|(input_id, input)| input_id.memory == *memory && input.twin == Some(*twin))
     }
 
-    /// Removes one axon bundle from the connectome only
-    pub(super) async fn remove_axon_bundle(&mut self, bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundle }.into()).await? {
+    /// Removes these axon bundles from the connectome only, all or none
+    pub(super) async fn remove_axon_bundles(&mut self, bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        if bundles.is_empty() {
+            return Ok(());
+        }
+        match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundles }.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleRemove(_)) => Ok(()),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
@@ -843,13 +844,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         if let Some(error) = refused {
             // The old mappings stay. The ones just added go
-            let mut undone: Result<(), GenomeConnectomeEditError<FIQ>> = Ok(());
-            for (_, bundle, _) in added.iter().flat_map(|(_, entries)| entries) {
-                if let Err(failure) = self.remove_axon_bundle(*bundle).await {
-                    undone = Err(failure);
-                    break;
-                }
-            }
+            let new_bundles = added.iter().flat_map(|(_, entries)| entries).map(|(_, bundle, _)| *bundle).collect();
+            let undone = self.remove_axon_bundles(new_bundles).await;
             let resumed = self.resume_after_edit(edit_paused).await;
             if let Err(failure) = undone {
                 return Err(failure.into());

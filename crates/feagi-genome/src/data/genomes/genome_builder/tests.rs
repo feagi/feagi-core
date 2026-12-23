@@ -432,6 +432,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::LearnedMappingHasModulatorList
             | Error::RemoveAxonBundleMissing(_)
             | Error::RemoveAxonBundleHasMappingList(_)
+            | Error::RemoveAxonBundleNamedTwice(_)
             | Error::PlasticityReplaceBundleMissing(_)
             | Error::PlasticityReplaceBundleNotPlastic(_)
             | Error::PlasticityReplaceInvalidSettings(..) => None,

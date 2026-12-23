@@ -151,7 +151,7 @@ pub(super) fn detach(engine: &mut Engine, area: Area) {
     if let Some(details) = allocator.cortical_areas.get(area.quant_to_usize()).and_then(Option::as_ref) {
         let mut bundles = details.incoming_axon_bundles.clone();
         bundles.extend(details.outgoing_axon_bundles.iter().filter(|bundle| !details.incoming_axon_bundles.contains(bundle)));
-        steps.extend(bundles.into_iter().map(|bundle| ConnectomeReshapeStepAxonBundleRemove { bundle }.into()));
+        steps.push(ConnectomeReshapeStepAxonBundleRemove { bundles }.into());
     }
     let learned = data.learned_mappings.mappings.iter().filter(|mapping| mapping.source == area || mapping.destination == area);
     steps.extend(learned.map(|mapping| {

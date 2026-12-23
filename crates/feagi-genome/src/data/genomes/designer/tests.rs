@@ -1558,16 +1558,16 @@ fn one_rule_becomes_two_and_two_become_three_with_the_uses_and_the_freed_bundles
     brain.check_counts();
 
     brain.replace(ids.a, ids.b, &[rule(1.0), rule(2.0), rule(3.0)]).unwrap();
-    // Three adds and two removes
-    assert_eq!(brain.steps_sent(), 5);
+    // Three adds, then one remove of the two old ones
+    assert_eq!(brain.steps_sent(), 4);
     assert_eq!(brain.designer.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b }].1.axon_bundle_indexes.len(), 3);
     assert_eq!(brain.uses_of_all_to_all(), uses + 2);
     assert_eq!(brain.designer.mapping_synapse_count(ids.a, ids.b), 144);
     brain.check_counts();
 
-    // Back to one: one add and three removes
+    // Back to one: one add, then one remove of the three
     brain.replace(ids.a, ids.b, &[rule(4.0)]).unwrap();
-    assert_eq!(brain.steps_sent(), 4);
+    assert_eq!(brain.steps_sent(), 2);
     assert_eq!(brain.uses_of_all_to_all(), uses);
     brain.check_counts();
     // The engine freed the others, so a brain made with only this mapping holds the same connections
@@ -1793,7 +1793,7 @@ fn every_row_of_the_table_sends_the_expected_steps_and_the_genome_holds_what_was
         ("learning, another sign", vec![Plastic(p())], vec![learning_rule(learns(5, 2, 1, 3, -1.0))], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, -1.0)]),
         ("learning, another delay", vec![Plastic(p())], vec![delayed(4)], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
         ("one rule more", vec![Plastic(p())], vec![learning_rule(p()), rule(1.0)], 3, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0), "fixed 1".to_string()]),
-        ("one rule less", vec![Plastic(p()), Fixed(1.0)], vec![learning_rule(p())], 3, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
+        ("one rule less", vec![Plastic(p()), Fixed(1.0)], vec![learning_rule(p())], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
         ("no rules", vec![Plastic(p())], vec![], 1, MappingApplied::Rebuilt, vec![]),
         // {fixed, learning} against {fixed, off}, in both orders
         ("fixed and learning, against fixed and off", vec![Fixed(1.0), Plastic(switched_off(p()))], vec![rule(1.0), learning_rule(p())], 1, MappingApplied::InPlace, vec!["fixed 1".to_string(), on("CoFiring", 5, 2, 1, 3, 1.0)]),
