@@ -97,6 +97,7 @@ define_request_message_category! {
                 cortical_mappings_hash: Option<u64>, "Another number once the mappings between areas change. What they learned is not in it",
                 agent_data_hash: Option<u64>, "Hash of agent data (IDs, capabilities, connection properties)",
                 brain_regions_root: Option<String>, "Root brain region ID",
+                genome_change_sequence: Option<u64>, "Sequence of the newest change to the genome, 0 if there is none. See genome/changes",
                 fatigue: Option<FatigueInfo>, "Fatigue index, state and contributing utilizations",
             },
         },

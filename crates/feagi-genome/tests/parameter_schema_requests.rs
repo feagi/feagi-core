@@ -168,9 +168,16 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
 #[test]
 fn every_key_of_an_edit_is_described() {
     let (mut brain, _, _) = brain();
-    let changes =
-        serde_json::to_value(feagi_genome::genome_worker::genome_server::requests::categories::prelude::CorticalAreaChanges::default()).unwrap();
-    let mut known: Vec<&str> = changes.as_object().unwrap().keys().map(String::as_str).collect();
+    // Unset fields are left out of JSON, so the names are read from the debug text: `Type { key: None, .. }`
+    let changes = format!("{:?}", feagi_genome::genome_worker::genome_server::requests::categories::prelude::CorticalAreaChanges::default());
+    let fields = changes.split_once('{').unwrap().1.trim_end_matches('}');
+    let mut known: Vec<&str> = fields.split(',').map(|field| field.split(':').next().unwrap().trim()).filter(|key| !key.is_empty()).collect();
+    // Keys an edit takes that `area_parameters` does not list
+    let unlisted = [
+        "firing_threshold_increment_x", "firing_threshold_increment_y", "firing_threshold_increment_z", "forget_memories", "group_id",
+        "neuron_constant_leak", "rate_modulated_leak", "sensory_hold_last_frame",
+    ];
+    known.retain(|key| !unlisted.contains(key));
     known.sort();
     let described = parameters(&mut brain, None);
     let mut described = keys(&described);

@@ -96,6 +96,7 @@ impl HealthReporter {
             cortical_mappings_hash: brain.map(|brain| brain.change_hashes.cortical_mappings),
             agent_data_hash: None,
             brain_regions_root: brain.map(|brain| brain.root_region.to_uuid_string()),
+            genome_change_sequence: brain.map(|brain| brain.genome_change_sequence),
             fatigue: None,
         }
     }
@@ -161,6 +162,7 @@ mod tests {
             genome_loaded_at: UNIX_EPOCH + Duration::from_secs(56),
             root_region: BrainRegionID::new_now(),
             change_hashes: ChangeHashes::default(),
+            genome_change_sequence: 0,
         };
         BrainSummary {
             genome_state: GenomeState::Loaded,

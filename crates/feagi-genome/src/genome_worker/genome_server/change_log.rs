@@ -1,13 +1,17 @@
 //! The record of genome changes: every successful edit, held as text, oldest dropped first.
 //! Field names and `kind` tags are those of the old core, so its readers keep working.
 
-use crate::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinition;
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalAreaInfo};
+use crate::genome_worker::genome_server::requests::categories::prelude::{
+    GroupMove, MappingRule, ModulatorInfo, MorphologyDefinition, PortEncodingEntry, RegionMembersEntry, RegionType,
+};
 use crate::genome_worker::genome_server::requests::change_author::ChangeAuthorId;
 use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
 use feagi_basis::feagi_error;
 use feagi_basis::observability::component;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Most entries held
@@ -34,7 +38,11 @@ pub enum ChangeSource {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeTargetKind {
+    CorticalArea,
+    CorticalMapping,
+    BrainRegion,
     Morphology,
+    Modulator,
     Genome,
 }
 
@@ -45,6 +53,79 @@ pub struct ChangeTarget {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub related_id: Option<String>,
+}
+
+/// What a created area was made as, with what replaying needs beside the fields every area has
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "origin", rename_all = "snake_case")]
+pub enum AreaOrigin {
+    Custom,
+    Memory,
+    /// Of a sensor or motor unit, with the fields of the call that makes one
+    Unit {
+        unit_key: String,
+        group_id: u16,
+        subunit: u8,
+        device_count: u32,
+        per_device_dimensions: Option<[u32; 3]>,
+        data_type_config: u16,
+        /// Where the unit was asked to go, not this area
+        unit_position: [i32; 3],
+        unit_name: Option<String>,
+    },
+    /// A copy of another area. Its mappings are in entries of their own
+    Clone {
+        source_id: CorticalIdentifierBase64,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CreatedAreaParams {
+    pub cortical_id: CorticalIdentifierBase64,
+    pub name: String,
+    pub dimensions: [u32; 3],
+    pub position: [i32; 3],
+    pub position_2d: [i32; 2],
+    /// `IPU`, `OPU`, `Custom` or `Memory`
+    pub area_type: String,
+    pub region_id: String,
+    #[serde(flatten)]
+    pub made_as: AreaOrigin,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CreatedRegionParams {
+    pub region_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_type: Option<RegionType>,
+    pub parent_id: Option<String>,
+    pub coordinate_2d: [i32; 2],
+    pub coordinate_3d: [i32; 3],
+    pub areas: Vec<CorticalIdentifierBase64>,
+    pub regions: Vec<String>,
+    pub designated_inputs: Vec<String>,
+    pub designated_outputs: Vec<String>,
+    pub port_encoding: BTreeMap<String, PortEncodingEntry>,
+}
+
+/// What an edit of a region changes. What isn't given stays
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RegionProperties {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinate_2d: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinate_3d: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub designated_inputs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub designated_outputs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_encoding: Option<BTreeMap<String, PortEncodingEntry>>,
 }
 
 /// A connectivity rule as it was made, including a seed that was rolled
@@ -59,7 +140,74 @@ pub enum RecordedRule {
 /// One edit, tagged by `kind`
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+// Held for one edit, so the size of the largest kind doesn't matter
+#[allow(clippy::large_enum_variant)]
 pub enum GenomeChangeOperation {
+    CreateCorticalAreas {
+        params: Vec<CreatedAreaParams>,
+    },
+    /// Only what was asked for is written
+    UpdateCorticalArea {
+        cortical_id: CorticalIdentifierBase64,
+        changes: CorticalAreaChanges,
+    },
+    DeleteCorticalArea {
+        cortical_id: CorticalIdentifierBase64,
+    },
+    MoveIoGroups {
+        moves: Vec<GroupMove>,
+    },
+    CreateBrainRegion {
+        params: CreatedRegionParams,
+    },
+    UpdateBrainRegion {
+        region_id: String,
+        properties: RegionProperties,
+    },
+    /// With all that is in it
+    DeleteBrainRegion {
+        region_id: String,
+    },
+    /// What is in it goes to the region it is in
+    DeleteBrainRegionRaiseMembers {
+        region_id: String,
+    },
+    ChangeRegionMembership {
+        areas: Vec<CorticalIdentifierBase64>,
+        regions: Vec<String>,
+        to_region: String,
+    },
+    /// Empty `mapping_data` deletes the mapping
+    UpdateCorticalMapping {
+        src_area_id: CorticalIdentifierBase64,
+        dst_area_id: CorticalIdentifierBase64,
+        mapping_data: Vec<MappingRule>,
+        /// The twin a memory input of this mapping plays back into
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        twin_cortical_id: Option<CorticalIdentifierBase64>,
+    },
+    /// The driver is made with the modulator if `made_driver`
+    CreateModulator {
+        modulator_id: String,
+        write: ModulatorInfo,
+        driver_cortical_id: CorticalIdentifierBase64,
+        made_driver: bool,
+    },
+    UpdateModulator {
+        modulator_id: String,
+        write: ModulatorInfo,
+    },
+    RenameModulator {
+        old_id: String,
+        new_id: String,
+    },
+    DeleteModulator {
+        modulator_id: String,
+        force: bool,
+    },
+    SetSimulationTimestep {
+        timestep_s: f64,
+    },
     CreateMorphology {
         morphology_id: String,
         morphology: RecordedRule,
@@ -84,32 +232,75 @@ pub enum GenomeChangeOperation {
 
 impl GenomeChangeOperation {
     fn targets(&self) -> Vec<ChangeTarget> {
-        let (id, related_id) = match self {
+        use ChangeTargetKind as Kind;
+        let one = |kind, id: &str| ChangeTarget {
+            kind,
+            id: id.to_string(),
+            related_id: None,
+        };
+        let two = |kind, id: &str, related: &str| ChangeTarget {
+            kind,
+            id: id.to_string(),
+            related_id: Some(related.to_string()),
+        };
+        let area = |id: &CorticalIdentifierBase64| one(Kind::CorticalArea, id.as_str());
+        let region = |id: &String| one(Kind::BrainRegion, id);
+        match self {
+            Self::CreateCorticalAreas { params } => params.iter().map(|params| area(&params.cortical_id)).collect(),
+            Self::UpdateCorticalArea { cortical_id, .. } | Self::DeleteCorticalArea { cortical_id } => vec![area(cortical_id)],
+            Self::MoveIoGroups { moves } => moves.iter().map(|moved| area(&moved.cortical_id)).collect(),
+            Self::CreateBrainRegion { params } => vec![region(&params.region_id)],
+            Self::UpdateBrainRegion { region_id, .. } | Self::DeleteBrainRegion { region_id } | Self::DeleteBrainRegionRaiseMembers { region_id } => {
+                vec![region(region_id)]
+            }
+            Self::ChangeRegionMembership { areas, regions, to_region } => areas
+                .iter()
+                .map(area)
+                .chain(regions.iter().map(region))
+                .chain([region(to_region)])
+                .collect(),
+            Self::UpdateCorticalMapping {
+                src_area_id, dst_area_id, ..
+            } => vec![two(Kind::CorticalMapping, src_area_id.as_str(), dst_area_id.as_str())],
             Self::CreateMorphology { morphology_id, .. }
             | Self::UpdateMorphology { morphology_id, .. }
-            | Self::DeleteMorphology { morphology_id } => (morphology_id, None),
-            Self::RenameMorphology { old_id, new_id } => (old_id, Some(new_id.clone())),
-            Self::GenomeLoaded { genome_id, .. } => {
-                return vec![ChangeTarget {
-                    kind: ChangeTargetKind::Genome,
-                    id: genome_id.clone(),
-                    related_id: None,
-                }];
-            }
-        };
-        vec![ChangeTarget {
-            kind: ChangeTargetKind::Morphology,
-            id: id.clone(),
-            related_id,
-        }]
+            | Self::DeleteMorphology { morphology_id } => vec![one(Kind::Morphology, morphology_id)],
+            Self::RenameMorphology { old_id, new_id } => vec![two(Kind::Morphology, old_id, new_id)],
+            Self::CreateModulator {
+                modulator_id,
+                driver_cortical_id,
+                ..
+            } => vec![one(Kind::Modulator, modulator_id), area(driver_cortical_id)],
+            Self::UpdateModulator { modulator_id, .. } | Self::DeleteModulator { modulator_id, .. } => vec![one(Kind::Modulator, modulator_id)],
+            Self::RenameModulator { old_id, new_id } => vec![two(Kind::Modulator, old_id, new_id)],
+            Self::SetSimulationTimestep { .. } => vec![one(Kind::Genome, "simulation_timestep")],
+            Self::GenomeLoaded { genome_id, .. } => vec![one(Kind::Genome, genome_id)],
+        }
     }
+}
+
+/// An area with the mappings that went into it, by the ID of their source, so that a delete can be undone
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AreaWithIncoming {
+    pub area: CorticalAreaInfo,
+    pub incoming_mappings: BTreeMap<String, Vec<MappingRule>>,
 }
 
 /// What was changed, as reading it gives it
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
+// Held for one edit, so the size of the largest kind doesn't matter
+#[allow(clippy::large_enum_variant)]
 pub enum ChangeSnapshot {
+    // Read back in this order, so a kind that another one would also accept goes after it
+    Timestep(f64),
+    Rules(Vec<MappingRule>),
+    AreaWithIncoming(AreaWithIncoming),
+    Area(CorticalAreaInfo),
+    Region(RegionMembersEntry),
     Morphology(MorphologyDefinition),
+    Modulator(ModulatorInfo),
+    Areas(BTreeMap<String, CorticalAreaInfo>),
 }
 
 /// One recorded change
@@ -164,6 +355,16 @@ pub(crate) struct ChangeLog {
 }
 
 impl ChangeLog {
+    /// What the changes of one request share
+    pub fn new_group() -> String {
+        uuid::Uuid::now_v7().to_string()
+    }
+
+    /// Of the newest change, 0 if there is none
+    pub fn latest_sequence(&self) -> u64 {
+        self.latest_sequence
+    }
+
     /// Drops the entries, as their brain is gone, and records that. The sequence goes on counting.
     /// A genome file of this core holds no ID
     pub fn genome_loaded(&mut self, genome_title: &str) {

@@ -180,6 +180,7 @@ fn a_load_that_fails_after_the_old_brain_stopped_leaves_no_record() {
     // No brain is left, so there is no record to read
     let (status, reply) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
     assert_eq!((status, reply["error"].as_str()), (409, Some("NoGenome")), "{reply}");
+    assert!(call(address, "GET", "/v1/system/health_check", None, None).1["genome_change_sequence"].is_null());
 
     let (status, reply) = send(address, "POST", "/v1/genome/upload", &genome, None);
     assert_eq!(status, 200, "{reply}");
@@ -219,4 +220,116 @@ fn a_load_leaves_only_that_a_genome_was_loaded() {
         (Some(1), &json!(true)),
         "{page}"
     );
+}
+
+#[test]
+fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
+    let (_server, address) = start_server(start_genome());
+    let health = || call(address, "GET", "/v1/system/health_check", None, None).1;
+    let start = std::time::Instant::now();
+    while health()["brain_regions_root"].is_null() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "{}", health());
+    }
+    let root = health()["brain_regions_root"].clone();
+    let mut last = 0;
+    // Makes one request, and gives its reply and the entries it added
+    let mut edit = |method: &str, path: &str, body: Value| -> (u16, Value, Vec<Value>) {
+        let (status, reply) = call(address, method, path, Some(&body), None);
+        let (_, page) = call(address, "GET", &format!("/v1/genome/changes?since={last}"), None, None);
+        let changes = page["changes"].as_array().expect("a page").clone();
+        for change in &changes {
+            last += 1;
+            assert_eq!(change["sequence"], last, "{change}");
+            assert!(change.get("agent_id").is_none(), "{change}");
+        }
+        (status, reply, changes)
+    };
+    let mut one = |method: &str, path: &str, body: Value, kind: &str| -> (Value, Value) {
+        let (status, reply, mut changes) = edit(method, path, body);
+        assert_eq!((status, changes.len()), (200, 1), "{method} {path} {reply} {changes:?}");
+        assert_eq!(changes[0]["operation"]["kind"], kind, "{changes:?}");
+        (reply, changes.remove(0))
+    };
+    let custom = "/v1/cortical_area/custom_cortical_area";
+    let area = "/v1/cortical_area/cortical_area";
+    let mapping = "/v1/cortical_mapping/mapping_properties";
+    let region = "/v1/region/region";
+
+    let holder = json!({"title": "P", "parent_region_id": root, "coordinate_2d": [50, 0], "coordinate_3d": [50, 0, 0]});
+    let holder = one("POST", region, holder, "create_brain_region").0["region_id"].clone();
+    let new_area =
+        |name: &str, x: i32| json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [x, 0, 0], "brain_region_id": holder});
+    let (made, change) = one("POST", custom, new_area("A", 0), "create_cortical_areas");
+    let a = made["cortical_id"].clone();
+    let params = &change["operation"]["params"][0];
+    assert_eq!((&params["cortical_id"], &params["area_type"]), (&a, &json!("Custom")), "{change}");
+    let b = one("POST", custom, new_area("B", 20), "create_cortical_areas").0["cortical_id"].clone();
+
+    let update = json!({"cortical_id": a, "cortical_name": "A2", "neuron_fire_threshold": 2.0});
+    let (_, change) = one("PUT", area, update, "update_cortical_area");
+    assert_eq!(change["operation"]["cortical_id"], a, "{change}");
+    let changes = change["operation"]["changes"].as_object().unwrap();
+    assert_eq!(changes.len(), 2, "{change}");
+    assert!(changes.keys().all(|key| !change["before"][key].is_null()), "{change}");
+
+    let rule =
+        json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false});
+    one(
+        "PUT",
+        mapping,
+        json!({"src_cortical_area": b, "dst_cortical_area": a, "mapping_string": [rule]}),
+        "update_cortical_mapping",
+    );
+    let (_, copy) = one(
+        "POST",
+        "/v1/cortical_area/clone",
+        json!({"source_area_id": b, "new_name": "C", "coordinates_3d": [40, 0, 0], "coordinates_2d": [0, 0], "clone_cortical_mapping": false}),
+        "create_cortical_areas",
+    );
+    assert_eq!(copy["operation"]["params"][0]["origin"], "clone", "{copy}");
+    let unit = json!({
+        "cortical_id": "imis", "cortical_type": "IPU", "group_id": 0, "device_count": 1, "coordinates_3d": [0, 20, 0],
+        "per_device_dimensions": [4, 1, 10], "data_type_configs_by_subunit": {"0": 10},
+    });
+    let (_, sensor) = one("POST", area, unit, "create_cortical_areas");
+    assert_eq!(sensor["operation"]["params"][0]["area_type"], "IPU", "{sensor}");
+
+    let c = copy["operation"]["params"][0]["cortical_id"].clone();
+    let new_region = json!({"title": "R", "parent_region_id": root, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0], "areas": [c]});
+    let r = one("POST", region, new_region.clone(), "create_brain_region").0["region_id"].clone();
+    one("PUT", region, json!({"region_id": r, "title": "R2"}), "update_brain_region");
+    let moved = json!({"cortical_area_id": c, "region_id": holder});
+    one("PUT", "/v1/region/change_cortical_area_region", moved, "change_region_membership");
+    one("DELETE", region, json!({"region_id": r}), "delete_brain_region_raise_members");
+    let r = one("POST", region, new_region, "create_brain_region").0["region_id"].clone();
+    one("DELETE", "/v1/region/region_and_members", json!({"region_id": r}), "delete_brain_region");
+
+    let gate = json!({"type": "synaptic.gate", "magnitude_percent": 100.0, "effect_duration_bursts": 3, "rest_bursts": 0, "graded": false});
+    one("POST", "/v1/modulator/modulator?modulator_id=Door", gate.clone(), "create_modulator");
+    one("PUT", "/v1/modulator/modulator?modulator_id=Door", gate, "update_modulator");
+    one(
+        "PUT",
+        "/v1/modulator/rename",
+        json!({"old_modulator_id": "Door", "new_modulator_id": "Gate"}),
+        "rename_modulator",
+    );
+    one("DELETE", "/v1/modulator/modulator", json!({"modulator_id": "Gate"}), "delete_modulator");
+    one(
+        "POST",
+        "/v1/burst_engine/simulation_timestep",
+        json!({"simulation_timestep": 0.002}),
+        "set_simulation_timestep",
+    );
+
+    let (_, change) = one("DELETE", area, json!({"cortical_id": a}), "delete_cortical_area");
+    assert!(change["before"]["area"]["area_type"].is_string(), "{change}");
+    // A refused edit and one of nothing add no entry
+    for body in [json!({"cortical_id": a}), json!({"cortical_id": "bm9uZXh4eHg="})] {
+        let (status, _, changes) = edit("DELETE", area, body);
+        assert!(status != 200 && changes.is_empty(), "{status} {changes:?}");
+    }
+    let nothing = json!({"src_cortical_area": b, "dst_cortical_area": b});
+    assert_eq!(edit("DELETE", "/v1/cortical_mapping/mapping", nothing).2.len(), 0);
+    let (_, page) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
+    assert_eq!(health()["genome_change_sequence"], page["latest_sequence"], "{page}");
 }

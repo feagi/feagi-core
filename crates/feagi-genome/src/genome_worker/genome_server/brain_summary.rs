@@ -66,6 +66,8 @@ pub struct BrainNumbers {
     pub genome_loaded_at: SystemTime,
     pub root_region: BrainRegionID,
     pub change_hashes: ChangeHashes,
+    /// Of the newest entry of the record of changes, 0 if there is none
+    pub genome_change_sequence: u64,
 }
 
 impl Recyclable for BrainSummaryQuestion {
@@ -104,6 +106,7 @@ pub(crate) fn brain_numbers<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
     burst_metrics: &BurstMetricsAsker<FIQ>,
     genome_loaded_at: SystemTime,
+    genome_change_sequence: u64,
 ) -> BrainNumbers {
     BrainNumbers {
         cortical_areas: genome.get_cortical_areas().len() as u64,
@@ -114,5 +117,6 @@ pub(crate) fn brain_numbers<FIQ: FeagiIndexQuantization>(
         genome_loaded_at,
         root_region: *genome.get_root_brain_region_id(),
         change_hashes: ChangeHashes::of(genome),
+        genome_change_sequence,
     }
 }
