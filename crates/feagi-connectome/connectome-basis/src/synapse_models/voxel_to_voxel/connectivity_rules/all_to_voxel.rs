@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, clamped_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::{voxel_size_and_density, checked_pair_count, clamped_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -33,11 +33,13 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperAllToVoxel<FIQ> {
         destination_layout: NeuronLayoutVoxel<FIQ>,
         destination: CorticalAreaVoxelCoordinates<FIQ::NeuronIndexCountQuant>,
     ) -> Result<Self, ConnectivityRuleMapperInitError> {
+        // The iterator counts places in a destination voxel in 32 bits
+        let (_, destination_density) = voxel_size_and_density(&destination_layout)?;
         // A destination voxel outside the destination area leaves no valid voxel pairs
         let number_pairs = checked_pair_count::<FIQ>(&[
             u64::from(destination_layout.contains_voxel(&destination)),
             source_layout.get_cortical_layout_context().number_contained_elements().quant_to_u64_unchecked(),
-            destination_layout.get_cortical_layout_context().as_slice()[3].quant_to_u64_unchecked(),
+            u64::from(destination_density),
         ])?;
 
         Ok(Self {

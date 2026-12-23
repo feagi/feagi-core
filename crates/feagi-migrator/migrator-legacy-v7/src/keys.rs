@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// Counts the keys found in the catch-all maps, by scope and key
 #[derive(Debug, Default)]
 pub struct KeyLedger {
-    found: BTreeMap<(&'static str, String), usize>,
+    found: BTreeMap<(&'static str, String), u64>,
 }
 
 impl KeyLedger {
