@@ -19,11 +19,11 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryCounters;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataNeuronInternal,
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataNeuronInternal,
 };
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
@@ -37,7 +37,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 
 pub(crate) type Fiq = FeagiIndexQuantizationLegacy;
-pub(crate) type MemoryModel = NMMemoryFireHashingQuantStandard32Bit;
+pub(crate) type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
 pub(crate) type MemoryGenerator = NeurogenesisGeneratorUniformDefault<Fiq, MemoryModel>;
 
 pub(crate) fn meta(name: &str) -> GenomeObjectMetadata {
@@ -133,10 +133,10 @@ pub(crate) fn counters_not_default() -> MemoryCounters {
 }
 
 /// The internal data of a memory neuron that is not that of a slot without a neuron
-pub(crate) fn neuron_not_default() -> NMMemoryFireHashingDataNeuronInternal<MemoryModel> {
-    let mut neuron = NMMemoryFireHashingDataNeuronInternal::<MemoryModel>::default();
+pub(crate) fn neuron_not_default() -> NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel> {
+    let mut neuron = NMFeagiLegacyMemoryDataNeuronInternal::<MemoryModel>::default();
     neuron.memory.due_fires = 0b10;
-    assert_ne!(neuron, NMMemoryFireHashingDataNeuronInternal::default());
+    assert_ne!(neuron, NMFeagiLegacyMemoryDataNeuronInternal::default());
     neuron
 }
 
@@ -144,14 +144,14 @@ pub(crate) fn neuron_not_default() -> NMMemoryFireHashingDataNeuronInternal<Memo
 /// and neuron data
 pub(crate) fn memory_generator_with_memories(slots: usize) -> MemoryGenerator {
     let mut generator = memory_generator(slots);
-    generator.cortical_internal = NMMemoryFireHashingDataCorticalInternal::new(counters_not_default(), true);
+    generator.cortical_internal = NMFeagiLegacyMemoryDataCorticalInternal::new(counters_not_default(), true);
     generator.neuron_internal = neuron_not_default();
     generator
 }
 
 /// The generator of a memory area of a builder
 fn generator_of(builder: &GenomeBuilder<Fiq>, id: &CorticalIdentifier) -> MemoryGenerator {
-    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)))) =
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(method)))) =
         &builder.cortical_areas[id].neurogenesis
     else {
         panic!("not a memory area")
@@ -226,7 +226,7 @@ fn a_memory_area_that_comes_as_a_generator_loses_its_memories_by_every_way_of_ad
             Default::default(),
             region,
             (),
-            CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+            CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
                 memory_generator_with_memories(10),
             ))),
         )
@@ -247,22 +247,22 @@ fn a_memory_area_that_comes_as_a_generator_loses_its_memories_by_every_way_of_ad
 fn a_memory_area_with_stored_neuron_data_keeps_all_of_it() {
     let (mut builder, region) = builder_with_region();
     let default = memory_generator(3);
-    let internal = NMMemoryFireHashingDataCorticalInternal::<MemoryModel>::new(counters_not_default(), true);
+    let internal = NMFeagiLegacyMemoryDataCorticalInternal::<MemoryModel>::new(counters_not_default(), true);
     let storage = NeurogenesisByStorage::<Fiq, MemoryModel>::new(
         linear(3),
         default.universal_properties.clone(),
         default.cortical_properties.clone(),
         internal.clone(),
         default.cortical_variance.clone(),
-        vec![neuron_not_default(), NMMemoryFireHashingDataNeuronInternal::default(), neuron_not_default()],
+        vec![neuron_not_default(), NMFeagiLegacyMemoryDataNeuronInternal::default(), neuron_not_default()],
     );
-    let neurogenesis = CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(
-        NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage)),
+    let neurogenesis = CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(
+        NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage)),
     )));
     let id = builder
         .add_cortical_area_with_neurogenesis_and_specific_id(meta("Stored"), Default::default(), region, id_of::<CSTProcessingMemory>(1), neurogenesis)
         .unwrap();
-    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
         NeurogenesisStorageOrGenerator::Storage(kept),
     )))) = &builder.cortical_areas[&id].neurogenesis
     else {

@@ -2,8 +2,8 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
 
 /// The pattern a window as long as `bursts` holds after them. A burst is its sources: the key, and the tokens of the neurons that fired.
 /// The token is the index of a neuron in its area, or its birth number in a memory area

@@ -2,9 +2,9 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
 use serde::Deserialize;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 use feagi_basis::prelude::QuantizedDecimalTrait;
 use support::{pattern_of, settings, settings_of, AreaStorage, Model, Small};
 
@@ -69,7 +69,7 @@ fn event(pattern: u64, kind: &str) -> Event {
     }
 }
 
-fn run<NM: NMMemoryFireHashingTrait>(s: &Settings) -> Vec<Row> {
+fn run<NM: NMFeagiLegacyMemoryTrait>(s: &Settings) -> Vec<Row> {
     let mut patterns: Vec<u64> = s.presentations.iter().map(|&(_, pattern)| pattern).collect();
     patterns.sort_unstable();
     patterns.dedup();

@@ -9,7 +9,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepMemoryTemporalDepthSet, ForgottenMemories, ResizeMemories, MOST_AREAS_PER_RESIZE,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 
@@ -30,11 +30,11 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         } = step;
 
         //region Checks, which change nothing
-        let NMEnum::MemoryFireHashing(properties) = &new_properties else {
+        let NMEnum::FeagiLegacyMemory(properties) = &new_properties else {
             return Err(ConnectomeReshapeError::TemporalDepthAreaNotMemory(memory_area));
         };
         let temporal_depth = match properties {
-            NMMemoryFireHashingQuantEnum::Standard32Bit(properties) => properties.cortical_properties.temporal_depth,
+            NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties) => properties.cortical_properties.temporal_depth,
         };
         if self.area_details(&memory_area)?.neuron_model != new_properties.kind() {
             return Err(ConnectomeReshapeError::TemporalDepthAreaNotMemory(memory_area));

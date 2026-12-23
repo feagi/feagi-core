@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::leak_regulation::{
     leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint,
     LeakTarget, SilentNeurons,
@@ -25,11 +25,11 @@ use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUnivers
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
-    NMMemoryFireHashingDataNeuronInternal,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
+    NMFeagiLegacyMemoryDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -93,14 +93,14 @@ fn add_follower(engine: &mut Engine, psp: f32) -> Area {
 /// Remembers patterns of one burst, in up to 8 neurons that don't go away during a test
 pub(super) fn add_memory(engine: &mut Engine, source: Area) -> Area {
     let one = CorticalAreaNeuronPotential::QUANT_ONE;
-    let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMMemoryFireHashingQuantStandard32Bit> {
+    let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMFeagiLegacyMemoryQuantStandard32Bit> {
         universal_properties: NeuronModelUniversalCorticalProperties {
             cortical_level_psp: one,
             is_psp_uniform: true,
             is_psp_using_neuron_potential: false,
         },
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(8)),
-        cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
+        cortical_properties: NMFeagiLegacyMemoryDataCorticalProperties::new(
             NonZeroU16::MIN,
             memory_wrapped::Period::new(1_000.0),
             memory_wrapped::Period::new(1.0),
@@ -114,14 +114,14 @@ pub(super) fn add_memory(engine: &mut Engine, source: Area) -> Area {
             0,
             memory_wrapped::Period::new(0.0),
         ),
-        cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-        neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+        cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+        neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
     };
     let memory = add_cortical_area(
         engine,
         ConnectomeReshapeStepCorticalAreaAdd {
-            cortical_area_neurogenesis: NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(
+            cortical_area_neurogenesis: NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
                 NeurogenesisStorageOrGenerator::Generator(generator),
             )),
         },

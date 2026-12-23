@@ -6,7 +6,7 @@ mod common;
 
 use common::real_brain::{base_64, builder_with_learning, genome, id, unit_message, RealBrain};
 use common::FIQ;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use feagi_genome::basis::brain_region_ports::RegionPorts;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
@@ -692,7 +692,7 @@ fn a_unit_is_only_resized_by_creating_it_again_once_the_caller_lets_the_memories
                     Default::default(),
                     layout.region,
                     id::<CSTProcessingMemory>(number, 1),
-                    CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(())
+                    CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(())
                         .export_internal_neurogenesis(),
                 )
                 .unwrap()

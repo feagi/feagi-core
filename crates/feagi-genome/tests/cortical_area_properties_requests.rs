@@ -54,8 +54,8 @@ fn read(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64) -> Va
 /// Edits with the changes in `body`, by the keys BV sends. The ID is given separately as that of
 /// power can't be parsed from text yet
 fn edit(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64, body: Value) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
-    let OwnCorticalAreaChanges { changes, others } = serde_json::from_value(body).unwrap();
-    let edit = CorticalAreaEdit { cortical_id: cortical_id.clone(), changes, others };
+    let OwnCorticalAreaChanges { changes, read_only, unknown } = serde_json::from_value(body).unwrap();
+    let edit = CorticalAreaEdit { cortical_id: cortical_id.clone(), changes, read_only, unknown };
     let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit });
     let CorticalAreaResponses::EditCorticalArea(result) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
     result.map(|response| response.result)

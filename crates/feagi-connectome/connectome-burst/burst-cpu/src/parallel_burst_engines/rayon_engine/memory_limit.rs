@@ -90,7 +90,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         sum = vector(sum, &cortical.feagi_simple_32_bit);
         sum = vector(sum, &cortical.feagi_advanced_32_bit);
         sum = vector(sum, &cortical.feagi_legacy_32_bit);
-        sum = vector(sum, &cortical.memory_fire_hashing_32_bit);
+        sum = vector(sum, &cortical.feagi_legacy_memory_32_bit);
         let neurons = &self.neuron_model_data;
         sum = vector(sum, &neurons.exclusive_death_float_16);
         sum = vector(sum, &neurons.exclusive_death_bfloat_16);
@@ -103,7 +103,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         sum = vector(sum, &neurons.feagi_simple_32_bit);
         sum = vector(sum, &neurons.feagi_advanced_32_bit);
         sum = vector(sum, &neurons.feagi_legacy_32_bit);
-        sum = vector(sum, &neurons.memory_fire_hashing_32_bit);
+        sum = vector(sum, &neurons.feagi_legacy_memory_32_bit);
         let potentials = &self.neuron_potentials;
         sum = vector(sum, &potentials.exclusive_death_float_16);
         sum = vector(sum, &potentials.exclusive_death_bfloat_16);
@@ -116,7 +116,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         sum = vector(sum, &potentials.feagi_simple_32_bit);
         sum = vector(sum, &potentials.feagi_advanced_32_bit);
         sum = vector(sum, &potentials.feagi_legacy_32_bit);
-        sum = vector(sum, &potentials.memory_fire_hashing_32_bit);
+        sum = vector(sum, &potentials.feagi_legacy_memory_32_bit);
         let slots = &self.neuron_input_slots;
         sum = vector(sum, &slots.float_16);
         sum = vector(sum, &slots.bfloat_16);

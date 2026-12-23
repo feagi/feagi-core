@@ -177,7 +177,7 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     for (area, list) in &step.areas {
         let target = match area_of(area)?.neuron_model {
             NMKind::FeagiLegacy(_) => ModulatorTarget::NeuronArea,
-            NMKind::MemoryFireHashing(_) => ModulatorTarget::MemoryArea,
+            NMKind::FeagiLegacyMemory(_) => ModulatorTarget::MemoryArea,
             _ => return Err(ConnectomeReshapeError::ModulationNeuronModelHasNone(*area)),
         };
         check_list(target, list.quant_to_usize())?;

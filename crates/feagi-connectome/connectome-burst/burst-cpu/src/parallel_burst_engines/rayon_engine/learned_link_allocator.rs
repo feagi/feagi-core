@@ -36,7 +36,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         //region Checks, which change nothing
         let source = self.area_details(&source_index)?;
         let destination = self.area_details(&destination_index)?;
-        if !matches!(source.neuron_model, NMKind::MemoryFireHashing(_)) {
+        if !matches!(source.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::LearnedMappingSourceNotMemory(source_index));
         }
         if !properties.rule.is_associative {
@@ -51,7 +51,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         let source_slots = data.memory_areas.find(source_index)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?
             .slots;
-        let destination_slots = if matches!(destination.neuron_model, NMKind::MemoryFireHashing(_)) {
+        let destination_slots = if matches!(destination.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             data.memory_areas
                 .find(destination_index)
                 .ok_or(ConnectomeReshapeError::UnknownFailure)?

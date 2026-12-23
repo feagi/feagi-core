@@ -11,7 +11,7 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -71,7 +71,7 @@ impl StimulatedBrain {
         let region = builder
             .add_brain_region(metadata("Inner"), Default::default(), root, BrainRegionIDBuilder::default())
             .unwrap();
-        let memory = CSTProcessingMemory::new_default_spawning_request_for::<Fiq, NMMemoryFireHashingQuantStandard32Bit>(());
+        let memory = CSTProcessingMemory::new_default_spawning_request_for::<Fiq, NMFeagiLegacyMemoryQuantStandard32Bit>(());
         let memory = builder
             .add_cortical_area_with_spawning_request(metadata("Memory"), Default::default(), region, memory)
             .unwrap();

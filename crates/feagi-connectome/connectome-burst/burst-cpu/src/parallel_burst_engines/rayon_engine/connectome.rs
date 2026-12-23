@@ -48,8 +48,8 @@ use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use feagi_basis::{BurstDelta, BurstIndex};
 use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
@@ -133,7 +133,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 feagi_simple_32_bit: QuantIndexedVector::default(),
                 feagi_advanced_32_bit: QuantIndexedVector::default(),
                 feagi_legacy_32_bit: QuantIndexedVector::default(),
-                memory_fire_hashing_32_bit: QuantIndexedVector::default(),
+                feagi_legacy_memory_32_bit: QuantIndexedVector::default(),
             },
             neuron_potentials: RayonDataNeuronMembranePotentialsCollection {
                 exclusive_death_float_16: QuantIndexedVector::default(),
@@ -147,7 +147,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 feagi_simple_32_bit: QuantIndexedVector::default(),
                 feagi_advanced_32_bit: QuantIndexedVector::default(),
                 feagi_legacy_32_bit: QuantIndexedVector::default(),
-                memory_fire_hashing_32_bit: QuantIndexedVector::default(),
+                feagi_legacy_memory_32_bit: QuantIndexedVector::default(),
             },
             neuron_input_slots: RayonDataNeuronInputSlotsCollection::default(),
             axon_bundle_model_data: RayonDataAxonBundleModelCollection {
@@ -467,17 +467,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
-                NMKind::MemoryFireHashing(NMMemoryFireHashingQuantKind::Standard32Bit(_)) => {
-                    let cortical_quant_data = cortical_model_data.memory_fire_hashing_32_bit.get(this_cortical_area_table.model_cortical_quant_start).unwrap();
+                NMKind::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => {
+                    let cortical_quant_data = cortical_model_data.feagi_legacy_memory_32_bit.get(this_cortical_area_table.model_cortical_quant_start).unwrap();
                     // Slots from the high water mark on never held a neuron, so they have nothing to fire. A neuron's slot is cleared when
                     // it is made, so whatever input they collect meanwhile is not carried over. The mark never goes down while a slot above
                     // it is in use (it only rises when a neuron is made, and `rebuild` sets it from the slots after a load)
                     if neuron_local_index.quant_to_usize() >= cortical_quant_data.internal.counters.slots_high_water as usize {
                         return;
                     }
-                    let neuron_potential = unsafe { neuron_potentials.memory_fire_hashing_32_bit.get_mut_par(neuron_quant_index) };
+                    let neuron_potential = unsafe { neuron_potentials.feagi_legacy_memory_32_bit.get_mut_par(neuron_quant_index) };
                     let layout_data = neuron_layout_enum.as_linear().unwrap();
-                    let neuron_quant_data = unsafe { neuron_model_data.memory_fire_hashing_32_bit.get_mut_par(neuron_quant_index) };
+                    let neuron_quant_data = unsafe { neuron_model_data.feagi_legacy_memory_32_bit.get_mut_par(neuron_quant_index) };
 
                     let RayonDataNeuronModelElement {
                         internal: neuron_internal,
@@ -486,8 +486,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                         inversed_outgoing_connection_count,
                     } = neuron_quant_data;
 
-                    <CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind>
-                    as NeuronCPUParallelDynamics<FIQ, NMMemoryFireHashingQuantStandard32Bit>>
+                    <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind>
+                    as NeuronCPUParallelDynamics<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>>
                     ::process_neuron_dynamics_for_psp
                         (
                             neuron_potential,
@@ -505,7 +505,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            <CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> as NeuronCPUParallelDynamics<FIQ, NMMemoryFireHashingQuantStandard32Bit>>::own_spike_train(spike_train),
+                            <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>>::own_spike_train(spike_train),
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -1471,7 +1471,7 @@ pub struct RayonDataCorticalModelCollection<FIQ: FeagiIndexQuantization> {
     pub feagi_simple_32_bit: QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<NMFeagiSimpleQuantStandard32Bit>>,
     pub feagi_advanced_32_bit: QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<NMFeagiAdvancedQuantStandard32Bit>>,
     pub feagi_legacy_32_bit: QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<NMFeagiLegacyQuantStandard32Bit>>,
-    pub memory_fire_hashing_32_bit: QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<NMMemoryFireHashingQuantStandard32Bit>>,
+    pub feagi_legacy_memory_32_bit: QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<NMFeagiLegacyMemoryQuantStandard32Bit>>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonDataCorticalModelCollection<FIQ> { // TODO swap to empty init, sized init, etc
@@ -1488,7 +1488,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonDataCorticalModelCollection<F
             feagi_simple_32_bit: QuantIndexedVector::default(),
             feagi_advanced_32_bit: QuantIndexedVector::default(),
             feagi_legacy_32_bit: QuantIndexedVector::default(),
-            memory_fire_hashing_32_bit: QuantIndexedVector::default(),
+            feagi_legacy_memory_32_bit: QuantIndexedVector::default(),
         }
     }
 }
@@ -1519,7 +1519,7 @@ pub struct RayonDataNeuronModelCollection<FIQ: FeagiIndexQuantization> {
     pub feagi_simple_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, RayonDataNeuronModelElement<NMFeagiSimpleQuantStandard32Bit>>,
     pub feagi_advanced_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, RayonDataNeuronModelElement<NMFeagiAdvancedQuantStandard32Bit>>,
     pub feagi_legacy_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, RayonDataNeuronModelElement<NMFeagiLegacyQuantStandard32Bit>>,
-    pub memory_fire_hashing_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, RayonDataNeuronModelElement<NMMemoryFireHashingQuantStandard32Bit>>,
+    pub feagi_legacy_memory_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, RayonDataNeuronModelElement<NMFeagiLegacyMemoryQuantStandard32Bit>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1546,7 +1546,7 @@ pub struct RayonDataNeuronMembranePotentialsCollection<FIQ: FeagiIndexQuantizati
     pub feagi_simple_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<<NMFeagiSimpleQuantStandard32Bit as MembranePotentialQuantization>::MembranePotentialQuant>>,
     pub feagi_advanced_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<<NMFeagiAdvancedQuantStandard32Bit as MembranePotentialQuantization>::MembranePotentialQuant>>,
     pub feagi_legacy_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<<NMFeagiLegacyQuantStandard32Bit as MembranePotentialQuantization>::MembranePotentialQuant>>,
-    pub memory_fire_hashing_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<<NMMemoryFireHashingQuantStandard32Bit as MembranePotentialQuantization>::MembranePotentialQuant>>,
+    pub feagi_legacy_memory_32_bit: QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<<NMFeagiLegacyMemoryQuantStandard32Bit as MembranePotentialQuantization>::MembranePotentialQuant>>,
 }
 
 /// Mutable access to every collection holding data of neuron model `NM`
@@ -1681,8 +1681,8 @@ macro_rules! with_neuron_model {
                 type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::MemoryFireHashing(::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind::Standard32Bit(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiLegacyMemory(::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
                 $body
             }
         }
@@ -1739,8 +1739,8 @@ macro_rules! with_neurogenesis {
                 type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::MemoryFireHashing(::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum::Standard32Bit($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiLegacyMemory(::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum::Standard32Bit($inner)) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
                 $body
             }
         }
@@ -1801,7 +1801,7 @@ impl_rayon_neuron_model!(
     NMFeagiSimpleQuantStandard32Bit => feagi_simple_32_bit,
     NMFeagiAdvancedQuantStandard32Bit => feagi_advanced_32_bit,
     NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::neuron_model_dynamics::feagi_legacy::spike_train_bursts],
-    NMMemoryFireHashingQuantStandard32Bit => memory_fire_hashing_32_bit,
+    NMFeagiLegacyMemoryQuantStandard32Bit => feagi_legacy_memory_32_bit,
 );
 
 

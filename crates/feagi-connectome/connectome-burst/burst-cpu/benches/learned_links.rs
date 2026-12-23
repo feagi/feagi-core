@@ -46,12 +46,12 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Perio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
-    NMMemoryFireHashingDataNeuronInternal,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
+    NMFeagiLegacyMemoryDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -75,7 +75,7 @@ type FIQ = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<FIQ, ()>;
 type CorticalIndex = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 type Neurogenesis = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
-type MemoryModel = NMMemoryFireHashingQuantStandard32Bit;
+type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
 
 const BURSTS_PER_ROUND: usize = 10;
 const DEFAULT_ROUNDS: usize = 100;
@@ -227,8 +227,8 @@ fn legacy_variance() -> NMFeagiLegacyDataCorticalVariance<NMFeagiLegacyQuantStan
 
 /// The circuit of `power_to_feagi_legacy_1m`: the baseline
 
-fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
-    NMMemoryFireHashingDataCorticalProperties::new(
+fn memory_properties(depth: u16) -> NMFeagiLegacyMemoryDataCorticalProperties<MemoryModel> {
+    NMFeagiLegacyMemoryDataCorticalProperties::new(
         core::num::NonZeroU16::new(depth).unwrap(),
         memory_wrapped::Period::new(100.0),
         memory_wrapped::Period::new(1.0),
@@ -351,13 +351,13 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
         universal_properties: memory_universal(),
         neuron_layout: memory_layout(),
         cortical_properties: memory_properties(1),
-        cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-        neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+        cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+        neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
     };
     add_area(
         engine,
-        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
+        NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
             generator,
         ))),
     )

@@ -6,12 +6,12 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{PatternWindow, PatternWindowPosition};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 use feagi_basis::prelude::QuantizedDecimalTrait;
 use support::{burst_of, parse_old_memory_line, settings_of, AreaStorage, Fiq, Model, Removed, Small};
 
@@ -90,7 +90,7 @@ fn reward_promotions(trace: &Trace) -> Vec<(usize, u32)> {
 }
 
 /// Runs a trace through the new parts and lists every difference. `compare_fires` also compares memory and twin fires
-fn run<NM: NMMemoryFireHashingTrait>(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String> {
+fn run<NM: NMFeagiLegacyMemoryTrait>(trace: &Trace, initial_lifespan: u32, compare_fires: bool) -> Vec<String> {
     let s = &trace.settings;
     let depth = s.temporal_depth as usize;
     let config = settings_of::<NM>(

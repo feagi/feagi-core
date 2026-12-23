@@ -2,9 +2,9 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use support::{pattern_of, Fiq, TestRng};
 
 #[test]

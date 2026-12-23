@@ -7,7 +7,7 @@ use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHie
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use core::num::NonZeroU16;
@@ -950,7 +950,7 @@ pub(crate) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuantization> {
 /// How many bursts a pattern of a memory area spans. None for other areas
 fn temporal_depth(properties: &NMEnum<NMCorticalPropertiesTag>) -> Option<NonZeroU16> {
     match properties {
-        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties)) => Some(properties.cortical_properties.temporal_depth),
+        NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)) => Some(properties.cortical_properties.temporal_depth),
         _ => None,
     }
 }

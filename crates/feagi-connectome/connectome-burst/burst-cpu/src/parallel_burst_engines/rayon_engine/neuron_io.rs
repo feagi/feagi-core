@@ -189,7 +189,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
 /// How many neurons an area has, if neurons of its model can be reached from outside
 fn number_neurons<FIQ: FeagiIndexQuantization>(element: &RayonTableCorticalElement<FIQ>) -> Result<usize, NeuronIoError> {
-    if matches!(element.neuron_model_quant_identifier, NMKind::MemoryFireHashing(_)) {
+    if matches!(element.neuron_model_quant_identifier, NMKind::FeagiLegacyMemory(_)) {
         return Err(NeuronIoError::UnsupportedNeuronModel);
     }
     let layout = element.neuron_layout_enum.as_voxel().ok_or(NeuronIoError::UnsupportedNeuronModel)?;

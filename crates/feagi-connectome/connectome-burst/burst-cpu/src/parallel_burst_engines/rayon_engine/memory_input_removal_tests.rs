@@ -4,7 +4,7 @@
 use super::area_removal_tests::{empty_windows, id, memory_case, Brain, Kind};
 use super::combined_tests::edit;
 use super::plastic_synapses_tests::Area;
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
     ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditQueryMemoryArea, ConnectomeEditResultantEnum, CorticalAreaRemovalRefusal, MemoryAreaReport,

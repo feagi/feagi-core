@@ -12,12 +12,12 @@ use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListI
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
-    NMMemoryFireHashingDataNeuronInternal,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
+    NMFeagiLegacyMemoryDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -69,14 +69,14 @@ impl MemorySpec {
 
 pub(super) fn add_memory_with(brain: &mut Brain, id: usize, spec: MemorySpec) {
     let one = CorticalAreaNeuronPotential::QUANT_ONE;
-    let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMMemoryFireHashingQuantStandard32Bit> {
+    let generator = NeurogenesisGeneratorUniformDefault::<Fiq, NMFeagiLegacyMemoryQuantStandard32Bit> {
         universal_properties: NeuronModelUniversalCorticalProperties {
             cortical_level_psp: CorticalAreaNeuronPotential::new(spec.psp),
             is_psp_uniform: spec.uniform,
             is_psp_using_neuron_potential: false,
         },
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(spec.slots)),
-        cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
+        cortical_properties: NMFeagiLegacyMemoryDataCorticalProperties::new(
             NonZeroU16::new(spec.depth).unwrap(),
             memory_wrapped::Period::new(spec.lifespan as f32),
             memory_wrapped::Period::new(1.0),
@@ -90,14 +90,14 @@ pub(super) fn add_memory_with(brain: &mut Brain, id: usize, spec: MemorySpec) {
             if spec.damped { 2 } else { 0 },
             memory_wrapped::Period::new(if spec.damped { 3.0 } else { 0.0 }),
         ),
-        cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-        neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+        cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+        neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
     };
     let area = add_cortical_area(
         &mut brain.engine,
         ConnectomeReshapeStepCorticalAreaAdd {
-            cortical_area_neurogenesis: NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(
+            cortical_area_neurogenesis: NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
                 NeurogenesisStorageOrGenerator::Generator(generator),
             )),
         },
@@ -225,7 +225,7 @@ pub(super) fn memories(brain: &Brain, id: usize) -> Vec<(usize, u32, bool)> {
     let slots = brain.placed(id).neurons;
     (0..slots)
         .filter_map(|slot| {
-            let neuron = &data(brain).neuron_model_data.memory_fire_hashing_32_bit.store()[start + slot]
+            let neuron = &data(brain).neuron_model_data.feagi_legacy_memory_32_bit.store()[start + slot]
                 .internal
                 .memory;
             neuron.is_in_use().then(|| (slot, neuron.birth_number, neuron.is_long_term()))
@@ -743,7 +743,7 @@ pub(super) fn two_memories(source_spec: MemorySpec, destination_spec: MemorySpec
 
 fn inverse_of(brain: &Brain, id: usize, slot: usize) -> f32 {
     let table = data(brain).table_cortical.cortical_lookups.get(brain.area(id)).unwrap();
-    data(brain).neuron_model_data.memory_fire_hashing_32_bit.store()[table.model_neuron_quant_start.quant_to_usize() + slot]
+    data(brain).neuron_model_data.feagi_legacy_memory_32_bit.store()[table.model_neuron_quant_start.quant_to_usize() + slot]
         .inversed_outgoing_connection_count
         .deref()
 }
@@ -880,7 +880,7 @@ fn set_frozen(brain: &mut Brain, id: usize, is_frozen: bool) {
         .engine
         .rayon_data
         .cortical_model_data
-        .memory_fire_hashing_32_bit
+        .feagi_legacy_memory_32_bit
         .get_mut(start)
         .unwrap()
         .internal

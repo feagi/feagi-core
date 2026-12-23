@@ -1,8 +1,8 @@
 //! Has memory areas forget everything. For a resize of an area they watch: a memory names the neurons of its sources by place, and the new
 //! neurons have other places. And for a new temporal depth, as no pattern is recognised at another one. Everything between bursts
 
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
-use crate::neuron_model_dynamics::memory_fire_hashing::replay::NO_REPLAY_BLOCK;
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+use crate::neuron_model_dynamics::feagi_legacy_memory::replay::NO_REPLAY_BLOCK;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
@@ -11,8 +11,8 @@ use crate::shared_structs::InverseOutgoingConnectionCount;
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedElementBase;
@@ -84,7 +84,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// is 0 from here on, and a memory made later is younger than those fires
     pub(super) fn forget_memories(&self, area: Area<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<u32, ConnectomeReshapeError<FIQ>> {
         match data.memory_areas.kind_of(area).ok_or(ConnectomeReshapeError::UnknownFailure)? {
-            NMMemoryFireHashingQuantKind::Standard32Bit(_) => self.forget_memories_of::<NMMemoryFireHashingQuantStandard32Bit>(area, data),
+            NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => self.forget_memories_of::<NMFeagiLegacyMemoryQuantStandard32Bit>(area, data),
         }
     }
 

@@ -4,7 +4,7 @@ pub mod exclusive_power;
 pub mod feagi_advanced;
 pub mod feagi_simple;
 pub mod feagi_legacy;
-pub mod memory_fire_hashing;
+pub mod feagi_legacy_memory;
 
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
@@ -19,7 +19,7 @@ use exclusive_death::quantizations::{NMExclusiveDeathQuantEnum, NMExclusiveDeath
 use exclusive_power::quantizations::{NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind};
 use feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
 use feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
-use memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
+use feagi_legacy_memory::quantizations::{NMFeagiLegacyMemoryQuantEnum, NMFeagiLegacyMemoryQuantKind};
 use crate::neuron_models::neuron_models::feagi_legacy::quantizations::{NMFeagiLegacyQuantEnum, NMFeagiLegacyQuantKind};
 use crate::quantization_levels::FeagiIndexQuantization;
 
@@ -32,14 +32,14 @@ pub enum NMKind {
     FeagiLegacy(NMFeagiLegacyQuantKind),
     ExclusiveDeath(NMExclusiveDeathQuantKind),
     ExclusivePower(NMExclusivePowerQuantKind),
-    MemoryFireHashing(NMMemoryFireHashingQuantKind),
+    FeagiLegacyMemory(NMFeagiLegacyMemoryQuantKind),
 }
 
 /// Data of payload tag `P` for any neuron model, with a nested enum specifying the quantization
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound(
-    serialize = "NMFeagiAdvancedQuantEnum<P>: ::serde::Serialize, NMFeagiSimpleQuantEnum<P>: ::serde::Serialize, NMExclusiveDeathQuantEnum<P>: ::serde::Serialize, NMExclusivePowerQuantEnum<P>: ::serde::Serialize, NMMemoryFireHashingQuantEnum<P>: ::serde::Serialize, NMFeagiLegacyQuantEnum<P>: ::serde::Serialize",
-    deserialize = "NMFeagiAdvancedQuantEnum<P>: ::serde::Deserialize<'de>, NMFeagiSimpleQuantEnum<P>: ::serde::Deserialize<'de>, NMExclusiveDeathQuantEnum<P>: ::serde::Deserialize<'de>, NMExclusivePowerQuantEnum<P>: ::serde::Deserialize<'de>, NMMemoryFireHashingQuantEnum<P>: ::serde::Deserialize<'de>,NMFeagiLegacyQuantEnum<P>: ::serde::Deserialize<'de>"
+    serialize = "NMFeagiAdvancedQuantEnum<P>: ::serde::Serialize, NMFeagiSimpleQuantEnum<P>: ::serde::Serialize, NMExclusiveDeathQuantEnum<P>: ::serde::Serialize, NMExclusivePowerQuantEnum<P>: ::serde::Serialize, NMFeagiLegacyMemoryQuantEnum<P>: ::serde::Serialize, NMFeagiLegacyQuantEnum<P>: ::serde::Serialize",
+    deserialize = "NMFeagiAdvancedQuantEnum<P>: ::serde::Deserialize<'de>, NMFeagiSimpleQuantEnum<P>: ::serde::Deserialize<'de>, NMExclusiveDeathQuantEnum<P>: ::serde::Deserialize<'de>, NMExclusivePowerQuantEnum<P>: ::serde::Deserialize<'de>, NMFeagiLegacyMemoryQuantEnum<P>: ::serde::Deserialize<'de>,NMFeagiLegacyQuantEnum<P>: ::serde::Deserialize<'de>"
 ))]
 pub enum NMEnum<P: NMPayloadTag> {
     FeagiAdvanced(NMFeagiAdvancedQuantEnum<P>),
@@ -47,7 +47,7 @@ pub enum NMEnum<P: NMPayloadTag> {
     FeagiLegacy(NMFeagiLegacyQuantEnum<P>),
     ExclusiveDeath(NMExclusiveDeathQuantEnum<P>),
     ExclusivePower(NMExclusivePowerQuantEnum<P>),
-    MemoryFireHashing(NMMemoryFireHashingQuantEnum<P>),
+    FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum<P>),
 }
 
 impl<P: NMPayloadTag> NMEnum<P> {
@@ -59,7 +59,7 @@ impl<P: NMPayloadTag> NMEnum<P> {
             Self::FeagiLegacy(v) => NMKind::FeagiLegacy(v.quant_kind()),
             Self::ExclusiveDeath(v) => NMKind::ExclusiveDeath(v.quant_kind()),
             Self::ExclusivePower(v) => NMKind::ExclusivePower(v.quant_kind()),
-            Self::MemoryFireHashing(v) => NMKind::MemoryFireHashing(v.quant_kind()),
+            Self::FeagiLegacyMemory(v) => NMKind::FeagiLegacyMemory(v.quant_kind()),
         }
     }
 }
@@ -71,7 +71,7 @@ where
     NMFeagiLegacyQuantEnum<P>: Clone,
     NMExclusiveDeathQuantEnum<P>: Clone,
     NMExclusivePowerQuantEnum<P>: Clone,
-    NMMemoryFireHashingQuantEnum<P>: Clone,
+    NMFeagiLegacyMemoryQuantEnum<P>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
@@ -80,7 +80,7 @@ where
             Self::FeagiLegacy(v) => Self::FeagiLegacy(v.clone()),
             Self::ExclusiveDeath(v) => Self::ExclusiveDeath(v.clone()),
             Self::ExclusivePower(v) => Self::ExclusivePower(v.clone()),
-            Self::MemoryFireHashing(v) => Self::MemoryFireHashing(v.clone()),
+            Self::FeagiLegacyMemory(v) => Self::FeagiLegacyMemory(v.clone()),
         }
     }
 }
@@ -92,7 +92,7 @@ where
     NMFeagiLegacyQuantEnum<P>: core::fmt::Debug,
     NMExclusiveDeathQuantEnum<P>: core::fmt::Debug,
     NMExclusivePowerQuantEnum<P>: core::fmt::Debug,
-    NMMemoryFireHashingQuantEnum<P>: core::fmt::Debug,
+    NMFeagiLegacyMemoryQuantEnum<P>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -101,7 +101,7 @@ where
             Self::FeagiLegacy(v) => f.debug_tuple("FeagiLegacy").field(v).finish(),
             Self::ExclusiveDeath(v) => f.debug_tuple("ExclusiveDeath").field(v).finish(),
             Self::ExclusivePower(v) => f.debug_tuple("ExclusivePower").field(v).finish(),
-            Self::MemoryFireHashing(v) => f.debug_tuple("MemoryFireHashing").field(v).finish(),
+            Self::FeagiLegacyMemory(v) => f.debug_tuple("FeagiLegacyMemory").field(v).finish(),
         }
     }
 }
@@ -136,7 +136,7 @@ impl<FIQ: FeagiIndexQuantization> From<NMEnum<NMNeurogenesisGeneratorTag<FIQ>>> 
             NMEnum::FeagiLegacy(q) => Self::FeagiLegacy(q.into()),
             NMEnum::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
             NMEnum::ExclusivePower(q) => Self::ExclusivePower(q.into()),
-            NMEnum::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
+            NMEnum::FeagiLegacyMemory(q) => Self::FeagiLegacyMemory(q.into()),
         }
     }
 }
@@ -150,7 +150,7 @@ impl<FIQ: FeagiIndexQuantization> From<NMEnum<NMNeurogenesisStorageTag<FIQ>>> fo
             NMEnum::FeagiLegacy(q) => Self::FeagiLegacy(q.into()),
             NMEnum::ExclusiveDeath(q) => Self::ExclusiveDeath(q.into()),
             NMEnum::ExclusivePower(q) => Self::ExclusivePower(q.into()),
-            NMEnum::MemoryFireHashing(q) => Self::MemoryFireHashing(q.into()),
+            NMEnum::FeagiLegacyMemory(q) => Self::FeagiLegacyMemory(q.into()),
         }
     }
 }
@@ -166,7 +166,7 @@ impl<P: NMPayloadTag> NMEnum<P> {
             Self::FeagiLegacy(v) => v.get_layout_cortical_context(),
             Self::ExclusiveDeath(v) => v.get_layout_cortical_context(),
             Self::ExclusivePower(v) => v.get_layout_cortical_context(),
-            Self::MemoryFireHashing(v) => v.get_layout_cortical_context(),
+            Self::FeagiLegacyMemory(v) => v.get_layout_cortical_context(),
         }
     }
 }

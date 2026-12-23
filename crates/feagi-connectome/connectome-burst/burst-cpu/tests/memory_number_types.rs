@@ -4,12 +4,12 @@
 use burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use burst_cpu::shared_structs::{NeuronRandom, SeededRandom};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryNeuron, MemoryNeuronState};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    wrapped, NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalScratch,
-    NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingDataNeuronScratch, NMMemoryFireHashingDataNeuronVariance,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryNeuron, MemoryNeuronState};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    wrapped, NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalScratch,
+    NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryDataNeuronScratch, NMFeagiLegacyMemoryDataNeuronVariance,
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use connectome_basis::spike_train::SpikeTrain;
@@ -25,11 +25,11 @@ mod small;
 use small::Small;
 
 type Fiq = FeagiIndexQuantizationLegacy;
-type Model = NMMemoryFireHashingQuantStandard32Bit;
+type Model = NMFeagiLegacyMemoryQuantStandard32Bit;
 
-fn properties(initial_lifespan: u32, rest: f32, snooze: f32) -> NMMemoryFireHashingDataCorticalProperties<Model> {
+fn properties(initial_lifespan: u32, rest: f32, snooze: f32) -> NMFeagiLegacyMemoryDataCorticalProperties<Model> {
     let potential = CorticalAreaNeuronPotential::new;
-    NMMemoryFireHashingDataCorticalProperties::new(
+    NMFeagiLegacyMemoryDataCorticalProperties::new(
         NonZeroU16::MIN,
         wrapped::Period::new(initial_lifespan as f32),
         wrapped::Period::new(1.0),
@@ -51,22 +51,22 @@ fn a_rest_and_snooze_above_65_535_bursts_run_in_full() {
     let properties = properties(9, 40_000.0, 40_000.0);
     let layout = NeuronLayoutLinear::<Fiq>::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(1));
     let index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0);
-    let internal = NMMemoryFireHashingDataCorticalInternal::<Model>::default();
-    let mut neuron = NMMemoryFireHashingDataNeuronInternal::<Model>::default();
+    let internal = NMFeagiLegacyMemoryDataCorticalInternal::<Model>::default();
+    let mut neuron = NMFeagiLegacyMemoryDataNeuronInternal::<Model>::default();
     neuron.memory.state = MemoryNeuronState::LongTerm;
-    let fires = |neuron: &mut NMMemoryFireHashingDataNeuronInternal<Model>| {
+    let fires = |neuron: &mut NMFeagiLegacyMemoryDataNeuronInternal<Model>| {
         let mut input = CorticalAreaNeuronPotential::new(1.0);
-        <CPUParallelNeuronDynamics<Fiq, NMMemoryFireHashingQuantKind> as NeuronCPUParallelDynamics<Fiq, Model>>::process_model_neuron_dynamics(
+        <CPUParallelNeuronDynamics<Fiq, NMFeagiLegacyMemoryQuantKind> as NeuronCPUParallelDynamics<Fiq, Model>>::process_model_neuron_dynamics(
             &mut input,
             &BurstDelta::default(),
             &layout,
             &index,
             &properties,
             &internal,
-            &NMMemoryFireHashingDataCorticalScratch::new(),
+            &NMFeagiLegacyMemoryDataCorticalScratch::new(),
             neuron,
-            &mut NMMemoryFireHashingDataNeuronScratch::new(),
-            &mut NMMemoryFireHashingDataNeuronVariance::new(),
+            &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
+            &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
             SpikeTrain::new(&[]),
             NeuronRandom::new(SeededRandom::from_seed(0), 0),
         )
@@ -87,7 +87,7 @@ fn settings_and_neurons_are_converted_to_another_quantization() {
     assert_eq!(small.refractory_period, wrapped::Period::new(f16::from_f32(5.0)));
     assert_eq!(small.snooze_period, wrapped::Period::new(f16::from_f32(2.0)));
 
-    let mut neuron = NMMemoryFireHashingDataNeuronInternal::<Model>::default();
+    let mut neuron = NMFeagiLegacyMemoryDataNeuronInternal::<Model>::default();
     neuron.memory.lifespan = wrapped::Period::new(2_048.0);
     neuron.refractory_countdown = wrapped::Period::new(3.0);
     let small = neuron.requantize::<Small>().unwrap();
@@ -112,7 +112,7 @@ fn a_value_that_does_not_fit_is_an_error() {
     let mut memory = MemoryNeuron::<Model>::default();
     memory.initial_lifespan = wrapped::Period::new(70_000.0);
     assert!(memory.requantize::<Small>().is_err());
-    let mut neuron = NMMemoryFireHashingDataNeuronInternal::<Model>::default();
+    let mut neuron = NMFeagiLegacyMemoryDataNeuronInternal::<Model>::default();
     neuron.refractory_countdown = wrapped::Period::new(70_000.0);
     assert!(neuron.requantize::<Small>().is_err());
 }

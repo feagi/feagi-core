@@ -1,7 +1,7 @@
 //! The randomizer connectivity rule
 
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
+use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard, FeagiIndexQuantizationSupah};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperInitError};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
@@ -99,4 +99,13 @@ fn too_many_synapses_are_refused() {
     let parameters = ConnectivityRuleRandomizerParameters { seed: 1 };
     let refused = ConnectivityRuleMapperRandomizer::<FeagiIndexQuantizationMini>::init_generator(layout([256, 1, 1, 1]), layout([1, 1, 1, 256]), parameters);
     assert_eq!(refused.unwrap_err(), ConnectivityRuleMapperInitError::TooManySynapses);
+}
+
+/// The hash takes 32 bits, so a longer side is refused rather than cut
+#[test]
+fn a_side_longer_than_the_hash_is_an_error() {
+    let long = u32::MAX as usize + 1;
+    let parameters = ConnectivityRuleRandomizerParameters { seed: 1 };
+    let drawn = ConnectivityRuleMapperRandomizer::<FeagiIndexQuantizationSupah>::init_generator(layout([1, 1, 1, 1]), layout([long, 1, 1, 1]), parameters);
+    assert_eq!(drawn.err(), Some(ConnectivityRuleMapperInitError::LengthAboveHash));
 }

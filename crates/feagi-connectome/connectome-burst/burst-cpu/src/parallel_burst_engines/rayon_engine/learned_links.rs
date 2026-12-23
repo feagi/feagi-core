@@ -34,12 +34,12 @@ use burst_basis::connectome_editing::LearnedMappingReport;
 use connectome_basis::modulation::{ModulatedStrength, ModulatorListIndex};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryNeuron;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryNeuron;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::spike_train::SpikeTrain;
-use crate::neuron_model_dynamics::memory_fire_hashing::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::learned_link::LearnedLink;
+use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::learned_link::LearnedLink;
 use connectome_basis::synapse_models::plasticity::{PlasticityWindow, SynapseLearning};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
@@ -452,7 +452,7 @@ fn layout_neurons<FIQ: FeagiIndexQuantization>(layout: &NeuronLayoutEnum<FIQ>) -
 }
 
 fn is_memory_area<FIQ: FeagiIndexQuantization>(table: &RayonTableCorticalElement<FIQ>) -> bool {
-    matches!(table.neuron_model_quant_identifier, NMKind::MemoryFireHashing(_))
+    matches!(table.neuron_model_quant_identifier, NMKind::FeagiLegacyMemory(_))
 }
 
 /// Links or neurons a work item of phases 5c and 5d goes over, at the least. Below this, a work item for one more piece takes longer than the
@@ -501,9 +501,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             inputs: &phase_6_consolidator_dynamics.neuron_inputs,
             slots: &*neuron_input_slots,
             firing: &*firing,
-            neurons: &neuron_model_data.memory_fire_hashing_32_bit,
-            potentials: &neuron_potentials.memory_fire_hashing_32_bit,
-            cortical: &cortical_model_data.memory_fire_hashing_32_bit,
+            neurons: &neuron_model_data.feagi_legacy_memory_32_bit,
+            potentials: &neuron_potentials.feagi_legacy_memory_32_bit,
+            cortical: &cortical_model_data.feagi_legacy_memory_32_bit,
             memory_areas: &*memory_areas,
             modulation: &*modulation,
             bursts_recorded,
