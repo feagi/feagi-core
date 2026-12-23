@@ -7,12 +7,12 @@ use super::plastic_synapses_tests::{
     Fiq, PlasticMapping,
 };
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{
-    ConnectomeEditCheckRemovals, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum, CorticalAreaRemovalRefusal,
-};
+use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepMemoryInputAdd,
-    ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeError, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove,
+    ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputAdd,
+    ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -142,6 +142,32 @@ pub(super) fn homeostat_settings() -> LeakHomeostatSettings {
 
 pub(super) fn remove_step(area: Area) -> ConnectomeEditEnum<Fiq> {
     ConnectomeReshapeStepCorticalAreaRemove { area }.into()
+}
+
+/// Takes the axon bundles, learned mappings and memory inputs of the area off, in the order the genome does before it removes an area
+pub(super) fn detach(engine: &mut Engine, area: Area) {
+    let (allocator, data) = engine.get_connectome_allocator_and_connectome_data();
+    let mut steps: Vec<ConnectomeEditEnum<Fiq>> = Vec::new();
+    if let Some(details) = allocator.cortical_areas.get(area.quant_to_usize()).and_then(Option::as_ref) {
+        let mut bundles = details.incoming_axon_bundles.clone();
+        bundles.extend(details.outgoing_axon_bundles.iter().filter(|bundle| !details.incoming_axon_bundles.contains(bundle)));
+        steps.extend(bundles.into_iter().map(|bundle| ConnectomeReshapeStepAxonBundleRemove { bundle }.into()));
+    }
+    let learned = data.learned_mappings.mappings.iter().filter(|mapping| mapping.source == area || mapping.destination == area);
+    steps.extend(learned.map(|mapping| {
+        ConnectomeReshapeStepLearnedMappingRemove { source_index: mapping.source, destination_index: mapping.destination }.into()
+    }));
+    for memory in data.memory_areas.all() {
+        for input in &memory.inputs {
+            let source = data.memory_areas.sources[input.source].cortical_index;
+            if source == area || memory.cortical_index == area {
+                steps.push(ConnectomeReshapeStepMemoryInputRemove { source_index: source, memory_index: memory.cortical_index }.into());
+            }
+        }
+    }
+    for step in steps {
+        edit(engine, step);
+    }
 }
 
 impl Brain {
@@ -369,7 +395,10 @@ impl Brain {
         }
     }
 
+    /// Detaches the area as the genome does, then removes it
     pub(super) fn remove(&mut self, id: usize) {
+        let area = self.area(id);
+        detach(&mut self.engine, area);
         self.try_remove(id).unwrap_or_else(|error| panic!("area {id} was not removed: {error}"));
     }
 
@@ -379,16 +408,6 @@ impl Brain {
         self.links.retain(|link| link.from != id && link.to != id);
         self.inputs.retain(|(memory, source)| *memory != id && *source != id);
         self.twins.retain(|twin| twin.memory != id && twin.source != id);
-    }
-
-    /// What the engine says it would do, without pausing
-    pub(super) fn check(&mut self, area: Area) -> Option<CorticalAreaRemovalRefusal> {
-        let edit: ConnectomeEditEnum<Fiq> = ConnectomeEditCheckRemovals { area }.into();
-        assert!(!edit.pauses_bursting());
-        match block_on_thread(self.engine.run_connectome_edit(edit)) {
-            Ok(ConnectomeEditResultantEnum::CheckRemovals(answer)) => answer.0,
-            _ => panic!("the engine answered with something else"),
-        }
     }
 
     //endregion
@@ -1276,63 +1295,50 @@ pub(super) fn refusals() -> Refusals {
     Refusals { brain }
 }
 
+/// Each kind of attachment keeps an area from being removed, and a refused removal changes nothing
 #[test]
-pub(super) fn every_refusal_changes_nothing_and_the_check_agrees_with_the_step() {
+fn whatever_is_attached_refuses_the_removal_and_changes_nothing() {
+    const LEARNED_INTO: usize = 48;
     let Refusals { mut brain } = refusals();
+    brain.add(LEARNED_INTO, 2, Kind::Relay, 1.0);
+    let mut properties = learns();
+    properties.rule.is_associative = true;
+    let learned = ConnectomeReshapeStepLearnedMappingAdd {
+        source_index: brain.area(id::MEMORY),
+        destination_index: brain.area(LEARNED_INTO),
+        properties,
+        delay: SynapticDelay::SHORTEST,
+        most_links: None,
+    };
+    edit(&mut brain.engine, learned.into());
     brain.run(40);
-    let expected = [
-        (GAIN_DRIVER, CorticalAreaRemovalRefusal::AreaDrivesModulator),
-        (FORMATION_DRIVER, CorticalAreaRemovalRefusal::AreaDrivesModulator),
-        (LEAK_DRIVER, CorticalAreaRemovalRefusal::AreaDrivesModulator),
-        (LEAK_AREA, CorticalAreaRemovalRefusal::AreaHasModulatorList),
-        (id::MEMORY, CorticalAreaRemovalRefusal::AreaHasModulatorList),
-        (GAIN_FROM, CorticalAreaRemovalRefusal::BundleHasMappingList),
-        (GAIN_TO, CorticalAreaRemovalRefusal::BundleHasMappingList),
-        (id::TWIN_S, CorticalAreaRemovalRefusal::AreaIsTwin),
+    // Drives a modulator, has a list, has bundles with and without one, feeds or is a memory area, plays it back, or is learned into
+    let attached = [
+        GAIN_DRIVER, FORMATION_DRIVER, LEAK_DRIVER, LEAK_AREA, GAIN_FROM, GAIN_TO, id::INPUT, FREE_SOURCE, SILENT_SOURCE, id::MEMORY,
+        id::TWIN_S, LEARNED_INTO,
     ];
-    for (area, refusal) in expected {
-        let before = brain.state();
-        let before_lengths = brain.lengths();
-        let index = brain.area(area);
-        assert_eq!(brain.check(index), Some(refusal), "check of area {area}");
+    for area in attached {
+        let before = (brain.state(), brain.lengths());
         let error = brain.try_remove(area).expect_err("the engine refuses");
-        assert!(!error.is_corrupted(), "{error}");
-        let matches = match refusal {
-            CorticalAreaRemovalRefusal::AreaDrivesModulator => matches!(error, ConnectomeReshapeError::RemoveAreaDrivesModulator(_)),
-            CorticalAreaRemovalRefusal::AreaHasModulatorList => matches!(error, ConnectomeReshapeError::RemoveAreaHasModulatorList(_)),
-            CorticalAreaRemovalRefusal::BundleHasMappingList => matches!(error, ConnectomeReshapeError::RemoveBundleHasMappingList(_)),
-            CorticalAreaRemovalRefusal::AreaIsTwin => matches!(error, ConnectomeReshapeError::RemoveAreaIsTwin(_)),
-            CorticalAreaRemovalRefusal::AreaMissing => matches!(error, ConnectomeReshapeError::RemoveAreaMissing(_)),
-        };
-        assert!(matches, "area {area}: {error}");
-        assert_eq!(brain.state(), before, "nothing changed by the refusal of area {area}");
-        assert_eq!(brain.lengths(), before_lengths);
+        assert!(matches!(error, ConnectomeReshapeError::CorticalAreaStillConnected(_)) && !error.is_corrupted(), "area {area}: {error}");
+        assert_eq!((brain.state(), brain.lengths()), before, "nothing changed by the refusal of area {area}");
         brain.check_integrity();
     }
 
     // An area that never existed
     let missing = EngineCorticalIndex::quant_from_usize_unchecked(999);
-    assert_eq!(brain.check(missing), Some(CorticalAreaRemovalRefusal::AreaMissing));
     let answer = block_on_thread(brain.engine.run_connectome_edit(remove_step(missing)));
     let Err(ConnectomeEditError::ConnectomeReshapingError(error)) = answer else {
         panic!("the engine takes it");
     };
-    assert!(matches!(error, ConnectomeReshapeError::RemoveAreaMissing(_)) && !error.is_corrupted());
+    assert!(matches!(error, ConnectomeReshapeError::InvalidCorticalAreaIndex(_)) && !error.is_corrupted());
 
-    // The ones that are free: the check says so and the step does it
-    for area in [SILENT_SOURCE, FREE_SOURCE, id::INPUT] {
-        let index = brain.area(area);
-        assert_eq!(brain.check(index), None, "check of area {area}");
+    // Once nothing is attached, each goes
+    for area in [LEARNED_INTO, SILENT_SOURCE, FREE_SOURCE, id::TWIN_S, id::INPUT] {
         brain.remove(area);
-        assert_eq!(brain.check(index), Some(CorticalAreaRemovalRefusal::AreaMissing), "gone: {area}");
         brain.check_integrity();
         brain.run(5);
     }
-    // Its owner's source went, so the twin has no owner and goes now
-    let twin = brain.area(id::TWIN_S);
-    assert_eq!(brain.check(twin), None);
-    brain.remove(id::TWIN_S);
-    brain.check_integrity();
 }
 
 //endregion
@@ -1453,10 +1459,8 @@ pub(super) fn a_source_goes_and_the_memory_area_remembers_and_replays_as_before(
 pub(super) fn a_source_with_a_twin_goes_and_the_twin_goes_after_it() {
     memory_case(true, |brain| {
         // The twin of the source is a twin until the source goes
-        let twin = brain.area(52);
-        assert_eq!(brain.check(twin), Some(CorticalAreaRemovalRefusal::AreaIsTwin));
+        assert!(matches!(brain.try_remove(52), Err(ConnectomeReshapeError::CorticalAreaStillConnected(_))));
         brain.remove(50);
-        assert_eq!(brain.check(twin), None);
         brain.remove(52);
     });
 }

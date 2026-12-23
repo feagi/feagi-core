@@ -245,7 +245,6 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::NotVoxelArea(_)
         | ReplaceMappingError::MemoryInputNotEditable { .. }
         | ReplaceMappingError::TwinUsedByAgent(_)
-        | ReplaceMappingError::TwinRefusedRemoval(_)
         | ReplaceMappingError::MultiplierNotFinite
         | ReplaceMappingError::PlasticSettings(_) => Error::DoesNotFitMapping,
         ReplaceMappingError::UnknownRule(_) => Error::MorphologyNotFound,

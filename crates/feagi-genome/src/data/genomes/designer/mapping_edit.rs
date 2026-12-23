@@ -49,8 +49,6 @@ pub(crate) enum DeleteMappingError<FIQ: FeagiIndexQuantization> {
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
     TwinUsedByAgent(CorticalIdentifier),
-    #[error("The connectome refuses to remove cortical area {0}, which plays back the memory input")]
-    TwinRefusedRemoval(CorticalIdentifier),
     #[error("The connectome refuses to remove an axon bundle of the mapping from {from} to {to}")]
     EngineRefusedRemoval { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -172,7 +170,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Removes one axon bundle from the connectome only
-    async fn remove_axon_bundle(&mut self, bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    pub(super) async fn remove_axon_bundle(&mut self, bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundle }.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleRemove(_)) => Ok(()),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
@@ -181,7 +179,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Changes the genome as the connectome removed every axon bundle of the mapping: the mapping, the uses of its connectivity rules,
     /// and the connection noted on both areas if nothing else connects them
-    fn forget_mapping(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier) {
+    pub(super) fn forget_mapping(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier) {
         let Some((mapping, _)) = self.mappings_voxel_to_voxel.remove(pair) else { return };
         for entry in mapping.get_mappings().values() {
             if let Some((_, rule)) = self.connectivity_rules.get_mut(&entry.connectivity_rule_id()) {
@@ -276,8 +274,6 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
     TwinUsedByAgent(CorticalIdentifier),
-    #[error("The connectome refuses to remove cortical area {0}, which plays back the memory input")]
-    TwinRefusedRemoval(CorticalIdentifier),
     #[error(transparent)]
     BoardRule(#[from] BoardRuleError),
     #[error("Cortical area {0} has no voxels to connect, as it is a memory area")]
@@ -326,7 +322,6 @@ impl<FIQ: FeagiIndexQuantization> From<DeleteMappingError<FIQ>> for ReplaceMappi
             DeleteMappingError::CorticalAreaNotFound(id) => Self::CorticalAreaNotFound(id),
             DeleteMappingError::MemoryInputNotEditable { from, to } => Self::MemoryInputNotEditable { from, to },
             DeleteMappingError::TwinUsedByAgent(twin) => Self::TwinUsedByAgent(twin),
-            DeleteMappingError::TwinRefusedRemoval(twin) => Self::TwinRefusedRemoval(twin),
             DeleteMappingError::EngineRefusedRemoval { from, to } => Self::EngineRefusedRemoval { from, to },
             DeleteMappingError::EngineDamaged => Self::EngineDamaged,
             DeleteMappingError::Connectome(error) => Self::Connectome(error),

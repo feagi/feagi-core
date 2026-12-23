@@ -3,7 +3,7 @@
 
 #![cfg(feature = "allow-reshape-edits")]
 
-use crate::connectome_editing::{AxonBundleRemovalRefusal, CorticalAreaRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
+use crate::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
 use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings};
 use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
@@ -150,8 +150,8 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 
 //region Remove Cortical Area
 
-/// Removes an area with its neurons, every axon bundle that enters or leaves it, its history, and its part in memory areas. Everything
-/// behind it moves up, so nothing is left for a burst to skip. Every check comes before the first change, so an error changes nothing
+/// Removes an area with its neurons, history and memories; everything behind it moves up. Refused while anything is attached to it.
+/// Every check comes before the first change, so an error changes nothing
 pub struct ConnectomeReshapeStepCorticalAreaRemove<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
 }
@@ -509,16 +509,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     MemoryReplayTwinTaken(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The memory area has as many replay twins as it can hold. Nothing was changed")]
     MemoryReplayTooManyTwins,
-    #[error("Cortical area {0} can't be removed, as it does not exist. Nothing was changed")]
-    RemoveAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as it is the twin of a memory area. Nothing was changed")]
-    RemoveAreaIsTwin(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as it drives a modulator. Nothing was changed")]
-    RemoveAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as it has a list of modulators. Nothing was changed")]
-    RemoveAreaHasModulatorList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as an axon bundle of it has a list of modulators. Nothing was changed")]
-    RemoveBundleHasMappingList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} still has a mapping, memory input or modulator attached to it. Nothing was changed")]
+    CorticalAreaStillConnected(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Axon bundle {0} can't be removed, as it does not exist. Nothing was changed")]
     RemoveAxonBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("Axon bundle {0} can't be removed, as it has a list of modulators. Nothing was changed")]
@@ -588,17 +580,6 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {
-    /// What a refusal to remove `area` is as an error
-    pub fn from_removal_refusal(area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, refusal: CorticalAreaRemovalRefusal) -> Self {
-        match refusal {
-            CorticalAreaRemovalRefusal::AreaMissing => Self::RemoveAreaMissing(area),
-            CorticalAreaRemovalRefusal::AreaIsTwin => Self::RemoveAreaIsTwin(area),
-            CorticalAreaRemovalRefusal::AreaDrivesModulator => Self::RemoveAreaDrivesModulator(area),
-            CorticalAreaRemovalRefusal::AreaHasModulatorList => Self::RemoveAreaHasModulatorList(area),
-            CorticalAreaRemovalRefusal::BundleHasMappingList => Self::RemoveBundleHasMappingList(area),
-        }
-    }
-
     /// What a refusal to remove `bundle` is as an error
     pub fn from_bundle_removal_refusal(bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, refusal: AxonBundleRemovalRefusal) -> Self {
         match refusal {

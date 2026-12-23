@@ -7,14 +7,14 @@ use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModu
 use crate::basis::cortical_area::CorticalSubType;
 use crate::basis::modulator::ModulatorID;
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCheckRemovals, ConnectomeEditResultantEnum};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
 use std::collections::HashSet;
 
 /// Why cortical areas could not be deleted. Each, except `Connectome`, is found before anything is changed
@@ -36,8 +36,6 @@ pub(crate) enum DeleteCorticalAreasError<FIQ: FeagiIndexQuantization> {
     ModulatorUsedElsewhere { area: CorticalIdentifier, users: usize },
     #[error("Cortical area {0} is used by something connected to the brain")]
     AreaUsedByAgent(CorticalIdentifier),
-    #[error("The connectome refuses to remove cortical area {0}")]
-    EngineRefusedRemoval(CorticalIdentifier),
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
     /// The connectome failed after some of the areas were deleted. Those are gone from the genome as well
@@ -136,22 +134,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         }
 
-        // Asked of the connectome without pausing it. A twin is free if what it plays back goes too, and the modulators are taken off first
-        for id in &order {
-            let area = self.cortical_areas[id].1.cortical_area_index;
-            let refusal = match self.request_edit(ConnectomeEditCheckRemovals { area }.into()).await? {
-                ConnectomeEditResultantEnum::CheckRemovals(answer) => answer.0,
-                _ => return Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse).into()),
-            };
-            match refusal {
-                None => {}
-                Some(CorticalAreaRemovalRefusal::AreaIsTwin) if self.owners_of_twin(id).is_some_and(|(source, memory)| order.contains(&source) || order.contains(&memory)) => {}
-                Some(CorticalAreaRemovalRefusal::AreaDrivesModulator | CorticalAreaRemovalRefusal::AreaHasModulatorList | CorticalAreaRemovalRefusal::BundleHasMappingList)
-                    if self.has_modulators(LeftOut::Areas(&[*id])) => {}
-                Some(_) => return Err(DeleteCorticalAreasError::EngineRefusedRemoval(*id)),
-            }
-        }
-
         let edit_paused = self.edit_will_pause();
         let mut without_driver = self.modulators_watching(&order);
         without_driver.retain(|modulator| !own_modulators.contains(modulator));
@@ -185,10 +167,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Deletes areas that are checked, in this order, once the connectome knows of no modulator that has to do with them. Stops at an error,
-    /// with those before it gone from the genome too
+    /// with what is gone by then gone from the genome too
     pub(super) async fn delete_areas_without_modulators(&mut self, areas: &[CorticalIdentifier]) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let mut has_changed = false;
         for id in areas {
-            self.delete_one_cortical_area(id).await?;
+            if let Err(error) = self.detach_and_remove(id, &mut has_changed).await {
+                // Nothing puts back what is gone, so a delete that stops half way leaves a brain nobody asked for
+                self.is_engine_damaged |= has_changed;
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -198,34 +185,74 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.memory_inputs.iter().find(|(_, input)| input.twin == Some(*area)).map(|(id, _)| (id.source, id.memory))
     }
 
-    /// Removes the area from the connectome, then everything of the genome that names it. The connectome is checked first, so
-    /// only a damaged one fails
+    /// Detaches and removes one area, as [`Self::delete_areas_without_modulators`] does
     pub(super) async fn delete_one_cortical_area(&mut self, id: &CorticalIdentifier) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        self.delete_areas_without_modulators(core::slice::from_ref(id)).await
+    }
+
+    /// Takes all that is attached to the area out of connectome and genome, then the area, as the connectome removes no other.
+    /// `has_changed` is set once a step has changed the connectome
+    async fn detach_and_remove(&mut self, id: &CorticalIdentifier, has_changed: &mut bool) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let mut mappings: Vec<(CorticalMappingVoxelToVoxelIdentifier, Vec<_>)> = self
+            .mappings_voxel_to_voxel
+            .iter()
+            .filter(|(pair, _)| pair.source == *id || pair.destination == *id)
+            .map(|(pair, (_, context))| (*pair, context.axon_bundle_indexes.values().copied().collect()))
+            .collect();
+        // In the same order every time, as the connectome hands out freed places again
+        mappings.sort_by_key(|(pair, _)| (pair.source.to_bytes(), pair.destination.to_bytes()));
+        for (pair, mut bundles) in mappings {
+            bundles.sort_by_key(|bundle| bundle.quant_to_usize());
+            for bundle in bundles {
+                self.remove_axon_bundle(bundle).await?;
+                *has_changed = true;
+            }
+            self.forget_mapping(&pair);
+        }
+
+        let mut learned: Vec<CorticalMappingLearnedMappingIdentifier> =
+            self.learned_mappings.keys().filter(|pair| pair.source == *id || pair.destination == *id).copied().collect();
+        learned.sort_by_key(|pair| (pair.source.to_bytes(), pair.destination.to_bytes()));
+        for pair in learned {
+            let (source, destination) = (self.cortical_areas[&pair.source].1.cortical_area_index, self.cortical_areas[&pair.destination].1.cortical_area_index);
+            self.remove_learned_mapping_from_connectome(source, destination).await?;
+            *has_changed = true;
+            self.learned_mappings.remove(&pair);
+            self.forget_connection(&pair.source, &pair.destination);
+        }
+
+        // Also the input the area is the twin of, as a twin of a twin can come before what it plays back
+        let mut inputs: Vec<(CorticalMappingMemoryInputIdentifier, Option<CorticalIdentifier>)> = self
+            .memory_inputs
+            .iter()
+            .filter(|(input_id, input)| input_id.source == *id || input_id.memory == *id || input.twin == Some(*id))
+            .map(|(input_id, input)| (*input_id, input.twin))
+            .collect();
+        inputs.sort_by_key(|(input_id, _)| (input_id.source.to_bytes(), input_id.memory.to_bytes()));
+        for (input_id, twin) in inputs {
+            let (source, memory) = (self.cortical_areas[&input_id.source].1.cortical_area_index, self.cortical_areas[&input_id.memory].1.cortical_area_index);
+            self.remove_memory_input_from_connectome(source, memory).await?;
+            *has_changed = true;
+            self.memory_inputs.remove(&input_id);
+            self.forget_connection(&input_id.source, &input_id.memory);
+            if let Some(twin) = twin {
+                self.forget_connection(&input_id.memory, &twin);
+            }
+        }
+
         let area = self.cortical_areas[id].1.cortical_area_index;
         let moved = match self.request_edit(ConnectomeReshapeStepCorticalAreaRemove { area }.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaRemove(moved)) => moved,
             _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         };
+        *has_changed = true;
         self.forget_cortical_area(id, &moved);
         Ok(())
     }
 
-    /// Changes the genome as the connectome removed the area: the area, its mappings and memory inputs, its place in a region, what watched it,
-    /// the connections noted on the areas that were connected to it, and the places of the areas behind it in the visualization
+    /// Changes the genome as the connectome removed the area, with nothing attached any more: the area, its place in a region, what watched
+    /// it, the connections noted on areas that were connected to it, and the places of the areas behind it in the visualization
     fn forget_cortical_area(&mut self, id: &CorticalIdentifier, moved: &ConnectomeReshapeResultantVisualizationMoved<FIQ>) {
-        let mapping_ids: Vec<CorticalMappingVoxelToVoxelIdentifier> =
-            self.mappings_voxel_to_voxel.keys().filter(|mapping| mapping.source == *id || mapping.destination == *id).copied().collect();
-        for mapping_id in mapping_ids {
-            let Some((mapping, _)) = self.mappings_voxel_to_voxel.remove(&mapping_id) else { continue };
-            for entry in mapping.get_mappings().values() {
-                if let Some((_, rule)) = self.connectivity_rules.get_mut(&entry.connectivity_rule_id()) {
-                    rule.number_uses = rule.number_uses.saturating_sub(1);
-                }
-            }
-        }
-        self.memory_inputs.retain(|input_id, _| input_id.source != *id && input_id.memory != *id);
-        // The engine drops the learned mappings of an area with it
-        self.learned_mappings.retain(|learned_id, _| learned_id.source != *id && learned_id.destination != *id);
         for modulator in self.modulators_watching(&[*id]) {
             self.set_driver(&modulator, None);
         }

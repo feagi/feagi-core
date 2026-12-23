@@ -643,7 +643,6 @@ async fn delete_one_cortical_area<FIQ: FeagiIndexQuantization>(
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
         DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
-        DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
         DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
     })?;
@@ -706,7 +705,6 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
         DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
-        DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
         DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
     })?;

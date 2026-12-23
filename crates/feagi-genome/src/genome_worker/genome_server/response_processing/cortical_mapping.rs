@@ -137,7 +137,6 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
         DeleteMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         DeleteMappingError::MemoryInputNotEditable { .. }
         | DeleteMappingError::TwinUsedByAgent(_)
-        | DeleteMappingError::TwinRefusedRemoval(_)
         | DeleteMappingError::EngineRefusedRemoval { .. }
         | DeleteMappingError::EngineDamaged
         | DeleteMappingError::Connectome(_) => Error::MappingConflict,
@@ -185,7 +184,6 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
         ReplaceMappingError::LearningIntoRewardDriver(_) => Error::LearningIntoRewardDriver,
         ReplaceMappingError::EngineRefusedRemoval { .. }
         | ReplaceMappingError::TwinUsedByAgent(_)
-        | ReplaceMappingError::TwinRefusedRemoval(_)
         | ReplaceMappingError::EngineDamaged
         | ReplaceMappingError::AddRefused(_)
         | ReplaceMappingError::Connectome(_) => Error::MappingConflict,
