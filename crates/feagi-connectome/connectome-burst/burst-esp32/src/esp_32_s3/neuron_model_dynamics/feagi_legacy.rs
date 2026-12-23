@@ -92,13 +92,15 @@ where
             let held = limit.map_or(NeuronMask::NONE, |limit| limit.reached.of(block, could_fire));
             firing = area_values.chance.take(block, could_fire & !held);
             // Their potentials stay as the outgoing ones, and are cleared once the synapses read them
-            let rest = cortical_properties.refractory_period;
-            firing.neurons().for_each(|neuron| block.internal[neuron].refractory_countdown = rest);
-            let snooze = cortical_properties.snooze_period;
-            let last_of_run = limit.map_or(NeuronMask::NONE, |limit| limit.one_short.of(block, firing));
-            last_of_run
-                .neurons()
-                .for_each(|neuron| block.internal[neuron].refractory_countdown += snooze);
+            if !block.internal.is_empty() {
+                let rest = cortical_properties.refractory_period;
+                firing.neurons().for_each(|neuron| block.internal[neuron].refractory_countdown = rest);
+                let snooze = cortical_properties.snooze_period;
+                let last_of_run = limit.map_or(NeuronMask::NONE, |limit| limit.one_short.of(block, firing));
+                last_of_run
+                    .neurons()
+                    .for_each(|neuron| block.internal[neuron].refractory_countdown += snooze);
+            }
         }
         let awake = (got_input | *block.busy) & !resting & !firing;
         // One that rested may have been loaded with a charge, which it keeps until the first burst after its rest
@@ -110,6 +112,9 @@ where
 /// Counts the rest of each resting neuron down by a burst. Gives which were resting
 fn rest_for_a_burst<NM: NMFeagiLegacyTrait>(block: &mut NeuronBlock<'_, NM>) -> NeuronMask {
     let internal = &mut *block.internal;
+    if internal.is_empty() {
+        return NeuronMask::NONE;
+    }
     block.busy.only(|neuron| {
         let countdown = &mut internal[neuron].refractory_countdown;
         let is_resting = *countdown > Period::QUANT_ZERO;

@@ -259,6 +259,7 @@ dependencies = [
 name = "burst-esp32"
 version = "0.1.1"
 dependencies = [
+ "burst-basis",
  "burst-cpu",
  "connectome-basis",
  "feagi-basis",
@@ -266,6 +267,7 @@ dependencies = [
  "heapless 0.9.3",
  "paste",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
