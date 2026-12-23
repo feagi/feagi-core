@@ -195,7 +195,7 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> Learned
         reached.clear();
         reached.resize(destination.len(), false);
         LearnedLinkStore::new(links, first_free, sources).visit(slot, |link| {
-            let key = if by_birth { link.destination_birth } else { link.destination.quant_to_u64_unchecked() as u32 };
+            let key = if by_birth { link.destination_birth } else { link.destination.quant_to_u32_unchecked() };
             if let Ok(place) = destination.binary_search_by_key(&key, |other| other.key) {
                 reached[place] = true;
             }

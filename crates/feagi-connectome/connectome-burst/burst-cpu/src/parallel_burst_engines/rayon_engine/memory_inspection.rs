@@ -362,7 +362,7 @@ fn for_each_link<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTr
         return;
     }
     store.visit(slot, |link| {
-        on_link(link.destination.quant_to_u64_unchecked() as u32, link.destination_birth, link.learning.weight);
+        on_link(link.destination.quant_to_u32_unchecked(), link.destination_birth, link.learning.weight);
         LearnedLinkVisit::Keep
     });
 }

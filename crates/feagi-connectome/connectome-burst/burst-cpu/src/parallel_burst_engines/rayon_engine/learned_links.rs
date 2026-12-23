@@ -377,7 +377,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
                     break;
                 }
                 let sum = pieces()
-                    .map(|piece| piece.sources.get(slot).map_or(0, |source| source.count().quant_to_u64_unchecked() as u32))
+                    .map(|piece| piece.sources.get(slot).map_or(0, |source| source.count().quant_to_u32_unchecked()))
                     .fold(0u32, u32::saturating_add);
                 on_count(slot as u32, sum);
             }
@@ -934,7 +934,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                     let Some(entry) = store.source(slot32).copied() else { continue };
                     // A slot that holds another memory now, or none, lost all its links
                     if !neuron.is_in_use() || entry.birth() != neuron.birth_number {
-                        *links_in_use -= entry.count().quant_to_u64_unchecked() as u32;
+                        *links_in_use -= entry.count().quant_to_u32_unchecked();
                         store.free_all(slot32);
                         has_links[place] &= !(1 << bit);
                         set_bit(&mut notes.count_changed, slot32);
@@ -1228,7 +1228,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                     report.push(LearnedLinkReport {
                         source_slot: slot,
                         source_birth: birth,
-                        destination: link.destination.quant_to_u64_unchecked() as u32,
+                        destination: link.destination.quant_to_u32_unchecked(),
                         destination_birth: link.destination_birth,
                         weight: link.learning.weight,
                         trace: link.learning.trace,
