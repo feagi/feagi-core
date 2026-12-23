@@ -4,7 +4,7 @@
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
 use crate::basis::error_words::ErrorWords;
-use super::cortical_mapping::{MappingRule, MappingRuleFieldType};
+use super::cortical_mapping::{MappingRule, MappingRuleFieldType, PlasticityNumber};
 use super::stub_errors::LegacyStubError;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::cortical_unit::RequestError;
-use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
+use crate::genome_worker::genome_server::requests::unread::{SentBack, Unread, UnknownKeys};
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -57,11 +57,14 @@ impl CorticalXyzU32 {
 }
 
 /// Allowed IO coding options for an IPU/OPU cortical unit
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CorticalIOCodingOptions {
     pub signage_options: Vec<String>,
     pub behavior_options: Vec<String>,
     pub coding_type_options: Vec<String>,
+    /// Always empty when given. Being flattened, it also keeps a list from being read as these options
+    #[serde(flatten)]
+    pub unknown: UnknownKeys,
 }
 
 /// The settings of a cortical area that are held elsewhere in the genome
@@ -73,6 +76,127 @@ pub(crate) struct CorticalAreaExtraProperties {
     /// Names of the modulators that act on the area, in the order their effects are combined. Left out if there are none
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
+}
+
+/// A mapping rule sent back by an edit of an area: the keys of [`MappingRule`], every whole number read as `f64` so 3.0 is 3
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SentRule {
+    pub morphology_id: String,
+    pub morphology_scalar: [f64; 3],
+    #[serde(rename = "postSynapticCurrent_multiplier")]
+    pub post_synaptic_current_multiplier: f32,
+    pub plasticity_flag: bool,
+    #[serde(default)]
+    pub plasticity_constant: Option<f64>,
+    #[serde(default)]
+    pub ltp_multiplier: Option<f64>,
+    #[serde(default)]
+    pub ltd_multiplier: Option<f64>,
+    #[serde(default)]
+    pub plasticity_window: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modulators: Option<Vec<String>>,
+    #[serde(default = "default_sent_delay")]
+    pub synaptic_delay_bursts: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plasticity_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eligibility_decay_bursts: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reward_source_area: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punishment_source_area: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classifier_instance_reward: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plasticity_eta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_sided_firing: Option<String>,
+    /// Always empty when held. Being flattened, it also keeps a list from being read as a rule
+    #[serde(flatten)]
+    pub unknown: UnknownKeys,
+}
+
+fn default_sent_delay() -> f64 {
+    1.0
+}
+
+impl SentRule {
+    /// Whether this is the rule the area has
+    pub(crate) fn is_held(&self, rule: &MappingRule) -> bool {
+        let MappingRule {
+            morphology_id,
+            morphology_scalar,
+            post_synaptic_current_multiplier,
+            plasticity_flag,
+            plasticity_constant,
+            ltp_multiplier,
+            ltd_multiplier,
+            plasticity_window,
+            modulators,
+            synaptic_delay_bursts,
+            plasticity_mode,
+            eligibility_decay_bursts,
+            reward_source_area,
+            punishment_source_area,
+            classifier_instance_reward,
+            max_weight,
+            plasticity_eta,
+            one_sided_firing,
+        } = rule;
+        let number = |held: &Option<PlasticityNumber>| {
+            held.map(|held| match held {
+                PlasticityNumber::Whole(whole) => whole as f64,
+                PlasticityNumber::Decimal(decimal) => decimal,
+            })
+        };
+        self.unknown.0.is_empty()
+            && self.morphology_id == *morphology_id
+            && self.morphology_scalar == morphology_scalar.map(f64::from)
+            && self.post_synaptic_current_multiplier == *post_synaptic_current_multiplier
+            && self.plasticity_flag == *plasticity_flag
+            && self.plasticity_constant == number(plasticity_constant)
+            && self.ltp_multiplier == number(ltp_multiplier)
+            && self.ltd_multiplier == number(ltd_multiplier)
+            && self.plasticity_window == number(plasticity_window)
+            && self.modulators == *modulators
+            && self.synaptic_delay_bursts == *synaptic_delay_bursts as f64
+            && self.plasticity_mode == *plasticity_mode
+            && self.eligibility_decay_bursts == eligibility_decay_bursts.map(|bursts| bursts as f64)
+            && self.reward_source_area == *reward_source_area
+            && self.punishment_source_area == *punishment_source_area
+            && self.classifier_instance_reward == *classifier_instance_reward
+            && self.max_weight == *max_weight
+            && self.plasticity_eta == *plasticity_eta
+            && self.one_sided_firing == *one_sided_firing
+    }
+}
+
+/// [`CorticalAreaExtraProperties`] sent back. The flattened keys also keep a list from being read as this
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SentExtraProperties {
+    pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<SentRule>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modulators: Option<Vec<String>>,
+    #[serde(flatten)]
+    pub unknown: UnknownKeys,
+}
+
+impl SentExtraProperties {
+    /// Whether this is what the area has
+    pub(crate) fn is_held(&self, now: &CorticalAreaExtraProperties) -> bool {
+        let same_rules = |(id, sent): (&CorticalIdentifierBase64, &Vec<SentRule>)| {
+            now.cortical_mapping_dst.get(id).is_some_and(|held| {
+                sent.len() == held.len() && sent.iter().zip(held).all(|(sent, held)| sent.is_held(held))
+            })
+        };
+        self.unknown.0.is_empty()
+            && self.modulators == now.modulators
+            && self.cortical_mapping_dst.len() == now.cortical_mapping_dst.len()
+            && self.cortical_mapping_dst.iter().all(same_rules)
+    }
 }
 
 /// What a full memory area does with a new pattern
@@ -661,16 +785,89 @@ pub struct CorticalAreaChanges {
     pub cortical_sub_group: Option<String>,
 }
 
+/// What reading a cortical area gives and an edit can't change. The Brain Visualizer sends an area back, so an edit takes these if they are
+/// as the area has them. Counts and indexes are decimals, as it may write 3 as 3.0
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReadOnlyKeys {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cortical_id: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cortical_id_s: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cortical_idx: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) area_type: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cortical_group: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cortical_type: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) neuron_count: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) synapse_count: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) incoming_synapse_count: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) outgoing_synapse_count: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) neuron_plasticity_constant: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) neuron_burst_engine_active: Option<SentBack<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mp_learning_enabled: Option<SentBack<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mp_change_mode: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) properties: Option<SentBack<SentExtraProperties>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cortical_subtype: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) encoding_type: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) encoding_format: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_id: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) subunit_id: Option<SentBack<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coding_signage: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coding_behavior: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coding_type: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coding_options: Option<SentBack<CorticalIOCodingOptions>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parent_region_id: Option<SentBack<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) visualization_voxel_granularity: Option<SentBack<[f64; 3]>>,
+    /// Which agent asks changes nothing: an area in use doesn't move, whoever asks
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) requester_agent_id: Option<Unread>,
+}
+
+impl ReadOnlyKeys {
+    /// Whether none of these has to be compared with the area
+    pub(crate) fn asks_nothing(&self) -> bool {
+        *self
+            == Self {
+                requester_agent_id: self.requester_agent_id,
+                ..Self::default()
+            }
+    }
+}
+
 /// An edit of a cortical area, as the flat body the Brain Visualizer sends
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaEdit {
     pub cortical_id: CorticalIdentifierBase64,
     #[serde(flatten)]
     pub changes: CorticalAreaChanges,
-    /// Every other key. None of them can be changed, so the edit is refused unless each is null or what the area has already. Must be the
-    /// last field, as it takes whatever keys are left
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub read_only: ReadOnlyKeys,
+    /// Every other key. They are refused unless null. Must be the last field, as it takes whatever keys are left
+    #[serde(flatten)]
+    pub unknown: UnknownKeys,
 }
 
 /// The changes to only one area of a [`MultiCorticalAreaEdit`]
@@ -680,7 +877,10 @@ pub struct OwnCorticalAreaChanges {
     pub changes: CorticalAreaChanges,
     /// As in [`CorticalAreaEdit`]
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub read_only: ReadOnlyKeys,
+    /// As in [`CorticalAreaEdit`]
+    #[serde(flatten)]
+    pub unknown: UnknownKeys,
 }
 
 /// The outcome of a `CorticalAreaEdit`
@@ -720,9 +920,11 @@ pub struct MultiCorticalAreaEdit {
     /// Applied to every listed area
     #[serde(flatten)]
     pub shared_changes: CorticalAreaChanges,
-    /// Every other key. Those that are the ID of a listed area hold its [`OwnCorticalAreaChanges`],
-    /// which override the shared ones. The rest are as the other keys of a [`CorticalAreaEdit`], for
-    /// every listed area. Must be the last field, as it takes whatever keys are left
+    /// As in [`CorticalAreaEdit`], for every listed area
+    #[serde(flatten)]
+    pub read_only: ReadOnlyKeys,
+    /// The ID of a listed area holds its [`OwnCorticalAreaChanges`], which override the shared ones. Other keys are refused unless null.
+    /// Must be the last field, as it takes whatever keys are left
     #[serde(flatten)]
     pub per_area_changes: HashMap<String, serde_json::Value>,
 }
