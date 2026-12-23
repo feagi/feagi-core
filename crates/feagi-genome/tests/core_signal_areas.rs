@@ -213,7 +213,7 @@ fn signals_are_listed_as_core_can_be_set_and_cannot_be_deleted_or_resized() {
         let area = read(&mut brain, &id);
         assert_eq!(
             (&area["area_type"], &area["cortical_group"], &area["cortical_type"]),
-            (&json!("Core"), &json!("CORE"), &json!("core")),
+            (&json!("CORE"), &json!("CORE"), &json!("core")),
             "{signal:?}"
         );
         assert_eq!(

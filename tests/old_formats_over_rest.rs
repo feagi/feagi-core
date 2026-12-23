@@ -1192,17 +1192,17 @@ fn an_area_sent_back_is_answered_as_recorded() {
     // Read only keys of several areas, shared and of one, and a key given twice
     let many = |changes: &str| format!(r#"{{"cortical_id_list":["{fed}","{feeding}"],{changes}}}"#);
     for changes in [
-        r#""area_type":"Custom","requester_agent_id":"somebody""#.to_string(),
+        r#""area_type":"CUSTOM","requester_agent_id":"somebody""#.to_string(),
         r#""area_type":"other","zebra":1"#.to_string(),
         r#""area_type":null,"zebra":null"#.to_string(),
         r#""mp_change_mode":{"none":null}"#.to_string(),
-        format!(r#""{fed}":{{"cortical_id":"{fed}","area_type":"Custom","zebra":null}}"#),
+        format!(r#""{fed}":{{"cortical_id":"{fed}","area_type":"CUSTOM","zebra":null}}"#),
         format!(r#""{fed}":{{"cortical_id":"{feeding}","area_type":"other","zebra":1}}"#),
     ] {
         record.labelled(&format!("several: {changes}"), AREAS, &many(&changes));
     }
     for (label, keys) in [
-        ("area_type twice", r#""area_type":"other","area_type":"Custom""#),
+        ("area_type twice", r#""area_type":"other","area_type":"CUSTOM""#),
         ("zebra twice", r#""zebra":1,"zebra":null"#),
     ] {
         record.labelled(&format!("<feeding> {label}"), AREA, &format!(r#"{{"cortical_id":"{feeding}",{keys}}}"#));

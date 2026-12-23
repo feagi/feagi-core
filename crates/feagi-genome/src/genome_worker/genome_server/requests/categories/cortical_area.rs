@@ -230,7 +230,7 @@ pub struct CorticalAreaInfo {
     pub cortical_dimensions: [u32; 3],
     pub coordinates_3d: [i32; 3],
     pub coordinates_2d: [i32; 2],
-    /// "Sensory", "Motor", "Memory", "Custom", or "Modulator" for the area a modulator made to be its driver
+    /// The same as `cortical_group`, as in the old core
     pub area_type: String,
     /// "IPU", "OPU", "CORE", "CUSTOM", "MEMORY", "MODULATOR"
     pub cortical_group: String,

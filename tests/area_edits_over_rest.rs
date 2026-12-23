@@ -969,6 +969,12 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
         let wanted_type = if cortical_type == "IPU" { "sensory" } else { "motor" };
         let (_, geometry) = call(address, "GET", "/v1/cortical_area/cortical_area/geometry", None);
         assert_eq!((&unit_area()["cortical_type"], &geometry[id]["cortical_type"]), (&json!(wanted_type), &json!(wanted_type)));
+        let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": id})));
+        let (_, many) = call(address, "POST", "/v1/cortical_area/multi/cortical_area_properties", Some(&json!({"cortical_id_list": [id]})));
+        assert_eq!(made["areas"][0]["area_type"], json!(cortical_type), "{made}");
+        assert_eq!(properties["area_type"], json!(cortical_type), "{properties}");
+        assert_eq!(many[id]["area_type"], json!(cortical_type), "{many}");
+        assert_eq!(unit_area()["area_type"], json!(cortical_type));
         // The last one is as large as the first was, but split among two devices
         for (devices, per_device, size) in [(1, [2, 1, 5], [2, 1, 5]), (1, [8, 1, 10], [8, 1, 10]), (2, [2, 1, 10], [4, 1, 10])] {
             let (status, resized) = ask(devices, per_device);

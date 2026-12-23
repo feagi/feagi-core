@@ -198,7 +198,7 @@ fn the_modulators_of_an_area_are_set_and_read_back_with_the_other_changes() {
         (area["cortical_group"].clone(), area["cortical_type"].clone()),
         (json!("MODULATOR"), json!("custom"))
     );
-    assert_eq!(brain.area_properties(&driver)["area_type"], "Modulator");
+    assert_eq!(brain.area_properties(&driver)["area_type"], "MODULATOR");
     for changes in [
         json!({"neuron_consecutive_fire_count": 4}),
         json!({"neuron_snooze_period": 1}),

@@ -153,7 +153,7 @@ fn the_properties_of_a_memory_area_are_read_as_those_of_a_memory_area() {
         "modulators", "neuron_fire_threshold", "neuron_firing_threshold_limit", "neuron_refractory_period", "neuron_consecutive_fire_count", "neuron_snooze_period",
         "neuron_post_synaptic_potential", "neuron_psp_uniform_distribution", "neuron_mp_driven_psp"]);
 
-    assert_eq!(memory_info["area_type"], "Memory");
+    assert_eq!(memory_info["area_type"], "MEMORY");
     assert_eq!(memory_info["cortical_group"], "MEMORY");
     assert_eq!(memory_info["cortical_type"], "memory");
     assert_eq!(memory_info["cortical_dimensions"], serde_json::json!([1, 1, 1]));
@@ -173,7 +173,7 @@ fn the_properties_of_a_memory_area_are_read_as_those_of_a_memory_area() {
     assert_eq!(memory_info["temporal_depth"], 1);
 
     // Another kind of area is read as before
-    assert_eq!(interconnect_info["area_type"], "Custom");
+    assert_eq!(interconnect_info["area_type"], "CUSTOM");
     assert_eq!(interconnect_info["cortical_group"], "CUSTOM");
     assert_eq!(interconnect_info["cortical_type"], "custom");
     assert_eq!(interconnect_info["neuron_init_lifespan"], 0);

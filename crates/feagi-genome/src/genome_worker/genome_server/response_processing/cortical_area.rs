@@ -1769,15 +1769,8 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         cortical_dimensions: dimensions,
         coordinates_3d: [x, y, z],
         coordinates_2d: [x_2d, y_2d],
-        area_type: match cortical_id {
-            CorticalIdentifier::Foundation(_) => "Core",
-            CorticalIdentifier::Processing(_) if CSTProcessingMemory::owns_cortical_identifier(cortical_id) => "Memory",
-            CorticalIdentifier::Processing(_) if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) => "Modulator",
-            CorticalIdentifier::Processing(_) => "Custom",
-            CorticalIdentifier::Sensor(_) => "Sensory",
-            CorticalIdentifier::Motor(_) => "Motor",
-        }
-        .to_string(),
+        // The old core answers the group here
+        area_type: cortical_group.to_string(),
         cortical_group: cortical_group.to_string(),
         cortical_type: cortical_type.to_string(),
         neuron_count: neuron_count_of(area),

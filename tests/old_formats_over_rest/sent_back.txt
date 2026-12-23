@@ -138,11 +138,11 @@
 <feeding> properties, a delay of 4.0 where it is 3: 400 {"FieldsNotSupported":"properties"}
 <feeding> properties, no synaptic delay where it is 3: 400 {"FieldsNotSupported":"properties"}
 <feeding> properties, rule modulators null where it has one: 400 {"FieldsNotSupported":"properties"}
-several: "area_type":"Custom","requester_agent_id":"somebody": 200
+several: "area_type":"CUSTOM","requester_agent_id":"somebody": 200
 several: "area_type":"other","zebra":1: 400 {"FieldsNotSupported":"area_type, zebra"}
 several: "area_type":null,"zebra":null: 200
 several: "mp_change_mode":{"none":null}: 400 {"FieldsNotSupported":"mp_change_mode"}
-several: "<fed>":{"cortical_id":"<fed>","area_type":"Custom","zebra":null}: 200
+several: "<fed>":{"cortical_id":"<fed>","area_type":"CUSTOM","zebra":null}: 200
 several: "<fed>":{"cortical_id":"<feeding>","area_type":"other","zebra":1}: 400 {"FieldsNotSupported":"area_type, cortical_id, zebra"}
 <feeding> area_type twice: 400 Request payload could not be parsed
 <feeding> zebra twice: 200
