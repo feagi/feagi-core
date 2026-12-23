@@ -1892,8 +1892,8 @@ fn cortical_group_and_type(cortical_id: &CorticalIdentifier) -> (&'static str, &
         // Brain Visualizer tells them apart from custom areas by the group
         CorticalIdentifier::Processing(_) if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) => ("MODULATOR", "custom"),
         CorticalIdentifier::Processing(_) => ("CUSTOM", "custom"),
-        CorticalIdentifier::Sensor(_) => ("IPU", "ipu"),
-        CorticalIdentifier::Motor(_) => ("OPU", "opu"),
+        CorticalIdentifier::Sensor(_) => ("IPU", "sensory"),
+        CorticalIdentifier::Motor(_) => ("OPU", "motor"),
     }
 }
 

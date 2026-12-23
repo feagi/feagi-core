@@ -117,7 +117,7 @@ fn a_unit_is_made_and_read_back() {
     assert_has(
         &area,
         json!({
-            "cortical_name": "Wheels", "cortical_group": "OPU", "cortical_type": "opu", "cortical_subtype": "omot",
+            "cortical_name": "Wheels", "cortical_group": "OPU", "cortical_type": "motor", "cortical_subtype": "omot",
             "cortical_dimensions": [4, 1, 9], "cortical_dimensions_per_device": [1, 1, 9], "dev_count": 4,
             "unit_id": 300, "group_id": 300, "subunit_id": 0, "coordinates_2d": [7, 8],
             "coding_signage": "Percentage Signed", "coding_behavior": "Incremental", "coding_type": "Linear",
