@@ -19,8 +19,6 @@ pub enum GenomeFileError {
     WouldOverwriteAnotherFile,
     #[error("FEAGI has no data folder to save to. Name a path. The brain is unchanged")]
     NoDataFolder,
-    #[error("A genome file holds no genome ID. Save without genome_id. Nothing was written")]
-    GenomeIdNotSupported,
     #[error("This function is not implemented!")]
     NotImplemented,
 }
@@ -59,7 +57,6 @@ define_request_message_category! {
             description: "Save the running genome to a genome file on FEAGI's computer",
             alloc_only: true,
             payload: {
-                genome_id: Option<String>, "Not supported by genome files",
                 genome_title: Option<String>, "Title of the saved copy",
                 file_path: Option<String>, "Defaults to <data folder>/cache/.genome/saved_genome_<milliseconds>.genome",
             },

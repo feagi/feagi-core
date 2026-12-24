@@ -102,6 +102,8 @@ pub enum ReadError<Response> {
     Unreadable,
     /// Answered like a refusal of the core
     Refused(Response),
+    /// Answered with this status and JSON body, for what only the reader of a request knows to refuse
+    Answered(u16, &'static str),
 }
 
 /// How a successful reply is written
@@ -584,6 +586,12 @@ pub mod routing {
             // share one
             Some(Ok(category_request)) => requester.clone().make_request(category_request).await,
             Some(Err(ReadError::Refused(response))) => Ok(response),
+            Some(Err(ReadError::Answered(status, body))) => {
+                return picoserve::response::Response::new(StatusCode::new(status), body)
+                    .with_content_type("application/json")
+                    .write_to(request.body_connection.finalize().await?, response_writer)
+                    .await;
+            }
             Some(Err(ReadError::Unreadable)) | None => {
                 return write_status(request, response_writer, StatusCode::BAD_REQUEST, "Request payload could not be parsed").await;
             }

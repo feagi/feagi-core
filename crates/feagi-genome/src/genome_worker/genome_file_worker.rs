@@ -146,9 +146,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
     }
 
     async fn save(&mut self, request: CreateSaveFeagiRequestMessage) -> Result<CreateSaveFeagiRequestMessageResponse, GenomeFileError> {
-        if request.genome_id.is_some() {
-            return Err(GenomeFileError::GenomeIdNotSupported);
-        }
         let target = save_target(request.file_path.as_deref(), self.data_folder.as_deref())?;
         let mut genome = self.running_genome().await?;
         if let Some(title) = request.genome_title {
