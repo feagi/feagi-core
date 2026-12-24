@@ -14,7 +14,10 @@ use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::quantization::quantizable::QuantizedElementBase;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+    FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
+};
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
@@ -135,8 +138,36 @@ struct WaitingRegistration {
     request: AgentRegistrationRequest,
 }
 
+/// How many registrations over REST can wait to be kept. One is asked for at a time
+const KEEP_CAPACITY: usize = 1;
+
+/// A registration over REST to keep
+#[derive(Default)]
+pub(super) struct KeptRegistration(pub(super) Option<StoredAgent>);
+
+/// The registration can be read now
+#[derive(Default)]
+pub(super) struct Kept;
+
+impl Recyclable for KeptRegistration {
+    fn new_for_recycler() -> Self {
+        Self::default()
+    }
+}
+
+impl Recyclable for Kept {
+    fn new_for_recycler() -> Self {
+        Self
+    }
+}
+
+/// Has a registration kept, and waits until it is
+pub(super) type RegistrationKeeper = FeagiRequesterAlloc<KeptRegistration, Kept>;
+
 /// Where the questions of programs about the agents come in
 pub struct AgentQuestions {
+    /// None: nothing is registered except over the network
+    keeper: Option<FeagiResponderAlloc<KeptRegistration, Kept>>,
     registered_agents: FeagiCategoryResponder<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     agent_input: FeagiCategoryResponder<AgentInputRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
 }
@@ -153,10 +184,20 @@ pub fn create_agent_question_channels() -> (AgentQuestionRequesters, AgentQuesti
     (
         (list_requester, input_requester),
         AgentQuestions {
+            keeper: None,
             registered_agents,
             agent_input,
         },
     )
+}
+
+impl AgentQuestions {
+    /// For whoever takes registrations over REST
+    pub(super) fn add_keeper(&mut self) -> RegistrationKeeper {
+        let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(KEEP_CAPACITY);
+        self.keeper = Some(responder);
+        requester
+    }
 }
 
 pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
@@ -263,6 +304,7 @@ async fn run_peripheral_worker<FIQ: FeagiIndexQuantization>(
         busy |= handler.pass_input_on();
         busy |= handler.release_areas();
         busy |= handler.send_brain_frames();
+        busy |= handler.keep_registrations().await;
         busy |= handler.answer_questions().await;
         if !busy {
             std::thread::sleep(if handler.must_watch() {
@@ -306,6 +348,22 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
         }
         busy
+    }
+
+    /// Keeps what was registered over REST. Before the questions, so that they are answered with it
+    async fn keep_registrations(&mut self) -> bool {
+        let Some(keeper) = &self.questions.keeper else { return false };
+        let (stored, agents) = (&mut self.stored_agents, &self.agents);
+        keeper
+            .try_process_next(async |KeptRegistration(agent)| {
+                if let Some(agent) = agent {
+                    let connected = agents.agents();
+                    stored.keep(agent, |key| connected.iter().any(|agent| key_of(agent) == *key));
+                }
+                Kept
+            })
+            .await
+            .is_ok()
     }
 
     /// Answers what programs ask about the agents. An empty or closed channel just has nothing to answer
@@ -455,20 +513,6 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             busy = true;
             if answer.kind == UnitAreasAnswerKind::AreasChanged {
                 self.end_all_registrations();
-                continue;
-            }
-            if answer.kind == UnitAreasAnswerKind::Registered {
-                if let Some((id, units, as_sent)) = &answer.registered {
-                    let kept = StoredAgent {
-                        key: AgentKey::of(id.clone()),
-                        // It gave no name
-                        name: String::new(),
-                        units: units.clone(),
-                        as_sent: as_sent.clone(),
-                    };
-                    let agents = self.agents.agents();
-                    self.stored_agents.keep(kept, |key| agents.iter().any(|agent| key_of(agent) == *key));
-                }
                 continue;
             }
             if answer.kind == UnitAreasAnswerKind::Stimulate {
@@ -1002,7 +1046,7 @@ fn frame_stats<Link>(agent: &RegisteredAgent<Link>) -> AgentFrameStats {
 }
 
 /// Random, so that frames of an earlier run of the brain are told apart too
-fn new_session() -> NonZeroU32 {
+pub(super) fn new_session() -> NonZeroU32 {
     let [a, b, c, d, ..] = FeagiNodeID::new_random().into_id_bytes();
     NonZeroU32::new(u32::from_le_bytes([a, b, c, d])).unwrap_or(NonZeroU32::MIN)
 }

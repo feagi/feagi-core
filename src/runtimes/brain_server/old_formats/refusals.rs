@@ -35,7 +35,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
 use feagi_genome::genome_worker::genome_server::requests::categories::region::{
     CreateCloneFeagiRequestMessageError as CreateRegionCloneError, EditRegionError, ReadRegionFeagiRequestMessageError,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::RegisterAgentError;
+use crate::runtimes::brain_server::request_agents::RegisterAgentError;
 use feagi_genome::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
 use feagi_interop::transport::rest::server::server_basis::{Refusal, WriteRefusal};

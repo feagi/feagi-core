@@ -13,6 +13,9 @@ use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+    FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
+};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::QuantizedElementBase;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -77,8 +80,6 @@ pub enum UnitAreasAnswerKind {
     Find,
     /// Not an answer to a question. All areas found before may be gone or be others, so they must not be used any more
     AreasChanged,
-    /// Not an answer to a question. An agent registered over REST, and `registered` says as what
-    Registered,
     /// Not an answer to a question. `stimuli` go to the burst loop once. In this channel, so that they can't overtake
     /// `AreasChanged`, or it them
     Stimulate,
@@ -105,8 +106,6 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     pub created: Vec<(u8, CorticalIdentifier)>,
     /// Only for `Stimulate`
     pub stimuli: Stimuli<FIQ>,
-    /// Only for `Registered`. The agent's ID, its units, and the registration the program sent
-    pub registered: Option<(String, Vec<CorticalUnitSpawnRequest>, Option<String>)>,
 }
 
 /// An area of a unit that does not fit what the genome has
@@ -212,30 +211,6 @@ impl From<NotMade> for UnitAreasError {
     }
 }
 
-/// The longest ID of an agent that registers over REST
-const MAX_AGENT_ID_BYTES: usize = 128;
-
-/// Why a registration over REST is refused
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum RestRefusal {
-    #[error("This brain takes no registrations over REST")]
-    NotAllowed,
-    #[error("The agent ID must have 1 to 128 bytes")]
-    AgentId,
-    #[error("The units have more areas or voxels than one agent may have")]
-    TooMuch,
-    #[error("The motor rate is above the burst rate")]
-    MotorRate { rate_hz: f32, bursts_per_second: f64 },
-    #[error("Areas have another size or number of channels in the genome")]
-    SizeDiffers(Vec<SizeConflict>),
-    #[error("The brain is too busy")]
-    Busy,
-    #[error("The areas were made, but the registration could not be kept")]
-    NotKept,
-    #[error(transparent)]
-    Areas(#[from] UnitAreasError),
-}
-
 impl Recyclable for UnitAreasQuestion {
     fn new_for_recycler() -> Self {
         Self::default()
@@ -261,7 +236,6 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             size_conflicts: Vec::new(),
             created: Vec::new(),
             stimuli: Stimuli::default(),
-            registered: None,
         }
     }
 
@@ -276,7 +250,6 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.created.clear();
         self.stimuli.areas.clear();
         self.stimuli.signals.clear();
-        self.registered = None;
     }
 }
 
@@ -289,6 +262,9 @@ pub struct UnitAreasRequester<FIQ: FeagiIndexQuantization> {
     pub answers: Receiver<UnitAreasAnswer<FIQ>>,
 }
 
+/// Asks and waits for the answer, unlike [`UnitAreasRequester`]. Only for `Find` and `Release`
+pub type UnitAreasAsker<FIQ> = FeagiRequesterAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>;
+
 /// Held by the genome manager
 pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     questions: Receiver<UnitAreasQuestion>,
@@ -297,17 +273,8 @@ pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     sensors: HashMap<u32, Vec<CorticalIdentifier>>,
     /// What was last refused for memory, and the genome it was refused for. Agents ask again several times a second
     refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, u64, UnitAreasError)>,
-    /// None: nothing can be registered over REST
-    rest_limits: Option<RestRegistrationLimits>,
-}
-
-/// What registering over REST may do
-#[derive(Debug, Clone, Copy)]
-pub struct RestRegistrationLimits {
-    /// Whether areas the genome doesn't have are made
-    pub creates_missing_areas: bool,
-    pub max_areas: u64,
-    pub max_voxels: u64,
+    /// One more that asks, and gets each answer in reply to its question
+    asker: Option<FeagiResponderAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>>,
 }
 
 /// Whether motor values are asked for more often than there are bursts
@@ -329,83 +296,59 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
             answers,
             sensors: HashMap::new(),
             refused_for_memory: None,
-            rest_limits: None,
+            asker: None,
         },
     )
 }
 
 impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
-    pub fn allow_rest_registrations(&mut self, limits: RestRegistrationLimits) {
-        self.rest_limits = Some(limits);
+    /// One more that asks. Its numbers must differ from those of the others, so it takes random ones too
+    pub fn add_asker(&mut self) -> UnitAreasAsker<FIQ> {
+        let (asker, answerer) = FeagiRequestResponseChannelsAllocBackend::create_channels(QUESTION_SLOTS);
+        self.asker = Some(answerer);
+        asker
     }
 
-    /// Makes what the units lack and passes the registration on to be kept. Gives the areas made. Claims no area, as no
-    /// agent is connected by this
-    pub(crate) async fn register_by_rest(
-        &mut self,
-        genome: &mut GenomeDesigner<FIQ>,
-        agent_id: &str,
-        units: &[CorticalUnitSpawnRequest],
-        motor_rate_hz: Option<f32>,
-        as_sent: Option<String>,
-    ) -> Result<Vec<CorticalIdentifier>, RestRefusal> {
-        let limits = self.rest_limits.ok_or(RestRefusal::NotAllowed)?;
-        if agent_id.is_empty() || agent_id.len() > MAX_AGENT_ID_BYTES {
-            return Err(RestRefusal::AgentId);
-        }
-        let (mut number_areas, mut number_voxels) = (0u64, 0u64);
-        for (unit, request) in units.iter().enumerate() {
-            let checked = request.check().map_err(|_| UnitAreasError::UnitRefused { unit: unit as u8 })?;
-            for area in checked.areas(0) {
-                number_areas += 1;
-                number_voxels = number_voxels.saturating_add(area.size().iter().map(|side| u64::from(*side)).product());
-            }
-        }
-        if number_areas > limits.max_areas || number_voxels > limits.max_voxels {
-            return Err(RestRefusal::TooMuch);
-        }
-        let bursts_per_second = genome.get_target_frequency().tick_frequency();
-        if let Some(rate_hz) = motor_rate_hz.filter(|rate| is_above_burst_rate(*rate, bursts_per_second)) {
-            return Err(RestRefusal::MotorRate { rate_hz, bursts_per_second });
-        }
-        // Before anything is made. The room stays, as nothing else sends on this channel while this borrows it
-        if self.answers.remaining() == 0 {
-            return Err(RestRefusal::Busy);
-        }
-        let mut conflicts = Vec::new();
-        let mut made = Vec::new();
-        match find_unit_areas(genome, units, &mut conflicts) {
-            Ok(_) => {}
-            Err(UnitAreasError::SizeDiffers) => return Err(RestRefusal::SizeDiffers(conflicts)),
-            Err(UnitAreasError::AreaMissing { .. }) if limits.creates_missing_areas => {
-                made = genome.create_missing_unit_areas(units, is_supported).await.map_err(UnitAreasError::from)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-        let mut answer = UnitAreasAnswer::new_for_recycler();
-        answer.kind = UnitAreasAnswerKind::Registered;
-        answer.registered = Some((agent_id.to_owned(), units.to_vec(), as_sent));
-        // There is room, so this only fails when the brain is shutting down
-        self.answers.try_send(answer).map_err(|_| if made.is_empty() { RestRefusal::Busy } else { RestRefusal::NotKept })?;
-        Ok(made)
-    }
-
-    /// Answers the next question, if there is one. Returns whether one was answered
+    /// Answers the next question of each that asks, if there is one. Returns whether one was answered
     pub(crate) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
-        let Ok(mut received) = self.questions.try_recv_ref() else { return false };
+        let answered_asker = self.answer_asker(genome).await;
+        let Ok(mut received) = self.questions.try_recv_ref() else { return answered_asker };
         // Taken out, as the channel must not be held while areas are made
         let question = core::mem::take(&mut *received);
         drop(received);
+        let mut answer = UnitAreasAnswer::new_for_recycler();
+        self.answer(genome, &question, &mut answer).await;
+        if question.kind == UnitAreasQuestionKind::Find {
+            // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
+            let _ = self.answers.try_send(answer);
+        }
+        true
+    }
+
+    async fn answer_asker(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
+        // Taken out, as answering needs the rest of this
+        let Some(asker) = self.asker.take() else { return false };
+        let answered = asker.try_process_next_in_place(async |question: &mut UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>| {
+            // The slot may hold the answer to an earlier question
+            answer.recycle_self();
+            self.answer(genome, question, answer).await;
+        });
+        let answered = answered.await.is_ok();
+        self.asker = Some(asker);
+        answered
+    }
+
+    /// Fills in `answer`, which is empty. A `Release` has nothing to say
+    async fn answer(&mut self, genome: &mut GenomeDesigner<FIQ>, question: &UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>) {
         if question.kind == UnitAreasQuestionKind::Release {
             genome.release_areas_used_by_agent(question.number);
             self.sensors.remove(&question.number);
-            return true;
+            return;
         }
-        let mut answer = UnitAreasAnswer::new_for_recycler();
         let mut looked = find_unit_areas(genome, &question.units, &mut answer.size_conflicts);
         let mut made = Vec::new();
         if let (Err(UnitAreasError::AreaMissing { .. }), Some(limits)) = (&looked, &question.creation) {
-            looked = match self.create_missing(genome, &question, limits).await {
+            looked = match self.create_missing(genome, question, limits).await {
                 Ok(ids) => {
                     made = ids;
                     find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
@@ -441,9 +384,6 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             }
             Err(error) => answer.refused = Some(error),
         }
-        // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
-        let _ = self.answers.try_send(answer);
-        true
     }
 
     /// Makes what is missing, if nothing else stands in the way of the registration

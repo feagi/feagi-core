@@ -225,3 +225,74 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
     assert_kept(rest, "rest-agent", &second);
     stop_brain(worker);
 }
+
+/// Sixteen sensors of each of two kinds, none of which the genome has, so that registering them takes a while
+fn many_sensors(agent: &str) -> Value {
+    let sensors: Vec<_> = (1..=16).flat_map(|group| [("Infrared", group, 10), ("Shock", group, 10)]).collect();
+    json!({"agent_id": agent, "capabilities": {"device_registrations": old_devices(&sensors)}})
+}
+
+fn start_rest_brain() -> (SocketAddr, SocketAddr, DesignerBrainServerWorker) {
+    let (zenoh, rest) = (free_address(), free_address());
+    let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
+    let start = Instant::now();
+    while call(rest, "GET", "/v1/burst_engine/status", None).1["active"] != json!(true) {
+        assert!(start.elapsed() < LIMIT, "the engine never answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (zenoh, rest, worker)
+}
+
+fn register_over_rest(rest: SocketAddr, body: Value) -> std::thread::JoinHandle<(u16, Value)> {
+    std::thread::spawn(move || call(rest, "POST", "/v1/agent/register", Some(&body)))
+}
+
+#[test]
+fn a_registration_over_rest_holds_up_neither_agents_nor_the_health_check() {
+    let (zenoh, rest, worker) = start_rest_brain();
+    let mut agent = new_agent(zenoh, "flows");
+    next_burst(&mut agent);
+
+    let registration = register_over_rest(rest, many_sensors("slow"));
+    let (mut bursts, mut checks) = (0, 0);
+    while !registration.is_finished() {
+        agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).unwrap();
+        agent.send();
+        assert_eq!(next_burst(&mut agent).refused, None);
+        bursts += 1;
+        let (status, body) = call(rest, "GET", "/v1/system/health_check", None);
+        assert_eq!(status, 200, "{body}");
+        if !registration.is_finished() {
+            checks += 1;
+        }
+    }
+    let (status, reply) = registration.join().unwrap();
+    assert_eq!(status, 200, "{reply}");
+    assert!(checks > 0, "it was over too soon to tell, after {bursts} bursts");
+    agent.stop();
+    stop_brain(worker);
+}
+
+#[test]
+fn registrations_over_rest_that_come_together_are_all_answered() {
+    let (_, rest, worker) = start_rest_brain();
+    let one = register_over_rest(rest, many_sensors("one"));
+    let two = register_over_rest(rest, many_sensors("two"));
+    for registration in [one, two] {
+        let (status, reply) = registration.join().unwrap();
+        assert_eq!(status, 200, "{reply}");
+    }
+    stop_brain(worker);
+}
+
+/// Whether it is answered or cut off depends on how far it got. The brain stops either way
+#[test]
+fn a_brain_stops_while_a_registration_over_rest_waits() {
+    let (_, rest, worker) = start_rest_brain();
+    let registration = register_over_rest(rest, many_sensors("cut off"));
+    std::thread::sleep(Duration::from_millis(5));
+    let start = Instant::now();
+    stop_brain(worker);
+    let _ = registration.join();
+    assert!(start.elapsed() < LIMIT, "stopping took {:?}", start.elapsed());
+}
