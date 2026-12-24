@@ -281,20 +281,6 @@ define_request_message_category! {
                 file_path: String, "Where the genome was written",
             },
         },
-        "Upload": {
-            path: "upload",
-            description: "Upload and load a genome from a JSON payload",
-            alloc_only: true,
-            payload: {
-                genome: serde_json::Value, "Full genome JSON",
-            },
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
-            },
-        },
         "Clone": {
             path: "clone",
             description: "Clone the current genome with a new name, creating an independent copy",
@@ -303,65 +289,12 @@ define_request_message_category! {
                 message: String,
             },
         },
-        "AmalgamationByFilename": {
-            path: "amalgamation_by_filename",
-            description: "Queue an amalgamation of an embedded default genome by name",
-            alloc_only: true,
-            payload: {
-                file_name: String, "One of barebones, essential, test, vision",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-            error: {
-                UnsupportedFileName: "Not an embedded genome; use AmalgamationByPayload instead",
-            },
-        },
-        "AmalgamationByPayload": {
-            path: "amalgamation_by_payload",
-            description: "Queue an amalgamation of a genome given as JSON",
-            alloc_only: true,
-            payload: {
-                genome: serde_json::Value, "Full genome JSON",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-        },
-        "AmalgamationByUpload": {
-            path: "amalgamation_by_upload",
-            description: "Queue an amalgamation of an uploaded genome file",
-            alloc_only: true,
-            payload: {
-                file: String, "Genome file contents (UTF-8 JSON)",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-        },
         "AppendFile": {
             path: "append-file",
             description: "Append structures to the genome from a file",
             alloc_only: true,
             response: {
                 message: String,
-            },
-        },
-        "UploadFile": {
-            path: "upload/file",
-            description: "Upload and load a genome from a file",
-            alloc_only: true,
-            payload: {
-                file: String, "Genome file contents (UTF-8 JSON)",
-            },
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
             },
         },
         "Transform": {
@@ -404,13 +337,12 @@ define_request_message_category! {
 // NOTES:
 // - Wrapped bare responses: Circuits (Vec), Name (String), Timestamp (i64), GenomeNumber (i32), DefaultsFiles (Vec), AmalgamationHistory (Vec), CorticalTemplate (map).
 // - Download / DownloadRegion returned the genome JSON directly; wrapped as `genome: serde_json::Value`.
-// - Upload / Validate / AmalgamationByPayload took the whole genome JSON as body; wrapped as `genome: serde_json::Value`.
+// - Validate took the whole genome JSON as body; wrapped as `genome: serde_json::Value`.
 // - UploadString took a bare JSON string body; wrapped as `genome_json`.
 // - Properties / Metadata were stubs returning an empty untyped map; wrapped as `properties: HashMap<String, Value>`.
 // - AmalgamationDestination mixed query params (origin, amalgamation_id, rewire_mode) and body (brain_region_id); merged into one payload.
 // - AmalgamationBrainRegion coordinate and inputs/outputs types guessed (old code built them from untyped region properties).
-// - AmalgamationByFilename also accepted `filename` / `genome_file_name` as aliases for `file_name`.
-// - Multipart uploads (AmalgamationByUpload, AppendFile, UploadFile, UploadFileEdit) modeled as `file: String` contents.
+// - Multipart uploads (AppendFile, UploadFileEdit) modeled as `file: String` contents.
 // - Transform / Merge payloads were untyped maps never read (stubs); payload omitted.
 // - Clone `name` and ExportFormat `format` payload fields are guessed (old code took an unread HashMap<String, String>).
 // - Diff returned `differences: []` stub; element type unknown, kept as serde_json::Value.

@@ -1,6 +1,6 @@
 //! Answers the health check. Programs also use it to see whether FEAGI is alive, so it never waits long for the brain
 
-use crate::runtimes::brain_server::old_formats::circuit_size;
+use crate::runtimes::brain_server::circuit_size::circuit_size;
 use crate::runtimes::brain_server::request_system::{AmalgamationPending, ReadHealthCheckFeagiRequestMessageResponse};
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;

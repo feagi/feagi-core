@@ -1,6 +1,6 @@
 use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
 use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::runtimes::brain_server::old_formats::{GenomeUploadRequestCategory, OldUploads};
+use super::served::{Forms, Uploads};
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
 use feagi_genome::genome_worker::genome_file_worker::GenomeLoading;
@@ -31,7 +31,7 @@ use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisual
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_file_worker::GenomeFileWorkerBuilder;
+use feagi_genome::genome_worker::genome_file_worker::{GenomeFileWorkerBuilder, UploadCalls};
 use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
 use feagi_genome::genome_worker::genome_server::genome_copy::create_genome_copy_channels;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
@@ -42,7 +42,6 @@ use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::rest::server::error::FeagiRestServerError;
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use super::old_formats::OldFormats;
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
@@ -68,13 +67,15 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
+type UploadCategory = <Uploads as UploadCalls>::Category;
+
 /// The request categories the REST server serves: genome files and uploads, which the file worker answers, the genome manager's, system,
 /// which the brain server worker answers itself, and those about agents, which the worker for connected bodies answers.
 ///
 /// Order matters. Genome files and uploads share paths with the genome category, such as `v1/genome/download` and
-/// `v1/genome/upload`, and the first of the group answers: both have to stay before the genome manager's, whose reply is declared as the genome in a JSON value, not the file, and is not answered yet
+/// `v1/genome/upload/barebones`, and the first of the group answers: both have to stay before the genome manager's, whose reply is declared as the genome in a JSON value, not the file, and is not answered yet
 type RestGroup = (
-    (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<GenomeUploadRequestCategory, ChannelBackend>),
+    (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
@@ -190,7 +191,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // Genome files have a worker of their own, as writing one takes too long for the genome manager. It asks the
         // manager for a copy of the genome
-        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(self.data_folder).with_saving_signal(saving_notifier);
+        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ, Uploads>::new(self.data_folder).with_saving_signal(saving_notifier);
         let ((genome_file_requester, genome_file_responder), (upload_requester, upload_responder)) =
             genome_file_builder.spawn_related_channel_pairs();
         let (genome_files, ()) = genome_file_builder
@@ -207,7 +208,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let configurables = (
             (
                 GenomeFileRequestCategory::EMPTY_CONFIGURABLES.expect("the category of genome files declares no configurables"),
-                GenomeUploadRequestCategory::EMPTY_CONFIGURABLES.expect("the category of uploads declares no configurables"),
+                UploadCategory::EMPTY_CONFIGURABLES.expect("the category of uploads declares no configurables"),
             ),
             GenomeManagerConfigurables::without_configurables(),
             SystemRequestCategory::EMPTY_CONFIGURABLES.expect("the system category declares no configurables"),
@@ -217,7 +218,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             ),
         );
         #[allow(unused_mut)]
-        let mut rest_server_builder = StdRestServerBuilder::<RestGroup, OldFormats>::new(self.rest_server_socket);
+        let mut rest_server_builder = StdRestServerBuilder::<RestGroup, Forms>::new(self.rest_server_socket);
         rest_server_builder.web_page_access = self.rest_web_page_access;
         rest_server_builder.max_body_len = Some(REST_MAX_BODY_LEN);
         #[cfg(feature = "rest_open_api")]
@@ -408,7 +409,9 @@ pub enum DesignerBrainServerLaunchError {
 #[cfg(test)]
 mod file_worker_stop_tests {
     use super::*;
-    use crate::runtimes::brain_server::old_formats::{CreateUploadFeagiRequestMessage, GenomeUploadRequests};
+    use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{
+        CreateUploadFeagiRequestMessage, GenomeFileUploads, GenomeUploadRequests,
+    };
     use feagi_genome::genome_worker::genome_load::{LoadStep, LoadStepDone};
     use feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
     use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
@@ -437,7 +440,7 @@ mod file_worker_stop_tests {
             let (genome, _copies) = create_genome_copy_channels::<FIQ>();
             let (_state_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
             let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
-            let builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
+            let builder = GenomeFileWorkerBuilder::<FIQ, GenomeFileUploads>::new(None);
             let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
             let (mut worker, ()) = builder
                 .build_worker(&FeagiStdThreadSpawner, (responder, upload_responder, genome, loading))
@@ -469,7 +472,7 @@ mod file_worker_stop_tests {
         let (genome, copies) = create_genome_copy_channels::<FIQ>();
         let (_access_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
         let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
-        let builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
+        let builder = GenomeFileWorkerBuilder::<FIQ, GenomeFileUploads>::new(None);
         let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
         let (mut worker, ()) = builder
             .build_worker(&FeagiStdThreadSpawner, (responder, upload_responder, genome, loading))
