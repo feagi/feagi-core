@@ -411,13 +411,13 @@ pub enum DesignerBrainServerLaunchError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtimes::brain_server::old_formats::{OldAreaEditRequests, OldAreaEditResponses};
+    use crate::runtimes::brain_server::old_formats::{OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
     use core::task::Poll;
     use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaRequestCategory;
 
     fn old_edit(name: &str) -> OldAreaEditRequests {
         let body = format!(r#"{{"cortical_id": "X19fcG93ZXI=", "cortical_name": "{name}"}}"#);
-        OldAreaEditRequests::EditCorticalArea(serde_json::from_str(&body).expect("a body of an old edit"))
+        OldAreaEditRequests::EditCorticalArea(OldAreaEditMessage { edit: serde_json::from_str(&body).expect("a body of an old edit") })
     }
 
     /// Lets the other side of a join run, then goes on

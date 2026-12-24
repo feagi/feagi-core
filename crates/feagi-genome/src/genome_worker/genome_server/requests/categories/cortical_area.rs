@@ -58,7 +58,7 @@ impl CorticalXyzU32 {
 
 /// Allowed IO coding options for an IPU/OPU cortical unit
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalIOCodingOptions {
+pub struct CorticalIOCodingOptions {
     pub signage_options: Vec<String>,
     pub behavior_options: Vec<String>,
     pub coding_type_options: Vec<String>,
@@ -66,7 +66,7 @@ pub(crate) struct CorticalIOCodingOptions {
 
 /// The settings of a cortical area that are held elsewhere in the genome
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaExtraProperties {
+pub struct CorticalAreaExtraProperties {
     /// ID of each area this one maps to, voxel to voxel, to the rules of the mapping. The rules are those `cortical_mapping/mapping_properties`
     /// gives, and can be sent back to it. The inputs of memory areas are not in it, as they have no such rules
     pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<MappingRule>>,
@@ -88,7 +88,7 @@ pub enum LongTermEviction {
 
 /// If a memory area learns from changes of the membrane potential. This core knows of no other value, so a request with one is refused
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum MembraneChangeMode {
+pub enum MembraneChangeMode {
     #[serde(rename = "none")]
     Never,
 }

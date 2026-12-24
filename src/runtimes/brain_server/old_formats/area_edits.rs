@@ -16,7 +16,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     EditMultiCorticalAreaFeagiRequestMessage as GenomeMultiAreaEdit, MultiCorticalAreaEdit, MultiCorticalAreaEdited, OwnCorticalAreaChanges,
     PerAreaEntry, KEYS_NOT_OF_MEMORY_AREAS, MEMORY_AREA_KEYS,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_mapping::MappingRule;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::MappingRule;
 use feagi_genome::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 use serde::de::value::StringDeserializer;
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, Visitor};
@@ -395,6 +395,7 @@ pub async fn answer(genome: &mut CorticalAreas, request: OldAreaEditRequests) ->
         OldAreaEditRequests::EditMultiCorticalArea(message) => OldAreaEditResponses::EditMultiCorticalArea(
             edit_areas(genome, message.edit.0).await.map(|result| EditMultiCorticalAreaFeagiRequestMessageResponse { result }),
         ),
+        OldAreaEditRequests::Nothing => OldAreaEditResponses::Nothing,
     }
 }
 

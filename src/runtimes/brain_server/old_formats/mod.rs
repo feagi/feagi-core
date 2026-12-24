@@ -10,7 +10,7 @@ mod requests;
 
 pub use area_edits::{answer as answer_old_area_edit, CorticalAreas, OldAreaEditRequestCategory};
 #[cfg(test)]
-pub use area_edits::{OldAreaEditRequests, OldAreaEditResponses};
+pub use area_edits::{EditCorticalAreaFeagiRequestMessage as OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
 
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};
