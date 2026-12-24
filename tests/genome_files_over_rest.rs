@@ -11,6 +11,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_migrator::migrate_genome;
@@ -91,7 +92,10 @@ impl Brain {
             zenoh_configuration: zenoh.build().unwrap(),
             initial_genome: genome,
             run_seed: 0,
-            data_folder, built_in_genomes: Default::default(),
+            data_folder, built_in_genomes: BuiltInGenomes {
+                barebones: None,
+                essential: Some(essentials().to_file_bytes().unwrap().leak()),
+            },
         };
         let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
         let start = Instant::now();
@@ -767,3 +771,94 @@ fn a_large_genome_is_saved_in_time_while_other_requests_are_answered() {
     assert!(taken < Duration::from_secs(1), "{taken:?}");
     assert!(slowest < Duration::from_millis(50), "{slowest:?}");
 }
+
+//region Waiting block
+
+const BY_PAYLOAD: &str = "/v1/genome/amalgamation_by_payload";
+const BY_FILE_NAME: &str = "/v1/genome/amalgamation_by_filename";
+
+fn waiting(address: SocketAddr) -> Value {
+    ok(address, "GET", "/v1/system/health_check", None)["amalgamation_pending"].clone()
+}
+
+/// Queues the body, and gives the status and the reply
+fn queue(address: SocketAddr, path: &str, body: &[u8]) -> (u16, Value) {
+    let (status, _, reply) = raw(address, "POST", path, body);
+    let text = String::from_utf8_lossy(&reply).into_owned();
+    (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+#[test]
+fn a_downloaded_region_waits_in_another_brain() {
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    let body = json!({"title": "Block", "parent_region_id": root_region(address), "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]});
+    let region = ok(address, "POST", "/v1/region/region", Some(body))["region_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let area = json!({"cortical_name": "In", "cortical_dimensions": [2, 2, 1], "coordinates_3d": [20, 0, 0], "brain_region_id": region});
+    ok(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(area));
+    let file = region_file(address, &region);
+    brain.stop();
+
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    let before = brain.download();
+    let (status, reply) = queue(address, BY_PAYLOAD, &file[..file.len() / 2]);
+    assert_eq!((status, &reply["error"]), (400, &json!("FileDamaged")), "{reply}");
+    assert_eq!((waiting(address), brain.download()), (Value::Null, before.clone()));
+
+    // The form that the Brain Visualizer sends (FEAGIRequests.gd, request_amalgamation_by_upload)
+    let boundary = "----FeagiBoundary1766440000.1232851379";
+    let head = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"feagi_region.genome\"\r\nContent-Type: application/vnd.feagi.genome+json\r\n\r\n");
+    let form = [head.as_bytes(), &file, format!("\r\n--{boundary}--\r\n").as_bytes()].concat();
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(stream, "POST /v1/genome/amalgamation_by_upload HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {}\r\n\r\n", form.len()).unwrap();
+    stream.write_all(&form).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{reply}");
+    let queued: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(queued["message"], "Amalgamation queued", "{queued}");
+    let pending = waiting(address);
+    assert_eq!(
+        (&pending["amalgamation_id"], &pending["genome_title"]),
+        (&queued["amalgamation_id"], &json!("Block")),
+        "{pending}"
+    );
+    let (status, reply) = queue(address, "/v1/genome/amalgamation_by_upload", &file);
+    let text = "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged";
+    assert_eq!((status, &reply["message"]), (400, &json!(text)), "{reply}");
+    assert_eq!((waiting(address), brain.download()), (pending, before));
+    brain.stop();
+}
+
+#[test]
+fn a_block_waits_by_file_name_or_as_an_old_genome() {
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    // Only the built-in brains have a name, and this server has no barebones one
+    for body in [json!({"file_name": "test"}), json!({}), json!({"file_name": "barebones"})] {
+        let (status, reply) = call(address, "POST", BY_FILE_NAME, Some(&body));
+        assert_eq!((status, &reply["error"]), (400, &json!("BuiltInGenomeMissing")), "{body} {reply}");
+    }
+    assert_eq!(waiting(address), Value::Null);
+    let queued = ok(address, "POST", BY_FILE_NAME, Some(json!({"genome_file_name": "essential"})));
+    assert_eq!(waiting(address)["amalgamation_id"], queued["amalgamation_id"]);
+    ok(address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
+
+    let (status, queued) = queue(address, BY_PAYLOAD, include_bytes!("replay_recordings/circuit/circuit.genome"));
+    assert_eq!(status, 200, "{queued}");
+    assert_eq!(waiting(address)["amalgamation_id"], queued["amalgamation_id"]);
+    // An old genome says what was converted, a genome file has nothing to say
+    assert!(queued["conversion"].is_object(), "{queued}");
+    ok(address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
+    let (status, queued) = queue(address, BY_PAYLOAD, &essentials().to_file_bytes().unwrap());
+    assert_eq!(status, 200, "{queued}");
+    assert_eq!(queued["conversion"], Value::Null, "{queued}");
+    brain.stop();
+}
+
+//endregion

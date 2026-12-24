@@ -67,6 +67,12 @@ pub enum GenomeLoadError {
     UnsupportedVersion { found: u16, expected: u16 },
     #[error("The file was made for index size {found} and this FEAGI uses {expected}. Convert the original again. The brain is unchanged")]
     WrongIndexSize { found: u8, expected: u8 },
+    #[error("There is no brain. Load a brain")]
+    NoGenome,
+    #[error("A brain is being loaded. Try again when it is done")]
+    GenomeLoading,
+    #[error("Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged")]
+    AmalgamationAlreadyPending,
     #[error("This is a Genome+ file, which can't be loaded yet. The brain is unchanged")]
     IsAGenomePlus,
     #[error("The file has no cortical areas. Choose another file. The brain is unchanged")]

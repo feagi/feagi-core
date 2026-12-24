@@ -320,8 +320,8 @@ region::EditRegionError::FieldNotSupported 400 {"code":400,"message":"The genome
 region::EditRegionError::ModulatorUsedOutside 400 {"code":400,"message":"Cortical area X19fcG93ZXI= was made by a modulator to start it, and 2 others outside of the region use that modulator","error_data":{"ModulatorUsedOutside":{"area":"X19fcG93ZXI=","users":2}}}
 region::ReadRegionFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"No brain region has that ID"}
 region::ReadRegionFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-region::CreateCloneFeagiRequestMessageError::RegionNotFound 400 {"code":400,"message":"No brain region has that ID"}
-region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 400 {"code":400,"message":"The root region cannot be cloned"}
+region::CreateCloneFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"No brain region has that ID"}
+region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 403 {"code":403,"message":"The root region cannot be cloned"}
 region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending 400 {"code":400,"message":"An amalgamation is already pending; cancel it first"}
 region::CreateCloneFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 stub_errors::LegacyStubError::MissingShock 400 {"code":400,"message":"Missing 'shock' field"}

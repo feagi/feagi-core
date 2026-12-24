@@ -2,6 +2,7 @@
 //! layout coordinates and IO designations. Converted from the old `region` endpoints.
 
 use crate::basis::error_words::ErrorWords;
+use crate::basis::brain_region_ports::PortSizes;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
 use crate::basis::brain_region_ports::PortKind;
@@ -510,7 +511,7 @@ define_request_message_category! {
             response: {
                 message: String,
                 amalgamation_id: String, "ID of the queued amalgamation",
-                circuit_size: [i32; 3], "Size of the cloned circuit",
+                port_sizes: PortSizes, "The port areas of the cloned circuit",
             },
             error: {
                 RegionNotFound: "No brain region has that ID",
