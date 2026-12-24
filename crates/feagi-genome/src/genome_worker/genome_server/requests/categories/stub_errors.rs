@@ -5,7 +5,7 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 /// Refusals of the calls the old interface answered without doing anything, with its words
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum LegacyStubError {
-    #[error("Not yet implemented")]
+    #[error("This isn't available yet")]
     NotYetImplemented,
     #[error("This isn't available yet")]
     NotImplemented,

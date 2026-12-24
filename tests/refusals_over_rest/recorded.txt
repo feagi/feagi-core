@@ -325,7 +325,7 @@ region::CreateCloneFeagiRequestMessageError::RegionNotFound 404 {"code":404,"mes
 region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 403 {"code":403,"message":"The whole brain can't be copied as a circuit. Choose a circuit inside it. The brain is unchanged"}
 region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending 400 {"code":400,"message":"Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged"}
 region::CreateCloneFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"Not yet implemented"}
+stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"This isn't available yet"}
 stub_errors::LegacyStubError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 FeagiUnexpectedError::UnexpectedError 500 {"code":500,"message":"Unexpected Error"}
 FeagiUnexpectedError::NotImplemented 501 {"code":501,"message":"This request is not implemented"}
