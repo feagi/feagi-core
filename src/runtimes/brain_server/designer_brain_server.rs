@@ -375,3 +375,6 @@ pub enum DesignerBrainServerLaunchError {
     #[error("Neural processor rate is invalid: {0}")]
     InvalidFrequency(#[from] TargetFrequencyError),
 }
+
+#[cfg(test)]
+mod stalled_save_test;
