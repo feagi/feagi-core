@@ -4,7 +4,7 @@
 use super::registration::LegacyRegistration;
 use super::OldCalls;
 use crate::runtimes::brain_server::request_agents::{
-    AgentInputRequestCategory, AgentSummary, RegisteredAgentsResponses,
+    AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, AgentSummary, RegisteredAgentsResponses,
 };
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
@@ -24,7 +24,6 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 impl OldCalls for AgentRequestCategory {}
-impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
 impl OldCalls for TrainingRequestCategory {}
@@ -222,10 +221,45 @@ pub(super) fn registered_agents(response: RegisteredAgentsResponses) -> RestRepl
                 .collect::<BTreeMap<_, _>>(),
         ),
         RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
-            device_registrations: LegacyRegistration::from_requests(&reply.units).registration,
+            device_registrations: LegacyRegistration::from_requests(reply.units.as_deref().unwrap_or_default()).registration,
             agent_id: &reply.agent_id,
         }),
         _ => None,
     };
     written(body, response)
+}
+
+/// The old interface named a source with a text, empty without a name
+#[derive(Serialize)]
+struct OldFrameStats<'a> {
+    source_id: &'a str,
+    frames_received: u64,
+    sequential_frames_received: u64,
+}
+
+impl<'a> OldFrameStats<'a> {
+    fn of(stats: &'a AgentFrameStats) -> Self {
+        Self {
+            source_id: stats.source_id.as_deref().unwrap_or(""),
+            frames_received: stats.frames_received,
+            sequential_frames_received: stats.sequential_frames_received,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OldSnapshot<'a> {
+    frame_stats: Vec<OldFrameStats<'a>>,
+}
+
+impl OldCalls for AgentInputRequestCategory {
+    fn write(response: AgentInputResponses) -> RestReply<AgentInputResponses> {
+        let body = match &response {
+            AgentInputResponses::ReadSensorSnapshotLast(Ok(reply)) => bare(&OldSnapshot {
+                frame_stats: reply.frame_stats.iter().map(OldFrameStats::of).collect(),
+            }),
+            _ => None,
+        };
+        written(body, response)
+    }
 }
