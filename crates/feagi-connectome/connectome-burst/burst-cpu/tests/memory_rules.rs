@@ -76,6 +76,30 @@ fn a_full_area_that_does_not_make_room_drops_the_pattern() {
 }
 
 #[test]
+fn the_totals_stop_at_the_highest_value() {
+    let mut storage = AreaStorage::new(1);
+    storage.counters.matched = u32::MAX;
+    storage.counters.evicted = u32::MAX;
+    storage.counters.no_room = u32::MAX;
+    storage.counters.blocked = u32::MAX;
+    let making_room = settings(50, 0, 1_000, None, true);
+    let fixed = settings(50, 0, 1_000, None, false);
+    let frozen = MemoryGate {
+        is_frozen: true,
+        ..MemoryGate::default()
+    };
+    let mut step = |number, rules, gate| storage.area().step(Some(pattern_of(&[number])), rules, gate, |_| {});
+    // Made, matched, made in the place of the first, dropped for lack of room, dropped while frozen
+    assert!(matches!(step(1, &making_room, MemoryGate::default()), MemoryStepOutcome::Created(_)));
+    assert!(matches!(step(1, &making_room, MemoryGate::default()), MemoryStepOutcome::Matched(_)));
+    assert!(matches!(step(2, &making_room, MemoryGate::default()), MemoryStepOutcome::Created(_)));
+    assert_eq!(step(3, &fixed, MemoryGate::default()), MemoryStepOutcome::NoRoom);
+    step(4, &making_room, frozen);
+    let counters = &storage.counters;
+    assert_eq!((counters.matched, counters.evicted, counters.no_room, counters.blocked), (u32::MAX, u32::MAX, u32::MAX, u32::MAX));
+}
+
+#[test]
 fn a_reused_slot_does_not_own_the_fires_of_the_neuron_before_it() {
     let mut storage = AreaStorage::new(1);
     // A lifespan of 1: the neuron of clock 1 expires in clock 2, and the slot is free for the pattern of clock 3

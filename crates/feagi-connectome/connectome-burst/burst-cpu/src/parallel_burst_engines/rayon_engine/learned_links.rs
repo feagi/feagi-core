@@ -126,7 +126,7 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     pub(super) map: PieceMap,
     pub(super) pieces: Vec<Piece<FIQ>>,
     pub(super) most_links: u32,
-    pub(super) links_refused: u64,
+    pub(super) links_refused: u32,
     /// Set when a new link is first refused for lack of room, not when the last room is used
     pub(super) was_ever_full: bool,
     /// The step of the burst, from phase 5b, for 5c and 5d. None if 5b did not run for it
@@ -1056,7 +1056,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
                 piece.give_at = 0;
             }
         } else {
-            self.links_refused = self.links_refused.saturating_add(total - room);
+            self.links_refused = self.links_refused.saturating_add(u32::try_from(total - room).unwrap_or(u32::MAX));
             self.was_ever_full = true;
             let sum_at = |pieces: &[Piece<FIQ>], at: usize| -> u64 { pieces.iter().map(|piece| running(piece, at)).sum() };
             // The first candidate that the room does not reach to the end of. The total is above the room, so there is one
