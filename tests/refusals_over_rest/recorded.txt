@@ -225,8 +225,6 @@ genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented 40
 genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress 400 {"code":400,"message":"A brain is being loaded. Try again when it is done"}
 genome_file::CreateResetFeagiRequestMessageError::EngineGone 500 {"code":500,"message":"FEAGI can't reach the brain any more. Make sure the body has stopped, then restart FEAGI"}
 genome_file::CreateResetFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName 400 {"code":400,"message":"Not an embedded genome; use AmalgamationByPayload instead"}
-genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 prelude::WriteModulatorError::ModulatorNotFound 404 {"code":404,"message":"No modulator has that name"}
 prelude::WriteModulatorError::BlankName 400 {"code":400,"message":"The name is blank"}
 prelude::WriteModulatorError::ModulatorNameTaken 409 {"code":409,"message":"Another modulator has that name"}

@@ -67,12 +67,13 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
+type UploadCategory = <Uploads as UploadCalls>::Category;
+
 /// The request categories the REST server serves: genome files and uploads, which the file worker answers, the genome manager's, system,
 /// which the brain server worker answers itself, and those about agents, which the worker for connected bodies answers.
 ///
 /// Order matters. Genome files and uploads share paths with the genome category, such as `v1/genome/download` and
-/// `v1/genome/upload`, and the first of the group answers: both have to stay before the genome manager's, whose reply is declared as the genome in a JSON value, not the file, and is not answered yet
-type UploadCategory = <Uploads as UploadCalls>::Category;
+/// `v1/genome/upload/barebones`, and the first of the group answers: both have to stay before the genome manager's, whose reply is declared as the genome in a JSON value, not the file, and is not answered yet
 type RestGroup = (
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
     GenomeManagerRequesters<ChannelBackend>,
