@@ -31,6 +31,6 @@ pub use definition::{
     AllowedFrames, AreaDefinition, AreaNameRule, AreaVariant, CoderRule, CodingRule, FramesRule, OwnPlace, SignRule, UnitDefinition,
 };
 pub use motors::MotorUnit;
-pub use request::{AreaName, CheckedUnit, CorticalUnitSpawnRequest, NewArea, RequestError, MAX_AREAS};
+pub use request::{AreaName, CheckedUnit, CorticalUnitSpawnRequest, CreationFailure, NewArea, RequestError, MAX_AREAS};
 pub use sensors::SensorUnit;
 pub use unit_area::{Unit, UnitArea, UnitAreaError, UnitAreaRole};

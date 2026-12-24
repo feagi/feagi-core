@@ -2,15 +2,16 @@
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
 use super::circuit_size::circuit_size;
+use super::registration::LegacyRegistration;
 use super::{area_words, OldAreaEditRequestCategory, OldCalls};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     AmalgamationHistoryEntry, AmalgamationPendingSummary, CreateAmalgamationDestinationFeagiRequestMessageResponse,
 };
-use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
+use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentSummary, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
+use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
 use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{FeagiGenomeRequestCategory, GenomeRequestCategory, GenomeResponses};
@@ -22,6 +23,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 impl OldCalls for AgentRequestCategory {}
 impl OldCalls for OldAreaEditRequestCategory {}
@@ -262,12 +264,47 @@ impl OldCalls for SystemRequestCategory {
     }
 }
 
-impl OldCalls for RegisteredAgentsRequestCategory {
-    fn write(response: RegisteredAgentsResponses) -> RestReply<RegisteredAgentsResponses> {
-        let body = match &response {
-            RegisteredAgentsResponses::ReadList(Ok(reply)) => bare(&reply.agent_ids),
-            _ => None,
-        };
-        written(body, response)
+#[derive(Serialize)]
+struct OldSummary<'a> {
+    agent_name: &'a str,
+    capabilities: BTreeMap<&'static str, bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_registrations: Option<LegacyRegistration>,
+}
+
+impl<'a> OldSummary<'a> {
+    fn of(agent: &'a AgentSummary) -> Self {
+        let sends = agent.has_sensors.then_some(["send_sensor_data", "sensory"]);
+        let receives = agent.has_motors.then_some(["receive_motor_data", "motor"]);
+        Self {
+            agent_name: &agent.agent_name,
+            capabilities: sends.into_iter().chain(receives).flatten().map(|word| (word, true)).collect(),
+            device_registrations: agent.units.as_ref().map(|units| LegacyRegistration::from_requests(units).registration),
+        }
     }
+}
+
+#[derive(Serialize)]
+struct OldRegistrations<'a> {
+    device_registrations: LegacyRegistration,
+    agent_id: &'a str,
+}
+
+pub(super) fn registered_agents(response: RegisteredAgentsResponses) -> RestReply<RegisteredAgentsResponses> {
+    let body = match &response {
+        RegisteredAgentsResponses::ReadList(Ok(reply)) => bare(&reply.agent_ids),
+        RegisteredAgentsResponses::ReadAllCapabilities(Ok(reply)) => bare(
+            &reply
+                .agents
+                .iter()
+                .map(|(id, agent)| (id, OldSummary::of(agent)))
+                .collect::<BTreeMap<_, _>>(),
+        ),
+        RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
+            device_registrations: LegacyRegistration::from_requests(&reply.units).registration,
+            agent_id: &reply.agent_id,
+        }),
+        _ => None,
+    };
+    written(body, response)
 }

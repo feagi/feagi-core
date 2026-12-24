@@ -170,6 +170,7 @@ fn start_brain_of(genome: GenomeStorageLiteOrFull<Fiq>, address: SocketAddr, res
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh_configuration.build().unwrap(),
         initial_genome: genome,
         run_seed: 0,

@@ -294,8 +294,6 @@ const CONNECTION_INFO_JSON: &str =
 
 // const OPU_TYPES_JSON: &str = "{}";
 
-const AGENT_CAPABILITIES_JSON: &str = "{}";
-
 /// Genome load reads this as an array. An empty array means no classifiers.
 const CLASSIFIERS_JSON: &str = "[]";
 
@@ -334,7 +332,6 @@ fn route_brain_visualizer_startup<R: picoserve::routing::PathRouter>(
             // "/v1/system/cortical_area_visualization_suppression_threshold",
             // get_service(json_file(VISUALIZATION_SUPPRESSION_THRESHOLD_JSON)),
         // )
-        .route("/v1/agent/capabilities/all", get_service(json_file(AGENT_CAPABILITIES_JSON)))
         .route("/v1/cortical_area/classifiers", get_service(json_file(CLASSIFIERS_JSON)))
 }
 

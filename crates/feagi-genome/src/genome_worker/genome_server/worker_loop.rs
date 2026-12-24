@@ -304,7 +304,9 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= feagi_genome_response(&feagi_genome).await;
             busy |= neuroplasticity_response(&neuroplasticity).await;
             busy |= training_response(&training).await;
-            busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(designer));
+            if let Some(unit_areas) = unit_areas.as_mut() {
+                busy |= unit_areas.answer_next(designer).await;
+            }
         } else {
             busy |= without_brain::<BurstEngineRequestCategory>(&burst_engine).await;
             busy |= without_brain::<AgentRequestCategory>(&agent).await;

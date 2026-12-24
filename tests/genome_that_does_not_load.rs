@@ -108,6 +108,7 @@ fn a_genome_the_engine_refuses_gives_errors_instead_of_waiting_forever() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: genome_with_an_area_that_is_too_large(),
         run_seed: 0,

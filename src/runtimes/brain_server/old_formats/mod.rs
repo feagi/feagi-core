@@ -11,6 +11,7 @@ mod genome_file;
 mod genome_upload;
 mod old_genomes;
 mod refusals;
+pub mod registration;
 mod replies;
 mod requests;
 

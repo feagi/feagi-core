@@ -2,6 +2,28 @@
 //! register and send over the network, not here
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use std::collections::BTreeMap;
+
+/// What one registered agent does
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentSummary {
+    /// Empty if the agent has none
+    pub agent_name: String,
+    /// Whether it registered a sensor
+    pub has_sensors: bool,
+    /// Whether it registered a motor
+    pub has_motors: bool,
+    /// What it registered, if that was asked for
+    pub units: Option<Vec<CorticalUnitSpawnRequest>>,
+}
+
+/// Which agents are asked about. With both false, none
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentsWith {
+    pub sensors: bool,
+    pub motors: bool,
+}
 
 /// What one agent has sent since it registered
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -21,10 +43,34 @@ define_request_message_category! {
     read: {
         "List": {
             path: "list",
-            description: "Get the names of all registered agents",
+            description: "Get the names of all registered agents, and the node of those without a name",
             alloc_only: true,
             response: {
-                agent_ids: Vec<String>, "The name of every agent, which it registered with. Never two of the same",
+                agent_ids: Vec<String>, "The name of every agent, or its node if it has none. Never two of the same",
+            },
+        },
+        "AllCapabilities": {
+            path: "capabilities/all",
+            description: "Get what every registered agent does",
+            alloc_only: true,
+            payload: {
+                only: Option<AgentsWith>, "Only agents with one of these",
+                include_units: Option<bool>, "Say what each agent registered",
+            },
+            response: {
+                agents: BTreeMap<String, AgentSummary>, "By the name in the list of agents",
+            },
+        },
+        "DeviceRegistrations": {
+            path: ":agent_id<String>/device_registrations",
+            path_item_descriptions: {
+                agent_id: "The name in the list of agents",
+            },
+            description: "Get what an agent registered last, also after it left",
+            alloc_only: true,
+            response: {
+                units: Vec<CorticalUnitSpawnRequest>, "Empty for an unknown agent",
+                agent_id: String, "The agent that was asked about",
             },
         },
     },

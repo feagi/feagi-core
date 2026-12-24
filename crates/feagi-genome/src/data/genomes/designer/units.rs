@@ -10,15 +10,19 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_unit::{new_area, CorticalUnitSpawnRequest, RequestError, Unit};
+use crate::basis::cortical_unit::{new_area, CorticalUnitSpawnRequest, NewArea, RequestError, Unit};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use core::num::NonZeroU16;
+use std::collections::HashSet;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ResizeMemories;
+
+/// A new area and the ID it goes by
+pub(super) type NewContainer<FIQ> = (CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>);
 
 /// Where the new areas of a unit go
 pub(crate) struct NewUnitPlace {
@@ -85,6 +89,52 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         result
     }
 
+    /// An area of a unit that is not in the genome yet, ready to be inserted. Its position is added to `taken`
+    pub(super) fn new_unit_area(
+        &self,
+        new: &NewArea,
+        place: NewUnitPlace,
+        name: Option<&str>,
+        taken: &mut HashSet<GenomeObjectCoordinate3D>,
+    ) -> Result<NewContainer<FIQ>, CreateCorticalUnitError<FIQ>> {
+        use CreateCorticalUnitError as Error;
+        let unit_area = new.unit_area();
+        let dimensions = new.size();
+        if voxel_dimensions::<FIQ>(dimensions).is_none() {
+            return Err(Error::AreaTooLarge { area: unit_area.area() });
+        }
+        let spawning_request = new_area::spawning_request::<FIQ>(unit_area.role(), dimensions, new.firing_threshold());
+        let id = spawning_request
+            .roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)
+            .map_err(CreateCorticalAreaError::from)?;
+        if self.contains_cortical_area_id(&id) {
+            return Err(CreateCorticalAreaError::CollidingCorticalID(id).into());
+        }
+        let [x, y, z] = *place.anchor.as_data_slice();
+        let [dx, dy, dz] = new.position();
+        let asked = GenomeObjectCoordinate3D::new_from_array([
+            x.saturating_add(i64::from(dx)),
+            y.saturating_add(i64::from(dy)),
+            z.saturating_add(i64::from(dz)),
+        ]);
+        let position_3d = free_position(asked, dimensions[0], taken);
+        taken.insert(position_3d);
+        let positioning = GenomeObjectPositioning {
+            position_2d: place.position_2d,
+            position_3d,
+        };
+        let name = name.map_or_else(|| new.name().to_string(), str::to_string);
+        let container = CorticalAreaContainer::new(
+            GenomeObjectMetadata::new(name, String::new()),
+            positioning,
+            place.parent_region,
+            spawning_request.export_internal_neurogenesis(),
+            Some(unit_area),
+            Vec::new(),
+        );
+        Ok((id, container))
+    }
+
     async fn create_cortical_unit_edit(
         &mut self,
         request: CorticalUnitSpawnRequest,
@@ -115,7 +165,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::RegionNotAllowed(allowed_regions).into());
         }
 
-        let mut new_areas: Vec<(CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>)> = Vec::new();
+        let mut new_areas: Vec<NewContainer<FIQ>> = Vec::new();
         let mut resizes: Vec<(CorticalIdentifier, [u32; 3], Option<NonZeroU16>)> = Vec::new();
         let mut forgetting: Vec<ForgettingMemoryArea> = Vec::new();
         let mut first_forgetting = None;
@@ -154,39 +204,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 }
                 continue;
             }
-            if voxel_dimensions::<FIQ>(dimensions).is_none() {
-                return Err(Error::AreaTooLarge { area: unit_area.area() });
-            }
-            let spawning_request = new_area::spawning_request::<FIQ>(unit_area.role(), dimensions, new.firing_threshold());
-            let id = spawning_request
-                .roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)
-                .map_err(CreateCorticalAreaError::from)?;
-            if self.contains_cortical_area_id(&id) || new_areas.iter().any(|(other, _)| *other == id) {
+            let place = NewUnitPlace {
+                parent_region: parent_region.clone(),
+                anchor,
+                position_2d,
+            };
+            let (id, container) = self.new_unit_area(&new, place, name, &mut taken)?;
+            if new_areas.iter().any(|(other, _)| *other == id) {
                 return Err(CreateCorticalAreaError::CollidingCorticalID(id).into());
             }
-            let [x, y, z] = *anchor.as_data_slice();
-            let [dx, dy, dz] = new.position();
-            let asked = GenomeObjectCoordinate3D::new_from_array([
-                x.saturating_add(i64::from(dx)),
-                y.saturating_add(i64::from(dy)),
-                z.saturating_add(i64::from(dz)),
-            ]);
-            let position_3d = free_position(asked, dimensions[0], &taken);
-            taken.insert(position_3d);
-            let positioning = GenomeObjectPositioning { position_2d, position_3d };
-            let name = name.map_or_else(|| new.name().to_string(), str::to_string);
-            let metadata = GenomeObjectMetadata::new(name, String::new());
-            new_areas.push((
-                id,
-                CorticalAreaContainer::new(
-                    metadata,
-                    positioning,
-                    parent_region,
-                    spawning_request.export_internal_neurogenesis(),
-                    Some(unit_area),
-                    Vec::new(),
-                ),
-            ));
+            new_areas.push((id, container));
         }
 
         if let (ResizeMemories::Refuse, Some(id)) = (memories, first_forgetting) {

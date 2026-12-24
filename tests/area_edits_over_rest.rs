@@ -103,6 +103,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -274,6 +275,7 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -371,6 +373,7 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -471,6 +474,7 @@ fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -517,6 +521,7 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -830,6 +835,7 @@ fn the_health_check_gives_the_real_numbers_and_follows_edits() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -936,6 +942,7 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -1048,6 +1055,7 @@ fn the_health_check_says_which_part_of_the_genome_changed() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -1240,6 +1248,7 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
@@ -1304,6 +1313,7 @@ fn learned_synapse_counts_go_past_one_reply() {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
