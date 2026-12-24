@@ -25,15 +25,71 @@ pub mod connectome {
 
     pub mod burst_basis {
         pub use feagi_connectome::connectome_burst::burst_basis::{burst_engine, connectome_editing, multi_engine, neuron_io};
+        /// The steps that a brain is loaded with
+        #[cfg(feature = "std")]
+        pub mod connectome_reshaping {
+            pub use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+                ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum,
+            };
+        }
+    }
+
+    #[cfg(feature = "std")]
+    pub mod burst_cpu {
+        pub mod parallel_burst_engines {
+            pub mod rayon_engine {
+                pub use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{
+                    CPURayonBurstEngine, CPURayonBurstEngineInitParameters,
+                };
+            }
+        }
     }
 
     #[cfg(feature = "burst-esp32")]
     pub use feagi_connectome::connectome_burst::burst_esp32;
+
+    /// What the genome manager asks whoever runs the brain
+    #[cfg(feature = "std")]
+    pub mod worker_commands {
+        pub use feagi_connectome::connectome_burst::worker_commands::{
+            ConnectomeResponder, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant,
+        };
+    }
 }
 
 /// Genome files, their storage and how to build one
 #[cfg(feature = "std")]
 pub mod genome {
+    pub mod basis {
+        pub mod cortical_area {
+            pub mod cortical_identifiers {
+                pub use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+            }
+        }
+    }
+
+    pub mod genome_worker {
+        pub mod genome_server {
+            pub mod brain_summary {
+                pub use feagi_genome::genome_worker::genome_server::brain_summary::{
+                    create_brain_summary_channels, BrainSummary, BrainSummaryQuestion, BrainSummaryRequester,
+                };
+            }
+            pub mod worker_builder {
+                pub use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+            }
+            pub mod requests {
+                pub mod categories {
+                    pub mod cortical_area {
+                        pub use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+                            CorticalAreaIdList, CorticalAreaRequestCategory, CreateMultiCorticalAreaPropertiesFeagiRequestMessage,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
     pub mod data {
         pub mod genomes {
             pub use feagi_genome::data::genomes::{file, genome_builder, storage};
@@ -73,7 +129,7 @@ pub mod io_units {
 /// Converts genomes of the old FEAGI
 #[cfg(feature = "legacy-genomes")]
 pub mod migrator {
-    pub use feagi_migrator::{migrate_genome, MigrateError};
+    pub use feagi_migrator::{migrate_genome, MigrateError, MigrationReport};
 }
 
 /// An agent: the program of a body, connected to a brain
