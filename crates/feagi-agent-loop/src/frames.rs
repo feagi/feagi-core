@@ -44,31 +44,31 @@ pub fn areas_bytes(voxels_of_areas: impl Iterator<Item = u64>) -> u64 {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
-    #[error("It ends too early")]
+    #[error("The received data is incomplete")]
     TooShort = 1,
-    #[error("It goes on after its end, or is longer than any valid one")]
+    #[error("The received data is too long")]
     TooLong = 2,
-    #[error("It is not a frame of this kind")]
+    #[error("The received data is of another kind")]
     WrongKind = 3,
-    #[error("Its version is not supported")]
+    #[error("The version of the received data is not supported")]
     WrongVersion = 4,
-    #[error("It is of another registration")]
+    #[error("The received data belongs to an earlier connection of the agent")]
     WrongSession = 5,
-    #[error("A newer one, or the same one, came before")]
+    #[error("The received data came twice, or after newer data")]
     OldSequence = 6,
-    #[error("It has an area that was not registered")]
+    #[error("The received data contains an area that was not registered")]
     UnknownArea = 7,
-    #[error("It has an area twice")]
+    #[error("The received data contains the same area twice")]
     AreaTwice = 8,
-    #[error("It has an area with an encoding that is not supported")]
+    #[error("The received data contains an area with an encoding that is not supported")]
     UnknownEncoding = 9,
-    #[error("It has a voxel outside of its area")]
+    #[error("The received data contains a voxel outside of its area")]
     VoxelOutside = 10,
-    #[error("It has a strength that is not a number")]
+    #[error("The received data contains a strength that is not a number")]
     BadStrength = 11,
-    #[error("It has a motor area, which only the brain sends")]
+    #[error("The received data contains a motor area. Only the brain sends those")]
     WrongDirection = 12,
-    #[error("It was refused for a reason that is not known here")]
+    #[error("The received data was refused for an unknown reason")]
     Unknown = 255,
 }
 

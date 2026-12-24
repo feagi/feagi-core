@@ -19,7 +19,7 @@ const SERVO: usize = 1;
 
 #[derive(Debug, thiserror::Error)]
 enum ExampleError {
-    #[error("The brain address can't be read: {0}")]
+    #[error("The brain address can't be read: {0}. Write it like 127.0.0.1:7446")]
     Address(#[from] AddrParseError),
     #[error(transparent)]
     Name(#[from] FeagiAgentIdentifierError),

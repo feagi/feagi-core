@@ -237,15 +237,15 @@ impl core::fmt::Display for SizeConflicts {
 #[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the conflicts
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum RegistrationRefusal {
-    #[error("The brain supports version {supported} of the registration")]
+    #[error("This agent and this FEAGI were made for different versions. Update the older one (FEAGI uses registration version {supported})")]
     UnknownVersion { supported: u8 },
-    #[error("The request can't be read")]
+    #[error("FEAGI can't read what the agent sent. Check that the versions of the agent library and FEAGI belong together")]
     Unreadable,
     #[error("The request has neither units nor areas to stimulate")]
     NoUnits,
-    #[error("The brain is not ready yet")]
+    #[error("No brain is loaded yet, or FEAGI is busy. Load a brain, or try again in a moment")]
     BrainNotReady,
-    #[error("The motor rate must be above zero and at most the burst rate")]
+    #[error("The motor rate must be above zero and at most the FEAGI refresh rate")]
     MotorRateRefused,
     #[error("The brain has no room for another agent")]
     TooManyAgents,
@@ -255,9 +255,9 @@ pub enum RegistrationRefusal {
     TooManyVoxels,
     #[error("Unit {unit} asks for something its kind does not allow")]
     UnitRefused { unit: u8 },
-    #[error("The brain has no area {area} of unit {unit}")]
+    #[error("The brain has no area {area} for unit {unit} of this agent (both counted from 0). Add it to the brain, or remove the unit from the agent")]
     AreaMissing { unit: u8, area: u8 },
-    #[error("Areas have another size or number of channels in the brain: {0}")]
+    #[error("The brain has other sizes or numbers of channels than the agent asks for: {0}. Change one of them so that both match")]
     SizeDiffers(SizeConflicts),
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },

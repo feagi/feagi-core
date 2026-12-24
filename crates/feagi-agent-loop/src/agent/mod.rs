@@ -89,9 +89,9 @@ pub enum FeagiAgentError {
     NotSupportedYet { unit: u8 },
     #[error("The agent has no such sensor")]
     NoSuchSensor,
-    #[error("The sensor takes the other kind of value: pictures as bytes, or numbers")]
+    #[error("This sensor takes another kind of value. Use `set_sensor_picture` for pictures and `set_sensor` for numbers")]
     OtherKindOfSensor,
-    #[error("The value can't be sent: {0:?}")]
+    #[error("The value can't be sent: {0}")]
     Value(CoderError),
 }
 
@@ -100,7 +100,7 @@ pub enum FeagiAgentError {
 pub enum NotConfirmed {
     #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
     Lost(LostReason),
-    #[error("The brain did not use the value in time")]
+    #[error("The brain did not confirm the value in time. It may be paused")]
     TimedOut,
 }
 

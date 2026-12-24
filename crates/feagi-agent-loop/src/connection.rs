@@ -171,17 +171,17 @@ async fn find_first_brain(worker: &mut ZenohStdWorker, own_node_id: FeagiNodeID)
 #[allow(clippy::large_enum_variant)] // Only made when a connection fails
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
-    #[error("The network can't be reached: {0}")]
+    #[error("The network can't be reached. Check the address and the network connection. {0}")]
     Network(#[from] WorkerStartError<FeagiBuildZenohWorkerError>),
     #[error(transparent)]
     Worker(#[from] ZenohWorkerRequestError),
     #[error(transparent)]
     Channel(#[from] FeagiRequestResponseError),
-    #[error("A registration message can't be written or read: {0}")]
+    #[error("A message between the agent and FEAGI can't be written or read: {0}. Check that the versions of the agent library and FEAGI belong together")]
     Encoding(#[from] postcard::Error),
-    #[error("No brain accepting bodies was found")]
+    #[error("No FEAGI that accepts agents was found. Check that it is running, that this device is on the same network, and that the address is right")]
     NoBrainFound,
-    #[error("The brain did not reply to the registration")]
+    #[error("FEAGI was found, but did not answer the agent. Try again in a moment. If that doesn't help, look at the FEAGI log")]
     NoReply,
     #[error("The brain refused the registration: {0}")]
     Refused(RegistrationRefusal),
