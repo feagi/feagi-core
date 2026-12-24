@@ -105,7 +105,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
 
@@ -276,7 +276,7 @@ fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let start = Instant::now();
@@ -373,7 +373,7 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let start = Instant::now();
@@ -473,7 +473,7 @@ fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let start = Instant::now();
@@ -519,7 +519,7 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let start = Instant::now();
@@ -832,7 +832,7 @@ fn the_health_check_gives_the_real_numbers_and_follows_edits() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let started_after = milliseconds_since_1970();
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
@@ -938,7 +938,7 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     assert_bursting(address);
@@ -1029,7 +1029,7 @@ fn the_health_check_says_which_part_of_the_genome_changed() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let hashes = || {
@@ -1180,7 +1180,7 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     assert_bursting(address);

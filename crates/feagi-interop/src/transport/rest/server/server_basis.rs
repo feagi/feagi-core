@@ -121,6 +121,12 @@ pub enum RestReply<Response> {
 pub trait RestForm<Category: FeagiRequestCategory> {
     fn read(call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>>;
     fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum>;
+
+    /// For a call whose body is a file: the longest one taken, in place of the server's limit, and the JSON body that
+    /// refuses a longer one with status 413. Without an allocator the buffer stays the limit
+    fn body_limit(_call: &Category::PathMatch) -> Option<(usize, &'static str)> {
+        None
+    }
 }
 
 /// Requests and replies as the messages say, and a refusal as its error with status 400. The default of the REST server
@@ -533,8 +539,20 @@ pub mod routing {
     {
         // Refused before anything is read. Without an allocator the buffer is the limit, so this is not used
         #[cfg(feature = "alloc")]
+        let body_limit = Forms::body_limit(&path_match);
+        #[cfg(feature = "alloc")]
+        let max_body_len = body_limit.map(|(most, _)| most).or(max_body_len);
+        #[cfg(feature = "alloc")]
         if max_body_len.is_some_and(|most| request.body_connection.content_length() > most) {
-            return write_status(request, response_writer, StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large").await;
+            return match body_limit {
+                Some((_, body)) => {
+                    picoserve::response::Response::new(StatusCode::PAYLOAD_TOO_LARGE, body)
+                        .with_content_type("application/json")
+                        .write_to(request.body_connection.finalize().await?, response_writer)
+                        .await
+                }
+                None => write_status(request, response_writer, StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large").await,
+            };
         }
         #[cfg(not(feature = "alloc"))]
         let _ = max_body_len;
@@ -551,13 +569,12 @@ pub mod routing {
                 }
             },
         };
-        // A body too long for the request buffer is read into this
-        #[cfg(feature = "alloc")]
-        let mut long_body = alloc::vec::Vec::new();
-
         let read = if method == FeagiMessageEnum::Read || request.body_connection.content_length() == 0 {
             Some(Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None }))
         } else {
+            // A body too long for the request buffer is read into this. It is freed once the message is made from it
+            #[cfg(feature = "alloc")]
+            let mut long_body = alloc::vec::Vec::new();
             let body = request.body_connection.body();
             #[cfg(feature = "alloc")]
             let body = if max_body_len.is_some() && !body.entire_body_fits_into_buffer() {
@@ -568,7 +585,8 @@ pub mod routing {
             };
             #[cfg(not(feature = "alloc"))]
             let body = body.read_all().await.ok().map(|body| &*body);
-            body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body) }))
+            let read = body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body) }));
+            read
         };
         // Asked here, after a body that may have taken long, so that what refuses is what holds now
         let refused = match &read {

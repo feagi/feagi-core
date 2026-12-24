@@ -6,7 +6,9 @@ use crate::genome_worker::genome_server::brain_summary::{
 };
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::genome_copy::{answer_genome_copy, GenomeCopyResponder};
+use crate::genome_worker::genome_load::{LoadStep, LoadStepDone, LoadStepResponder};
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
@@ -33,7 +35,7 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
-use feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
+use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 
 /// How long the genome manager sleeps when no command or request is waiting. Bounds how late a
 /// request is answered while idle
@@ -70,6 +72,16 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     is_saving: bool,
     /// How many brains have run
     genome_num: u32,
+    /// Pauses the engine before a brain is replaced, and is cloned for what looks at a new brain
+    connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
+    /// The old brain waits to be dropped, until whoever connects bodies heard that its areas are gone
+    replacing: Option<Replacing>,
+}
+
+/// How far dropping the old brain is
+struct Replacing {
+    /// Whether whoever connects bodies was told
+    told: bool,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
@@ -78,6 +90,66 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
         if let Some(signal) = &self.state_signal {
             signal.notify(state);
         }
+    }
+
+    /// Takes a step of a load for the file worker, which builds the new brain itself
+    async fn load_step(&mut self, step: &mut LoadStep<FIQ>) -> Result<(), GenomeLoadError> {
+        match core::mem::replace(step, LoadStep::Nothing) {
+            LoadStep::Nothing => {}
+            LoadStep::Start => {
+                if self.state == BrainAccess::Running {
+                    self.set_state(BrainAccess::Checking);
+                }
+            }
+            LoadStep::Refused => self.set_state(if self.brain.is_some() { BrainAccess::Running } else { BrainAccess::NoBrain }),
+            LoadStep::Replace => {
+                // From here on the old brain can't come back
+                self.set_state(BrainAccess::Replacing);
+                if self.brain.is_some()
+                    && !matches!(self.connectome.make_request(NeuralProcessingUnitRequest::Pause).await, Ok(NeuralProcessingUnitResultant::Paused))
+                {
+                    self.no_brain();
+                    return Err(GenomeLoadError::EngineGone);
+                }
+                self.replacing = Some(Replacing { told: false });
+            }
+            LoadStep::Built(None) => self.no_brain(),
+            LoadStep::Built(Some(mut designer)) => {
+                // Its own clone, used for nothing else
+                let burst_metrics = BurstMetricsAsker::new(self.connectome.clone());
+                if let Err(error) = designer.resume_connectome().await {
+                    feagi_error!(component::GENOME, "The new brain does not run. {error}");
+                    self.no_brain();
+                    return Err(GenomeLoadError::BuildFailed { part: GenomePart::Start });
+                }
+                self.genome_num = self.genome_num.saturating_add(1);
+                self.brain = Some(Brain { designer, burst_metrics, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
+                self.set_state(BrainAccess::Running);
+            }
+        }
+        Ok(())
+    }
+
+    fn no_brain(&mut self) {
+        self.brain = None;
+        self.set_state(BrainAccess::NoBrain);
+    }
+
+    /// Drops the old brain once nothing is waited for: whoever connects bodies, if any, has to confirm that its areas are
+    /// gone. `look` is what the last look for it found. Returns whether the brain was dropped
+    fn drop_old_brain(&mut self, look: Option<LookWithoutBrain>) -> bool {
+        let Some(replacing) = &mut self.replacing else { return false };
+        if let (Some(_), Some(unit_areas), Some(look)) = (&self.brain, &self.unit_areas, look) {
+            replacing.told = replacing.told || unit_areas.tell_areas_changed();
+            // Without whoever connects bodies, as when FEAGI stops, nothing is waited for
+            let gone = look == LookWithoutBrain::Gone || (replacing.told && look == LookWithoutBrain::AreasChangedSeen);
+            if !gone {
+                return false;
+            }
+        }
+        self.replacing = None;
+        self.brain = None;
+        true
     }
 
     /// Whether the brain that is there can be read. While a genome is checked, the old brain still runs
@@ -121,6 +193,8 @@ pub(crate) struct GenomeManagerStart<FIQ: FeagiIndexQuantization> {
     pub state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
     /// True while a genome file is being written from a copy
     pub saving_signal: Option<FeagiSignalListenerStd<bool>>,
+    /// The steps of a load, and the signal that the old brain is gone
+    pub load_steps: Option<(LoadStepResponder<FIQ>, FeagiSignalNotifierStd<()>)>,
 }
 
 /// The actual genome manager loop. Listens for various requests on the state of the genome, or
@@ -131,8 +205,8 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     start: GenomeManagerStart<FIQ>,
 )
 {
-    let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, mut saving_signal } = start;
-    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, is_saving: false, genome_num: 0 };
+    let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, mut saving_signal, load_steps } = start;
+    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, is_saving: false, genome_num: 0, connectome: connectome.clone(), replacing: None };
     manager.set_state(BrainAccess::Replacing);
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let burst_metrics = BurstMetricsAsker::new(connectome.clone());
@@ -160,10 +234,14 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             break;
         };
 
-        let is_open = manager.open_brain().is_some();
         if let Some(Ok(Some(is_saving))) = saving_signal.as_mut().map(FeagiSignalListener::try_take) {
             manager.is_saving = is_saving;
         }
+        if let Some((steps, _)) = &load_steps {
+            busy |= steps.try_process_next(async |mut step: LoadStep<FIQ>| LoadStepDone(manager.load_step(&mut step).await)).await.is_ok();
+        }
+        // After the step of a load, which may have closed the brain
+        let is_open = manager.open_brain().is_some();
         if let Some(genome_copies) = &genome_copies {
             let designer = manager.brain.as_ref().filter(|_| is_open).map(|brain| &brain.designer).ok_or(manager.state);
             busy |= answer_genome_copy(genome_copies, designer).await;
@@ -211,7 +289,13 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= neuroplasticity_response(&neuroplasticity).await;
             busy |= training_response(&training).await;
             let look = manager.unit_areas.as_ref().map(UnitAreasResponder::answer_next_without_brain);
-            busy |= matches!(look, Some(LookWithoutBrain::Answered));
+            busy |= matches!(look, Some(LookWithoutBrain::Answered | LookWithoutBrain::AreasChangedSeen));
+            if manager.drop_old_brain(look) {
+                busy = true;
+                if let Some((_, old_brain_gone)) = &load_steps {
+                    old_brain_gone.notify(());
+                }
+            }
         }
         if let Some(brain_summary) = &brain_summary {
             busy |= answer_brain_summary(brain_summary, || manager.summary()).await;

@@ -174,6 +174,7 @@ fn start_brain_of(genome: GenomeStorageLiteOrFull<Fiq>, address: SocketAddr, res
         initial_genome: genome,
         run_seed: 0,
         data_folder: None,
+        built_in_genomes: Default::default(),
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }

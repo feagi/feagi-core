@@ -1,0 +1,581 @@
+//! Loading another genome into a running brain over HTTP. The tests of the reference genomes need a folder outside the
+//! repository: `FEAGI_REFERENCE_SET` names it, with `genomes/`
+#![cfg(all(feature = "runtime_feagi_design_server", feature = "legacy-genomes"))]
+
+use core::time::Duration;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
+use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
+use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+use feagi_migrator::migrate_genome;
+use serde_json::{json, Value};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::time::Instant;
+
+type FIQ = FeagiIndexQuantizationLegacy;
+type Genome = GenomeStorageLiteOrFull<FIQ>;
+
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+fn free_address() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+}
+
+/// Sends one request, and gives the status and the body of the reply
+fn raw(address: SocketAddr, method: &str, path: &str, content_type: &str, body: &[u8]) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).expect("server accepts connections");
+    stream.set_read_timeout(Some(WAIT_LIMIT)).unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    // A refused body may be closed before all of it is written
+    let _ = stream.write_all(body);
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .unwrap_or_else(|error| panic!("no answer to {method} {path}: {error}"));
+    let text = String::from_utf8_lossy(&response).into_owned();
+    let status = text
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("a reply has a status line");
+    (status, text.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default())
+}
+
+fn call(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Value) {
+    let (status, text) = raw(address, method, path, "application/octet-stream", body);
+    (status, serde_json::from_str(text.trim()).unwrap_or(Value::String(text)))
+}
+
+fn upload(address: SocketAddr, bytes: &[u8]) -> (u16, Value) {
+    call(address, "POST", "/v1/genome/upload", bytes)
+}
+
+fn health(address: SocketAddr) -> Value {
+    let (status, health) = call(address, "GET", "/v1/system/health_check", &[]);
+    assert_eq!(status, 200, "{health}");
+    health
+}
+
+fn burst_count(address: SocketAddr) -> u64 {
+    let (status, reply) = call(address, "GET", "/v1/burst_engine/burst_counter", &[]);
+    assert_eq!(status, 200, "{reply}");
+    reply.as_u64().unwrap()
+}
+
+fn wait_until(address: SocketAddr, state: &str) -> Value {
+    let start = Instant::now();
+    loop {
+        let health = health(address);
+        if health["genome_state"] == json!(state) {
+            return health;
+        }
+        assert!(start.elapsed() < WAIT_LIMIT, "never {state}: {health}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+struct Brain {
+    worker: DesignerBrainServerWorker,
+    address: SocketAddr,
+}
+
+impl Brain {
+    fn start(genome: Genome, built_in_genomes: BuiltInGenomes) -> Self {
+        let address = free_address();
+        let mut zenoh = ZenohConfigurationBuilder::new();
+        zenoh.set_ws_server_bind(free_address());
+        let builder = DesignerBrainServerWorkerBuilder {
+            rest_server_socket: address,
+            rest_web_page_access: WebPageAccess::default(),
+            zenoh_configuration: zenoh.build().unwrap(),
+            initial_genome: genome,
+            run_seed: 0,
+            data_folder: None,
+            built_in_genomes,
+        };
+        let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+        Brain { worker, address }
+    }
+
+    fn started() -> Self {
+        let brain = Self::start(essentials(), BuiltInGenomes::default());
+        wait_until(brain.address, "loaded");
+        brain
+    }
+
+    fn stop(mut self) {
+        let start = Instant::now();
+        block_on_thread(self.worker.stop()).expect("the brain server stops");
+        self.worker.join().expect("the brain server did not panic");
+        assert!(start.elapsed() < Duration::from_secs(10), "stopping took {:?}", start.elapsed());
+    }
+}
+
+fn essentials() -> Genome {
+    GenomeStorageLiteOrFull::Lite(
+        GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(100.0).unwrap()).export_as_storage_genome_lite(),
+    )
+}
+
+fn reference_genomes() -> Vec<(String, Vec<u8>)> {
+    let set = PathBuf::from(std::env::var("FEAGI_REFERENCE_SET").expect("FEAGI_REFERENCE_SET must name the folder of the reference set"));
+    let mut names: Vec<PathBuf> = std::fs::read_dir(set.join("genomes"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .map(|path| (path.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(path).unwrap()))
+        .collect()
+}
+
+/// The count of areas, and that the brain bursts
+fn areas_of_the_running_brain(address: SocketAddr) -> u64 {
+    let before = burst_count(address);
+    let start = Instant::now();
+    while burst_count(address) == before {
+        assert!(start.elapsed() < WAIT_LIMIT, "the brain does not burst");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    health(address)["cortical_area_count"].as_u64().unwrap()
+}
+
+#[test]
+fn a_genome_is_loaded_into_a_running_brain() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let first = health(address);
+    assert_eq!(first["genome_num"], json!(1), "{first}");
+    assert_eq!(first["engine_state"], json!("running"), "{first}");
+
+    let file = essentials().to_file_bytes().unwrap();
+    let (status, reply) = upload(address, &file);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["success"], json!(true), "{reply}");
+    assert_eq!(reply["cortical_area_count"], first["cortical_area_count"], "{reply}");
+    assert_eq!(reply["conversion"], Value::Null, "{reply}");
+
+    let after = health(address);
+    assert_eq!(after["genome_num"], json!(2), "{after}");
+    assert_eq!(after["genome_state"], json!("loaded"), "{after}");
+    assert_eq!(after["cortical_area_count"], first["cortical_area_count"], "{after}");
+    areas_of_the_running_brain(address);
+    brain.stop();
+}
+
+/// Each refused before the old brain stops, so it bursts on
+#[test]
+fn a_bad_file_changes_nothing() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let areas = areas_of_the_running_brain(address);
+    let good = essentials().to_file_bytes().unwrap();
+    let mut other_version = good.clone();
+    other_version[8] = other_version[8].wrapping_add(1);
+    let too_large = vec![b'F'; 1];
+    let mut new_file_too_large = good.clone();
+    new_file_too_large.resize(16 * 1024 * 1024 + 1, 0);
+    let cases: [(&str, &str, &[u8], u16, &str); 6] = [
+        ("text", "/v1/genome/upload", b"not a genome", 400, "NotAGenome"),
+        ("half a file", "/v1/genome/upload", &good[..good.len() / 2], 400, "FileDamaged"),
+        ("other layout", "/v1/genome/upload", &other_version, 400, "UnsupportedVersion"),
+        ("one byte", "/v1/genome/upload/file", &too_large, 400, "NotAGenome"),
+        ("too large", "/v1/genome/upload", &new_file_too_large, 413, "FileTooLarge"),
+        ("no built in", "/v1/genome/upload/barebones", b"", 400, "BuiltInGenomeMissing"),
+    ];
+    for (name, path, body, expected, error) in cases {
+        let before = burst_count(address);
+        let (status, reply) = call(address, "POST", path, body);
+        assert_eq!((status, reply["error"].as_str()), (expected, Some(error)), "{name}: {reply}");
+        assert!(reply["message"].as_str().is_some_and(|message| !message.is_empty()), "{name}: {reply}");
+        assert_eq!(areas_of_the_running_brain(address), areas, "{name}");
+        assert!(burst_count(address) > before, "{name}: the brain was started again");
+        assert_eq!(health(address)["genome_num"], json!(1), "{name}");
+    }
+    let (status, text) = raw(address, "POST", "/v1/genome/upload/file", "multipart/form-data; boundary=x", b"--x--");
+    assert_eq!(status, 400, "{text}");
+    assert_eq!(areas_of_the_running_brain(address), areas);
+    brain.stop();
+}
+
+/// An upload whose sender goes away is not loaded, and gives its place back
+#[test]
+fn a_cut_off_upload_changes_nothing() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let file = essentials().to_file_bytes().unwrap();
+    // More than the requests that may hold a connection
+    for _ in 0..4 {
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(stream, "POST /v1/genome/upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", file.len()).unwrap();
+        stream.write_all(&file[..file.len() / 2]).unwrap();
+    }
+    assert_eq!(health(address)["genome_num"], json!(1));
+    let (status, reply) = upload(address, &file);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(health(address)["genome_num"], json!(2));
+    brain.stop();
+}
+
+/// The built in genomes stand in for those the program that runs FEAGI would give
+#[test]
+fn the_built_in_genomes_load() {
+    let file: &'static [u8] = essentials().to_file_bytes().unwrap().leak();
+    let brain = Brain::start(
+        essentials(),
+        BuiltInGenomes {
+            barebones: Some(file),
+            essential: Some(file),
+        },
+    );
+    wait_until(brain.address, "loaded");
+    for name in ["barebones", "essential"] {
+        let (status, reply) = call(brain.address, "POST", &format!("/v1/genome/upload/{name}"), &[]);
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(
+            (reply["genome_id"].as_str(), reply["genome_title"].as_str()),
+            (Some(name), Some(name)),
+            "{reply}"
+        );
+        areas_of_the_running_brain(brain.address);
+    }
+    assert_eq!(health(brain.address)["genome_num"], json!(3));
+    brain.stop();
+}
+
+/// 400 million neurons, which need about 12 GB
+const TOO_LARGE: [usize; 4] = [2000, 2000, 100, 1];
+
+fn genome_with_an_area_that_is_too_large() -> GenomeStorageLiteOrFull<FIQ> {
+    let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap());
+    let root = *builder.get_root_region_id();
+    let region = builder
+        .add_brain_region(
+            GenomeObjectMetadata::new("Inner".to_string(), String::new()),
+            Default::default(),
+            root,
+            BrainRegionIDBuilder::default(),
+        )
+        .unwrap();
+    let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+        FIQ,
+        <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+    >();
+    generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
+        DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(TOO_LARGE),
+    );
+    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<
+        NMNeurogenesisGeneratorTag<FIQ>,
+    >(generator);
+    let request = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
+    builder
+        .add_cortical_area_with_spawning_request(
+            GenomeObjectMetadata::new("Too large".to_string(), String::new()),
+            Default::default(),
+            region,
+            request,
+        )
+        .unwrap();
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+}
+
+/// FEAGI started with a genome the engine refuses has no brain, and takes the next upload
+#[test]
+fn an_upload_brings_a_brain_after_a_failed_start() {
+    let brain = Brain::start(genome_with_an_area_that_is_too_large(), BuiltInGenomes::default());
+    wait_until(brain.address, "error");
+    let (status, reply) = call(brain.address, "GET", "/v1/cortical_area/cortical_area_id_list", &[]);
+    assert_eq!((status, reply["error"].as_str()), (409, Some("NoGenome")), "{reply}");
+
+    let (status, reply) = upload(brain.address, &essentials().to_file_bytes().unwrap());
+    assert_eq!(status, 200, "{reply}");
+    areas_of_the_running_brain(brain.address);
+    assert_eq!(health(brain.address)["genome_state"], json!("loaded"));
+    brain.stop();
+}
+
+/// A stop waits for the running load, and returns. `Brain::stop` holds the time limit
+#[test]
+fn stopping_during_an_upload_returns() {
+    let file = essentials().to_file_bytes().unwrap();
+    for delay in [0, 1, 5, 20] {
+        let brain = Brain::started();
+        let address = brain.address;
+        let file = file.clone();
+        let request = std::thread::spawn(move || {
+            let Ok(mut stream) = TcpStream::connect(address) else { return };
+            let _ = write!(stream, "POST /v1/genome/upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", file.len());
+            let _ = stream.write_all(&file);
+            let _ = stream.read_to_end(&mut Vec::new());
+        });
+        std::thread::sleep(Duration::from_millis(delay));
+        brain.stop();
+        let _ = request.join();
+    }
+}
+
+/// While uploads run and wait, health answers, an edit is refused, and more uploads than one running and one waiting are
+/// refused at once. Stopping ends a load
+#[test]
+#[ignore = "needs the reference set, a folder outside the repository: set FEAGI_REFERENCE_SET to it"]
+fn requests_during_a_load() {
+    let genomes = reference_genomes();
+    let large = genomes.iter().max_by_key(|(_, bytes)| bytes.len()).unwrap().1.clone();
+    let brain = Brain::started();
+    let address = brain.address;
+    let (mut refused_edits, mut busy, mut loaded) = (0, 0, 0);
+    for _ in 0..5 {
+        std::thread::scope(|scope| {
+            let uploads: Vec<_> = (0..8).map(|_| scope.spawn(|| upload(address, &large))).collect();
+            while uploads.iter().any(|upload| !upload.is_finished()) {
+                let start = Instant::now();
+                let state = health(address)["genome_state"].clone();
+                assert!(start.elapsed() < Duration::from_secs(1), "health waited {:?}", start.elapsed());
+                if state == json!("loading") {
+                    let (status, reply) = call(address, "POST", "/v1/agent/manual_stimulation", br#"{"stimulation_payload":{}}"#);
+                    if reply["error"] == json!("GenomeLoading") {
+                        assert_eq!(status, 409);
+                        refused_edits += 1;
+                    }
+                }
+            }
+            for upload in uploads {
+                let (status, reply) = upload.join().unwrap();
+                if reply["error"] == json!("FilesBusy") {
+                    assert_eq!(status, 503);
+                    busy += 1;
+                } else {
+                    assert_eq!(status, 200, "{reply}");
+                    loaded += 1;
+                }
+            }
+        });
+        wait_until(address, "loaded");
+    }
+    assert!(refused_edits > 0 && busy > 0 && loaded > 0, "nothing was seen during a load: {refused_edits} {busy} {loaded}");
+    println!("loads: {loaded} done, {busy} refused as busy, {refused_edits} edits refused");
+    // A stop while one loads
+    let request = std::thread::spawn(move || {
+        let Ok(mut stream) = TcpStream::connect(address) else { return };
+        let _ = write!(
+            stream,
+            "POST /v1/genome/upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+            large.len()
+        );
+        let _ = stream.write_all(&large);
+        let _ = stream.read_to_end(&mut Vec::new());
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    brain.stop();
+    let _ = request.join();
+}
+
+/// Every reference genome over REST, as it is and as a new file, with the time without a brain
+#[test]
+#[ignore = "needs the reference set, a folder outside the repository: set FEAGI_REFERENCE_SET to it"]
+fn every_reference_genome_loads() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let mut loaded = 0;
+    for (name, old) in reference_genomes() {
+        let new: Genome = migrate_genome(&old).unwrap_or_else(|error| panic!("{name}: {error}")).genome;
+        let new = new.to_file_bytes().unwrap();
+        for (kind, bytes) in [("old", &old), ("new", &new)] {
+            let done = AtomicBool::new(false);
+            let (longest_health, without_brain, taken, reply) = std::thread::scope(|scope| {
+                let loading = scope.spawn(|| {
+                    let start = Instant::now();
+                    let reply = upload(address, bytes);
+                    done.store(true, Ordering::SeqCst);
+                    (start.elapsed(), reply)
+                });
+                let (mut longest, mut from, mut until) = (Duration::ZERO, None, None);
+                while !done.load(Ordering::SeqCst) {
+                    let asked = Instant::now();
+                    let health = health(address);
+                    longest = longest.max(asked.elapsed());
+                    if health["brain_readiness"] == json!(false) {
+                        from.get_or_insert(asked);
+                        until = Some(Instant::now());
+                    }
+                }
+                let (taken, reply) = loading.join().unwrap();
+                (longest, from.zip(until).map(|(from, until)| until - from), taken, reply)
+            });
+            let (status, reply) = reply;
+            assert_eq!(status, 200, "{name} {kind}: {reply}");
+            let areas = areas_of_the_running_brain(address);
+            assert_eq!(reply["cortical_area_count"].as_u64(), Some(areas), "{name} {kind}");
+            println!(
+                "{name} {kind}: {} bytes, upload {taken:?}, without a brain {without_brain:?}, slowest health {longest_health:?}",
+                bytes.len()
+            );
+            loaded += 1;
+        }
+    }
+    println!("{loaded} loads");
+    brain.stop();
+}
+
+/// Counts the bytes the process holds on the heap. Resident memory also counts freed blocks the system's allocator keeps
+struct Counting;
+static HELD: AtomicIsize = AtomicIsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        HELD.fetch_add(layout.size() as isize, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        HELD.fetch_sub(layout.size() as isize, Ordering::Relaxed);
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+#[test]
+#[ignore = "takes long, and measures the heap of the whole process: run it alone"]
+fn a_thousand_loads_in_a_row() {
+    let genomes = reference_genomes();
+    let files: Vec<&Vec<u8>> = genomes
+        .iter()
+        .filter(|(name, _)| name.starts_with("shipped_core"))
+        .map(|(_, bytes)| bytes)
+        .collect();
+    assert_eq!(files.len(), 2);
+    let brain = Brain::started();
+    let mut first_ten = 0;
+    for number in 0..1000 {
+        let (status, reply) = upload(brain.address, files[number % 2]);
+        assert_eq!(status, 200, "load {number}: {reply}");
+        if number < 10 {
+            first_ten = first_ten.max(HELD.load(Ordering::Relaxed));
+        }
+    }
+    let end = HELD.load(Ordering::Relaxed);
+    println!("1000 loads answered. Heap: {first_ten} bytes at most in the first ten, {end} at the end");
+    assert!(end <= first_ten + first_ten / 10, "{end} bytes against {first_ten}");
+    assert_eq!(health(brain.address)["genome_num"], json!(1001));
+    brain.stop();
+}
+
+/// The areas as listed, without their place in the engine, and the neurons and synapses the engine counts
+fn what_runs(address: SocketAddr) -> (Value, u64, u64, u64) {
+    let (status, mut areas) = call(address, "GET", "/v1/cortical_area/cortical_area/geometry", &[]);
+    assert_eq!(status, 200, "{areas}");
+    for area in areas.as_object_mut().into_iter().flat_map(|areas| areas.values_mut()) {
+        area.as_object_mut().and_then(|area| area.remove("cortical_idx"));
+    }
+    areas_of_the_running_brain(address);
+    let start = Instant::now();
+    let mut before = None;
+    loop {
+        let health = health(address);
+        let counts = (
+            health["cortical_area_count"].as_u64(),
+            health["neuron_count"].as_u64(),
+            health["synapse_count"].as_u64(),
+        );
+        // The engine tells its counts a moment after a load
+        if let (Some(count), Some(neurons), Some(synapses)) = counts {
+            if neurons > 0 && before == Some(counts) {
+                return (areas, count, neurons, synapses);
+            }
+        }
+        before = Some(counts);
+        assert!(start.elapsed() < WAIT_LIMIT, "no counts: {health}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Every genome in a list, one path per line, is uploaded into one server. One that loads gives what a server started with it
+/// runs, as with `--genome`. Every other is refused with a name, and the brain before it goes on
+#[test]
+#[ignore = "needs a list of local genomes: set FEAGI_GENOME_LIST to it"]
+fn every_listed_genome_loads_or_is_refused_by_name() {
+    let list = std::fs::read_to_string(std::env::var("FEAGI_GENOME_LIST").expect("FEAGI_GENOME_LIST must name the list")).unwrap();
+    let brain = Brain::started();
+    let address = brain.address;
+    let (mut loaded, mut differ) = (0, Vec::new());
+    let mut refused = std::collections::BTreeMap::<String, usize>::new();
+    for path in list.lines() {
+        let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        let before = health(address)["genome_num"].clone();
+        let (status, reply) = upload(address, &bytes);
+        if status == 200 {
+            loaded += 1;
+            let genome = migrate_genome(&bytes).unwrap_or_else(|error| panic!("{path}: {error}")).genome;
+            let fresh = Brain::start(genome, BuiltInGenomes::default());
+            wait_until(fresh.address, "loaded");
+            if what_runs(address) != what_runs(fresh.address) {
+                differ.push(path.to_string());
+            }
+            fresh.stop();
+        } else {
+            let name = reply["error"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{path}: refused without a name: {status} {reply}"));
+            *refused.entry(name.to_string()).or_default() += 1;
+            // A build that fails leaves no brain, which the design allows only after the checks
+            if name == "BuildFailed" || name == "BrainTooLarge" {
+                println!("{name}: {path}: {reply}");
+                assert_eq!(upload(address, &essentials().to_file_bytes().unwrap()).0, 200);
+            } else {
+                assert_eq!(health(address)["genome_num"], before, "{path}: {reply}");
+                areas_of_the_running_brain(address);
+            }
+        }
+    }
+    println!("loaded {loaded}, refused {refused:?}, different {}: {differ:?}", differ.len());
+    brain.stop();
+    assert!(differ.is_empty());
+}
+
+/// The only case in which a load takes the brain of the user: the build fails after the old one is gone
+#[test]
+fn a_build_that_fails_over_a_running_brain_leaves_none_until_the_next_upload() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let areas = areas_of_the_running_brain(address);
+
+    let (status, reply) = upload(address, &genome_with_an_area_that_is_too_large().to_file_bytes().unwrap());
+    assert_eq!((status, reply["error"].as_str()), (400, Some("BrainTooLarge")), "{reply}");
+    assert_eq!(health(address)["genome_state"], json!("error"));
+    let (status, reply) = call(address, "GET", "/v1/cortical_area/cortical_area_id_list", &[]);
+    assert_eq!((status, reply["error"].as_str()), (409, Some("NoGenome")), "{reply}");
+
+    let (status, reply) = upload(address, &essentials().to_file_bytes().unwrap());
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(areas_of_the_running_brain(address), areas);
+    brain.stop();
+}

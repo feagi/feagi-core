@@ -1,0 +1,222 @@
+//! The calls that upload a brain. The old interface took a genome of the old FEAGI there too, so their category is here,
+//! with what only such a genome needs: the numbers of its conversion, and why it failed
+
+use super::genome_file::file_refusal;
+use super::old_genomes::convert;
+use super::{OldCalls, OldFormats};
+use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
+use feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Upload, UploadCalls};
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
+use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
+use serde::Serialize;
+
+const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger than the limit of 64 MB. The brain is unchanged"}"#;
+/// Longest genome of the old FEAGI
+// Bytes of a file, not a quantity of the brain: fixed
+const MAX_OLD_GENOME_BYTES: usize = 64 * 1024 * 1024;
+
+/// What was converted of a genome of the old FEAGI and what was left out, in numbers
+// Counts of what an old genome file holds, which no index level of this brain bounds: fixed, in the types of the
+// converter's report
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConversionSummary {
+    pub areas_converted: u32,
+    pub areas_total: u32,
+    pub connections_converted: u32,
+    pub connections_total: u32,
+    /// Each reason something was left out for, with how often
+    pub left_out: std::collections::BTreeMap<String, u64>,
+    /// The old FEAGI would have replaced the rules of the file with its own
+    pub core_rules_replaced: bool,
+}
+
+/// The step of the converter that gave up
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum ConversionStep {
+    #[error("upgrade")]
+    Upgrade,
+    #[error("build")]
+    Build,
+    #[error("write")]
+    Write,
+}
+
+/// Why an upload was not loaded
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum UploadError {
+    #[error(transparent)]
+    Load(GenomeLoadError),
+    #[error("The old genome could not be converted, at the step `{step}`. Open it in the old FEAGI and save it again. The brain is unchanged")]
+    OldGenomeInvalid { step: ConversionStep },
+    #[error("This FEAGI was built without the converter of old genomes. The brain is unchanged")]
+    OldGenomesNotSupported,
+}
+
+impl FeagiMessageError for UploadError {
+    const NOT_IMPLEMENTED: Self = Self::Load(GenomeLoadError::NotImplemented);
+}
+
+define_request_message_category! {
+    category_name: "GenomeUpload",
+    base_path: "v1/genome",
+    category_description: "Loading a brain from an uploaded file",
+    create: {
+        "Upload": {
+            path: "upload",
+            description: "Load a brain in place of the running one",
+            alloc_only: true,
+            payload: {
+                genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
+                file_name: Option<String>, "What the sender calls the file",
+            },
+            response: {
+                cortical_area_count: u32,
+                brain_region_count: u32,
+                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
+            },
+            error: UploadError,
+        },
+        "UploadFile": {
+            path: "upload/file",
+            description: "Load a brain in place of the running one",
+            alloc_only: true,
+            payload: {
+                genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
+                file_name: Option<String>, "What the sender calls the file",
+            },
+            response: {
+                cortical_area_count: u32,
+                brain_region_count: u32,
+                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
+            },
+            error: UploadError,
+        },
+    },
+}
+
+/// The upload calls as the old interface had them
+pub struct OldUploads;
+
+/// Which of the two calls
+pub enum UploadCall {
+    Upload,
+    UploadFile,
+}
+
+impl UploadCalls for OldUploads {
+    type Category = GenomeUploadRequestCategory;
+    type Call = UploadCall;
+    /// Only a genome of the old FEAGI has one
+    type Report = Option<ConversionSummary>;
+    type Refusal = UploadError;
+
+    fn take(request: GenomeUploadRequests) -> Option<(UploadCall, Upload)> {
+        match request {
+            GenomeUploadRequests::CreateUpload(sent) => Some((UploadCall::Upload, Upload { bytes: sent.genome, file_name: sent.file_name })),
+            GenomeUploadRequests::CreateUploadFile(sent) => {
+                Some((UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name }))
+            }
+            GenomeUploadRequests::Nothing => None,
+        }
+    }
+
+    fn to_genome_file(bytes: Vec<u8>) -> Result<(Vec<u8>, Option<ConversionSummary>), UploadError> {
+        if bytes.starts_with(&GENOME_FILE_MARKER) {
+            return Ok((bytes, None));
+        }
+        convert(&bytes).map(|(file, summary)| (file, Some(summary)))
+    }
+
+    fn reply(call: UploadCall, result: Result<(Loaded, Option<ConversionSummary>), NotLoaded<UploadError>>) -> GenomeUploadResponses {
+        let result = result.map_err(|not_loaded| match not_loaded {
+            NotLoaded::Upload(error) => error,
+            NotLoaded::Load(error) => UploadError::Load(error),
+        });
+        match call {
+            UploadCall::Upload => GenomeUploadResponses::CreateUpload(result.map(|(loaded, conversion)| CreateUploadFeagiRequestMessageResponse {
+                cortical_area_count: loaded.cortical_area_count,
+                brain_region_count: loaded.brain_region_count,
+                conversion,
+            })),
+            UploadCall::UploadFile => {
+                GenomeUploadResponses::CreateUploadFile(result.map(|(loaded, conversion)| CreateUploadFileFeagiRequestMessageResponse {
+                    cortical_area_count: loaded.cortical_area_count,
+                    brain_region_count: loaded.brain_region_count,
+                    conversion,
+                }))
+            }
+        }
+    }
+}
+
+impl OldCalls for GenomeUploadRequestCategory {
+    fn read(call: GenomeUploadPathMatch, sent: SentRequest<'_>) -> Result<GenomeUploadRequests, ReadError<GenomeUploadResponses>> {
+        // The body of an upload is the file itself
+        let file_name = sent.query_as::<UploadQuery>().unwrap_or_default().file_name;
+        let genome = sent.body.map(<[u8]>::to_vec).unwrap_or_default();
+        Ok(match call {
+            GenomeUploadPathMatch::CreateUpload(_) => CreateUploadFeagiRequestMessage::new(genome, file_name).into(),
+            GenomeUploadPathMatch::CreateUploadFile(_) => CreateUploadFileFeagiRequestMessage::new(genome, file_name).into(),
+        })
+    }
+
+    fn write(response: GenomeUploadResponses) -> RestReply<GenomeUploadResponses> {
+        use GenomeUploadResponses as R;
+        let body = match &response {
+            R::CreateUpload(Ok(reply)) => serde_json::to_string(&Uploaded::new(
+                reply.cortical_area_count,
+                reply.brain_region_count,
+                &reply.conversion,
+            )),
+            R::CreateUploadFile(Ok(reply)) => serde_json::to_string(&Uploaded::new(
+                reply.cortical_area_count,
+                reply.brain_region_count,
+                &reply.conversion,
+            )),
+            _ => return RestReply::AsMessage(response),
+        };
+        match body {
+            Ok(body) => RestReply::Body(body),
+            Err(_) => RestReply::AsMessage(response),
+        }
+    }
+
+    fn body_limit(_call: &GenomeUploadPathMatch) -> Option<(usize, &'static str)> {
+        // A genome of the old FEAGI may be longer than a genome file, which is checked once it is known which it is
+        Some((MAX_OLD_GENOME_BYTES, TOO_LARGE))
+    }
+}
+
+/// What the query of an upload may say
+#[derive(Default, serde::Deserialize)]
+struct UploadQuery {
+    file_name: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Uploaded<'a> {
+    success: bool,
+    message: &'static str,
+    cortical_area_count: u32,
+    brain_region_count: u32,
+    /// Empty for a new genome file
+    conversion: &'a Option<ConversionSummary>,
+}
+
+impl<'a> Uploaded<'a> {
+    fn new(cortical_area_count: u32, brain_region_count: u32, conversion: &'a Option<ConversionSummary>) -> Self {
+        Self { success: true, message: "Genome loaded", cortical_area_count, brain_region_count, conversion }
+    }
+}
+
+impl WriteRefusal<UploadError> for OldFormats {
+    fn write(error: &UploadError) -> Refusal {
+        match error {
+            UploadError::Load(load) => <OldFormats as WriteRefusal<GenomeLoadError>>::write(load),
+            UploadError::OldGenomeInvalid { .. } => file_refusal(400, "OldGenomeInvalid", error.to_string()),
+            UploadError::OldGenomesNotSupported => file_refusal(400, "OldGenomesNotSupported", error.to_string()),
+        }
+    }
+}

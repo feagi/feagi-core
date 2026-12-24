@@ -15,6 +15,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::genome_fil
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
+use crate::runtimes::brain_server::old_formats::GenomeUploadRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
 const FILES_BUSY: &str = r#"{"error":"FilesBusy","message":"Other brain file requests are running. Try again when they are done. The brain is unchanged"}"#;
@@ -58,7 +59,18 @@ impl RestRefusals<GenomeFileRequestCategory> for BrainRefusals {
             GenomeFileRequests::ReadDownload(_) | GenomeFileRequests::CreateSave(_) => self.without_brain(method),
             // The name is known without a brain
             GenomeFileRequests::ReadFileName(_) | GenomeFileRequests::Nothing => None,
+            // A load brings a brain, so it passes in every state
+            GenomeFileRequests::CreateUploadBarebones(_)
+            | GenomeFileRequests::CreateUploadEssential(_) => None,
         }
+    }
+}
+
+// An upload brings a brain, so it passes in every state
+impl RestRefusals<GenomeUploadRequestCategory> for BrainRefusals {
+    // A file can take as long as the disk does
+    fn when_crowded(&self) -> Option<(u16, &'static str)> {
+        Some((503, FILES_BUSY))
     }
 }
 

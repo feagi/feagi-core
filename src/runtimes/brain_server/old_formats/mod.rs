@@ -3,6 +3,8 @@
 
 mod body_and_query;
 mod genome_file;
+mod genome_upload;
+mod old_genomes;
 mod refusals;
 mod replies;
 mod requests;
@@ -15,6 +17,10 @@ use serde::de::DeserializeOwned;
 /// The old forms of the REST server
 pub struct OldFormats;
 
+pub(crate) use genome_upload::{GenomeUploadRequestCategory, OldUploads};
+#[cfg(test)]
+pub(crate) use genome_upload::{CreateUploadFeagiRequestMessage, GenomeUploadRequests};
+
 /// How the old interface read and wrote the calls of a category. As it is, a category takes requests in the old
 /// way, and writes replies as its messages say
 pub trait OldCalls: FeagiRequestCategory {
@@ -25,6 +31,10 @@ pub trait OldCalls: FeagiRequestCategory {
     fn write(response: Self::ResponseEnum) -> RestReply<Self::ResponseEnum> {
         RestReply::AsMessage(response)
     }
+
+    fn body_limit(_call: &Self::PathMatch) -> Option<(usize, &'static str)> {
+        None
+    }
 }
 
 impl<Category: OldCalls> RestForm<Category> for OldFormats {
@@ -34,6 +44,10 @@ impl<Category: OldCalls> RestForm<Category> for OldFormats {
 
     fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum> {
         <Category as OldCalls>::write(response)
+    }
+
+    fn body_limit(call: &Category::PathMatch) -> Option<(usize, &'static str)> {
+        <Category as OldCalls>::body_limit(call)
     }
 }
 
