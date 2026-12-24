@@ -502,25 +502,20 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                 .chain(unit_codes::motors())
                 .find(|&unit| unit_codes::unit_key(unit) == *unit_key)
                 .ok_or(ApplyChangeError::Refused)?;
-            let request = CreateCorticalAreaFeagiRequestMessage {
-                cortical_id: unit_key.clone(),
-                // Only read where a program's request arrives, to find the unit
-                cortical_type: String::new(),
-                device_count: WrittenNumber(*device_count),
+            let wanted = cortical_area::UnitWanted {
+                device_count: *device_count,
                 coordinates_3d: *unit_position,
                 coordinates_2d,
-                cortical_name: unit_name.clone(),
-                data_type_configs_by_subunit: codings,
-                group_id: Some(*group_id),
-                unit_id: None,
+                name: unit_name.as_deref(),
+                data_type_configs_by_subunit: &codings,
+                group: *group_id,
                 neurons_per_voxel: None,
                 per_device_dimensions: None,
-                per_device_dimensions_by_subunit: Some(sizes),
+                per_device_dimensions_by_subunit: Some(&sizes),
                 forget_memories: None,
                 psp_uniform_distribution: is_uniform,
-                neuron_psp_uniform_distribution: None,
             };
-            cortical_area::create_unit_areas(graph, changes, unit, &request, Some(&ids))
+            cortical_area::create_unit_areas(graph, changes, unit, &wanted, Some(&ids))
                 .await
                 .map(drop)
                 .map_err(refused)
