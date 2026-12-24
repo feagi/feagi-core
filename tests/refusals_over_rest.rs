@@ -467,10 +467,6 @@ fn every_refusal() -> Vec<Refused> {
     add("t49", "region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable)));
     add("t49", "region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending)));
     add("t49", "region::CreateCloneFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::NotImplemented)));
-    add("t50", "stub_errors::LegacyStubError::MissingShock", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::MissingShock)));
-    add("t50", "stub_errors::LegacyStubError::MissingConfig", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::MissingConfig)));
-    add("t50", "stub_errors::LegacyStubError::RewardStrengthRetired", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::RewardStrengthRetired)));
-    add("t50", "stub_errors::LegacyStubError::PunishmentStrengthRetired", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::PunishmentStrengthRetired)));
     add("t50", "stub_errors::LegacyStubError::NotYetImplemented", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::NotYetImplemented)));
     add("t50", "stub_errors::LegacyStubError::NotImplemented", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::NotImplemented)));
     add("t51", "FeagiUnexpectedError::UnexpectedError", RefusalsResponses::ReadT51(Err(FeagiUnexpectedError::UnexpectedError)));

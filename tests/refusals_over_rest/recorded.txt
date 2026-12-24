@@ -323,10 +323,6 @@ region::CreateCloneFeagiRequestMessageError::RegionNotFound 400 {"code":400,"mes
 region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 400 {"code":400,"message":"The root region cannot be cloned"}
 region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending 400 {"code":400,"message":"An amalgamation is already pending; cancel it first"}
 region::CreateCloneFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-stub_errors::LegacyStubError::MissingShock 400 {"code":400,"message":"Missing 'shock' field"}
-stub_errors::LegacyStubError::MissingConfig 400 {"code":400,"message":"Missing 'config' field"}
-stub_errors::LegacyStubError::RewardStrengthRetired 400 {"code":400,"message":"Reward strength is each Reward modulator's magnitude_percent; update the modulator"}
-stub_errors::LegacyStubError::PunishmentStrengthRetired 400 {"code":400,"message":"Punishment strength is each Reward modulator's magnitude_percent; update the modulator"}
 stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"Not yet implemented"}
 stub_errors::LegacyStubError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 FeagiUnexpectedError::UnexpectedError 500 {"code":500,"message":"Unexpected Error"}

@@ -60,9 +60,6 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             })),
             ConnectomeRequests::ReadLearningFrozen(_) => ConnectomeResponses::ReadLearningFrozen(learning_frozen(graph).await),
             ConnectomeRequests::ReadMemoryNeuron(request) => ConnectomeResponses::ReadMemoryNeuron(memory_neuron(graph, request).await),
-            ConnectomeRequests::ReadPropertiesDimensions(_) => {
-                ConnectomeResponses::ReadPropertiesDimensions(Ok(ReadPropertiesDimensionsFeagiRequestMessageResponse { dimensions: [0, 0, 0] }))
-            }
             ConnectomeRequests::CreateBatchNeuronOperations(_) => {
                 ConnectomeResponses::CreateBatchNeuronOperations(Ok(CreateBatchNeuronOperationsFeagiRequestMessageResponse { processed: 0 }))
             }
@@ -75,9 +72,6 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             ConnectomeRequests::CreateClear(_) => ConnectomeResponses::CreateClear(Ok(CreateClearFeagiRequestMessageResponse {
                 message: "Not yet implemented".to_string(),
             })),
-            ConnectomeRequests::ReadValidation(_) => {
-                ConnectomeResponses::ReadValidation(Ok(ReadValidationFeagiRequestMessageResponse { valid: true }))
-            }
             ConnectomeRequests::ReadTopology(_) => ConnectomeResponses::ReadTopology(Ok(ReadTopologyFeagiRequestMessageResponse { layers: 0 })),
             ConnectomeRequests::CreateOptimize(_) => ConnectomeResponses::CreateOptimize(Ok(CreateOptimizeFeagiRequestMessageResponse {
                 message: "Not yet implemented".to_string(),

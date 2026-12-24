@@ -200,18 +200,10 @@ define_request_message_category! {
         },
         "PropertiesDimensions": {
             path: "properties/dimensions",
-            description: "Always zero, as in the old interface",
+            description: "The sizes of the connectome. Not implemented",
             alloc_only: true,
             response: {
                 dimensions: [u32; 3],
-            },
-        },
-        "Validation": {
-            path: "validation",
-            description: "Always valid, as in the old interface",
-            alloc_only: true,
-            response: {
-                valid: bool,
             },
         },
         "Topology": {

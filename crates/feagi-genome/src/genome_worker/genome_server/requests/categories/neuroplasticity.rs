@@ -1,4 +1,4 @@
-//! The old interface's neuroplasticity calls. It did nothing with them, and neither does this
+//! The old interface's neuroplasticity calls that a program still makes. Both are answered as not implemented
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 
@@ -13,48 +13,6 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 depth: i32,
-            },
-        },
-        "Status": {
-            path: "status",
-            description: "Get the plasticity status",
-            alloc_only: true,
-            response: {
-                global_plasticity_enabled: bool,
-                transforming_areas: Vec<String>,
-                queue_depth: i32,
-            },
-        },
-    },
-    create: {
-        "Configure": {
-            path: "configure",
-            description: "Configure neuroplasticity",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Enable": {
-            path: "enable/:area_id<String>",
-            path_item_descriptions: {
-                area_id: "Cortical area ID",
-            },
-            description: "Enable plasticity of an area",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Disable": {
-            path: "disable/:area_id<String>",
-            path_item_descriptions: {
-                area_id: "Cortical area ID",
-            },
-            description: "Disable plasticity of an area",
-            alloc_only: true,
-            response: {
-                message: String,
             },
         },
     },

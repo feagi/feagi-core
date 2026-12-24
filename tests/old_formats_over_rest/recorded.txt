@@ -13,7 +13,7 @@ GET /v1/cortical_area/cortical_visibility
 GET /v1/connectome/properties/mappings 
   200 application/json {"<area>":["<area>"],"<feeding>":["<fed>"],"X19fcG93ZXI=":["<area>"]}
 GET /v1/connectome/properties/dimensions 
-  200 application/json [0,0,0]
+  501 application/json {"code":501,"message":"This request is not implemented"}
 GET /v1/connectome/synapse_count 
   200 application/json 18
 GET /v1/burst_engine/simulation_timestep 
@@ -33,7 +33,7 @@ GET /v1/morphology/list/types
 GET /v1/modulator/types 
   200 application/json ["neuro.firing_threshold","neuro.leak","neuro.constant_leak","neuro.firing_probability","synaptic.transmission_gain","synaptic.gate","synaptic.reward","synaptic.learning_rate","memory.formation","memory.freeze"]
 GET /v1/neuroplasticity/plasticity_queue_depth 
-  200 application/json 0
+  501 application/json {"code":501,"message":"This request is not implemented"}
 GET /v1/system/cortical_area_visualization_skip_rate 
   200 application/json 1
 GET /v1/system/cortical_area_visualization_suppression_threshold 
@@ -59,15 +59,15 @@ POST /v1/morphology/morphology_usage {"morphology_name":"All to All"}
 POST /v1/morphology/morphology_usage {"morphology_name":"none"}
   200 application/json []
 PUT /v1/neuroplasticity/plasticity_queue_depth 4
-  200 application/json {"message":"Plasticity queue depth set to 4"}
+  501 application/json {"code":501,"message":"This request is not implemented"}
 PUT /v1/neuroplasticity/plasticity_queue_depth {"depth":5}
-  200 application/json {"message":"Plasticity queue depth set to 5"}
+  501 application/json {"code":501,"message":"This request is not implemented"}
 PUT /v1/neuroplasticity/plasticity_queue_depth "6"
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/neuroplasticity/plasticity_queue_depth 4.5
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/neuroplasticity/plasticity_queue_depth [7]
-  200 application/json {"message":"Plasticity queue depth set to 7"}
+  501 application/json {"code":501,"message":"This request is not implemented"}
 PUT /v1/neuroplasticity/plasticity_queue_depth null
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/neuroplasticity/plasticity_queue_depth 
@@ -77,11 +77,11 @@ PUT /v1/neuroplasticity/plasticity_queue_depth {}
 PUT /v1/neuroplasticity/plasticity_queue_depth junk
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/neuroplasticity/plasticity_queue_depth?depth=8 {}
-  200 application/json {"message":"Plasticity queue depth set to 8"}
+  501 application/json {"code":501,"message":"This request is not implemented"}
 PUT /v1/neuroplasticity/plasticity_queue_depth?depth=8 {"depth":9}
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/neuroplasticity/plasticity_queue_depth?depth=8 9
-  200 application/json {"message":"Plasticity queue depth set to 9"}
+  501 application/json {"code":501,"message":"This request is not implemented"}
 PUT /v1/neuroplasticity/plasticity_queue_depth?depth=8 
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/morphology/rename {"old_morphology_name":"none","new_morphology_name":"other"}

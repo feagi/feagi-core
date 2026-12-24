@@ -74,7 +74,6 @@ fn calls_that_did_nothing_answer_as_before() {
     let done = |message: &str| json!({"message": message});
     let calls: Vec<(&str, &str, Option<Value>, Value)> = vec![
         ("GET", "/v1/connectome/cumulative_stats", None, json!({"total_bursts": 0})),
-        ("GET", "/v1/connectome/validation", None, json!({"valid": true})),
         ("GET", "/v1/connectome/topology", None, json!({"layers": 0})),
         ("GET", "/v1/connectome/connectivity_matrix", None, json!({"matrix": []})),
         ("GET", "/v1/connectome/fire_queue/_power", None, json!({})),
@@ -103,69 +102,6 @@ fn calls_that_did_nothing_answer_as_before() {
         ),
         ("POST", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
         ("PUT", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
-        (
-            "GET",
-            "/v1/evolution/status",
-            None,
-            json!({"active": false, "generation": 0, "population_size": 0}),
-        ),
-        (
-            "POST",
-            "/v1/evolution/config",
-            Some(json!({"config": {"a": 1}})),
-            done("Evolution configured successfully"),
-        ),
-        (
-            "PUT",
-            "/v1/neuroplasticity/plasticity_queue_depth",
-            Some(json!({"depth": 3})),
-            done("Plasticity queue depth set to 3"),
-        ),
-        (
-            "POST",
-            "/v1/neuroplasticity/configure",
-            None,
-            done("Neuroplasticity configuration updated"),
-        ),
-        (
-            "POST",
-            "/v1/neuroplasticity/enable/_power",
-            None,
-            done("Plasticity enabled for area _power"),
-        ),
-        (
-            "POST",
-            "/v1/neuroplasticity/disable/_power",
-            None,
-            done("Plasticity disabled for area _power"),
-        ),
-        (
-            "POST",
-            "/v1/training/shock",
-            Some(json!({"shock": "x"})),
-            done("Shock configured successfully"),
-        ),
-        ("POST", "/v1/training/shock/activate", None, done("Shock activated")),
-        ("GET", "/v1/training/shock/options", None, json!({"options": []})),
-        ("GET", "/v1/training/shock/status", None, json!({"active": false, "scenarios": []})),
-        ("POST", "/v1/training/gameover", None, done("Game over processed")),
-        ("GET", "/v1/training/brain_fitness", None, json!({"fitness": 0.0})),
-        ("GET", "/v1/training/fitness_criteria", None, json!({"criteria": {}})),
-        (
-            "PUT",
-            "/v1/training/fitness_criteria",
-            None,
-            done("Fitness criteria updated successfully"),
-        ),
-        ("POST", "/v1/training/fitness_criteria", None, done("Fitness criteria set")),
-        ("GET", "/v1/training/fitness_stats", None, json!({"stats": {}})),
-        ("PUT", "/v1/training/fitness_stats", None, done("Fitness stats updated")),
-        ("DELETE", "/v1/training/fitness_stats", None, done("Fitness stats deleted")),
-        ("DELETE", "/v1/training/reset_fitness_stats", None, done("Fitness stats reset")),
-        ("GET", "/v1/training/training_report", None, json!({"report": {}})),
-        ("GET", "/v1/training/status", None, json!({"active": false, "mode": "idle"})),
-        ("GET", "/v1/training/stats", None, json!({"total_episodes": 0, "total_rewards": 0.0})),
-        ("POST", "/v1/training/config", None, done("Training configured successfully")),
         ("GET", "/v1/agent/shared_mem", None, json!({})),
         ("GET", "/v1/cortical_area/visualization", None, json!({"enabled": true})),
         ("GET", "/v1/cortical_area/mapping_restrictions?a=1", None, json!({})),
@@ -194,23 +130,25 @@ fn calls_that_did_nothing_answer_as_before() {
         assert_eq!(call(address, method, path, Some(&json!({}))).0, 404, "{method} {path}");
     }
 
-    for (path, message) in [
-        ("/v1/training/shock", "Missing 'shock' field"),
-        ("/v1/evolution/config", "Missing 'config' field"),
-        (
-            "/v1/training/reward/intensity",
-            "Reward strength is each Reward modulator's magnitude_percent; update the modulator",
-        ),
-        (
-            "/v1/training/punishment/intensity",
-            "Punishment strength is each Reward modulator's magnitude_percent; update the modulator",
-        ),
+    // Calls of the old interface that claimed to have done something. No program uses them, so they are gone
+    for (method, path) in [
+        ("GET", "/v1/evolution/status"),
+        ("POST", "/v1/evolution/config"),
+        ("GET", "/v1/neuroplasticity/status"),
+        ("GET", "/v1/training/fitness_stats"),
+        ("POST", "/v1/neuroplasticity/configure"),
+        ("POST", "/v1/neuroplasticity/enable/_power"),
+        ("GET", "/v1/connectome/validation"),
     ] {
-        assert_eq!(
-            call(address, "POST", path, (!path.ends_with("intensity")).then(|| json!({})).as_ref()),
-            (400, refusal(400, message)),
-            "{path}"
-        );
+        assert_eq!(call(address, method, path, Some(&json!({}))).0, 404, "{method} {path}");
+    }
+    for (method, path) in [
+        ("GET", "/v1/neuroplasticity/plasticity_queue_depth"),
+        ("PUT", "/v1/neuroplasticity/plasticity_queue_depth"),
+        ("GET", "/v1/connectome/properties/dimensions"),
+    ] {
+        let body = (method == "PUT").then(|| json!({"depth": 3}));
+        assert_eq!(call(address, method, path, body.as_ref()), (501, refusal(501, "This request is not implemented")), "{method} {path}");
     }
     for path in ["/v1/cortical_area/coord_2d", "/v1/cortical_area/suppress_cortical_visibility"] {
         assert_eq!(
