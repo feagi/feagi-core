@@ -1365,7 +1365,7 @@ fn a_shared_setting_one_of_the_areas_holds_already_goes_to_those_that_can_take_i
     // An area that does not exist is what is said, also with a value the others hold
     let region = edited["parent_region_id"].clone();
     let (status, body) = many(json!({"cortical_id_list": [ordinary, memory, "AQDIAAMEBcg="], "parent_region_id": region}));
-    assert_eq!((status, body), (400, refusal(400, "No cortical area has one of the IDs")));
+    assert_eq!((status, body), (400, refusal(400, "The cortical area does not exist")));
     assert_eq!(properties(address, &ordinary), edited);
 
     block_on_thread(brain.stop()).expect("the brain server stops");
