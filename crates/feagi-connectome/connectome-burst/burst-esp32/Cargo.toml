@@ -44,6 +44,7 @@ feagi-basis = {path = "../../../feagi-basis", default-features = false }
 
 
 # External Crates
+embassy-time = {version = "0.5.2", default-features = false} # The clock of the burst loop
 paste = { workspace = true}
 serde = {workspace = true, features = ["derive"]}
 postcard = {workspace = true}
@@ -58,3 +59,8 @@ burst-esp32 = { path = ".", features = ["alloc"] }
 # The rules and the bursts of each engine are compared with those of the CPU engine, which builds its brain by adding areas
 burst-cpu = { path = "../burst-cpu", features = ["rayon", "allow-reshape-edits"] }
 burst-basis = { path = "../burst-basis", features = ["allow-reshape-edits"] }
+# The burst loop runs on a clock that the tests move
+feagi-basis = { path = "../../../feagi-basis", features = ["std", "embassy"] }
+critical-section = {workspace = true, features = ["std"]}
+embassy-sync = {workspace = true}
+embassy-time = {version = "0.5.2", features = ["mock-driver", "generic-queue-8"]}

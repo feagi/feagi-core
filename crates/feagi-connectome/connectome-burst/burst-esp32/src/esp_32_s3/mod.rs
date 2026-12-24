@@ -2,9 +2,11 @@
 //! 0 and 3). Nothing else there may use the vector unit, no interrupt either: its registers aren't saved, so numbers would go wrong
 
 pub mod burst;
+pub mod burst_loop;
 pub mod connectome;
 pub mod edits;
 pub mod engine;
+pub mod input_output;
 pub mod neuron_block;
 pub mod neuron_model_dynamics;
 // Not on a chip, also if another crate of its program switches `alloc` on
@@ -16,6 +18,7 @@ pub mod potential_loops;
 #[cfg(all(test, feature = "alloc"))]
 mod saved_brains_tests;
 pub mod saving;
+mod schedule;
 pub mod seeded_random;
 pub mod spike_train;
 pub mod synapse_dynamics;

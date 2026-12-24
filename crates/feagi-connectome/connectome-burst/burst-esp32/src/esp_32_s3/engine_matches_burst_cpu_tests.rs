@@ -1,8 +1,10 @@
 //! Runs random brains on the engine of the ESP32-S3 and on `burst-cpu`, burst by burst with the same input and edits. The same
 //! neurons have to fire, and after it every neuron has to hold the same charge
 
+use super::burst_loop::{run_burst_loop, S3Answer, S3BurstLoopChannels, S3Request};
 use super::connectome::{S3Connectome, S3ConnectomeError, S3SynapsesShape};
 use super::engine::S3BurstEngine;
+use super::input_output::{S3BurstInput, S3BurstOutput, S3InputArea, S3WaitingInput};
 use super::neuron_block::NeuronMask;
 use super::on_computer::{S3ConnectomeFiller, S3FillingError};
 use super::saving::{S3ConnectomeMemory, S3NeuronModelMemory};
@@ -13,7 +15,7 @@ use burst_basis::connectome_editing::{
 };
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use burst_basis::multi_engine::BurstEngineIndex;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
+use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputChoice, NeuronIoError, NeuronSignal};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
@@ -78,10 +80,18 @@ use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
 };
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use core::future::Future;
+use core::task::{Context, Waker};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_time::{Duration, MockDriver};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use feagi_basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::FeagiChannelEmbassy;
+use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::target_frequency::TargetFrequency;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use heapless::Vec as FixedVec;
 use std::collections::HashMap;
@@ -99,9 +109,12 @@ type Potential = CorticalAreaNeuronPotential<f32>;
 
 const CASES: u32 = if cfg!(debug_assertions) { 600 } else { 20_000 };
 const LARGE_CASES: u32 = 400;
+const LOOP_CASES: u32 = if cfg!(debug_assertions) { 200 } else { 3_000 };
 const LONG_CASES: u32 = 5;
 const BURSTS: usize = 40;
 const LONG_RUN: usize = 100_000;
+/// How many areas a brain with small ones has at most
+const MOST_SMALL_AREAS: usize = 6;
 /// Large areas can have more synapses than a test has time for
 const MOST_SYNAPSES: usize = 2_000_000;
 /// How many kinds of connectivity rules the core has
@@ -587,6 +600,55 @@ struct Seen {
     rules: HashMap<Discriminant<ConnectivityRuleMapperEnum<Fiq>>, usize>,
 }
 
+/// The same brain on both engines, which of its areas have the usual neuron model, and what its chance starts from
+fn random_brain(random: &mut Random, sizes_of_areas: Areas, seen: &mut Seen) -> (Both, Vec<bool>, u64) {
+    let most_areas = if sizes_of_areas == Areas::Large { 4 } else { MOST_SMALL_AREAS };
+    let sizes: Vec<[usize; 4]> = (0..1 + random.below(most_areas)).map(|_| dimensions(random, sizes_of_areas)).collect();
+    let mut is_legacy = vec![];
+    let areas: Vec<(Neurogenesis, usize)> = sizes
+        .iter()
+        .map(|size| {
+            is_legacy.push(random.chance(75));
+            let neurogenesis = if is_legacy[is_legacy.len() - 1] {
+                let properties = legacy_properties(random);
+                if random.chance(30) {
+                    seen.stored_areas += 1;
+                    stored_legacy(random, properties, *size)
+                } else {
+                    legacy(properties, *size, random.pick(&[0.0, 0.0, 0.0, 2.0]))
+                }
+            } else {
+                power(universal_properties(random), *size)
+            };
+            (neurogenesis, size.iter().product())
+        })
+        .collect();
+    let mut mappings = vec![];
+    for _ in 0..random.below(11) {
+        let (source, destination) = (random.below(areas.len()), random.below(areas.len()));
+        let Some(rule) = connectivity_rule(random, sizes[source], sizes[destination]) else {
+            continue;
+        };
+        if rule.number_of_neuron_pairs().quant_to_usize() > MOST_SYNAPSES {
+            continue;
+        }
+        *seen.rules.entry(discriminant(&rule)).or_default() += 1;
+        let (multiplier, is_stored) = (random.pick(&[1.0, 1.0, 0.5, 0.1, 0.7, -0.3, -1.0, 0.0]), random.chance(30));
+        seen.stored_mappings += usize::from(is_stored);
+        mappings.push(RandomMapping {
+            source,
+            destination,
+            rule,
+            multiplier,
+            is_stored,
+        });
+    }
+    let run_seed = random.next();
+    let both = Both::new(&areas, &mappings, run_seed);
+    seen.count_shapes(&both.s3);
+    (both, is_legacy, run_seed)
+}
+
 /// Which random brains run, for how long, and what is compared
 struct Runs {
     cases: core::ops::Range<u32>,
@@ -612,51 +674,7 @@ impl Runs {
 
     fn run_case(&self, case: u32, seen: &mut Seen) {
         let random = &mut Random(0xB2A1_u64 ^ u64::from(case).wrapping_mul(0xD6E8_FEB8_6659_FD93));
-        let most_areas = if self.areas == Areas::Large { 4 } else { 6 };
-        let sizes: Vec<[usize; 4]> = (0..1 + random.below(most_areas)).map(|_| dimensions(random, self.areas)).collect();
-        let mut is_legacy = vec![];
-        let areas: Vec<(Neurogenesis, usize)> = sizes
-            .iter()
-            .map(|size| {
-                is_legacy.push(random.chance(75));
-                let neurogenesis = if is_legacy[is_legacy.len() - 1] {
-                    let properties = legacy_properties(random);
-                    if random.chance(30) {
-                        seen.stored_areas += 1;
-                        stored_legacy(random, properties, *size)
-                    } else {
-                        legacy(properties, *size, random.pick(&[0.0, 0.0, 0.0, 2.0]))
-                    }
-                } else {
-                    power(universal_properties(random), *size)
-                };
-                (neurogenesis, size.iter().product())
-            })
-            .collect();
-        let mut mappings = vec![];
-        for _ in 0..random.below(11) {
-            let (source, destination) = (random.below(areas.len()), random.below(areas.len()));
-            let Some(rule) = connectivity_rule(random, sizes[source], sizes[destination]) else {
-                continue;
-            };
-            if rule.number_of_neuron_pairs().quant_to_usize() > MOST_SYNAPSES {
-                continue;
-            }
-            *seen.rules.entry(discriminant(&rule)).or_default() += 1;
-            let (multiplier, is_stored) = (random.pick(&[1.0, 1.0, 0.5, 0.1, 0.7, -0.3, -1.0, 0.0]), random.chance(30));
-            seen.stored_mappings += usize::from(is_stored);
-            mappings.push(RandomMapping {
-                source,
-                destination,
-                rule,
-                multiplier,
-                is_stored,
-            });
-        }
-        let run_seed = random.next();
-        let mut both = Both::new(&areas, &mappings, run_seed);
-        seen.count_shapes(&both.s3);
-
+        let (mut both, is_legacy, run_seed) = random_brain(random, self.areas, seen);
         if self.save_every.is_some_and(|every| case.is_multiple_of(every)) {
             both.save_and_load(run_seed);
         }
@@ -867,6 +885,209 @@ impl Seen {
         assert!(self.rules.values().all(|count| *count >= 10), "{self:?}");
     }
 }
+
+//region The burst loop
+
+const SLOTS: usize = 8;
+const SIGNALS: usize = 5 * MOST_SMALL_AREAS;
+const FIRED: usize = 1024;
+type Input = S3BurstInput<Fiq, MOST_SMALL_AREAS, SIGNALS>;
+type Output = S3BurstOutput<Fiq, MOST_SMALL_AREAS, FIRED>;
+type Channel<'s, T> = FeagiChannelEmbassy<'s, CriticalSectionRawMutex, T, SLOTS>;
+
+fn slots<T: Recyclable>() -> Box<[T; SLOTS]> {
+    Box::new(core::array::from_fn(|_| T::new_for_recycler()))
+}
+
+/// What came of the requests to the burst loop
+#[derive(Default, Debug)]
+struct SeenByTheLoop {
+    fires: usize,
+    pauses: usize,
+    edits: usize,
+    refused_edits: usize,
+    held_inputs: usize,
+    inputs_thrown_away: usize,
+}
+
+/// What an area gets in the next burst, by the rules that `BurstInputArea` gives
+#[derive(Clone, Default)]
+struct WaitingSignals {
+    signals: Vec<NeuronSignal<Fiq>>,
+    is_waiting: bool,
+    is_held_for_a_burst: bool,
+}
+
+fn run_loop_case(case: u32, seen: &mut SeenByTheLoop) {
+    let random = &mut Random(0x100F_u64 ^ u64::from(case).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+    let (both, is_legacy, _) = random_brain(random, Areas::Small, &mut Seen::default());
+    let Both { mut cpu, s3, neurons } = both;
+    MockDriver::get().reset();
+    let (mut requests, mut answers) = (slots::<S3Request<Fiq>>(), slots::<S3Answer<Fiq>>());
+    let (mut input, mut output) = (slots::<Input>(), slots::<Output>());
+    let (mut requests, mut answers) = (Channel::new(requests.each_mut()), Channel::new(answers.each_mut()));
+    let (mut input, mut output) = (Channel::new(input.each_mut()), Channel::new(output.each_mut()));
+    let (requests, of_loop_requests) = requests.split();
+    let (of_loop_answers, answers) = answers.split();
+    let (input, of_loop_input) = input.split();
+    let (of_loop_output, output) = output.split();
+    let channels = S3BurstLoopChannels {
+        requests: of_loop_requests,
+        answers: of_loop_answers,
+        input: of_loop_input,
+        output: of_loop_output,
+    };
+    let period = Duration::from_millis(1);
+    let rate = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let mut waiting_input = Box::new(S3WaitingInput::new());
+    let mut running = Box::pin(run_burst_loop::<Fiq, _, _, _, _, MOST_SMALL_AREAS, SIGNALS, FIRED>(
+        s3,
+        rate,
+        channels,
+        &mut waiting_input,
+    ));
+    // Until it waits for the clock. A wait for a time that has passed takes one more try
+    let mut go_on = || (0..4).for_each(|_| assert!(running.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending()));
+
+    let mut waiting = vec![WaitingSignals::default(); neurons.len()];
+    let mut bursts = 0;
+    let mut newest_input = None;
+    for number in 1..=BURSTS as u32 {
+        let what = format!("case {case}, step {number}");
+        let mut message = input.try_send_ref().unwrap();
+        message.number = number;
+        if number == 1 {
+            message.output = BurstOutputChoice::Watched;
+            (0..neurons.len()).for_each(|index| message.watched.push(area(index)).unwrap());
+        }
+        for (index, neurons) in neurons.iter().enumerate() {
+            if !random.chance(30) {
+                continue;
+            }
+            let signals: Vec<NeuronSignal<Fiq>> = (0..random.below(6))
+                .map(|_| NeuronSignal {
+                    neuron: Neuron::quant_from_usize_unchecked(random.below(*neurons)),
+                    potential: random.pick(&[1.0, 2.0, 0.3, 0.0, -0.0, -0.5, -2.0, 0.7]),
+                })
+                .collect();
+            let is_held_for_a_burst = random.chance(30);
+            let of_area = S3InputArea {
+                area: area(index),
+                number_signals: signals.len() as u32,
+                is_held_for_a_burst,
+            };
+            message.areas.push(of_area).unwrap();
+            message.signals.extend_from_slice(&signals).unwrap();
+            waiting[index] = WaitingSignals {
+                signals,
+                is_waiting: true,
+                is_held_for_a_burst,
+            };
+        }
+        drop(message);
+
+        let mut edits = vec![];
+        for (index, is_legacy) in is_legacy.iter().enumerate() {
+            if *is_legacy && random.chance(3) {
+                edits.push((index, legacy_properties(random)));
+            }
+        }
+        let is_paused = random.chance(5) || !edits.is_empty();
+        if is_paused {
+            seen.pauses += 1;
+            if edits.is_empty() {
+                requests.try_send(S3Request::Pause).unwrap();
+            }
+            let edit = |index: usize, properties: &NeuronModelEditableCorticalProperties<Legacy>| ConnectomeEditCorticalAreaProperties {
+                engine_cortical_index: area(index),
+                new_properties: NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties.clone())),
+            };
+            for (index, properties) in &edits {
+                requests.try_send(S3Request::CorticalAreaProperties(edit(*index, properties))).unwrap();
+            }
+            go_on();
+            if edits.is_empty() {
+                assert!(matches!(answers.try_recv(), Ok(S3Answer::Paused)), "{what}");
+            }
+            for (index, properties) in &edits {
+                let Ok(S3Answer::CorticalAreaProperties(done)) = answers.try_recv() else {
+                    panic!("{what}: no answer to an edit")
+                };
+                // Only the ESP32-S3 can lack a place for the new properties
+                if let Err(error) = done {
+                    assert_no_place(&error);
+                    seen.refused_edits += 1;
+                } else {
+                    assert!(block_on_thread(cpu.run_connectome_edit(edit(*index, properties).into())).is_ok());
+                    seen.edits += 1;
+                }
+            }
+            for _ in 0..random.below(4) {
+                MockDriver::get().advance(period);
+                go_on();
+            }
+            assert!(output.is_empty(), "{what}: a burst ran while paused");
+            seen.inputs_thrown_away += waiting.iter().filter(|area| area.is_waiting).count();
+            waiting.fill(WaitingSignals::default());
+            requests.try_send(S3Request::Resume).unwrap();
+            MockDriver::get().advance(period);
+            go_on();
+            assert!(matches!(answers.try_recv(), Ok(S3Answer::Resumed)), "{what}");
+        } else {
+            newest_input = Some(number);
+            go_on();
+        }
+        assert!(answers.is_empty(), "{what}: an answer too many");
+
+        for (index, waiting) in waiting.iter_mut().enumerate() {
+            if waiting.is_waiting {
+                cpu.add_neuron_input(area(index), &waiting.signals).unwrap();
+                seen.held_inputs += usize::from(waiting.is_held_for_a_burst);
+                waiting.is_waiting = core::mem::take(&mut waiting.is_held_for_a_burst);
+            }
+        }
+        block_on_thread(cpu.run_burst(false));
+        bursts += 1;
+        let given = output.try_recv().unwrap_or_else(|_| panic!("{what}: no output"));
+        assert_eq!(
+            (given.state, given.burst, given.is_incomplete),
+            (BurstLoopState::Running, bursts, false),
+            "{what}"
+        );
+        assert_eq!(given.newest_input, newest_input, "{what}");
+        assert_eq!(given.areas.len(), neurons.len(), "{what}");
+        let mut fired = given.fired.iter().map(|neuron| neuron.quant_to_usize());
+        for (index, of_area) in given.areas.iter().enumerate() {
+            let on_s3: Vec<usize> = fired.by_ref().take(of_area.number_fired as usize).collect();
+            let mut on_cpu = vec![];
+            cpu.for_each_fired_neuron(area(index), |neuron| on_cpu.push(neuron.quant_to_usize()))
+                .unwrap();
+            assert_eq!((of_area.area, on_s3), (area(index), on_cpu), "{what}");
+        }
+        seen.fires += given.fired.len();
+        assert!(output.is_empty(), "{what}: more than one burst ran");
+        MockDriver::get().advance(period);
+    }
+}
+
+/// With input that waits, is held or thrown away, edits and pauses at random bursts. The only test here that uses the clock, as there is
+/// one for all
+#[test]
+fn random_brains_fire_in_the_burst_loop_as_on_burst_cpu() {
+    let (cases, are_all) = cases(LOOP_CASES);
+    let mut seen = SeenByTheLoop::default();
+    cases.for_each(|case| run_loop_case(case, &mut seen));
+    println!("{seen:?}");
+    if are_all && !cfg!(debug_assertions) {
+        assert!(seen.edits >= 1_000 && seen.pauses >= 1_000 && seen.fires >= 100_000, "{seen:?}");
+        assert!(
+            seen.refused_edits >= 100 && seen.held_inputs >= 1_000 && seen.inputs_thrown_away >= 1_000,
+            "{seen:?}"
+        );
+    }
+}
+
+//endregion
 
 //region What it refuses
 
