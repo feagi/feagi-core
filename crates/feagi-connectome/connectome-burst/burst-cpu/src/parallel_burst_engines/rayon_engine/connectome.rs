@@ -1,9 +1,9 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring, write_fired_words, NEURONS_PER_GROUP};
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
-use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
 use crate::synapse_cpu_parallel_dynamics::plasticity::{
-    AssociativePairs, AxonBundleLearningInputs, BurstSignal, LearningSynapseCPUParallelDynamics, PairRule, PlainPairs, Punished, Rewarded,
+    AssociativePairs, AxonBundleLearningInputs, BurstLearning, BurstSignal, LearningSynapseCPUParallelDynamics, PairRule, PlainPairs, Punished, Rewarded,
     TracesOnly,
 };
 use super::measurements::BurstMeasurements;
@@ -54,7 +54,7 @@ use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{BurstLearning, SMV2VPlasticQuantDefinition};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticQuantDefinition};
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
 use half::{bf16, f16};
@@ -622,7 +622,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     {
         // SAFETY: every axon bundle maps to its own model index
         let data = unsafe { SM::axon_bundles(&self.axon_bundle_model_data).get_mut_par(axon_bundle.model_axon_bundle_quant_start) };
-        Dynamics::process_model_axon_bundle_dynamics(current_burst, &data.properties, &mut data.internal, &mut data.scratch);
+        Dynamics::process_model_axon_bundle_dynamics(current_burst, &data.properties, &mut data.internal, &mut data.scratch, &mut data.engine_state);
     }
 
     /// What an axon bundle that can learn settles for this burst. Must not run for the same one in parallel!
@@ -633,7 +633,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     {
         // SAFETY: every axon bundle maps to its own model index
         let data = unsafe { SM::axon_bundles(&self.axon_bundle_model_data).get_mut_par(axon_bundle.model_axon_bundle_quant_start) };
-        Dynamics::prepare_model_learning(learning, &data.properties, &data.internal, &mut data.scratch);
+        Dynamics::prepare_model_learning(learning, &data.properties, &data.internal, &mut data.scratch, &mut data.engine_state);
     }
 
     /// Synapses write to their input slots, then learning bundles learn.
@@ -755,6 +755,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             &axon_bundle_data.properties,
             &axon_bundle_data.internal,
             &axon_bundle_data.scratch,
+            &axon_bundle_data.engine_state,
             &mut synapse_data.internal,
             &mut synapse_data.scratch,
             &synapse_data.variance,
@@ -776,7 +777,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         Dynamics: LearningSynapseCPUParallelDynamics<FIQ, SM>,
     {
         let data = SM::axon_bundles(&self.axon_bundle_model_data).get(axon_bundle.model_axon_bundle_quant_start).unwrap();
-        match Dynamics::burst_learning(&data.properties, &data.scratch) {
+        match Dynamics::burst_learning(&data.properties, &data.scratch, &data.engine_state) {
             (learning, true) => {
                 self.learn_synapses_of::<SM, Dynamics, AssociativePairs>(axon_bundle, source_area, destination_area, learning)
             }
@@ -838,6 +839,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 SpikeTrain::new(&destination_words[destination * destination_width..][..destination_width]),
                 &data.properties,
                 &data.scratch,
+                &data.engine_state,
                 &mut synapse_data.internal,
             );
         });
@@ -1221,11 +1223,13 @@ pub struct RayonDataAxonBundleModelCollection<FIQ: FeagiIndexQuantization> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct RayonDataAxonBundleModelElement<SM: SynapseV2VModelDefinition> {
+pub struct RayonDataAxonBundleModelElement<SM: SynapseCPUBundleState> {
     pub properties: SM::AxonBundleDataProperties,
     pub internal: SM::AxonBundleDataInternal,
     pub scratch: SM::AxonBundleDataScratch,
     pub variance: SM::AxonBundleDataVariance,
+    /// What this engine works out for the bundle. Never saved
+    pub engine_state: SM::BundleState,
 }
 
 /// Holds Synapse Model Quantized Synapse Level Data. Takes no memory for models without any
@@ -1314,7 +1318,7 @@ impl<FIQ: FeagiIndexQuantization> RayonDataNeuronInputSlotsCollection<FIQ> {
 }
 
 /// Mutable access to every collection holding data of synapse model `SM`
-pub struct RayonSynapseModelCollectionsMut<'a, FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> {
+pub struct RayonSynapseModelCollectionsMut<'a, FIQ: FeagiIndexQuantization, SM: SynapseCPUBundleState> {
     pub axon_bundles: &'a mut QuantIndexedVector<SynapseModelAxonBundleQuantIndex<FIQ::AxonBundleIndexCountQuant>, RayonDataAxonBundleModelElement<SM>>,
     pub synapses: &'a mut QuantIndexedVector<SynapseModelSynapseQuantIndex<FIQ::SynapseIndexCountQuant>, RayonDataSynapseModelElement<SM>>,
     /// None for models that can't be trained
@@ -1322,7 +1326,7 @@ pub struct RayonSynapseModelCollectionsMut<'a, FIQ: FeagiIndexQuantization, SM: 
 }
 
 /// A synapse model and quantization the Rayon connectome has storage for
-pub trait RayonSynapseModel: SynapseV2VModelDefinition {
+pub trait RayonSynapseModel: SynapseCPUBundleState {
     /// Identifies this synapse model and quantization
     const DEFINITION: SMV2VDefinition;
 

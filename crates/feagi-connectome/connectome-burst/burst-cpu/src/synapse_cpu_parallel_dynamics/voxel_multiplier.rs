@@ -1,4 +1,5 @@
-use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
@@ -13,13 +14,18 @@ for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {}
 
  */
 
-impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition> SynapseCPUParallelDynamics<FIQ, SM>
+impl SynapseCPUBundleState for SMV2VMultiplierFloat32Definition {
+    type BundleState = ();
+}
+
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition + SynapseCPUBundleState<BundleState = ()>> SynapseCPUParallelDynamics<FIQ, SM>
 for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {
     fn process_model_axon_bundle_dynamics(
         _burst_index: &BurstIndex,
         _axon_bundle_properties: &SMV2VMultiplierDataAxonBundleProperties<SM>,
         _axon_bundle_internal: &mut (),
         _axon_bundle_scratch: &mut (),
+        _bundle_state: &mut (),
     ) {
         // Unused
     }
@@ -35,6 +41,7 @@ for CPUParallelSynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition> {
         axon_bundle_properties: &SMV2VMultiplierDataAxonBundleProperties<SM>,
         _axon_bundle_internal: &(),
         _axon_bundle_scratch: &(),
+        _bundle_state: &(),
         _synapse_internal: &mut (),
         _synapse_scratch: &mut (),
         _synapse_variance: &SM::SynapseDataVariance,

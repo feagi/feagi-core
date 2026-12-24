@@ -21,14 +21,14 @@ use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::Vo
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
 
 /// The Plastic V2V synapse passes on what it gets by a weight, which changes with what both of its ends do
 pub trait SMV2VPlasticDefinition:
     SynapseV2VModelDefinition<
         AxonBundleDataProperties = SMV2VPlasticDataAxonBundleProperties,
         AxonBundleDataInternal = SMV2VPlasticDataAxonBundleInternal,
-        AxonBundleDataScratch = SMV2VPlasticDataAxonBundleScratch<Self>,
+        AxonBundleDataScratch = (),
         AxonBundleDataVariance = (),
         SynapseDataInternal = SynapseLearning<<Self as SMV2VPlasticDefinition>::Weight>,
         SynapseDataScratch = (),
@@ -222,71 +222,6 @@ pub struct SMV2VPlasticDataAxonBundleInternal {
 
 impl<SM: SMV2VPlasticDefinition> SynapseV2VModelParameter<SM> for SMV2VPlasticDataAxonBundleInternal {}
 
-/// What the synapses of an axon bundle do in a burst
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BurstLearning {
-    /// Nothing, not even their traces change
-    #[default]
-    Rests,
-    /// Their traces change, their weights don't
-    TracesOnly,
-    Reward,
-    Punishment,
-}
-
-/// What a burst engine works out from the settings for the burst it runs, anew in every burst
-#[derive(Clone, Copy, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
-#[serde(from = "ScratchSaved", into = "ScratchSaved", bound = "")]
-pub struct SMV2VPlasticDataAxonBundleScratch<SM: SMV2VPlasticDefinition> {
-    pub learning: BurstLearning,
-    /// What is left of a trace after this burst
-    pub trace_decay: SM::Weight,
-    /// Learning rate and signal together
-    pub scale: SM::Weight,
-    pub step_up: SM::Weight,
-    pub step_down: SM::Weight,
-    /// What the trace goes down by if only one end fired: 1 or 0
-    pub apart: SM::Weight,
-    /// Raising a weight stops here. Infinity for no limit, which is why none of this is saved
-    pub max_weight: SM::Weight,
-    /// Times what a synapse passes on: -1 for inhibitory synapses, else 1
-    pub sign: SM::Weight,
-}
-
-impl<SM: SMV2VPlasticDefinition> Default for SMV2VPlasticDataAxonBundleScratch<SM> {
-    fn default() -> Self {
-        let zero = SM::Weight::QUANT_ZERO;
-        Self {
-            learning: BurstLearning::Rests,
-            trace_decay: zero,
-            scale: zero,
-            step_up: zero,
-            step_down: zero,
-            apart: zero,
-            max_weight: zero,
-            sign: zero,
-        }
-    }
-}
-
-/// The saved form of the scratch: nothing
-#[derive(::serde::Serialize, ::serde::Deserialize)]
-struct ScratchSaved;
-
-impl<SM: SMV2VPlasticDefinition> From<ScratchSaved> for SMV2VPlasticDataAxonBundleScratch<SM> {
-    fn from(_: ScratchSaved) -> Self {
-        Self::default()
-    }
-}
-
-impl<SM: SMV2VPlasticDefinition> From<SMV2VPlasticDataAxonBundleScratch<SM>> for ScratchSaved {
-    fn from(_: SMV2VPlasticDataAxonBundleScratch<SM>) -> Self {
-        ScratchSaved
-    }
-}
-
-impl<SM: SMV2VPlasticDefinition> SynapseV2VModelParameter<SM> for SMV2VPlasticDataAxonBundleScratch<SM> {}
-
 impl<SM: SMV2VPlasticDefinition> SynapseV2VModelParameter<SM> for SynapseLearning<SM::Weight> {}
 
 /// Starts every synapse with the weight of its axon bundle
@@ -315,7 +250,7 @@ pub fn plastic_generator_parameters<SM: SMV2VPlasticDefinition>(
     Ok(VoxelToVoxelSynaptogenesisGeneratorParameters {
         axon_bundle_properties: properties,
         axon_bundle_internal: SMV2VPlasticDataAxonBundleInternal::default(),
-        axon_bundle_scratch: SMV2VPlasticDataAxonBundleScratch::default(),
+        axon_bundle_scratch: (),
         axon_bundle_variance: (),
     })
 }
