@@ -220,7 +220,6 @@ define_request_message_category! {
                 circuit_origin_x: i32,
                 circuit_origin_y: i32,
                 circuit_origin_z: i32,
-                rewire_mode: Option<String>, "Defaults to 'rewire_all'",
                 brain_region_id: String, "Parent brain region for the new region",
             },
             response: {
