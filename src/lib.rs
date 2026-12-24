@@ -8,6 +8,7 @@
 // The REST server's router type nests deeply (one level per route and layer), and the compiler needs
 // more than the default depth to lay out its async body
 #![recursion_limit = "256"]
+#![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(feature = "runtime_feagi_design_server")]
 pub mod runtimes;
@@ -16,10 +17,18 @@ pub extern crate feagi_basis;
 // What programs outside this repository use of the inner crates. A module has the name of its crate without
 // `feagi_`, keeps the paths of that crate, and holds only what a program uses today
 
-/// The number types a brain is indexed with
-#[cfg(feature = "alloc")]
+/// The number types a brain is indexed with, its neuron models, and what a burst engine takes and gives
+#[cfg(any(feature = "alloc", feature = "burst-esp32"))]
 pub mod connectome {
+    pub use feagi_connectome::connectome_basis::neuron_models;
     pub use feagi_connectome::connectome_basis::quantization_levels;
+
+    pub mod burst_basis {
+        pub use feagi_connectome::connectome_burst::burst_basis::{burst_engine, connectome_editing, multi_engine, neuron_io};
+    }
+
+    #[cfg(feature = "burst-esp32")]
+    pub use feagi_connectome::connectome_burst::burst_esp32;
 }
 
 /// Genome files, their storage and how to build one
@@ -33,7 +42,7 @@ pub mod genome {
 }
 
 /// What a program needs to be a node on a FEAGI network and to reach the others
-#[cfg(feature = "alloc")]
+#[cfg(feature = "genome")]
 pub mod interop {
     pub mod node {
         pub use feagi_interop::node::{feagi_node_flags, feagi_node_id, feagi_role};

@@ -8,7 +8,7 @@
 pub struct BurstEngineIndex(pub u8);
 
 impl core::fmt::Display for BurstEngineIndex {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}", self.0)
     }
 }

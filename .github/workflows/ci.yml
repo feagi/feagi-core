@@ -59,6 +59,10 @@ jobs:
       - name: Run the Trainer against a live brain
         run: cargo test -p feagi-trainer --features remote-runtime --locked
 
+      # They need their feature and a clock, so the tests of the workspace don't run them
+      - name: Run the tests of the Embassy channels
+        run: cargo test -p feagi-basis --features std,embassy --test embassy_channels --locked
+
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
   # run once a night from the default branch, and only if its commit has not passed yet (`nightly-windows.yml`).
@@ -106,9 +110,7 @@ jobs:
 
       # Every set listed here builds today. Add a set once it builds, and it stays that way.
       # Not listed because they fail today:
-      # - anything above feagi-basis and feagi-interop without `alloc`, except feagi-agent-loop and feagi-genome
-      # - feagi-migrator alone
-      # - for the small chip, everything but feagi-basis and feagi-io-units. The other crates lack `#![no_std]`
+      # - for the small chip, what needs burst-cpu, feagi-genome, feagi-interop, feagi-migrator or the Trainer, as they lack `#![no_std]`
       # - for the web, anything with the feature `std`, as its random numbers need to be told where to come from
       - name: Check each feature set
         shell: bash
@@ -133,6 +135,8 @@ jobs:
           -p connectome-basis --no-default-features --features alloc
           -p burst-basis --no-default-features --features alloc
           -p burst-esp32 --no-default-features --features alloc
+          -p feagi-core --no-default-features --features std
+          -p feagi-core --no-default-features --features burst-esp32
           -p feagi-connectome --features burst-cpu
           -p feagi-connectome --features burst-cpu,allow-reshape-edits
           -p feagi-genome
@@ -151,6 +155,7 @@ jobs:
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features alloc
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features log-defmt
           --target thumbv7em-none-eabihf -p feagi-io-units
+          --target thumbv7em-none-eabihf -p burst-esp32 --no-default-features
           --target wasm32-unknown-unknown -p feagi-basis --no-default-features --features alloc
           --target wasm32-unknown-unknown -p feagi-io-units
           --target wasm32-unknown-unknown -p feagi-interop --no-default-features --features alloc

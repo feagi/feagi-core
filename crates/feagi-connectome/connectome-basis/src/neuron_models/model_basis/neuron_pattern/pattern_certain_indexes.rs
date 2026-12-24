@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::neuron_layout::NeuronLayoutTag;
 use crate::neuron_models::model_basis::neuron_pattern::{NeuronPattern, NeuronPatternError};

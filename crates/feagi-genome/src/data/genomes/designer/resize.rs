@@ -38,11 +38,11 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-    AreaRoom, ConnectomeEditCheckRoom, ConnectomeEditCorticalAreaProperties, ConnectomeEditLearningSwitch, ConnectomeEditResultantEnum, LearnedMappingReport,
+    ConnectomeEditCorticalAreaProperties, ConnectomeEditLearningSwitch, ConnectomeEditResultantEnum, LearnedMappingReport,
     LearningTarget,
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ForgottenMemories, ResizeMemories,
+    AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ForgottenMemories, ResizeMemories,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, MOST_AREAS_PER_RESIZE,
 };
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
@@ -422,7 +422,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     async fn resize_paused(
         &mut self,
         resize: &Resize<FIQ>,
-        room: ConnectomeEditCheckRoom<FIQ>,
+        room: ConnectomeReshapeStepCheckRoom<FIQ>,
         attached: &mut Attached<FIQ>,
     ) -> Result<Vec<(CorticalIdentifier, u32)>, ResizeCorticalAreaError<FIQ>> {
         // The settings first, as they say how long the spike trains are, which the room question counts
@@ -430,7 +430,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             self.send_properties(&resize.areas[0], new.clone()).await?;
         }
         let mut ready = match self.request_edit(room.into()).await {
-            Ok(ConnectomeEditResultantEnum::CheckRoom(_)) => Ok(()),
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CheckRoom(_))) => Ok(()),
             Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
             Err(error) => Err(error),
         };
@@ -724,7 +724,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         resized: &[CorticalIdentifier],
         new_layout: &NeuronLayoutVoxel<FIQ>,
         attached: &Attached<FIQ>,
-    ) -> Result<ConnectomeEditCheckRoom<FIQ>, ResizeCorticalAreaError<FIQ>> {
+    ) -> Result<ConnectomeReshapeStepCheckRoom<FIQ>, ResizeCorticalAreaError<FIQ>> {
         let synapses = |count: usize| SynapseCount::<FIQ::SynapseIndexCountQuant>::quant_try_from_usize(count).map_err(|_| ResizeCorticalAreaError::TooManySynapses);
         let new_neurons = new_layout.get_number_neurons_to_allocate_for();
         let mut affected = resized.to_vec();
@@ -755,7 +755,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let pairs = attached.entries.iter().map(|entry| mapper_of(&entry.new).number_of_neuron_pairs().quant_to_usize());
         let delays = attached.entries.iter().map(|entry| entry.delay);
         let learned_delays = attached.learned.iter().filter_map(|(pair, _)| Some(self.learned_mappings.get(pair)?.delay));
-        Ok(ConnectomeEditCheckRoom {
+        Ok(ConnectomeReshapeStepCheckRoom {
             areas,
             new_synapses: synapses(pairs.fold(0, usize::saturating_add))?,
             longest_delay: delays.chain(learned_delays).max().unwrap_or(SynapticDelay::SHORTEST),

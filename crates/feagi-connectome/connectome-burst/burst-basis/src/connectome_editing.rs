@@ -11,9 +11,7 @@ use crate::memory_inspection::{
 use crate::metrics::BurstEngineMetrics;
 use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseCount};
-use feagi_basis::neurons::CorticalAreaNeuronCount;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use core::time::Duration;
@@ -147,7 +145,6 @@ create_step_and_result_enums! {
     QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks,
     LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
     ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
-    CheckRoom: ConnectomeEditCheckRoom<FIQ> => ConnectomeEditResultantCheckRoom,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
@@ -157,8 +154,10 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
             Self::QueryMetrics(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapseCounts(_) | Self::QueryMemoryArea(_) => {
                 false
             }
-            Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) | Self::CheckRoom(_) => false,
+            Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) => true,
+            #[cfg(feature = "allow-reshape-edits")]
+            Self::EditConnectomeStep(ConnectomeReshapeStepEnum::CheckRoom(_)) => false,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,
         }
@@ -379,36 +378,6 @@ pub struct ConnectomeEditResultantResetWeights {
     pub synapses: u64,
     pub weight: f32,
 }
-
-//endregion
-
-//region Check Room
-
-/// Asks if there is room to add again what an edit takes out. Changes nothing, so bursting does not pause for it.
-/// Refused with the error an add would give: `WouldExceedMemory` or `TooManySynapses`
-#[derive(Debug, Clone)]
-pub struct ConnectomeEditCheckRoom<FIQ: FeagiIndexQuantization> {
-    /// Every area that gets new neurons or has inputs added again, each once
-    pub areas: Vec<AreaRoom<FIQ>>,
-    /// Of all mappings added again, at their new sizes
-    pub new_synapses: SynapseCount<FIQ::SynapseIndexCountQuant>,
-    /// The longest of all mappings added again
-    pub longest_delay: SynapticDelay,
-}
-
-/// What one area has once the edit is done
-#[derive(Debug, Clone, Copy)]
-pub struct AreaRoom<FIQ: FeagiIndexQuantization> {
-    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    /// 0 if it keeps its neurons
-    pub new_neurons: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>,
-    /// All of them, not only the added ones: one per synapse entering it, and per neuron one per learned mapping into it
-    pub input_slots: SynapseCount<FIQ::SynapseIndexCountQuant>,
-}
-
-/// There is room
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConnectomeEditResultantCheckRoom;
 
 //endregion
 
