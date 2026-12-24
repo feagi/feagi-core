@@ -7,7 +7,9 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use burst_basis::memory_inspection::{ConnectomeEditQueryMemories, ConnectomeEditQueryMemoryLinks, MemoryAnswer, MemoryLinkEnd, MemoryLinkRange};
+use burst_basis::memory_inspection::{
+    ConnectomeEditQueryMemories, ConnectomeEditQueryMemoryLinks, MemoryAnswer, MemoryLinkEnd, MemoryLinkRange, MemoryLinksQuantEnum,
+};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -219,7 +221,11 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
     let learned = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: remembers,
         destination_index: target,
-        properties: SMV2VPlasticDataAxonBundleProperties { mode: PlasticityMode::CoFiring, rule, ..properties },
+        properties: SMV2VPlasticQuantEnum::Float32(SMV2VPlasticDataAxonBundleProperties {
+            mode: PlasticityMode::CoFiring,
+            rule,
+            ..properties
+        }),
         delay: SynapticDelay::SHORTEST,
         most_links: None,
     };
@@ -245,13 +251,22 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
         .collect();
     // One more entry: what the memories learned, as neuron and weight
     let links = (0..3).flat_map(|birth_number| {
-        let query = ConnectomeEditQueryMemoryLinks { area: remembers, birth_number, other: target, links: MemoryLinkRange::Outgoing(0..32) };
-        let ConnectomeEditResultantEnum::QueryMemoryLinks(answer) = edit(&mut engine, query.into()).unwrap() else { panic!("wrong resultant") };
-        let MemoryAnswer::Found(page) = answer.0 else { panic!("a memory") };
+        let query = ConnectomeEditQueryMemoryLinks {
+            area: remembers,
+            birth_number,
+            other: target,
+            links: MemoryLinkRange::Outgoing(0..32),
+        };
+        let ConnectomeEditResultantEnum::QueryMemoryLinks(answer) = edit(&mut engine, query.into()).unwrap() else {
+            panic!("wrong resultant")
+        };
+        let MemoryAnswer::Found(Some(MemoryLinksQuantEnum::Float32(page))) = answer.0 else {
+            panic!("a memory")
+        };
         let page = page.links;
         page.iter()
             .flat_map(|link| match link.other_end {
-                MemoryLinkEnd::Neuron(neuron) => [u64::from(neuron), u64::from(link.weight.to_bits())],
+                MemoryLinkEnd::Neuron(neuron) => [neuron.quant_to_u64_unchecked(), u64::from(link.weight.to_bits())],
                 MemoryLinkEnd::Memory(_) => panic!("the other end is not a memory area"),
             })
             .collect::<Vec<_>>()

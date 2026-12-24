@@ -5,9 +5,13 @@ use super::area_removal_tests::{Brain, Kind};
 use super::learned_links_tests::{
     add_memory_with, input_of, links, memories, props, report, tick, try_learned, LinkRow, MemorySpec, MEM, MEM2, ORD, UP, UP2,
 };
-use super::learned_pieces::{pieces_for, PieceMap, MOST_PIECES};
+use super::learned_pieces::{pieces_for, LearnedPiece, PieceMap, MOST_PIECES};
+use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
+use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
+use connectome_basis::synapse_models::plasticity::SynapseLearning;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use half::f16;
 
 //region How many pieces
 
@@ -576,6 +580,38 @@ fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of
             assert_eq!(found, plain, "{neurons} neurons after {before}, {threads} threads");
         }
     }
+}
+
+//endregion
+
+//region Weights of another quantization
+
+/// A piece keeps the weights in the type it is made for, without going through `f32`
+#[test]
+fn a_piece_holds_weights_of_16_bits() {
+    let mut piece = LearnedPiece::<u16, u16, f16>::new(4, 0);
+    piece.grow_for(3, 3, 3);
+    piece.sources.resize(4, LearnedLinkSource::EMPTY);
+    // The number next to 1, the largest and the smallest
+    let weights = [f16::from_bits(0x3C01), f16::MAX, f16::from_bits(1)];
+    let mut store = LearnedLinkStore::new(&mut piece.links, &mut piece.first_free, &mut piece.sources);
+    store.set_birth(2, 7);
+    for (destination, weight) in weights.into_iter().enumerate() {
+        assert!(store
+            .add(2, LearnedLink::new(destination as u16, 0, SynapseLearning::new(weight)))
+            .is_ok());
+    }
+    let mut found = Vec::new();
+    store.visit(2, |link| {
+        found.push((link.destination, link.learning.weight));
+        LearnedLinkVisit::Keep
+    });
+    found.sort_by_key(|link| link.0);
+    assert_eq!(found, [(0, weights[0]), (1, weights[1]), (2, weights[2])]);
+    assert_eq!(
+        (size_of::<LearnedLink<u16, u16, f16>>(), size_of::<LearnedLink<u32, u32, f32>>()),
+        (16, 20)
+    );
 }
 
 //endregion

@@ -9,7 +9,7 @@ use crate::data::containers::modulator::ModulatorListError;
 use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError,
+    plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepLearnedMappingSettingsReplace,
@@ -118,7 +118,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let step = ConnectomeReshapeStepLearnedMappingSettingsReplace {
             source_index,
             destination_index,
-            properties: properties.clone(),
+            properties: SMV2VPlasticQuantEnum::Float32(properties.clone()),
             delay,
         };
         let edit_paused = self.edit_will_pause();

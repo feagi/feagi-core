@@ -31,13 +31,13 @@ use connectome_basis::synapse_models::plasticity::{PlasticityWindow, SynapseLear
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    BurstLearning, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
-    SMV2VPlasticDataAxonBundleScratch, SMV2VPlasticQuantDefinition,
+    BurstLearning, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticDataAxonBundleScratch,
+    SMV2VPlasticDefinition, SMV2VPlasticQuantDefinition,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::BurstIndex;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
@@ -108,7 +108,7 @@ pub(super) struct LearnedScratch {
 }
 
 /// One learned mapping
-pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
+pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> {
     /// Both by area index, never by the place of a neuron: places move when an area is removed
     pub(super) source: Area<FIQ>,
     pub(super) destination: Area<FIQ>,
@@ -118,25 +118,25 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     pub(super) place: usize,
     pub(super) properties: SMV2VPlasticDataAxonBundleProperties,
     pub(super) internal: SMV2VPlasticDataAxonBundleInternal,
-    pub(super) scratch: SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
+    pub(super) scratch: SMV2VPlasticDataAxonBundleScratch<SM>,
     /// Which list of modulators it uses. `NONE` for no modulators. Set by the edit that replaces the modulators
     pub(super) modulation: ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>,
     pub(super) source_slots: usize,
     /// Which piece a destination neuron belongs to
     pub(super) map: PieceMap,
-    pub(super) pieces: Vec<Piece<FIQ>>,
+    pub(super) pieces: Vec<Piece<FIQ, SM>>,
     pub(super) most_links: u32,
     pub(super) links_refused: u32,
     /// Set when a new link is first refused for lack of room, not when the last room is used
     pub(super) was_ever_full: bool,
     /// The step of the burst, from phase 5b, for 5c and 5d. None if 5b did not run for it
-    pub(super) burst: Option<LearnedBurst>,
+    pub(super) burst: Option<LearnedBurst<SM::Weight>>,
     /// Phase 5c found a piece that lacks a link
     lacks_links: bool,
     scratch_candidates: LearnedScratch,
 }
 
-impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> RayonLearnedMapping<FIQ, SM> {
     /// A mapping without links
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
@@ -145,7 +145,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         delay: SynapticDelay,
         place: usize,
         properties: SMV2VPlasticDataAxonBundleProperties,
-        scratch: SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
+        scratch: SMV2VPlasticDataAxonBundleScratch<SM>,
         most_links: u32,
         source_slots: usize,
         destination_slots: usize,
@@ -165,7 +165,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             modulation: ModulatorListIndex::NONE,
             source_slots,
             map,
-            pieces: (0..map.pieces).map(|_| Piece::<FIQ>::new(source_slots, destination_slots)).collect(),
+            pieces: (0..map.pieces).map(|_| Piece::<FIQ, SM>::new(source_slots, destination_slots)).collect(),
             most_links,
             links_refused: 0,
             was_ever_full: false,
@@ -187,7 +187,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
                 piece.empty(source_slots, destination_slots);
             }
         } else {
-            self.pieces = (0..map.pieces).map(|_| Piece::<FIQ>::new(source_slots, destination_slots)).collect();
+            self.pieces = (0..map.pieces).map(|_| Piece::<FIQ, SM>::new(source_slots, destination_slots)).collect();
         }
     }
 
@@ -199,7 +199,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             pieces,
             block: (destination_neurons / pieces).clamp(1, 16),
         };
-        self.pieces = (0..pieces).map(|_| Piece::<FIQ>::new(self.source_slots, destination_slots)).collect();
+        self.pieces = (0..pieces).map(|_| Piece::<FIQ, SM>::new(self.source_slots, destination_slots)).collect();
     }
 
     /// How many links the mapping holds
@@ -209,13 +209,13 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
 
     /// What the mapping holds in bytes: its record, its pieces and the lists that phase 5b makes
     pub(super) fn bytes_held(&self) -> usize {
-        core::mem::size_of::<Self>() + self.pieces.iter().map(Piece::<FIQ>::bytes_held).sum::<usize>()
+        core::mem::size_of::<Self>() + self.pieces.iter().map(Piece::<FIQ, SM>::bytes_held).sum::<usize>()
     }
 
     /// What a mapping always takes, whatever links it holds: its record and, for each piece, its bits and its notes
     pub(super) fn bytes_always(source_slots: usize, destination_slots: usize, destination_neurons: usize, most_links: u32) -> usize {
         let pieces = pieces_for(source_slots, destination_neurons, most_links).pieces;
-        core::mem::size_of::<Self>() + pieces * Piece::<FIQ>::bytes_always(source_slots, destination_slots)
+        core::mem::size_of::<Self>() + pieces * Piece::<FIQ, SM>::bytes_always(source_slots, destination_slots)
     }
 
     fn report(&self) -> LearnedMappingReport {
@@ -229,7 +229,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
     }
 
     /// Gives every link the weight of a new one, and no trace. Gives how many links there are, and that weight
-    pub(super) fn reset_weights(&mut self) -> (u64, f32) {
+    pub(super) fn reset_weights(&mut self) -> (u64, SM::Weight) {
         let weight = weight_of_new_synapse(&self.properties.rule);
         let mut links = 0;
         for piece in &mut self.pieces {
@@ -247,12 +247,16 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
     }
 }
 
-/// A piece of a learned mapping at the quantization of the brain
-pub(super) type Piece<FIQ> = LearnedPiece<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant, <FIQ as FeagiIndexQuantization>::SynapseIndexCountQuant>;
+/// A piece of a learned mapping at the quantization of the brain and of its synapse model
+pub(super) type Piece<FIQ, SM> = LearnedPiece<
+    <FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant,
+    <FIQ as FeagiIndexQuantization>::SynapseIndexCountQuant,
+    <SM as SMV2VPlasticDefinition>::Weight,
+>;
 
 /// All learned mappings of the connectome, in the order they were added
 pub struct RayonLearnedMappings<FIQ: FeagiIndexQuantization> {
-    pub(super) mappings: Vec<RayonLearnedMapping<FIQ>>,
+    pub(super) mappings: Vec<RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>>,
     /// Mappings that had refused a new link, which is when one is found full, and are gone, so what `learned_mappings_filled` counts never goes down
     pub(super) filled_removed: u32,
 }
@@ -290,13 +294,17 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
             .fold(self.filled_removed, |sum, mapping| sum.saturating_add(u32::from(mapping.was_ever_full)))
     }
 
-    pub(super) fn find(&self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&RayonLearnedMapping<FIQ>> {
+    pub(super) fn find(&self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>> {
         self.mappings
             .iter()
             .find(|mapping| mapping.source == source && mapping.destination == destination)
     }
 
-    pub(super) fn find_mut(&mut self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&mut RayonLearnedMapping<FIQ>> {
+    pub(super) fn find_mut(
+        &mut self,
+        source: Area<FIQ>,
+        destination: Area<FIQ>,
+    ) -> Option<&mut RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>> {
         self.mappings
             .iter_mut()
             .find(|mapping| mapping.source == source && mapping.destination == destination)
@@ -370,15 +378,15 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
 
 /// The links of a learned mapping, as `RayonConnectome::learned_links` lists them
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LearnedLinkReport {
+pub struct LearnedLinkReport<W: QuantizedDecimalUnwrappedTrait> {
     pub source_slot: u32,
     /// Birth number of the memory in the source slot the links belong to
     pub source_birth: u32,
     pub destination: u32,
     /// Birth number of the destination memory. 0 if the destination is not a memory area
     pub destination_birth: u32,
-    pub weight: f32,
-    pub trace: f32,
+    pub weight: W,
+    pub trace: W,
 }
 
 //endregion
@@ -455,7 +463,11 @@ fn sort_by_key(found: &mut [Candidate]) {
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// Runs one of the phases of learned links: borrows what they read, and gives the mappings, which they write
-    fn with_learned_reads(&mut self, current_burst: &BurstIndex, run: impl FnOnce(&mut Vec<RayonLearnedMapping<FIQ>>, &LearnedReads<'_, FIQ>)) {
+    fn with_learned_reads(
+        &mut self,
+        current_burst: &BurstIndex,
+        run: impl FnOnce(&mut Vec<RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>>, &LearnedReads<'_, FIQ>),
+    ) {
         let bursts_recorded = self.bursts_fired();
         let RayonConnectome {
             learned_mappings,
@@ -526,7 +538,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
-    fn tables(&self, mapping: &RayonLearnedMapping<FIQ>) -> Option<(&RayonTableCorticalElement<FIQ>, &RayonTableCorticalElement<FIQ>)> {
+    fn tables<SM: SMV2VPlasticDefinition>(
+        &self,
+        mapping: &RayonLearnedMapping<FIQ, SM>,
+    ) -> Option<(&RayonTableCorticalElement<FIQ>, &RayonTableCorticalElement<FIQ>)> {
         Some((
             self.table.cortical_lookups.get(mapping.source)?,
             self.table.cortical_lookups.get(mapping.destination)?,
@@ -672,7 +687,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
     }
 
     /// Phase 5b for one mapping
-    fn prepare(&self, mapping: &mut RayonLearnedMapping<FIQ>) {
+    fn prepare<SM: SMV2VPlasticDefinition>(&self, mapping: &mut RayonLearnedMapping<FIQ, SM>) {
         mapping.burst = None;
         mapping.lacks_links = false;
         let Some((source, destination)) = self.tables(mapping) else {
@@ -691,13 +706,13 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         };
         let mut internal = mapping.internal;
         internal.is_frozen |= is_frozen;
-        <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::process_model_axon_bundle_dynamics(
+        <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SM>>::process_model_axon_bundle_dynamics(
             self.current_burst,
             &mapping.properties,
             &mut internal,
             &mut mapping.scratch,
         );
-        <PlasticDynamics<FIQ> as LearningSynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::prepare_model_learning(
+        <PlasticDynamics<FIQ> as LearningSynapseCPUParallelDynamics<FIQ, SM>>::prepare_model_learning(
             &learning,
             &mapping.properties,
             &internal,
@@ -722,7 +737,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             destination_neurons
         };
         // New links. Only while the mapping learns, a new link would not start at 0, and a mapping that waits for reward has some
-        let makes_links = has_step && step_up > 0.0 && signal > 0.0;
+        let makes_links = has_step && step_up > SM::Weight::QUANT_ZERO && signal > 0.0;
         let destination_from_words = !destination_is_memory || counts_recalled_fires(window, self.temporal_depth(destination));
 
         let candidates = &mut mapping.scratch_candidates;
@@ -779,13 +794,13 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
     }
 
     /// Phase 5c for one mapping: its pieces in parallel
-    fn run_pieces(&self, mapping: &mut RayonLearnedMapping<FIQ>) {
+    fn run_pieces<SM: SMV2VPlasticDefinition>(&self, mapping: &mut RayonLearnedMapping<FIQ, SM>) {
         let (Some(burst), Some((source, destination))) = (mapping.burst, self.tables(mapping)) else {
             return;
         };
         with_neuron_model!(
             destination.neuron_model_quant_identifier,
-            NM => self.run_pieces_into::<<NM as MembranePotentialQuantization>::MembranePotentialQuant>(mapping, source, destination, burst),
+            NM => self.run_pieces_into::<SM, <NM as MembranePotentialQuantization>::MembranePotentialQuant>(mapping, source, destination, burst),
             _ => panic!("Unsupported QuantKind")
         );
         mapping.lacks_links = mapping
@@ -794,12 +809,12 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             .any(|piece| piece.scratch.missing.last().is_some_and(|missing| *missing > 0));
     }
 
-    fn run_pieces_into<DQ: RayonInputSlotQuant>(
+    fn run_pieces_into<SM: SMV2VPlasticDefinition, DQ: RayonInputSlotQuant>(
         &self,
-        mapping: &mut RayonLearnedMapping<FIQ>,
+        mapping: &mut RayonLearnedMapping<FIQ, SM>,
         source: &RayonTableCorticalElement<FIQ>,
         destination: &RayonTableCorticalElement<FIQ>,
-        burst: LearnedBurst,
+        burst: LearnedBurst<SM::Weight>,
     ) {
         let RayonLearnedMapping {
             source: source_area,
@@ -841,7 +856,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
 }
 
 /// What the pieces of a mapping share in phase 5c, and read only
-struct PieceRun<'a, FIQ: FeagiIndexQuantization> {
+struct PieceRun<'a, FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> {
     reads: &'a LearnedReads<'a, FIQ>,
     source: &'a RayonTableCorticalElement<FIQ>,
     destination: &'a RayonTableCorticalElement<FIQ>,
@@ -849,14 +864,14 @@ struct PieceRun<'a, FIQ: FeagiIndexQuantization> {
     destination_area: Area<FIQ>,
     place: usize,
     properties: &'a SMV2VPlasticDataAxonBundleProperties,
-    scratch: &'a SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
+    scratch: &'a SMV2VPlasticDataAxonBundleScratch<SM>,
     map: PieceMap,
-    burst: LearnedBurst,
+    burst: LearnedBurst<SM::Weight>,
     candidates: &'a LearnedScratch,
 }
 
-impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
-    fn step_pieces<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, pieces: &mut [Piece<FIQ>], per_item: usize) {
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> PieceRun<'_, FIQ, SM> {
+    fn step_pieces<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, pieces: &mut [Piece<FIQ, SM>], per_item: usize) {
         pieces
             .par_iter_mut()
             .enumerate()
@@ -866,7 +881,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
 
     /// Phase 5c for one piece: for each source that has links in it, free, send and learn, in this order for each link. Then the count of the
     /// links it lacks. It writes its own piece and the input slots of its own neurons. Without `LEARNS` the links only send
-    fn step<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, index: usize, piece: &mut Piece<FIQ>) {
+    fn step<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, index: usize, piece: &mut Piece<FIQ, SM>) {
         let (reads, burst) = (self.reads, &self.burst);
         let window = burst.window;
         piece.scratch.missing.clear();
@@ -946,7 +961,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                         // Send with the weight from before this burst
                         if let Some(source_potential) = source_potential.filter(|_| !burst.transmission.is_closed()) {
                             let mut passed = CorticalAreaNeuronPotential::<DQ>::QUANT_ZERO;
-                            <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::process_model_synapse_dynamics(
+                            <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SM>>::process_model_synapse_dynamics(
                                 source_potential,
                                 &mut passed,
                                 reads.current_burst,
@@ -972,7 +987,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                                     saw_fire(window, reads.train(&self.destination_area, destination))
                                 })
                             };
-                            let result = learn_synapse::<SMV2VPlasticFloat32Definition, AssociativePairs, S>(
+                            let result = learn_synapse::<SM, AssociativePairs, S>(
                                 self.scratch,
                                 &mut link.learning,
                                 FiredInWindow::new(source_fired_in_window, destination_fired_in_window),
@@ -1039,7 +1054,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> RayonLearnedMapping<FIQ, SM> {
     /// Phase 5d for one mapping: room is the limit minus links in use. If short, source candidates are served oldest first, then pieces in order.
     fn make_new_links(&mut self) {
         let Some(burst) = self.burst else {
@@ -1049,7 +1064,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         let in_use: u64 = self.pieces.iter().map(|piece| u64::from(piece.links_in_use)).sum();
         let room = u64::from(self.most_links).saturating_sub(in_use);
         let total: u64 = self.pieces.iter().map(|piece| piece.scratch.missing.last().copied().unwrap_or(0)).sum();
-        let running = |piece: &Piece<FIQ>, at: usize| piece.scratch.missing.get(at).copied().unwrap_or(0);
+        let running = |piece: &Piece<FIQ, SM>, at: usize| piece.scratch.missing.get(at).copied().unwrap_or(0);
         if total <= room {
             for piece in &mut self.pieces {
                 piece.give_below = candidates;
@@ -1058,7 +1073,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         } else {
             self.links_refused = self.links_refused.saturating_add(u32::try_from(total - room).unwrap_or(u32::MAX));
             self.was_ever_full = true;
-            let sum_at = |pieces: &[Piece<FIQ>], at: usize| -> u64 { pieces.iter().map(|piece| running(piece, at)).sum() };
+            let sum_at = |pieces: &[Piece<FIQ, SM>], at: usize| -> u64 { pieces.iter().map(|piece| running(piece, at)).sum() };
             // The first candidate that the room does not reach to the end of. The total is above the room, so there is one
             let (mut low, mut high) = (0, candidates - 1);
             while low < high {
@@ -1095,7 +1110,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
     }
 }
 
-impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> LearnedPiece<N, S> {
+impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> LearnedPiece<N, S, W> {
     /// How many links phase 5d gave this piece. A piece without destination candidates has counted nothing and was given nothing
     fn granted(&self) -> u64 {
         (if self.give_below == 0 {
@@ -1107,7 +1122,7 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> Learned
 
     /// Makes the links phase 5d gave this piece: all those of the source candidates before `give_below`, and `give_at` of those of the one at
     /// it, each source's new links in the order of the destination candidates
-    fn make_links(&mut self, sources: &[Candidate], burst: &LearnedBurst, share: usize, most_links: usize) {
+    fn make_links(&mut self, sources: &[Candidate], burst: &LearnedBurst<W>, share: usize, most_links: usize) {
         if self.give_below == 0 && self.give_at == 0 {
             return;
         }
@@ -1182,7 +1197,11 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> Learned
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// For checks: the links of the learned mapping between two areas, by source slot and then piece by piece, each in the order they were
     /// made. None if there is no such mapping
-    pub fn learned_links(&mut self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<Vec<LearnedLinkReport>> {
+    pub fn learned_links(
+        &mut self,
+        source: Area<FIQ>,
+        destination: Area<FIQ>,
+    ) -> Option<Vec<LearnedLinkReport<<SMV2VPlasticFloat32Definition as SMV2VPlasticDefinition>::Weight>>> {
         let mapping = self
             .learned_mappings
             .mappings

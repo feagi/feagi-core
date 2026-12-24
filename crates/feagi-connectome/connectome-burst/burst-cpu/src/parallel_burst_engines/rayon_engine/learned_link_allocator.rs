@@ -13,7 +13,7 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCortic
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::plastic_generator_parameters;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticQuantEnum};
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -32,6 +32,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             delay,
             most_links,
         } = step;
+        let SMV2VPlasticQuantEnum::Float32(properties) = properties;
 
         //region Checks, which change nothing
         let source = self.area_details(&source_index)?;
@@ -82,7 +83,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                 plan.longest_delay,
                 old_ring,
             ))
-            .bytes(RayonLearnedMapping::<FIQ>::bytes_always(
+            .bytes(RayonLearnedMapping::<FIQ, SMV2VPlasticFloat32Definition>::bytes_always(
                 source_slots,
                 destination_slots,
                 destination_neurons,
@@ -139,13 +140,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Takes the learned mappings at either end of the area, which is not in the allocator any more. The slots they took at a destination that
     /// stays are given back and the mappings behind them move down by one place. Their sources that stay count their links again
     pub(super) fn remove_learned_mappings_of(&mut self, area: Area<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        self.remove_learned_mappings_where(|mapping| mapping.source == area || mapping.destination == area, Some(area), data)
+        self.remove_learned_mappings_where(|source, destination| source == area || destination == area, Some(area), data)
     }
 
-    /// Takes every learned mapping that is picked, as [`Self::remove_learned_mappings_of`] does. `gone_area` is not in the allocator any more
+    /// Takes every learned mapping that is picked by its source and destination, as [`Self::remove_learned_mappings_of`] does. `gone_area` is not in the allocator any more
     pub(super) fn remove_learned_mappings_where(
         &mut self,
-        is_picked: impl Fn(&RayonLearnedMapping<FIQ>) -> bool,
+        is_picked: impl Fn(Area<FIQ>, Area<FIQ>) -> bool,
         gone_area: Option<Area<FIQ>>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
@@ -153,7 +154,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let mappings = &mut data.learned_mappings;
         let mut place = 0;
         while place < mappings.mappings.len() {
-            if is_picked(&mappings.mappings[place]) {
+            let mapping = &mappings.mappings[place];
+            if is_picked(mapping.source, mapping.destination) {
                 let mapping = mappings.mappings.remove(place);
                 mappings.filled_removed += u32::from(mapping.was_ever_full);
                 gone.push((mapping.source, mapping.destination, mapping.place));

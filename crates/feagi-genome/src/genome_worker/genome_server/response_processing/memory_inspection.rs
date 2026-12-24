@@ -104,7 +104,7 @@ fn source_item<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, seen: M
 
 /// The strongest link first
 fn links_item<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, with: MemoryLinksWith, page: u32) -> MemoryLinksItem {
-    let place = |link: &MemoryLink| match link.other_end {
+    let place = |link: &MemoryLink<u32, f32>| match link.other_end {
         MemoryLinkEnd::Memory(place) | MemoryLinkEnd::Neuron(place) => place,
     };
     let mut links = with.links;

@@ -12,7 +12,7 @@ use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
+    SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -397,7 +397,7 @@ pub struct ConnectomeReshapeStepLearnedMappingAdd<FIQ: FeagiIndexQuantization> {
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// The settings of a plastic axon bundle. `is_associative` must be on, and `start_weight` does nothing here: a new link starts with the
     /// size of one learning step
-    pub properties: SMV2VPlasticDataAxonBundleProperties,
+    pub properties: SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
     /// When what its links pass on arrives
     pub delay: SynapticDelay,
     /// The most links it holds. None: the default, which is in `learned_links.rs`
@@ -433,7 +433,7 @@ pub struct ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ: FeagiIndexQua
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// As in [`ConnectomeReshapeStepLearnedMappingAdd`]
-    pub properties: SMV2VPlasticDataAxonBundleProperties,
+    pub properties: SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
     pub delay: SynapticDelay,
 }
 

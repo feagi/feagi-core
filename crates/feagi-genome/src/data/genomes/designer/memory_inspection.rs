@@ -4,14 +4,14 @@ use super::*;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::MemoryAreaReport;
 use feagi_connectome::connectome_burst::burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoryAnswer,
-    MemoryLink, MemoryLinkRange, MemoryPatternNeuron, MemoryReport, MEMORIES_REPLY_CAPACITY, MEMORY_LINKS_REPLY_CAPACITY,
-    MEMORY_NEURONS_REPLY_CAPACITY,
+    MemoryLink, MemoryLinkEnd, MemoryLinkRange, MemoryLinksQuantEnum, MemoryPatternNeuron, MemoryReport, MEMORIES_REPLY_CAPACITY,
+    MEMORY_LINKS_REPLY_CAPACITY, MEMORY_NEURONS_REPLY_CAPACITY,
 };
 use std::ops::Range;
 
@@ -44,14 +44,14 @@ pub(crate) struct MemoriesHeld {
 pub(crate) struct MemorySourceSeen {
     pub(crate) source: CorticalIdentifier,
     /// The neurons that fired there, in no order. None if the connectome does not keep them
-    pub(crate) neurons: Option<Vec<MemoryPatternNeuron>>,
+    pub(crate) neurons: Option<Vec<MemoryPatternNeuron<u32>>>,
 }
 
 /// The links of a memory with one other area
 pub(crate) struct MemoryLinksWith {
     pub(crate) other: CorticalIdentifier,
     /// In no order
-    pub(crate) links: Vec<MemoryLink>,
+    pub(crate) links: Vec<MemoryLink<u32, f32>>,
 }
 
 pub(crate) struct MemoryDetail {
@@ -213,7 +213,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         area: CorticalIdentifier,
         birth_number: u32,
         source: CorticalIdentifier,
-    ) -> Result<Option<Vec<MemoryPatternNeuron>>, InspectMemoryError<FIQ>> {
+    ) -> Result<Option<Vec<MemoryPatternNeuron<u32>>>, InspectMemoryError<FIQ>> {
         let (index, source) = (self.engine_index_of(area)?, self.engine_index_of(source)?);
         let mut seen = None;
         self.read_all_places(
@@ -226,7 +226,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let Some(held) = found(answer.0, area)? else {
                     return Ok(0);
                 };
-                seen.get_or_insert_with(Vec::new).extend_from_slice(&held.neurons);
+                let neurons = held.neurons.iter().map(|seen| MemoryPatternNeuron {
+                    bursts_before_last: seen.bursts_before_last,
+                    neuron: seen.neuron.quant_to_u32_unchecked(),
+                });
+                seen.get_or_insert_with(Vec::new).extend(neurons);
                 Ok(held.places)
             },
         )
@@ -272,7 +276,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         birth_number: u32,
         other: CorticalIdentifier,
         is_incoming: bool,
-        links: &mut Vec<MemoryLink>,
+        links: &mut Vec<MemoryLink<u32, f32>>,
     ) -> Result<bool, InspectMemoryError<FIQ>> {
         let (index, other) = (self.engine_index_of(area)?, self.engine_index_of(other)?);
         self.read_all_places(
@@ -288,8 +292,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let ConnectomeEditResultantEnum::QueryMemoryLinks(answer) = reply else {
                     return Err(InspectMemoryError::unexpected());
                 };
-                let held = found(answer.0, area)?;
-                links.extend_from_slice(&held.links);
+                // The one place where weights leave the type the connectome keeps them in
+                let Some(MemoryLinksQuantEnum::Float32(held)) = found(answer.0, area)? else {
+                    return Ok(0);
+                };
+                links.extend(held.links.iter().map(|link| MemoryLink {
+                    other_end: match link.other_end {
+                        MemoryLinkEnd::Memory(birth_number) => MemoryLinkEnd::Memory(birth_number),
+                        MemoryLinkEnd::Neuron(neuron) => MemoryLinkEnd::Neuron(neuron.quant_to_u32_unchecked()),
+                    },
+                    weight: link.weight.quant_to_f32(),
+                }));
                 Ok(held.places)
             },
         )

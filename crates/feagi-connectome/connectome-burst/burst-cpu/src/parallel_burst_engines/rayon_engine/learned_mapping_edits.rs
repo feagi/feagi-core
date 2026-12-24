@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::plastic_generator_parameters;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticQuantEnum};
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepLearnedMappingRemove<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>
@@ -34,7 +34,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         }
 
         // Nothing below can fail unless the connectome is already corrupted
-        self.remove_learned_mappings_where(|mapping| mapping.source == source && mapping.destination == destination, None, data)?;
+        self.remove_learned_mappings_where(|from, to| from == source && to == destination, None, data)?;
         Ok(ConnectomeReshapeResultantLearnedMappingRemove)
     }
 }
@@ -53,6 +53,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             properties,
             delay,
         } = step;
+        let SMV2VPlasticQuantEnum::Float32(properties) = properties;
 
         //region Checks, which change nothing
         let ends = [source_index, destination_index];
