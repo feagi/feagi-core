@@ -473,4 +473,48 @@ mod tests {
             resize_by_steps(neurons, delay, has_twin);
         }
     }
+
+    /// The limit is what the brain holds now
+    fn fill(brain: &mut Brain) {
+        let held = brain.engine.rayon_data.estimate_held().needed();
+        brain.engine.connectome_allocator.set_most_bytes(held);
+    }
+
+    #[test]
+    fn a_delayed_mapping_into_a_large_area_comes_back_after_a_shrink_at_the_limit() {
+        let delay = SynapticDelay::new(8).unwrap();
+        let mut brain = Brain::without_chance();
+        brain.add(INPUT, 4, Kind::Relay, 1.0);
+        brain.add(OTHER, 200, Kind::Relay, 1.0);
+        brain.link_delayed(INPUT, OTHER, delay);
+        fill(&mut brain);
+        brain.try_remove_bundle(brain.links[0].bundle).unwrap();
+        let step = brain.resize_step(INPUT, 3);
+        brain.try_resize_detached(step, INPUT, 3).unwrap();
+        add(&mut brain, &[(INPUT, OTHER, delay.bursts(), false)]).unwrap();
+        brain.check_integrity();
+    }
+
+    /// Learned mappings are added one at a time, before the other mappings, so the mappings find the buffers the learned one made
+    #[test]
+    fn delayed_mappings_into_a_large_area_come_back_one_step_after_another_after_a_shrink_at_the_limit() {
+        let delay = SynapticDelay::new(3).unwrap();
+        let learned = props(3, 1, 1, 1, PlasticityMode::CoFiring);
+        let mut brain = Brain::without_chance();
+        brain.add(INPUT, 4, Kind::Input, 1.0);
+        brain.add_memory(MEMORY, 2);
+        brain.add_memory_input(MEMORY, INPUT);
+        brain.add(OTHER, 200, Kind::Relay, 1.0);
+        try_learned(&mut brain, MEMORY, OTHER, learned.clone(), delay, None).unwrap();
+        brain.link_delayed(INPUT, OTHER, delay);
+        fill(&mut brain);
+        brain.try_remove_bundle(brain.links[0].bundle).unwrap();
+        let (source_index, destination_index) = (brain.area(MEMORY), brain.area(OTHER));
+        edit(&mut brain.engine, ConnectomeReshapeStepLearnedMappingRemove { source_index, destination_index }.into());
+        let step = brain.resize_step(OTHER, 199);
+        brain.try_resize_detached(step, OTHER, 199).unwrap();
+        try_learned(&mut brain, MEMORY, OTHER, learned, delay, None).unwrap();
+        add(&mut brain, &[(INPUT, OTHER, delay.bursts(), false)]).unwrap();
+        brain.check_integrity();
+    }
 }

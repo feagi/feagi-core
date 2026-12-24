@@ -3,8 +3,7 @@
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::learned_links::{RayonLearnedMapping, DEFAULT_MOST_LEARNED_LINKS};
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, number_neurons};
-use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_input_slot;
+use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantLearnedMappingAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
     ConnectomeReshapeStepLearnedMappingAdd,
@@ -68,22 +67,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         let mut learned = destination.learned_incoming.clone();
         learned.push(delay);
         let plan = self.plan_input_slots_with(&destination_index, &learned, data)?;
-        let old_ring = data.delayed_inputs.ring_length_of(
-            data.table_cortical
-                .cortical_lookups
-                .get(destination_index)
-                .and_then(|area| area.delayed_inputs),
-        );
-        let mut needed = data
-            .estimate_held()
-            .items(plan.additional_slots, bytes_per_input_slot(plan.level))
-            .bytes(bytes_of_new_rings(
-                plan.level,
-                plan.inputs_per_neuron.len(),
-                plan.slots.len(),
-                plan.longest_delay,
-                old_ring,
-            ))
+        let mut needed = Self::add_layout_bytes(data.estimate_held(), &destination_index, &plan, data)
             .bytes(RayonLearnedMapping::<FIQ>::bytes_always(
                 source_slots,
                 destination_slots,
