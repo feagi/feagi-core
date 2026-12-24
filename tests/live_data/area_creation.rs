@@ -274,7 +274,6 @@ fn registrations_over_rest_that_come_together_are_all_answered() {
     stop_brain(worker);
 }
 
-/// Whether it is answered or cut off depends on how far it got. The brain stops either way
 #[test]
 fn a_brain_stops_while_a_health_check_waits_for_a_busy_genome_manager() {
     let (zenoh, rest) = (free_address(), free_address());
@@ -298,6 +297,7 @@ fn a_brain_stops_while_a_health_check_waits_for_a_busy_genome_manager() {
     assert!(asked.elapsed() >= Duration::from_millis(90), "the genome manager was not busy");
 }
 
+/// Whether it is answered or cut off depends on how far it got. The brain stops either way
 #[test]
 fn a_brain_stops_while_a_registration_over_rest_waits() {
     let (_, rest, worker) = start_rest_brain();
