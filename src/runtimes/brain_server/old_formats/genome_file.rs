@@ -8,6 +8,8 @@ use feagi_genome::genome_worker::genome_server::requests::categories::genome_fil
 use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
 use serde::Serialize;
 
+/// What a downloaded region is to be called, as the old FEAGI did
+const REGION_FILE_NAME: &str = "feagi_region.genome";
 /// The type of a genome file
 const GENOME_CONTENT_TYPE: &str = "application/vnd.feagi.genome";
 const GENOME_ID_REFUSED: &str =
@@ -52,7 +54,10 @@ impl OldCalls for GenomeFileRequestCategory {
             }
             _ => {
                 return match response {
-                    R::ReadDownload(Ok(reply)) => RestReply::File { content_type: GENOME_CONTENT_TYPE, bytes: reply.bytes },
+                    R::ReadDownload(Ok(reply)) => RestReply::File { content_type: GENOME_CONTENT_TYPE, file_name: None, bytes: reply.bytes },
+                    R::ReadDownloadRegion(Ok(reply)) => {
+                        RestReply::File { content_type: GENOME_CONTENT_TYPE, file_name: Some(REGION_FILE_NAME), bytes: reply.bytes }
+                    }
                     other => RestReply::AsMessage(other),
                 }
             }
@@ -128,7 +133,7 @@ impl WriteRefusal<GenomeFileError> for OldFormats {
             E::EngineGone | E::CannotSave | E::CannotWriteFile => 500,
             E::NoGenome | E::GenomeLoading => 409,
             E::NotImplemented => 501,
-            E::FileNameNotAllowed | E::WouldOverwriteAnotherFile | E::NoDataFolder => 400,
+            E::RegionIdMissing | E::UnknownRegion | E::FileNameNotAllowed | E::WouldOverwriteAnotherFile | E::NoDataFolder => 400,
         };
         file_refusal(status, error, error.to_string())
     }
