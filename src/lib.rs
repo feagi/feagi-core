@@ -26,6 +26,9 @@ pub mod connectome {
     pub mod burst_basis {
         pub use feagi_connectome::connectome_burst::burst_basis::{burst_engine, connectome_editing, multi_engine, neuron_io};
     }
+
+    #[cfg(feature = "burst-esp32")]
+    pub use feagi_connectome::connectome_burst::burst_esp32;
 }
 
 /// Genome files, their storage and how to build one
