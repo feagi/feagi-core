@@ -1092,6 +1092,47 @@ fn the_health_check_says_which_part_of_the_genome_changed() {
     changes("a region", "PUT", "/v1/region/region", json!({"region_id": region, "title": "Renamed"}), &["brain_regions_hash"]);
     changes("a rate", "POST", "/v1/burst_engine/simulation_timestep", json!({"simulation_timestep": 0.002}), &[]);
 
+    // A memory area, with a twin and learned synapses: without a change, two health checks give the same hashes
+    let create = json!({"cortical_name": "Memory", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [9, 2, 3], "brain_region_id": region, "sub_group_id": "MEMORY"});
+    let (status, memory) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+    assert_eq!(status, 200, "{memory}");
+    let memory = memory["cortical_id"].as_str().unwrap().to_string();
+    // Two of each, as a map of one entry has only one order
+    let create = json!({"cortical_name": "Second", "cortical_dimensions": [2, 2, 1], "coordinates_3d": [12, 2, 3], "brain_region_id": region});
+    let (status, second) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+    assert_eq!(status, 200, "{second}");
+    let second = second["cortical_id"].as_str().unwrap().to_string();
+    for (source, destination, rule, plastic) in [
+        (&id, &memory, "episodic_memory", false),
+        (&second, &memory, "episodic_memory", false),
+        (&memory, &id, "associative_memory", true),
+        (&memory, &second, "associative_memory", true),
+    ] {
+        let rules = json!([{"morphology_id": rule, "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": plastic,
+            "plasticity_constant": 1.0, "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "plasticity_window": 5, "synaptic_delay_bursts": 1}]);
+        let body = json!({"src_cortical_area": source, "dst_cortical_area": destination, "mapping_string": rules});
+        let (status, reply) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+        assert_eq!(status, 200, "{rule}: {reply}");
+    }
+    let synapses = || call(address, "GET", "/v1/system/health_check", None).1["synapse_count"].as_u64();
+    let start = Instant::now();
+    while synapses().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60), "the learned synapses were never counted");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = hashes();
+    for _ in 0..8 {
+        assert_eq!(hashes(), first);
+    }
+    // What a memory area says it plays and has learned is no setting, so an edit that names it is refused like any such key
+    let read = properties(address, &memory);
+    for key in ["memory_twin_areas", "associative_mappings"] {
+        let named = &read["properties"][key];
+        assert!(named.is_object(), "{read}");
+        assert_eq!(edit_area(address, &json!({"cortical_id": memory, key: named})), (400, not_supported(key)));
+    }
+    assert_eq!(edit_area(address, &json!({"cortical_id": memory, "properties": read["properties"]})), (400, not_supported("properties")));
+
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }
@@ -1235,6 +1276,93 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
     assert_eq!(call(address, "GET", "/v1/connectome/synapse_count", None), before);
     // Under its own name the rule of the new core connects any sizes
     assert_eq!(map(&smaller, "Projector").0, 200);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// More learned mappings than the engine gives in one answer: the read that waits and the health check, which doesn't, count them all
+#[test]
+fn learned_synapse_counts_go_past_one_reply() {
+    const POWER: &str = "X19fcG93ZXI=";
+    // One more than a page of 128 would do; 12 memory areas toward 11 areas
+    const MEMORIES: usize = 12;
+    const DESTINATIONS: usize = 11;
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let health = || call(address, "GET", "/v1/system/health_check", None).1;
+    let start = Instant::now();
+    while health()["synapse_count"].as_u64().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60), "the brain never got ready");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // An area of the essentials brain that Power already fires, and the region it is in, where the new areas go
+    let (_, pairs) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    let fed = pairs.as_array().unwrap().iter().find(|pair| pair[0] == json!(POWER)).expect("power has a mapping")[1].clone();
+    let (_, members) = call(address, "GET", "/v1/region/regions_members", None);
+    let region = members.as_object().unwrap().iter()
+        .find(|(_, region)| region["areas"].as_array().is_some_and(|areas| areas.contains(&fed)))
+        .expect("it is in a region").0.clone();
+    let source = fed.as_str().unwrap().to_string();
+    let area = |name: String, column: usize, memory: bool| {
+        let mut create = json!({"cortical_name": name, "cortical_dimensions": [1, 1, 1], "coordinates_3d": [column * 3, 20, 0], "brain_region_id": region});
+        if memory {
+            create["sub_group_id"] = json!("MEMORY");
+        }
+        let (status, reply) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+        assert_eq!(status, 200, "{reply}");
+        reply["cortical_id"].as_str().unwrap().to_string()
+    };
+    let map = |source: &str, destination: &str, rule: &str, plastic: bool| {
+        let rules = json!([{"morphology_id": rule, "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": plastic,
+            "plasticity_constant": 1.0, "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "plasticity_window": 5, "synaptic_delay_bursts": 1}]);
+        let body = json!({"src_cortical_area": source, "dst_cortical_area": destination, "mapping_string": rules});
+        let (status, reply) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+        assert_eq!(status, 200, "{rule}: {reply}");
+    };
+    // The source fires every destination in each burst, so each memory area holds one memory with one synapse to each
+    let destinations: Vec<String> = (0..DESTINATIONS).map(|number| area(format!("To {number}"), number + 1, false)).collect();
+    for destination in &destinations {
+        map(&source, destination, "All to All", false);
+    }
+    let wired = call(address, "GET", "/v1/connectome/synapse_count", None).1.as_u64().unwrap();
+    let memories: Vec<String> = (0..MEMORIES).map(|number| area(format!("Memory {number}"), number + 20, true)).collect();
+    for memory in &memories {
+        map(&source, memory, "episodic_memory", false);
+        for destination in &destinations {
+            map(memory, destination, "associative_memory", true);
+        }
+    }
+    let wanted = wired + (MEMORIES * DESTINATIONS) as u64;
+
+    // Only health checks from here, which take what they asked for before and wait for nothing
+    let start = Instant::now();
+    let mut held = 0;
+    while held < 20 {
+        let count = health()["synapse_count"].as_u64();
+        held = if count == Some(wanted) { held + 1 } else { 0 };
+        assert!(start.elapsed() < Duration::from_secs(60), "health gives {count:?}, not {wanted}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The reads that wait
+    assert_eq!(call(address, "GET", "/v1/connectome/synapse_count", None).1, json!(wanted));
+    for memory in &memories {
+        let (status, reply) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": memory})));
+        assert_eq!(status, 200, "{reply}");
+        let learned = reply["properties"]["associative_mappings"].as_object().unwrap();
+        assert_eq!(learned.len(), DESTINATIONS, "{reply}");
+        assert!(learned.values().all(|mapping| mapping["synapse_count"] == json!(1)), "{reply}");
+    }
 
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");

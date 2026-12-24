@@ -79,6 +79,8 @@ fn a_learned_connection_is_added_changed_and_removed_while_the_brain_runs() {
     // The source of the memory area fires in every burst, so its links are made soon
     let to = source;
     let (counts, pairs) = (brain.engine_counts(), brain.mapping_pairs());
+    // Read before the mapping is there, as links can be made from then on
+    let wired = brain.area_properties(&to)["incoming_synapse_count"].as_u64().unwrap();
     let reply = brain.edit_mapping_properties(&memory, &to, json!([learned_rule()])).unwrap();
     assert_eq!((&reply["apply_mode"], &reply["synapse_count"]), (&json!("rebuilt"), &json!(0)));
     assert!(brain.mapping_pairs().contains(&[memory.clone(), to.clone()]));
@@ -88,6 +90,10 @@ fn a_learned_connection_is_added_changed_and_removed_while_the_brain_runs() {
     assert_has(&rules[0], &learned_rule());
     assert_has(&rules[0], &json!({"plasticity_mode": "stdp"}));
 
+    let read_before = brain.area_properties(&memory)["properties"].clone();
+    // The brain runs, so synapses may have formed by the time it is read
+    assert_eq!(read_before["associative_mappings"][&to]["synapse_limit"], 1_000_000);
+    assert!(read_before["associative_mappings"][&to]["synapse_count"].is_u64());
     let start = Instant::now();
     while links(&mut brain, &memory, &to) == 0 {
         assert!(start.elapsed() < WAIT_LIMIT, "no link was made");
@@ -97,6 +103,15 @@ fn a_learned_connection_is_added_changed_and_removed_while_the_brain_runs() {
     brain.freeze_mapping(&memory, &to, true).unwrap();
     let held = links(&mut brain, &memory, &to);
     assert!(held > 0);
+    let learned = brain.area_properties(&memory)["properties"]["associative_mappings"][&to].clone();
+    assert_eq!(learned, json!({"synapse_count": held, "synapse_limit": 1_000_000}));
+    let rules = brain.mapping_rules(&memory, &to);
+    // Learned synapses count wherever synapses are counted
+    assert_eq!(brain.area_properties(&to)["incoming_synapse_count"], json!(wired + u64::from(held)));
+    // The source is the key, and the area the memory plays it on is the value
+    let twins = brain.area_properties(&memory)["properties"]["memory_twin_areas"].clone();
+    let twin = twins[&to].as_str().expect("the source has a twin").to_string();
+    assert!(brain.mapping_pairs().contains(&[memory.clone(), twin]));
 
     // What was read can be sent back
     let read = json!(rules);

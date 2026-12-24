@@ -83,7 +83,7 @@ impl HealthReporter {
             neuron_count: summary.map(|summary| to_i64(summary.neurons)),
             memory_neuron_count: None,
             regular_neuron_count: None,
-            synapse_count: summary.map(|summary| to_i64(summary.synapses)),
+            synapse_count: summary.and_then(|summary| summary.synapses).map(to_i64),
             estimated_brain_size_in_MB: None,
             genome_num: is_loaded.then_some(GENOMES_LOADED),
             genome_timestamp: summary.map(|summary| to_i64(since_epoch(summary.genome_loaded_at).as_secs())),
@@ -155,7 +155,7 @@ mod tests {
         BrainSummary {
             cortical_areas,
             neurons: 12,
-            synapses: 34,
+            synapses: Some(34),
             simulation_timestep: Duration::from_millis(20),
             burst_engine_answers: true,
             genome_loaded_at: UNIX_EPOCH + Duration::from_secs(56),

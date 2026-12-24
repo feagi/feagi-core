@@ -2,6 +2,7 @@ use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::brain_summary::{answer_brain_summary, BrainSummaryResponder};
+use crate::genome_worker::genome_server::learned_synapse_counts::LearnedSynapseCountsAsker;
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
@@ -56,6 +57,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 {
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let mut burst_metrics = BurstMetricsAsker::new(connectome.clone());
+    let mut learned_counts = LearnedSynapseCountsAsker::new(connectome.clone());
     let mut designer_genome = match GenomeDesigner::new_from_lite_or_full(initial_genome, connectome).await {
         Ok(designer_genome) => designer_genome,
         Err(error) => {
@@ -78,6 +80,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 
         // Looking is not work, or the loop would never sleep
         burst_metrics.look(std::time::Instant::now(), designer_genome.get_target_frequency().duration_between_ticks());
+        learned_counts.look(&mut designer_genome);
         // Asks the engine, through the requester of the designer, only when the number of mappings that ran full changed
         learned_mapping_log.look(burst_metrics.newest().map(|metrics| metrics.learned_mappings_filled), &mut designer_genome).await;
 
@@ -100,7 +103,13 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= training_response(&training).await;
         busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&mut designer_genome));
         if let Some(brain_summary) = &brain_summary {
-            busy |= answer_brain_summary(brain_summary, &designer_genome, &burst_metrics, genome_loaded_at).await;
+            if answer_brain_summary(brain_summary, &designer_genome, &burst_metrics, genome_loaded_at).await {
+                busy = true;
+                // For the next health check, as this one does not wait
+                if !designer_genome.get_learned_mappings().is_empty() {
+                    learned_counts.ask();
+                }
+            }
         }
 
         if !busy {

@@ -15,7 +15,9 @@ use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-    ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport,
+    ConnectomeEditQueryLearnedSynapseCounts,
+    ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport, LearnedSynapseCounts,
+    LEARNED_SYNAPSES_REPLY_CAPACITY,
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
@@ -23,6 +25,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
 };
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use feagi_basis::feagi_id::feagi_id::FeagiID;
+use feagi_basis::feagi_warn;
+use feagi_basis::observability::component;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::modulator::ModulatorContainer;
@@ -92,6 +96,10 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)>,
     pub memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
     pub learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
+    /// The synapses each learned mapping had when last asked, and its synapse limit
+    learned_counts: HashMap<CorticalMappingLearnedMappingIdentifier, (FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)>,
+    learned_counts_failed: bool,
+    learned_counts_read: bool,
     pub modulators: HashMap<ModulatorID, ModulatorContainer>,
     /// Where the connectome has each modulator, from when they were last sent. So that it knows which of them go on
     modulator_places: HashMap<ModulatorID, usize>,
@@ -103,6 +111,37 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     areas_used_by_agents: HashMap<u32, Vec<CorticalIdentifier>>,
 }
 
+
+/// A walk over the engine's learned mappings, a range at a time, keeping the counts of each by the engine indexes of its areas
+pub(crate) struct LearnedSynapseCountsWalk<FIQ: FeagiIndexQuantization> {
+    /// Where the next range starts
+    next: u32,
+    #[allow(clippy::type_complexity)]
+    counts: HashMap<
+        (EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+        (FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant),
+    >,
+}
+
+impl<FIQ: FeagiIndexQuantization> Default for LearnedSynapseCountsWalk<FIQ> {
+    fn default() -> Self {
+        Self { next: 0, counts: HashMap::new() }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> LearnedSynapseCountsWalk<FIQ> {
+    /// The question for the next range
+    pub(crate) fn query(&self) -> ConnectomeEditQueryLearnedSynapseCounts {
+        ConnectomeEditQueryLearnedSynapseCounts { mappings: self.next..self.next + LEARNED_SYNAPSES_REPLY_CAPACITY as u32 }
+    }
+
+    /// Takes the reply to [`Self::query`]. False once the list has ended, as the range was not full
+    pub(crate) fn take(&mut self, reply: &[LearnedSynapseCounts<FIQ>]) -> bool {
+        self.counts.extend(reply.iter().map(|held| ((held.source, held.destination), (held.count, held.limit))));
+        self.next += LEARNED_SYNAPSES_REPLY_CAPACITY as u32;
+        reply.len() == LEARNED_SYNAPSES_REPLY_CAPACITY
+    }
+}
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     
@@ -147,6 +186,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             mappings_voxel_to_voxel: HashMap::new(),
             memory_inputs: HashMap::new(),
             learned_mappings: HashMap::new(),
+            learned_counts: HashMap::new(),
+            learned_counts_failed: false,
+            learned_counts_read: false,
             modulators,
             modulator_places: HashMap::new(),
             is_engine_damaged: false,
@@ -779,6 +821,49 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(FeagiRequestResponseError::UnexpectedResponse.into());
         };
         Ok(answer.0)
+    }
+
+    /// Asks the engine how many synapses the learned mappings have, a range of them at a time. On an error the last counts stay,
+    /// and the log says so once
+    pub(crate) async fn refresh_learned_synapse_counts(&mut self) {
+        if self.learned_mappings.is_empty() {
+            self.learned_counts.clear();
+            return;
+        }
+        let mut walk = LearnedSynapseCountsWalk::default();
+        loop {
+            let Ok(ConnectomeEditResultantEnum::QueryLearnedSynapseCounts(reply)) = self.request_edit(walk.query().into()).await else {
+                return self.learned_synapse_counts_not_read();
+            };
+            if !walk.take(&reply.0) {
+                break;
+            }
+        }
+        self.keep_learned_synapse_counts(walk);
+    }
+
+    /// Takes what a walk over all ranges read as the counts from now on
+    pub(crate) fn keep_learned_synapse_counts(&mut self, walk: LearnedSynapseCountsWalk<FIQ>) {
+        self.learned_counts_failed = false;
+        self.learned_counts_read = true;
+        let index_of = |id: &CorticalIdentifier| self.cortical_areas.get(id).map(|(_, context)| context.cortical_area_index);
+        self.learned_counts = self
+            .learned_mappings
+            .keys()
+            .filter_map(|pair| Some((*pair, *walk.counts.get(&(index_of(&pair.source)?, index_of(&pair.destination)?))?)))
+            .collect();
+    }
+
+    pub(crate) fn learned_synapse_counts_not_read(&mut self) {
+        if !self.learned_counts_failed {
+            self.learned_counts_failed = true;
+            feagi_warn!(component::GENOME, "The engine did not give the learned synapse counts, so the last ones are shown");
+        }
+    }
+
+    /// Whether the learned synapse counts are known: there is no learned mapping, or the engine has answered once
+    pub(crate) fn knows_learned_synapse_counts(&self) -> bool {
+        self.learned_mappings.is_empty() || self.learned_counts_read
     }
 
     /// Adds a mapping entry to only the connectome, giving the axon bundle index it is stored under there

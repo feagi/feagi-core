@@ -5,6 +5,7 @@
 pub mod brain_summary;
 pub mod change_hashes;
 pub(crate) mod burst_metrics;
+mod learned_synapse_counts;
 pub(crate) mod learned_mapping_log;
 pub mod requests;
 pub mod worker_builder;
