@@ -81,7 +81,6 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     /// The old brain waits to be dropped, until whoever connects bodies heard that its areas are gone
     replacing: Option<Replacing>,
-    /// The block that waits to be added, and the history of those before it
     /// There is no brain because it was reset, and not because of a failure
     was_reset: bool,
 }

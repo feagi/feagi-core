@@ -206,12 +206,15 @@ fn reply<FIQ: FeagiIndexQuantization>(
             port_encoding: region.port_encoding,
         })
         .collect();
+    // The areas come out of a map, in no fixed order
+    let mut skipped_existing_areas: Vec<String> = report.used_areas.iter().map(|id| id.to_base_64().to_string()).collect();
+    skipped_existing_areas.sort_unstable();
     CreateAmalgamationDestinationFeagiRequestMessageResponse {
         message: "Amalgamation confirmed".to_string(),
         post_merge_brain_region_count: brain_regions.len() as u64,
         post_merge_cortical_area_total: designer.get_cortical_areas().len() as u64,
         brain_regions,
-        skipped_existing_areas: report.used_areas.iter().map(|id| id.to_base_64().to_string()).collect(),
+        skipped_existing_areas,
         imported_new_area_count: report.added_areas.len() as u64,
         guest_cortical_area_count: report.areas_of_block,
         guest_custom_memory_id_remap_count: report.new_area_ids.len() as u64,
@@ -222,6 +225,5 @@ fn reply<FIQ: FeagiIndexQuantization>(
         created_sub_region_count: report.sub_regions,
         modulator_notices: report.notices,
         imported_modulator_count: report.modulators_added,
-        imported_classifier_count: 0,
     }
 }

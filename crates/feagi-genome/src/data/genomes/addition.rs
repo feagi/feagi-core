@@ -84,8 +84,8 @@ pub(crate) struct AdditionReport {
     pub connections_left_out: u64,
     pub rules_added: u64,
     pub rules_already_there: u64,
-    pub sub_regions: u64,
-    pub modulators_added: u64,
+    pub sub_regions: u32,
+    pub modulators_added: u32,
     pub notices: Vec<String>,
     /// Names of the areas that are on a port list but were not added
     pub dropped_ports: Vec<String>,
@@ -193,7 +193,7 @@ pub(crate) fn prepare_addition<FIQ: FeagiIndexQuantization>(
 
     let root_description = root_brain_region.metadata.description.clone();
     let (mut regions, region_ids) = plan_regions::<FIQ>(inner_brain_regions, block_root, root_description, request)?;
-    report.sub_regions = regions.len() as u64 - 1;
+    report.sub_regions = u32::try_from(regions.len() - 1).unwrap_or(u32::MAX);
     for region in regions.values_mut() {
         region.ports = renamed_ports(&region.ports, &targets, &of_block, &mut report.dropped_ports);
     }
@@ -346,7 +346,7 @@ pub(crate) fn prepare_addition<FIQ: FeagiIndexQuantization>(
     report.new_area_ids = report.added_areas.iter().copied().filter(is_new_id).collect();
     report.rules_added = rules.added.len() as u64;
     report.rules_already_there = rules.already_there.len() as u64;
-    report.modulators_added = added_modulators.len() as u64;
+    report.modulators_added = u32::try_from(added_modulators.len()).unwrap_or(u32::MAX);
 
     Ok((
         InsertParts {
