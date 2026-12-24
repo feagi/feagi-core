@@ -416,13 +416,13 @@ fn write_genome_file(target: &Path, bytes: &[u8]) -> Result<(), GenomeFileError>
         GenomeFileError::CannotWriteFile
     };
 
-    match std::fs::File::open(target) {
-        Ok(existing) => {
-            if existing.metadata().map_err(cannot_write)?.is_dir() {
-                return Err(GenomeFileError::WouldOverwriteAnotherFile);
-            }
+    // Looked at before it is opened: opening a pipe or a device can wait forever, and this worker with it
+    match std::fs::metadata(target) {
+        Ok(existing) if !existing.is_file() => return Err(GenomeFileError::WouldOverwriteAnotherFile),
+        Ok(_) => {
             let mut start = Vec::new();
-            existing
+            std::fs::File::open(target)
+                .map_err(cannot_write)?
                 .take(crate::data::genomes::file::GENOME_FILE_MARKER.len() as u64)
                 .read_to_end(&mut start)
                 .map_err(cannot_write)?;
