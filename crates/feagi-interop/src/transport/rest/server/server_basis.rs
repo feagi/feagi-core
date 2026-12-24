@@ -26,6 +26,26 @@ pub trait RestServerWorkerBuilder<Channels: FeagiRequestResponseChannelBackend>:
     fn new(socket_address: core::net::SocketAddr) -> Self;
 }
 
+/// One slot of a server: waits for `accept`, serves the connection it gives to its end, and waits again.
+/// Returns when `accept` gives none. A server polls a fixed number of these together, each on its own socket
+/// and with the timer of its platform
+pub(crate) async fn serve_slot<Runtime, Router, Socket, Timer>(
+    router: &picoserve::Router<Router>,
+    config: &picoserve::Config,
+    timer: Timer,
+    mut accept: impl AsyncFnMut() -> Option<Socket>,
+) where
+    Router: picoserve::routing::PathRouter,
+    Socket: picoserve::io::Socket<Runtime>,
+    Timer: picoserve::time::Timer<Runtime> + Clone,
+{
+    while let Some(socket) = accept().await {
+        let mut http_buffer = [0u8; HTTP_BUFFER_LEN];
+        // One failed request does not stop the server
+        let _ = picoserve::Server::custom(router, timer.clone(), config, &mut http_buffer).serve(socket).await;
+    }
+}
+
 //region Forms of requests and replies
 
 /// Space for unescaping strings while parsing a json body without an allocator
@@ -483,8 +503,10 @@ pub mod routing {
         match response {
             Ok(response) if Category::response_is_error(&response) => {
                 match <Category::NestedMessageDescriptors as MessageRefusals<Category, Forms>>::refusal(response) {
+                    // By reference: picoserve's writer holds its value several times over, and a
+                    // response is large. By value each connection needed this much more stack
                     (Refusal::AsMessage { status }, response) => {
-                        Json(response)
+                        Json(&response)
                             .into_response()
                             .with_status_code(StatusCode::new(status))
                             .write_to(connection, response_writer)
@@ -500,7 +522,7 @@ pub mod routing {
                 }
             }
             Ok(response) => match Forms::write(response) {
-                RestReply::AsMessage(response) => Json(response).write_to(connection, response_writer).await,
+                RestReply::AsMessage(response) => Json(&response).write_to(connection, response_writer).await,
                 #[cfg(feature = "alloc")]
                 RestReply::Body(body) => picoserve::response::Response::ok(body.as_str()).with_content_type("application/json").write_to(connection, response_writer).await,
             },
