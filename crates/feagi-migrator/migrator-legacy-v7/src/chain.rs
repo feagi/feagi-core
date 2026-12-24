@@ -18,6 +18,9 @@ pub struct Upgraded {
 pub fn upgrade_to_v7(bytes: &[u8]) -> Result<Upgraded, MigrateError> {
     let original: serde_json::Value = serde_json::from_slice(bytes).map_err(MigrateError::NotJson)?;
     let header: OriginalHeader = serde_json::from_slice(bytes).map_err(MigrateError::NotJson)?;
+    if header.version.is_none() && header.genome_schema_version.is_none() && header.blueprint.is_none() {
+        return Err(MigrateError::NotAGenome);
+    }
     let (upgraded, result) = migrate_genome_value_to_current(original).map_err(|error| MigrateError::Chain(error.to_string()))?;
     if result.to_version.0 != SCHEMA_VERSION_IN {
         return Err(MigrateError::WrongSchema {
