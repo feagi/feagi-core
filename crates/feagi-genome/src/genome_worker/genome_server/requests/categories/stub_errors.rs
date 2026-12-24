@@ -15,7 +15,7 @@ pub enum LegacyStubError {
     PunishmentStrengthRetired,
     #[error("Not yet implemented")]
     NotYetImplemented,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

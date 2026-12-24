@@ -7,6 +7,10 @@ pub(super) use converting::convert;
 
 #[cfg(not(feature = "legacy-genomes"))]
 pub(super) fn convert(_bytes: &[u8]) -> Result<(Vec<u8>, ConversionSummary), UploadError> {
+    feagi_basis::feagi_error!(
+        feagi_basis::observability::component::GENOME,
+        "A genome of the old FEAGI was sent, and FEAGI is built without the converter (feature legacy-genomes)"
+    );
     Err(UploadError::OldGenomesNotSupported)
 }
 
@@ -21,12 +25,13 @@ mod converting {
 
     pub(in super::super) fn convert(bytes: &[u8]) -> Result<(Vec<u8>, ConversionSummary), UploadError> {
         let migrated = feagi_migrator::migrate_genome(bytes).map_err(|error| {
-            feagi_error!(component::GENOME, "The old genome can't be converted. {error}");
-            step_of(&error)
+            let refused = step_of(&error);
+            feagi_error!(component::GENOME, "The old genome can't be converted. {refused:?}: {error}");
+            refused
         })?;
         // Also finds a connection that no file could hold
         let file = migrated.genome.to_file_bytes().map_err(|error| {
-            feagi_error!(component::GENOME, "The converted genome can't be written. {error}");
+            feagi_error!(component::GENOME, "The converted genome can't be written, at the step `{}`. {error}", ConversionStep::Write);
             UploadError::OldGenomeInvalid { step: ConversionStep::Write }
         })?;
         let counts = &migrated.report.counts;

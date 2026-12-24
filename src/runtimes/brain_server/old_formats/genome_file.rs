@@ -13,7 +13,7 @@ const REGION_FILE_NAME: &str = "feagi_region.genome";
 /// The type of a genome file
 const GENOME_CONTENT_TYPE: &str = "application/vnd.feagi.genome";
 const GENOME_ID_REFUSED: &str =
-    r#"{"error":"GenomeIdNotSupported","message":"A genome file holds no genome ID. Save without genome_id. Nothing was written"}"#;
+    r#"{"error":"GenomeIdNotSupported","message":"This way of saving isn't supported. Nothing was saved"}"#;
 
 /// What the old interface sent with a save that a genome file has no place for
 #[derive(serde::Deserialize)]

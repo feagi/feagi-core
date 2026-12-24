@@ -159,7 +159,7 @@ pub enum EditResetMappingWeightsFeagiRequestMessageError {
     ConnectomeEditFailed,
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -226,7 +226,7 @@ pub enum EditMappingPropertiesFeagiRequestMessageError {
     /// The words of the board rule, which name the connections
     #[error("{0}")]
     BoardRule(ErrorWords),
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

@@ -13,7 +13,7 @@ pub enum CreateManualStimulationFeagiRequestMessageError {
     InvalidPotential,
     #[error("The burst engine is too busy to take the stimulation, so nothing was stimulated. Try again")]
     NotHandedOver,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
