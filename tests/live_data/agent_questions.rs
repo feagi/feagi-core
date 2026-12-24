@@ -151,3 +151,67 @@ fn programs_register_over_rest_in_the_old_form() {
     sends.close();
     brain.stop();
 }
+
+/// The count of the connected agents and the number that tells programs to read them again, once the health check has them
+fn agents_in_health(brain: &Brain) -> (u64, u64) {
+    let start = Instant::now();
+    loop {
+        let health = ask(brain, "/v1/system/health_check");
+        if let (Some(connected), Some(hash)) = (health["connected_agents"].as_u64(), health["agent_data_hash"].as_u64()) {
+            // Read as a 64 bit floating point number without losing digits
+            assert!((1..1 << 53).contains(&hash), "{hash}");
+            return (connected, hash);
+        }
+        assert!(start.elapsed() < LIMIT, "{health}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn wait_for_agents_in_health(brain: &Brain, expected: (u64, u64)) {
+    let start = Instant::now();
+    while agents_in_health(brain) != expected {
+        assert!(start.elapsed() < LIMIT, "the health check does not say {expected:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn the_health_check_counts_the_agents_and_says_when_they_change() {
+    let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
+    let (connected, nobody) = agents_in_health(&brain);
+    assert_eq!(connected, 0);
+    assert_eq!(agents_in_health(&brain), (0, nobody));
+
+    let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
+    let (connected, there) = agents_in_health(&brain);
+    assert_eq!(connected, 1);
+    assert_ne!(there, nobody);
+    send_until_counted(&brain, &sends, 1, 1);
+    assert_eq!(agents_in_health(&brain), (1, there));
+
+    // The same units again change nothing, others do
+    let again = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
+    assert_eq!(agents_in_health(&brain), (1, there));
+    let changed = connection(brain.zenoh, "sends", &[servo()]).unwrap();
+    let (connected, other_units) = agents_in_health(&brain);
+    assert_eq!(connected, 1);
+    assert!(other_units != there && other_units != nobody);
+    let second = connection(brain.zenoh, "listens", &[servo()]).unwrap();
+    assert_eq!(agents_in_health(&brain).0, 2);
+
+    second.close();
+    wait_for_agents_in_health(&brain, (1, other_units));
+    sends.close();
+    again.close();
+    changed.close();
+    wait_for_agents_in_health(&brain, (0, nobody));
+
+    // A registration over REST connects nobody
+    let registered = ask(&brain, "/v1/agent/sends/device_registrations")["device_registrations"].clone();
+    let body = json!({ "device_registrations": registered }).to_string();
+    let (status, reply) = brain.call("POST", "/v1/agent/by_hand/device_registrations", &body);
+    assert_eq!(status, 200, "{reply}");
+    wait_for(&brain, "/v1/agent/by_hand/device_registrations", json!({ "device_registrations": registered, "agent_id": "by_hand" }));
+    assert_eq!(agents_in_health(&brain), (0, nobody));
+    brain.stop();
+}

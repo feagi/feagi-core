@@ -74,6 +74,10 @@ impl AgentStore {
         }
     }
 
+    pub(super) fn all(&self) -> impl Iterator<Item = &StoredAgent> {
+        self.agents.iter()
+    }
+
     pub(super) fn find(&self, key: &str) -> Option<&StoredAgent> {
         self.agents.iter().find(|agent| agent.key.as_str() == key)
     }

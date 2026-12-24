@@ -1,5 +1,6 @@
 //! Connects bodies to the brain: registration, sensor frames in, motor frames out, and agent stimulation. Never waits on another.
 
+use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
 use super::request_agents::{
     AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, ReadAllCapabilitiesFeagiRequestMessage,
@@ -36,6 +37,7 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
 use feagi_basis::feagi_info;
 use feagi_basis::observability::component;
 use feagi_genome::basis::cortical_unit::{AreaCoding, Unit, UnitArea, UnitAreaRole};
+use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, CreationLimits,
     UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
@@ -170,6 +172,15 @@ pub struct AgentQuestions {
     keeper: Option<FeagiResponderAlloc<KeptRegistration, Kept>>,
     registered_agents: FeagiCategoryResponder<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     agent_input: FeagiCategoryResponder<AgentInputRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+    /// Asked by the health check
+    numbers: Option<AgentNumbersResponder>,
+}
+
+impl AgentQuestions {
+    pub(crate) fn with_agent_numbers(mut self, numbers: AgentNumbersResponder) -> Self {
+        self.numbers = Some(numbers);
+        self
+    }
 }
 
 /// Asks about the agents. For the REST server
@@ -187,6 +198,7 @@ pub fn create_agent_question_channels() -> (AgentQuestionRequesters, AgentQuesti
             keeper: None,
             registered_agents,
             agent_input,
+            numbers: None,
         },
     )
 }
@@ -404,7 +416,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
             AgentInputRequests::Nothing => AgentInputRequestCategory::not_implemented_response(&request),
         });
-        count.await.is_ok() || has_listed
+        let has_counted = count.await.is_ok();
+        let mut has_numbered = false;
+        if let Some(numbers) = &self.questions.numbers {
+            let answer = async |_question| AgentNumbers {
+                connected: u32::try_from(agents.len()).unwrap_or(u32::MAX),
+                hash: agent_hash(agents, stored),
+            };
+            has_numbered = numbers.try_process_next(answer).await.is_ok();
+        }
+        has_numbered || has_counted || has_listed
     }
 
     /// Ends what the brain still does for agents that were removed
@@ -893,7 +914,18 @@ fn has_strengths(unit_area: &UnitArea) -> bool {
     }
 }
 
-/// Collects the motor areas of all agents, each once
+/// Of the connected agents and what they registered. An agent that left counts no more, though its registration can still
+/// be read
+fn agent_hash<Link>(there: &[RegisteredAgent<Link>], stored: &AgentStore) -> u64 {
+    let mut hash = PartHash::default();
+    for agent in stored.all() {
+        if there.iter().any(|other| key_of(other) == agent.key) {
+            hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.as_sent));
+        }
+    }
+    hash.finish()
+}
+
 fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
     AgentKey::new(agent.id(), agent.node_id())
 }
@@ -914,6 +946,7 @@ fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessag
     })
 }
 
+/// Collects the motor areas of all agents, each once
 fn watch_motors<FIQ: FeagiIndexQuantization>(agents: &[RegisteredAgent<AreaLink<FIQ>>], watched: &mut Vec<WatchedArea<FIQ>>) {
     let areas = agents.iter().flat_map(|agent| agent.areas());
     for area in areas.filter(|area| area.direction == AreaDirection::Motor) {
