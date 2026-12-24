@@ -2,7 +2,7 @@
 //! [`crate::agent`]
 
 use crate::frames::{read_brain_frame, BrainHeader, FrameAreas};
-use crate::keys::{motor_key, registration_key, sensor_key, Key};
+use crate::keys::{motor_key_of_any_brain, registration_key, sensor_key, Key};
 use crate::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, FeagiAgentIdentifier, RegistrationRefusal, StimulatedAreas,
     MAX_REGISTRATION_BYTES, MAX_UNITS_OF_AGENT,
@@ -31,12 +31,127 @@ const BRAIN_FRAME_CAPACITY: usize = 64;
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub struct Connection {
-    worker: ZenohStdWorker,
+/// An agent's place on the network. Kept over registrations, so that none of them starts or stops a worker
+pub(crate) struct Node {
+    /// A handle on the worker's session. Always dropped before the worker: the last handle closes the session where it
+    /// is dropped, and Zenoh panics if that is on a runtime with only one thread. So it stays the first field
     sender: ZenohSender,
+    worker: ZenohStdWorker,
+    node_id: FeagiNodeID,
+    /// Of every brain the node registered with. The session in a frame says which registration it is of
     brain_frames: ZenohReceiver<ZenohSample>,
-    sensor_key: Key,
-    registration: AcceptedRegistration,
+}
+
+/// What one accepted registration gives
+pub(crate) struct Registered {
+    pub(crate) sensor_key: Key,
+    pub(crate) registration: AcceptedRegistration,
+}
+
+impl Node {
+    /// Connects to the network and subscribes to the brain frames. Connecting blocks the thread, and must not happen
+    /// on one of a runtime with only one thread, as Zenoh panics there. A future dropped later takes the node with it,
+    /// which then leaves the network
+    pub(crate) async fn open(zenoh_config: ZenohConfiguration) -> Result<Self, ConnectionError> {
+        let mut roles = FeagiRoles::new();
+        roles.set_role(FeagiRole::FeagiEmbodimentAgent, true);
+        let mut flags = FeagiNodeFlags::new();
+        flags.set_roles(roles);
+
+        let builder = ZenohWorkerBuilder::new(zenoh_config, flags);
+        let node_id = builder.feagi_node_id();
+        let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, None)?;
+        // Once for the node, as the worker never drops a subscription. Before any registration, so no frame is missed
+        let declared = async {
+            let sender = worker.get_sender().await?;
+            let key = motor_key_of_any_brain(node_id).as_str().to_owned();
+            let brain_frames = worker.declare_subscriber(key, BRAIN_FRAME_CAPACITY).await?;
+            Ok::<_, ConnectionError>((sender, brain_frames))
+        }
+        .await;
+        match declared {
+            Ok((sender, brain_frames)) => Ok(Self {
+                worker,
+                node_id,
+                sender,
+                brain_frames,
+            }),
+            Err(error) => {
+                // The session is closed when the worker answers. Nothing can be done if it doesn't
+                let _ = worker.stop().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Finds a brain that accepts bodies and registers with it. May be dropped halfway: the next call asks anew, and
+    /// the brain forgets what this node asked before
+    pub(crate) async fn register(
+        &mut self,
+        agent_id: Option<&FeagiAgentIdentifier>,
+        units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+        stimulated_areas: &StimulatedAreas,
+        motor_rate_hz: Option<f32>,
+    ) -> Result<Registered, ConnectionError> {
+        let brain = find_first_brain(&mut self.worker, self.node_id).await?;
+        let mut request = AgentRegistrationRequest::new(agent_id.cloned(), self.node_id, units.clone(), stimulated_areas.clone());
+        request.motor_rate_hz = motor_rate_hz;
+        let mut buffer = [0; MAX_REGISTRATION_BYTES];
+        let payload = request.write(&mut buffer)?.to_vec();
+        let replies = self
+            .worker
+            .query(registration_key(brain).as_str().to_owned(), payload, REGISTRATION_TIMEOUT, REPLY_CAPACITY)
+            .await?;
+        while let Ok(item) = replies.async_recv().await {
+            let Some(ZenohQueryReply::Sample(sample)) = item.into_inner() else {
+                continue;
+            };
+            return match postcard::from_bytes(&sample.payload)? {
+                AgentRegistrationReply::Accepted(registration) => Ok(Registered {
+                    sensor_key: sensor_key(brain, self.node_id),
+                    registration,
+                }),
+                AgentRegistrationReply::Refused(refusal) => Err(ConnectionError::Refused(refusal)),
+            };
+        }
+        Err(ConnectionError::NoReply)
+    }
+
+    /// Never waits. Only fails if the connection was closed, which the missing brain frames show as well
+    pub(crate) fn send(&self, key: &Key, frame: &[u8]) {
+        let _ = self.sender.send(key, frame.to_vec());
+    }
+
+    /// The channel the brain frames arrive on
+    pub(crate) fn brain_frames(&self) -> &ZenohReceiver<ZenohSample> {
+        &self.brain_frames
+    }
+
+    /// Leaves the network, and waits until that is done
+    pub(crate) fn disconnect(self) {
+        let Self { sender, worker, .. } = self;
+        drop(sender);
+        stop(worker);
+    }
+
+    /// Like [`Self::disconnect`], without blocking the thread
+    pub(crate) async fn disconnect_async(self) {
+        let Self { sender, mut worker, .. } = self;
+        drop(sender);
+        // The worker closes the session before it answers, so there is no thread to wait for
+        let _ = worker.stop().await;
+    }
+
+    /// Ends the worker and leaves the rest of the node, as when the session ends by itself
+    #[cfg(test)]
+    pub(crate) fn end_worker(&mut self) {
+        let _ = block_on_thread(self.worker.stop());
+    }
+}
+
+pub struct Connection {
+    node: Node,
+    registered: Registered,
 }
 
 impl Connection {
@@ -58,83 +173,38 @@ impl Connection {
         stimulated_areas: &StimulatedAreas,
         motor_rate_hz: Option<f32>,
     ) -> Result<Self, ConnectionError> {
-        let mut roles = FeagiRoles::new();
-        roles.set_role(FeagiRole::FeagiEmbodimentAgent, true);
-        let mut flags = FeagiNodeFlags::new();
-        flags.set_roles(roles);
-
-        let builder = ZenohWorkerBuilder::new(zenoh_config, flags);
-        let node_id = builder.feagi_node_id();
-        let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, None)?;
-        match block_on_thread(Self::register(&mut worker, node_id, agent_id.into(), units, stimulated_areas, motor_rate_hz)) {
-            Ok((sender, brain_frames, sensor_key, registration)) => Ok(Self {
-                worker,
-                sender,
-                brain_frames,
-                sensor_key,
-                registration,
-            }),
-            Err(error) => {
-                stop(worker);
-                Err(error)
+        block_on_thread(async {
+            let mut node = Node::open(zenoh_config).await?;
+            match node.register(agent_id.into(), units, stimulated_areas, motor_rate_hz).await {
+                Ok(registered) => Ok(Self { node, registered }),
+                Err(error) => {
+                    node.disconnect_async().await;
+                    Err(error)
+                }
             }
-        }
-    }
-
-    async fn register(
-        worker: &mut ZenohStdWorker,
-        node_id: FeagiNodeID,
-        agent_id: Option<&FeagiAgentIdentifier>,
-        units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
-        stimulated_areas: &StimulatedAreas,
-        motor_rate_hz: Option<f32>,
-    ) -> Result<(ZenohSender, ZenohReceiver<ZenohSample>, Key, AcceptedRegistration), ConnectionError> {
-        let brain = find_first_brain(worker, node_id).await?;
-        let sender = worker.get_sender().await?;
-        // Before registering, so that no frame is missed
-        let brain_frames = worker
-            .declare_subscriber(motor_key(brain, node_id).as_str().to_owned(), BRAIN_FRAME_CAPACITY)
-            .await?;
-
-        let mut request = AgentRegistrationRequest::new(agent_id.cloned(), node_id, units.clone(), stimulated_areas.clone());
-        request.motor_rate_hz = motor_rate_hz;
-        let mut buffer = [0; MAX_REGISTRATION_BYTES];
-        let payload = request.write(&mut buffer)?.to_vec();
-        let replies = worker
-            .query(registration_key(brain).as_str().to_owned(), payload, REGISTRATION_TIMEOUT, REPLY_CAPACITY)
-            .await?;
-        while let Ok(item) = replies.async_recv().await {
-            let Some(ZenohQueryReply::Sample(sample)) = item.into_inner() else {
-                continue;
-            };
-            return match postcard::from_bytes(&sample.payload)? {
-                AgentRegistrationReply::Accepted(registration) => Ok((sender, brain_frames, sensor_key(brain, node_id), registration)),
-                AgentRegistrationReply::Refused(refusal) => Err(ConnectionError::Refused(refusal)),
-            };
-        }
-        Err(ConnectionError::NoReply)
+        })
     }
 
     pub fn registration(&self) -> &AcceptedRegistration {
-        &self.registration
+        &self.registered.registration
     }
 
     /// Never waits. Only fails if the connection was closed, which the missing brain frames show as well
     pub fn send_sensor_frame(&self, frame: &[u8]) {
-        let _ = self.sender.send(&self.sensor_key, frame.to_vec());
+        self.node.send(&self.registered.sensor_key, frame);
     }
 
     /// Reads the next brain frame of this registration, if one is there. Others are left out
     pub fn read_next<Output>(&self, read: impl FnOnce(BrainHeader, FrameAreas<'_>) -> Output) -> Result<Option<Output>, Closed> {
         loop {
-            let sample = match FeagiChannelReceiver::try_recv_ref(&self.brain_frames) {
+            let sample = match FeagiChannelReceiver::try_recv_ref(&self.node.brain_frames) {
                 Ok(sample) => sample,
                 Err(FeagiChannelReceiveError::ChannelClosed) => return Err(Closed),
                 Err(_) => return Ok(None),
             };
             let Some(sample) = &sample.0 else { continue };
             match read_brain_frame(&sample.payload) {
-                Ok((header, areas)) if header.session == self.registration.session.get() => return Ok(Some(read(header, areas))),
+                Ok((header, areas)) if header.session == self.registered.registration.session.get() => return Ok(Some(read(header, areas))),
                 _ => continue,
             }
         }
@@ -142,7 +212,7 @@ impl Connection {
 
     /// Leaves the network, and waits until that is done
     pub fn close(self) {
-        stop(self.worker);
+        self.node.disconnect();
     }
 }
 
@@ -185,4 +255,62 @@ pub enum ConnectionError {
     NoReply,
     #[error("The brain refused the registration: {0}")]
     Refused(RegistrationRefusal),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::future::Future;
+    use core::pin::pin;
+    use core::task::{Context, Waker};
+    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// How many agent nodes `observer` sees on the network
+    fn agents(observer: &mut ZenohStdWorker) -> usize {
+        block_on_thread(async {
+            let nodes = observer.find_nodes(DISCOVERY_TIMEOUT, DISCOVERY_CAPACITY).await.expect("the nodes");
+            let mut count = 0;
+            while let Ok(item) = nodes.async_recv().await {
+                let node = item.into_inner();
+                count += usize::from(node.is_some_and(|node| node.flags.get_roles().get_role(FeagiRole::FeagiEmbodimentAgent)));
+            }
+            count
+        })
+    }
+
+    #[test]
+    fn a_dropped_opening_leaves_no_node_behind() {
+        let address = TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a port");
+        let mut router = ZenohConfigurationBuilder::new();
+        router.set_ws_server_bind(address);
+        let builder = ZenohWorkerBuilder::new(router.build().expect("settings"), FeagiNodeFlags::new());
+        let (mut observer, ()) = builder.build_worker(&FeagiStdThreadSpawner, None).expect("the observer");
+        let mut client = ZenohConfigurationBuilder::new();
+        client.set_ws_client_target(address);
+        let client = client.build().expect("settings");
+
+        // The network learns of a node a moment after it connected
+        let mut wait_for_agents = |expected| {
+            let start = Instant::now();
+            while agents(&mut observer) != expected {
+                assert!(start.elapsed() < Duration::from_secs(10), "not {expected} agents");
+            }
+        };
+        let node = block_on_thread(Node::open(client.clone())).expect("a node");
+        wait_for_agents(1);
+        node.disconnect();
+        wait_for_agents(0);
+
+        {
+            let mut opening = pin!(Node::open(client));
+            // Connected, and waiting for the worker's answer
+            assert!(opening.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        }
+        wait_for_agents(0);
+        stop(observer);
+    }
 }

@@ -486,6 +486,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     continue;
                 }
             };
+            // A node that asks again gave up what it asked before. An agent keeps its node, so nothing else ends that
+            let given_up = self
+                .waiting_registrations
+                .extract_if(.., |waiting| waiting.request.agent_node_id == request.agent_node_id);
+            self.ended_sessions.extend(given_up.map(|waiting| waiting.session));
             let is_replaced =
                 |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id;
             let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent));
