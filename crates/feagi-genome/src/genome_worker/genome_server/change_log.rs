@@ -1,12 +1,14 @@
 //! The record of genome changes: every successful edit, oldest dropped first
 
-use crate::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinition;
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalAreaInfo, GroupMove};
+use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
 use feagi_basis::feagi_error;
 use feagi_basis::feagi_id::feagi_id;
 use feagi_basis::observability::component;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::SystemTime;
 
 /// Most entries held
@@ -22,6 +24,43 @@ feagi_id! {
     uuid = v7,
 }
 
+/// What a created area was made as, with what replaying needs beside the fields every area has
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "origin", rename_all = "snake_case")]
+pub enum AreaOrigin {
+    Custom,
+    Memory,
+    /// Of a sensor or motor unit, with the fields of the call that makes one
+    Unit {
+        unit_key: String,
+        group_id: u16,
+        subunit: u8,
+        device_count: u32,
+        per_device_dimensions: Option<[u32; 3]>,
+        data_type_config: u16,
+        /// Where the unit was asked to go, not this area
+        unit_position: [i32; 3],
+        unit_name: Option<String>,
+    },
+    /// A copy of another area. Its mappings are in entries of their own
+    Clone {
+        source_id: CorticalIdentifierBase64,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CreatedAreaParams {
+    pub cortical_id: CorticalIdentifierBase64,
+    pub name: String,
+    pub dimensions: [u32; 3],
+    pub position: [i32; 3],
+    pub position_2d: [i32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_id: Option<String>,
+    #[serde(flatten)]
+    pub made_as: AreaOrigin,
+}
+
 /// A connectivity rule as it was made, including a seed that was rolled
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", content = "parameters", rename_all = "snake_case")]
@@ -34,7 +73,32 @@ pub enum RecordedRule {
 /// One edit, tagged by `kind`
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+// The kinds are held inline, so every entry takes the size of the largest one, whatever its kind
+#[allow(clippy::large_enum_variant)]
 pub enum GenomeChangeOperation {
+    CreateCorticalAreas {
+        params: Vec<CreatedAreaParams>,
+    },
+    /// Only what was asked for is written
+    UpdateCorticalArea {
+        cortical_id: CorticalIdentifierBase64,
+        changes: CorticalAreaChanges,
+    },
+    DeleteCorticalArea {
+        cortical_id: CorticalIdentifierBase64,
+    },
+    MoveIoGroups {
+        moves: Vec<GroupMove>,
+    },
+    /// Empty `mapping_data` deletes the mapping
+    UpdateCorticalMapping {
+        src_area_id: CorticalIdentifierBase64,
+        dst_area_id: CorticalIdentifierBase64,
+        mapping_data: Vec<MappingRule>,
+        /// The twin a memory input of this mapping plays back into
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        twin_cortical_id: Option<CorticalIdentifierBase64>,
+    },
     CreateMorphology {
         morphology_id: String,
         morphology: RecordedRule,
@@ -52,11 +116,23 @@ pub enum GenomeChangeOperation {
     },
 }
 
+/// An area with the mappings that went into it, by the ID of their source, so that a delete can be undone
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AreaWithIncoming {
+    pub area: CorticalAreaInfo,
+    pub incoming_mappings: BTreeMap<String, Vec<MappingRule>>,
+}
+
 /// What was changed, as reading it gives it
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "of", content = "value", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum ChangeSnapshot {
+    Rules(Vec<MappingRule>),
+    AreaWithIncoming(AreaWithIncoming),
+    Area(CorticalAreaInfo),
     Morphology(MorphologyDefinition),
+    Areas(BTreeMap<String, CorticalAreaInfo>),
 }
 
 /// One recorded change
@@ -65,6 +141,8 @@ pub struct GenomeChange {
     /// Counted from 1
     pub sequence: u32,
     pub change_id: GenomeChangeID,
+    /// Shared by the changes of one request
+    pub group_id: GenomeChangeID,
     pub time: SystemTime,
     pub operation: GenomeChangeOperation,
     pub before: Option<ChangeSnapshot>,
@@ -133,12 +211,30 @@ impl ChangeLog {
 
     /// Records an edit that was made
     pub fn record(&mut self, operation: GenomeChangeOperation, before: Option<ChangeSnapshot>, after: Option<ChangeSnapshot>) {
+        self.record_in(None, operation, before, after);
+    }
+
+    /// An ID for the changes of one request
+    pub fn new_group() -> GenomeChangeID {
+        GenomeChangeID::new_now()
+    }
+
+    /// Records one of the edits of a request that makes several
+    pub fn record_in(
+        &mut self,
+        group: Option<GenomeChangeID>,
+        operation: GenomeChangeOperation,
+        before: Option<ChangeSnapshot>,
+        after: Option<ChangeSnapshot>,
+    ) {
         // The number is used up even if the entry can't be kept, so a reader sees a change is missing
         let sequence = self.next_sequence();
         self.latest_sequence = Some(sequence);
+        let change_id = GenomeChangeID::new_now();
         let mut change = GenomeChange {
             sequence,
-            change_id: GenomeChangeID::new_now(),
+            change_id,
+            group_id: group.unwrap_or(change_id),
             time: SystemTime::now(),
             operation,
             before,
@@ -169,7 +265,11 @@ impl ChangeLog {
     pub fn since(&self, since: u32, limit: u32) -> ChangesSince {
         let oldest_available_sequence = self.entries.front().map(|stored| stored.change.sequence);
         let first_held = oldest_available_sequence.unwrap_or(self.next_sequence());
-        let mut rest = self.entries.iter().map(|stored| &stored.change).skip_while(|change| change.sequence <= since);
+        let mut rest = self
+            .entries
+            .iter()
+            .map(|stored| &stored.change)
+            .skip_while(|change| change.sequence <= since);
         let changes = rest.by_ref().take(limit as usize).cloned().collect();
         ChangesSince {
             changes,
@@ -190,7 +290,9 @@ mod tests {
     use crate::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinitionParameters;
 
     fn deleted() -> GenomeChangeOperation {
-        GenomeChangeOperation::DeleteMorphology { morphology_id: "v".to_string() }
+        GenomeChangeOperation::DeleteMorphology {
+            morphology_id: "v".to_string(),
+        }
     }
 
     fn vectors(count: usize) -> RecordedRule {
@@ -233,7 +335,10 @@ mod tests {
 
         // About 1.6 MB each as an operation, which is held whole: two fit, a third pushes out the first
         for _ in 0..3 {
-            let operation = GenomeChangeOperation::CreateMorphology { morphology_id: "v".to_string(), morphology: vectors(200_000) };
+            let operation = GenomeChangeOperation::CreateMorphology {
+                morphology_id: "v".to_string(),
+                morphology: vectors(200_000),
+            };
             log.record(operation, None, None);
         }
         let held: Vec<u32> = log.since(0, MAX_ENTRIES).changes.iter().map(|change| change.sequence).collect();

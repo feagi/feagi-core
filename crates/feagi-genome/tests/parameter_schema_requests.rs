@@ -167,10 +167,62 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
 /// Every key an edit knows is described. A key it doesn't know lands with the ones it refuses
 #[test]
 fn every_key_of_an_edit_is_described() {
+    use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+        CorticalAreaChanges, CorticalDimensions, CorticalPosition3d, LongTermEviction, WrittenNumber,
+    };
     let (mut brain, _, _) = brain();
-    let changes =
-        serde_json::to_value(feagi_genome::genome_worker::genome_server::requests::categories::prelude::CorticalAreaChanges::default()).unwrap();
+    // Every field is written out, so that a new one has to be added here
+    let text = Some(String::new());
+    let size = Some(CorticalDimensions::Array([1; 3]));
+    let changes = CorticalAreaChanges {
+        cortical_name: text.clone(),
+        coordinates_3d: Some(CorticalPosition3d::Array([0; 3])),
+        cortical_dimensions: size.clone(),
+        forget_memories: Some(true),
+        cortical_dimensions_per_device: size,
+        dev_count: Some(1),
+        neurons_per_voxel: Some(1),
+        coordinates_2d: Some([None; 2]),
+        neuron_fire_threshold: Some(0.0),
+        neuron_fire_threshold_increment: Some([0.0; 3]),
+        firing_threshold_increment_x: Some(0.0),
+        firing_threshold_increment_y: Some(0.0),
+        firing_threshold_increment_z: Some(0.0),
+        neuron_firing_threshold_limit: Some(0.0),
+        neuron_refractory_period: Some(0),
+        neuron_leak_coefficient: Some(0.0),
+        neuron_leak_variability: Some(0.0),
+        neuron_consecutive_fire_count: Some(0),
+        neuron_snooze_period: Some(0),
+        neuron_mp_charge_accumulation: Some(false),
+        neuron_excitability: Some(0.0),
+        neuron_post_synaptic_potential: Some(0.0),
+        neuron_post_synaptic_potential_max: Some(0.0),
+        neuron_degeneracy_coefficient: Some(0.0),
+        neuron_psp_uniform_distribution: Some(false),
+        neuron_mp_driven_psp: Some(false),
+        neuron_init_lifespan: Some(1),
+        neuron_lifespan_growth_rate: Some(0),
+        neuron_longterm_mem_threshold: Some(1),
+        temporal_depth: Some(1),
+        memory_neuron_cap: Some(0),
+        ltm_eviction: Some(LongTermEviction::Never),
+        neuron_constant_leak: Some(0.0),
+        rate_modulated_leak: Some(None),
+        sensory_hold_last_frame: Some(false),
+        group_id: Some(WrittenNumber(0)),
+        modulators: Some(Vec::new()),
+        visible: Some(true),
+        cortical_sub_group: text,
+    };
+    let changes = serde_json::to_value(changes).unwrap();
     let mut known: Vec<&str> = changes.as_object().unwrap().keys().map(String::as_str).collect();
+    // Keys an edit takes that `area_parameters` does not list
+    let unlisted = [
+        "firing_threshold_increment_x", "firing_threshold_increment_y", "firing_threshold_increment_z", "forget_memories", "group_id",
+        "neuron_constant_leak", "rate_modulated_leak", "sensory_hold_last_frame",
+    ];
+    known.retain(|key| !unlisted.contains(key));
     known.sort();
     let described = parameters(&mut brain, None);
     let mut described = keys(&described);

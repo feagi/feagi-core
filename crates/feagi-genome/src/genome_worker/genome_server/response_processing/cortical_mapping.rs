@@ -20,6 +20,8 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
 use super::cortical_area::modulators_without_driver;
+use super::recording::{record_mapping, rules_now};
+use crate::genome_worker::genome_server::change_log::ChangeLog;
 use super::legacy_rule_names;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
@@ -32,7 +34,8 @@ use crate::data::containers::modulator::ModulatorListError;
 
 pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalMappingRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph: &mut GenomeDesigner<FIQ>
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
 ) -> bool {
 
     responder.try_process_next(
@@ -106,7 +109,7 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                     CorticalMappingResponses::CreateMapping(Ok(CreateMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
                 }
                 CorticalMappingRequests::EditMappingProperties(m) => {
-                    CorticalMappingResponses::EditMappingProperties(edit_mapping_properties(graph, m).await)
+                    CorticalMappingResponses::EditMappingProperties(edit_and_record(graph, changes, m).await)
                 }
                 CorticalMappingRequests::EditMapping(_) => {
                     CorticalMappingResponses::EditMapping(Ok(EditMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
@@ -115,11 +118,39 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                 CorticalMappingRequests::EditPlasticityFrozen(m) => CorticalMappingResponses::EditPlasticityFrozen(set_mapping_frozen(graph, m).await),
                 CorticalMappingRequests::EditResetMappingWeights(m) => CorticalMappingResponses::EditResetMappingWeights(reset_mapping_weights(graph, m).await),
                 CorticalMappingRequests::DeleteMapping(m) => {
-                    CorticalMappingResponses::DeleteMapping(delete_mapping(graph, m).await)
+                    CorticalMappingResponses::DeleteMapping(delete_and_record(graph, changes, m).await)
                 }
             }
         }
     ).await.is_ok()
+}
+
+async fn edit_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &EditMappingPropertiesFeagiRequestMessage,
+) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
+    let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
+    let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
+    let result = edit_mapping_properties(graph, request).await;
+    if let (true, Some((source, destination))) = (result.is_ok(), pair) {
+        record_mapping(graph, changes, None, source, destination, before);
+    }
+    result
+}
+
+async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &DeleteMappingFeagiRequestMessage,
+) -> Result<DeleteMappingFeagiRequestMessageResponse, DeleteMappingFeagiRequestMessageError> {
+    let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
+    let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
+    let result = delete_mapping(graph, request).await;
+    if let (true, Some((source, destination))) = (result.is_ok(), pair) {
+        record_mapping(graph, changes, None, source, destination, before);
+    }
+    result
 }
 
 /// Deletes the mapping from one area to another. A pair with no mapping is answered as a deleted one, as the old core does: it
