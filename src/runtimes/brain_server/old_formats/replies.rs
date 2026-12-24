@@ -4,11 +4,11 @@
 use super::registration::LegacyRegistration;
 use super::OldCalls;
 use crate::runtimes::brain_server::request_agents::{
-    AgentRegistrationResponses, CreatedArea,
-    AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, AgentSummary, RegisteredAgentsResponses,
+    AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, AgentRegistrationResponses, AgentSummary, CreatedArea, RegisteredAgentsResponses,
 };
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
@@ -21,7 +21,6 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::RestReply;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
