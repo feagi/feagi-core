@@ -9,6 +9,7 @@
 //! An upload may carry something other than a genome file. What a server takes is set at compile time by the type it gives
 //! the worker for `UploadCalls`, as `NeuronProcessorSingleEngineWorkerBuilder` is given its `Engine`
 
+use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::genome_worker::genome_load::{build, check, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
@@ -18,7 +19,7 @@ use crate::genome_worker::genome_server::requests::categories::genome_file::{
     CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, CreateUploadBarebonesFeagiRequestMessageResponse,
     CreateUploadEssentialFeagiRequestMessageResponse,
     GenomeFileError, GenomeLoadError, GenomeFileRequestCategory, GenomeFileRequests,
-    GenomeFileResponses, ReadDownloadFeagiRequestMessageResponse, ReadFileNameFeagiRequestMessageResponse,
+    GenomeFileResponses, ReadDownloadFeagiRequestMessageResponse, ReadDownloadRegionFeagiRequestMessageResponse, ReadFileNameFeagiRequestMessageResponse,
 };
 use core::convert::Infallible;
 use core::marker::PhantomData;
@@ -227,10 +228,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         }
     }
 
+    /// One region of the running genome as a genome file
+    async fn region_file(&mut self, region: Option<String>) -> Result<Vec<u8>, GenomeFileError> {
+        let region = region.filter(|region| !region.is_empty()).ok_or(GenomeFileError::RegionIdMissing)?;
+        let region = BrainRegionID::try_from_uuid_str(&region).map_err(|_| GenomeFileError::UnknownRegion)?;
+        let genome = self.running_genome().await?;
+        file_bytes(genome.into_region(&region).map_err(|_| GenomeFileError::UnknownRegion)?)
+    }
+
     async fn answer(&mut self, request: GenomeFileRequests) -> GenomeFileResponses {
         match request {
             GenomeFileRequests::ReadDownload(_) => GenomeFileResponses::ReadDownload(
                 self.running_genome().await.and_then(file_bytes).map(|bytes| ReadDownloadFeagiRequestMessageResponse { bytes }),
+            ),
+            GenomeFileRequests::ReadDownloadRegion(request) => GenomeFileResponses::ReadDownloadRegion(
+                self.region_file(request.region_id).await.map(|bytes| ReadDownloadRegionFeagiRequestMessageResponse { bytes }),
             ),
             GenomeFileRequests::ReadFileName(_) => {
                 GenomeFileResponses::ReadFileName(Ok(ReadFileNameFeagiRequestMessageResponse { genome_file_name: self.brain_file_name() }))

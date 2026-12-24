@@ -23,6 +23,10 @@ pub enum GenomeFileError {
     WouldOverwriteAnotherFile,
     #[error("FEAGI has no data folder to save to. Name a path. The brain is unchanged")]
     NoDataFolder,
+    #[error("Name the region with region_id. The brain is unchanged")]
+    RegionIdMissing,
+    #[error("The brain has no region with this region_id. The brain is unchanged")]
+    UnknownRegion,
     #[error("This function is not implemented!")]
     NotImplemented,
 }
@@ -94,6 +98,18 @@ define_request_message_category! {
             path: "download",
             description: "Download the running genome as a genome file",
             alloc_only: true,
+            response: {
+                bytes: Vec<u8>, "The genome file",
+            },
+            error: GenomeFileError,
+        },
+        "DownloadRegion": {
+            path: "download_region",
+            description: "Download one region of the running brain as a genome file",
+            alloc_only: true,
+            payload: {
+                region_id: Option<String>, "The ID of the region",
+            },
             response: {
                 bytes: Vec<u8>, "The genome file",
             },

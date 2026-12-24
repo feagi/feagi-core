@@ -430,6 +430,143 @@ fn a_downloaded_genome_holds_every_edit() {
     assert_eq!(bytes, again);
 }
 
+const DOWNLOAD_REGION: &str = "/v1/genome/download_region";
+/// A region ID that no brain holds
+const UNKNOWN_REGION: &str = "01890000-0000-7000-8000-000000000000";
+
+fn region_file(address: SocketAddr, region: &str) -> Vec<u8> {
+    let (status, head, body) = raw(address, "GET", &format!("{DOWNLOAD_REGION}?region_id={region}"), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let head = head.to_ascii_lowercase();
+    assert!(head.contains("content-type: application/vnd.feagi.genome"), "{head}");
+    assert!(
+        head.contains("content-disposition: attachment; filename=\"feagi_region.genome\""),
+        "{head}"
+    );
+    body
+}
+
+fn root_region(address: SocketAddr) -> String {
+    let regions = ok(address, "GET", "/v1/region/regions_members", None);
+    let mut all = regions.as_object().unwrap().iter();
+    all.find(|(_, region)| region["parent_region_id"].is_null()).unwrap().0.clone()
+}
+
+/// The areas, the mappings and the properties of the given areas, and the region without its parent
+fn region_report(address: SocketAddr, region: &str, areas: &[&str]) -> Vec<Value> {
+    let mut members = ok(address, "GET", "/v1/region/regions_members", None)[region].clone();
+    members.as_object_mut().unwrap().remove("parent_region_id");
+    let map = ok(address, "GET", "/v1/cortical_area/cortical_map_detailed", None);
+    let mut report = vec![members];
+    for area in areas {
+        report.push(map[area].clone());
+        report.push(ok(
+            address,
+            "POST",
+            "/v1/cortical_area/cortical_area_properties",
+            Some(json!({"cortical_id": area})),
+        ));
+    }
+    report.iter_mut().for_each(|value| {
+        without_places(value);
+        ordered(value);
+    });
+    report
+}
+
+#[test]
+fn a_downloaded_region_starts_a_brain_of_its_own() {
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    let root = root_region(address);
+    let make_region = |title: &str| {
+        let body = json!({"title": title, "parent_region_id": root, "coordinate_2d": [1, 2], "coordinate_3d": [3, 4, 5]});
+        ok(address, "POST", "/v1/region/region", Some(body))["region_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (region, elsewhere) = (make_region("Kept"), make_region("Elsewhere"));
+    let area = |name: &str, parent: &str, place: i32| {
+        let body = json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [place, 0, 0], "brain_region_id": parent});
+        let made = ok(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(body));
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let port = area("Port", &region, 20);
+    let inside = area("Inside", &region, 30);
+    let outside = area("Outside", &elsewhere, 40);
+    let encoding = json!({&port: {"kind": "Boolean", "signed": false}});
+    ok(
+        address,
+        "PUT",
+        "/v1/region/region",
+        Some(json!({"region_id": region, "designated_inputs": [port], "port_encoding": encoding})),
+    );
+    ok(
+        address,
+        "PUT",
+        "/v1/region/region",
+        Some(json!({"region_id": elsewhere, "designated_outputs": [outside]})),
+    );
+    let map = |from: &str, to: &str| {
+        let rule = json!({"morphology_id": "projector", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0,
+            "plasticity_flag": false, "plasticity_constant": 1.0, "ltp_multiplier": 1.0, "ltd_multiplier": 1.0});
+        let body = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule]});
+        ok(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(body));
+    };
+    ok(
+        address,
+        "PUT",
+        "/v1/cortical_area/cortical_area",
+        Some(json!({"cortical_id": inside, "visible": false, "cortical_sub_group": "eyes"})),
+    );
+    map(&port, &inside);
+    map(&outside, &port);
+    let kept = [port.as_str(), inside.as_str()];
+    let mut before = region_report(address, &region, &kept);
+    assert_eq!(before[0]["inputs"], json!([port]), "{}", before[0]);
+    assert_eq!(before[0]["port_encoding"][&port]["kind"], json!("Boolean"), "{}", before[0]);
+
+    assert_eq!(before[3], Value::Null);
+    assert_eq!(
+        (&before[4]["visible"], &before[4]["cortical_sub_group"]),
+        (&json!(false), &json!("eyes")),
+        "{}",
+        before[4]
+    );
+
+    // The whole brain under the ID of its root
+    assert_eq!(region_file(address, &root), brain.download());
+    let bytes = region_file(address, &region);
+
+    for (query, error) in [
+        (String::new(), "RegionIdMissing"),
+        ("?region_id=".into(), "RegionIdMissing"),
+        ("?region_id=kept".into(), "UnknownRegion"),
+        (format!("?region_id={UNKNOWN_REGION}"), "UnknownRegion"),
+    ] {
+        let (status, reply) = call(address, "GET", &format!("{DOWNLOAD_REGION}{query}"), None);
+        assert_eq!((status, &reply["error"]), (400, &json!(error)), "{query} {reply}");
+    }
+    let bursts = burst_count(address);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(burst_count(address) > bursts);
+    brain.stop();
+
+    // Without the outside nothing crosses the edge into the port, and it takes in no synapses. The port list stays
+    assert_eq!(before[2]["incoming_synapse_count"], json!(4), "{}", before[2]);
+    before[0]["inputs"] = json!([]);
+    before[2]["incoming_synapse_count"] = json!(0);
+    let brain = Brain::start(read_genome(&bytes), None);
+    assert_eq!(region_report(brain.address, &region, &kept), before);
+    let regions = ok(brain.address, "GET", "/v1/region/regions_members", None);
+    assert_eq!(regions.as_object().unwrap().len(), 2, "{regions}");
+    let areas = ok(brain.address, "GET", "/v1/cortical_area/cortical_area/geometry", None);
+    let areas: Vec<&String> = areas.as_object().unwrap().keys().collect();
+    assert!(areas.len() == 2 && !areas.contains(&&outside), "{areas:?}");
+    brain.stop();
+}
+
 #[test]
 fn saving_writes_a_genome_file_and_leaves_other_files_alone() {
     let folder = std::env::temp_dir().join(format!("feagi-genome-files-{}", std::process::id()));
