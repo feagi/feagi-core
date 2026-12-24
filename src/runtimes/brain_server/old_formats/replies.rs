@@ -1,7 +1,7 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
-use super::OldCalls;
+use super::{OldAreaEditRequestCategory, OldCalls};
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
@@ -20,6 +20,7 @@ use feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
 
 impl OldCalls for AgentRequestCategory {}
+impl OldCalls for OldAreaEditRequestCategory {}
 impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}

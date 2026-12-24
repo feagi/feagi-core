@@ -162,11 +162,11 @@ fn the_same_dimensions_change_nothing_and_another_density_is_refused() {
         type Error = EditCorticalAreaFeagiRequestMessageError;
         let before = read(requester, &marco);
         let dimensions = before["cortical_dimensions"].clone();
-        edit(requester, &marco, json!({"cortical_dimensions": dimensions, "cortical_neuron_per_vox_count": 1})).unwrap();
+        edit(requester, &marco, json!({"cortical_dimensions": dimensions, "neurons_per_voxel": 1})).unwrap();
         assert_eq!(read(requester, &marco), before);
         for other_density in [
             json!({"cortical_dimensions": [1, 2, 3], "neurons_per_voxel": 9, "cortical_name": "Renamed"}),
-            json!({"cortical_dimensions": dimensions, "cortical_neuron_per_vox_count": 9}),
+            json!({"cortical_dimensions": dimensions, "neurons_per_voxel": 9}),
             json!({"neurons_per_voxel": 9}),
         ] {
             assert!(matches!(edit(requester, &marco, other_density), Err(Error::DensityNotSupported)));
@@ -228,8 +228,8 @@ fn several_areas_are_moved_in_the_circuit_builder() {
     let asked = asked_by(|requester, marco, power| {
         let (marco_before, power_before) = (read(requester, &marco), read(requester, &power));
         edit_multiple(requester, &[&marco, &power], json!({
-            marco.as_str(): {"coordinate_2d": [10, -20]},
-            power.as_str(): {"coordinate_2d": [30, 40]},
+            marco.as_str(): {"coordinates_2d": [10, -20]},
+            power.as_str(): {"coordinates_2d": [30, 40]},
         })).unwrap();
         assert_eq!(read(requester, &marco), with(marco_before, &json!({"coordinates_2d": [10, -20]})));
         assert_eq!(read(requester, &power), with(power_before, &json!({"coordinates_2d": [30, 40]})));
@@ -247,7 +247,7 @@ fn invalid_edits_of_several_areas_change_nothing() {
         assert!(matches!(edit_multiple(requester, &[&marco, &power], body), Err(Error::UnsupportedNeuronModel)));
         let body = json!({"cortical_name": "Renamed"});
         assert!(matches!(edit_multiple(requester, &[&marco, &absent_id()], body), Err(Error::CorticalAreaNotFound)));
-        let body = json!({"cortical_name": "Renamed", marco.as_str(): {"coordinate_2d": "here"}});
+        let body = json!({"cortical_name": "Renamed", marco.as_str(): {"coordinates_2d": "here"}});
         assert!(matches!(edit_multiple(requester, &[&marco], body), Err(Error::InvalidInput)));
         assert_eq!(read(requester, &marco), before);
     });
@@ -289,23 +289,11 @@ fn keys_that_cannot_be_changed_are_refused_by_name_and_nothing_changes() {
     assert!(asked.is_empty());
 }
 
-/// When BV undoes a deletion it sends what it had read of the area, with every number as a fraction
+/// A key that is null asks for nothing
 #[test]
 fn keys_that_ask_for_nothing_are_accepted() {
     asked_by(|requester, marco, _| {
         let before = read(requester, &marco);
-        let mut all = before.clone();
-        // BV sends these without fractions, and not when undoing a deletion
-        for key in ["coordinates_3d", "coordinates_2d"] {
-            all.as_object_mut().unwrap().remove(key);
-        }
-        for value in all.as_object_mut().unwrap().values_mut() {
-            if let Some(number) = value.as_f64() {
-                *value = json!(number);
-            }
-        }
-        edit(requester, &marco, all).unwrap();
-        assert_eq!(read(requester, &marco), before);
         edit(requester, &marco, json!({"modulators": null, "cortical_name": "Renamed"})).unwrap();
         assert_eq!(read(requester, &marco), with(before, &json!({"cortical_name": "Renamed"})));
     });

@@ -15,7 +15,7 @@ use crate::data::genomes::designer::{
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use super::old_leak::changed_homeostat;
-use crate::genome_worker::genome_server::requests::unread::Unread;
+use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationSettings};
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
@@ -999,33 +999,42 @@ async fn memory_areas_to_forget<FIQ: FeagiIndexQuantization>(
 /// Those of [`MEMORY_AREA_KEYS`] that count bursts of a memory's life
 const LIFESPAN_KEYS: [&str; 3] = ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold"];
 
-/// The keys of [`CorticalAreaChanges`] that only a memory area has
-const MEMORY_AREA_KEYS: [&str; 6] =
-    ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold", "temporal_depth", "memory_neuron_cap", "ltm_eviction"];
+/// Whether `changes` gives a value to `key`, one of the keys that not every kind of area has
+fn gives(changes: &CorticalAreaChanges, key: &str) -> bool {
+    match key {
+        "neuron_init_lifespan" => changes.neuron_init_lifespan.is_some(),
+        "neuron_lifespan_growth_rate" => changes.neuron_lifespan_growth_rate.is_some(),
+        "neuron_longterm_mem_threshold" => changes.neuron_longterm_mem_threshold.is_some(),
+        "temporal_depth" => changes.temporal_depth.is_some(),
+        "memory_neuron_cap" => changes.memory_neuron_cap.is_some(),
+        "ltm_eviction" => changes.ltm_eviction.is_some(),
+        "firing_threshold_increment_x" => changes.firing_threshold_increment_x.is_some(),
+        "firing_threshold_increment_y" => changes.firing_threshold_increment_y.is_some(),
+        "firing_threshold_increment_z" => changes.firing_threshold_increment_z.is_some(),
+        "neuron_constant_leak" => changes.neuron_constant_leak.is_some(),
+        "rate_modulated_leak" => matches!(changes.rate_modulated_leak, Some(Some(_))),
+        "neuron_fire_threshold_increment" => changes.neuron_fire_threshold_increment.is_some(),
+        "neuron_leak_coefficient" => changes.neuron_leak_coefficient.is_some(),
+        "neuron_leak_variability" => changes.neuron_leak_variability.is_some(),
+        "neuron_mp_charge_accumulation" => changes.neuron_mp_charge_accumulation.is_some(),
+        "neuron_excitability" => changes.neuron_excitability.is_some(),
+        "neuron_post_synaptic_potential_max" => changes.neuron_post_synaptic_potential_max.is_some(),
+        "neuron_degeneracy_coefficient" => changes.neuron_degeneracy_coefficient.is_some(),
+        _ => false,
+    }
+}
 
-/// The neural parameters of [`CorticalAreaChanges`] that a memory area doesn't have
-const KEYS_NOT_OF_MEMORY_AREAS: [&str; 12] = [
-    "firing_threshold_increment_x",
-    "firing_threshold_increment_y",
-    "firing_threshold_increment_z",
-    "neuron_constant_leak",
-    "rate_modulated_leak",
-    "neuron_fire_threshold_increment",
-    "neuron_leak_coefficient",
-    "neuron_leak_variability",
-    "neuron_mp_charge_accumulation",
-    "neuron_excitability",
-    "neuron_post_synaptic_potential_max",
-    "neuron_degeneracy_coefficient",
-];
+/// The keys that are not known and not null
+fn given_keys(unknown: &UnknownKeys) -> impl Iterator<Item = &str> {
+    unknown.0.iter().filter(|(_, value)| **value == Unread::Given).map(|(key, _)| key.as_str())
+}
 
-/// Refuses keys that can't be changed, naming them: `others`, and those of `changes` that this kind of area doesn't have. Programs send some
-/// along that ask for nothing: those that are null, and those that repeat what reading the area gives
+/// Refuses keys that can't be changed, naming them: `unknown`, and those of `changes` that this kind of area doesn't have
 fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
-    others: impl Iterator<Item = (&'a String, &'a serde_json::Value)>,
+    unknown: impl Iterator<Item = &'a str>,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
     let foreign: &[&str] = if memory_properties(graph, cortical_id).is_some() { &KEYS_NOT_OF_MEMORY_AREAS } else { &MEMORY_AREA_KEYS };
@@ -1038,22 +1047,11 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
         .rate_modulated_leak
         .iter()
         .flatten()
-        .flat_map(|block| &block.others.0)
-        .filter(|(_, value)| **value == Unread::Given)
-        .map(|(key, _)| format!("rate_modulated_leak.{key}"))
+        .flat_map(|block| given_keys(&block.others))
+        .map(|key| format!("rate_modulated_leak.{key}"))
         .collect();
-    let changes = serde_json::to_value(changes).map_err(|_| Error::InvalidInput)?;
-    // Which agent asks changes nothing: an area in use doesn't move, whoever asks
-    let mut asked: Vec<(&String, &serde_json::Value)> = others.filter(|(key, _)| key.as_str() != "requester_agent_id").collect();
-    asked.extend(changes.as_object().into_iter().flatten().filter(|(key, _)| foreign.contains(&key.as_str())));
-    asked.retain(|(_, value)| !value.is_null());
-    if asked.is_empty() && !not_sensor && unknown_of_leak.is_empty() {
-        return Ok(());
-    }
-    let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
-    let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
-    asked.retain(|(key, value)| !area.get(key.as_str()).is_some_and(|now| is_same_value(now, value)));
-    let mut names: Vec<&str> = asked.iter().map(|(key, _)| key.as_str()).collect();
+    let mut names: Vec<&str> = unknown.collect();
+    names.extend(foreign.iter().copied().filter(|key| gives(changes, key)));
     if not_sensor {
         names.push("sensory_hold_last_frame");
     }
@@ -1063,16 +1061,6 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
     }
     names.sort_unstable();
     Err(Error::FieldsNotSupported(field_names(&names)))
-}
-
-/// If two JSON values are the same, where 1 is the same as 1.0. The Brain Visualizer writes every number as a fraction
-fn is_same_value(a: &serde_json::Value, b: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match (a, b) {
-        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same_value(a, b)),
-        (a, b) => a == b,
-    }
 }
 
 /// The names separated by commas. Those that don't fit are counted at the end
@@ -1307,7 +1295,7 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
     edit: &CorticalAreaEdit,
 ) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
-    refuse_other_fields(graph, &cortical_id, &edit.changes, edit.others.iter())?;
+    refuse_other_fields(graph, &cortical_id, &edit.changes, given_keys(&edit.others))?;
     if let Some(group) = edit.changes.group_id {
         // All else is checked first, so that a refusal leaves the area where it is
         check_cortical_area_changes(graph, &cortical_id, &edit.changes).await?;
@@ -1341,16 +1329,22 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
     let mut moves: Vec<(CorticalIdentifier, u16)> = Vec::new();
     for id in &edit.cortical_id_list {
         let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
-        let shared_others = edit.per_area_changes.iter().filter(|(key, _)| !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()));
+        let shared_others = edit
+            .per_area_changes
+            .iter()
+            .filter(|(key, entry)| !matches!(entry, PerAreaEntry::Other(Unread::Null)) && !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()))
+            .map(|(key, _)| key.as_str());
         refuse_other_fields(graph, &cortical_id, &edit.shared_changes, shared_others)?;
         let mut group = edit.shared_changes.group_id;
         edits.push((cortical_id, edit.shared_changes.clone()));
         // After the shared changes, so that these override them
-        if let Some(changes) = edit.per_area_changes.get(id.as_str()) {
-            let own: OwnCorticalAreaChanges = serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?;
-            refuse_other_fields(graph, &cortical_id, &own.changes, own.others.iter())?;
+        if let Some(entry) = edit.per_area_changes.get(id.as_str()) {
+            let PerAreaEntry::Own(own) = entry else {
+                return Err(Error::InvalidInput);
+            };
+            refuse_other_fields(graph, &cortical_id, &own.changes, given_keys(&own.others))?;
             group = own.changes.group_id.or(group);
-            edits.push((cortical_id, own.changes));
+            edits.push((cortical_id, own.changes.clone()));
         }
         if let Some(group) = group {
             moves.push((cortical_id, group_number(group)?));
