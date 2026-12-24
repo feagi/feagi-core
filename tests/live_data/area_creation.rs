@@ -247,7 +247,7 @@ fn register_over_rest(rest: SocketAddr, body: Value) -> std::thread::JoinHandle<
     std::thread::spawn(move || call(rest, "POST", "/v1/agent/register", Some(&body)))
 }
 
-/// That other REST calls are answered meanwhile can't be asked here, as the REST server serves one connection at a time
+/// Asks only that the agent is served, not that other REST calls are answered meanwhile
 #[test]
 fn an_agent_is_still_served_after_a_registration_over_rest() {
     let (zenoh, rest, worker) = start_rest_brain();
@@ -274,7 +274,6 @@ fn registrations_over_rest_that_come_together_are_all_answered() {
     stop_brain(worker);
 }
 
-/// Whether it is answered or cut off depends on how far it got. The brain stops either way
 #[test]
 fn a_brain_stops_while_a_health_check_waits_for_a_busy_genome_manager() {
     let (zenoh, rest) = (free_address(), free_address());
@@ -298,6 +297,7 @@ fn a_brain_stops_while_a_health_check_waits_for_a_busy_genome_manager() {
     assert!(asked.elapsed() >= Duration::from_millis(90), "the genome manager was not busy");
 }
 
+/// Whether it is answered or cut off depends on how far it got. The brain stops either way
 #[test]
 fn a_brain_stops_while_a_registration_over_rest_waits() {
     let (_, rest, worker) = start_rest_brain();

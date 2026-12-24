@@ -192,11 +192,11 @@ fn the_health_check_counts_the_agents_and_says_when_they_change() {
     // The same units again change nothing, others do
     let again = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
     assert_eq!(agents_in_health(&brain), (1, there));
-    let changed = connection(brain.zenoh, "sends", &[servo()]).unwrap();
+    let changed = connection(brain.zenoh, "sends", &[count_motor()]).unwrap();
     let (connected, other_units) = agents_in_health(&brain);
     assert_eq!(connected, 1);
     assert!(other_units != there && other_units != nobody);
-    let second = connection(brain.zenoh, "listens", &[servo()]).unwrap();
+    let second = connection(brain.zenoh, "listens", &[count_motor()]).unwrap();
     assert_eq!(agents_in_health(&brain).0, 2);
 
     second.close();
