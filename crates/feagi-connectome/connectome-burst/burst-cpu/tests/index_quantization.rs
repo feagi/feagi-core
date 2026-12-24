@@ -7,7 +7,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use burst_basis::memory_inspection::{ConnectomeEditQueryMemories, ConnectomeEditQueryMemoryLinks, MemoryAnswer, MemoryLinkDirection, MemoryLinkEnd};
+use burst_basis::memory_inspection::{ConnectomeEditQueryMemories, ConnectomeEditQueryMemoryLinks, MemoryAnswer, MemoryLinkEnd, MemoryLinkRange};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -151,7 +151,8 @@ fn memory<FIQ: FeagiIndexQuantization>() -> Neurogenesis<FIQ> {
 
 /// The birth numbers of the memories formed or recalled in the last burst. Neuron IO does not offer the firing of memory areas
 fn fired_memories<FIQ: FeagiIndexQuantization>(engine: &mut Engine<FIQ>, area: Area<FIQ>) -> Vec<u64> {
-    match edit(engine, ConnectomeEditQueryMemories { area, skip: 0, most: 32 }.into()).unwrap() {
+    let slots = FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(0)..FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(32);
+    match edit(engine, ConnectomeEditQueryMemories { area, slots }.into()).unwrap() {
         ConnectomeEditResultantEnum::QueryMemories(answer) => answer
             .0
             .expect("a memory area")
@@ -248,7 +249,7 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
         .collect();
     // One more entry: what the memories learned, as neuron and weight
     let links = (0..3).flat_map(|birth_number| {
-        let query = ConnectomeEditQueryMemoryLinks { area: remembers, birth_number, other: target, direction: MemoryLinkDirection::Outgoing, skip: 0 };
+        let query = ConnectomeEditQueryMemoryLinks { area: remembers, birth_number, other: target, links: MemoryLinkRange::Outgoing(0..32) };
         let ConnectomeEditResultantEnum::QueryMemoryLinks(answer) = edit(&mut engine, query.into()).unwrap() else { panic!("wrong resultant") };
         let MemoryAnswer::Found(page) = answer.0 else { panic!("a memory") };
         let page = page.links;

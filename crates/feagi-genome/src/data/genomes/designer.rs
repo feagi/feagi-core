@@ -78,7 +78,7 @@ pub(crate) use learned_mapping_edit::SetLearnedMappingError;
 pub(crate) use learning_edit::LearningEditError;
 pub(crate) use memory_edit::CreateMemoryInputError;
 pub(crate) use modulators::{EditModulatorError, ModulatorUser};
-pub(crate) use memory_inspection::{InspectMemoryError, LinkedTo, MemoryLinksWith, MemorySourceSeen};
+pub(crate) use memory_inspection::{InspectMemoryError, MemoryLinksWith, MemorySourceSeen};
 pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(crate) use move_groups::MoveGroupsError;
 pub(crate) use placement::free_position;

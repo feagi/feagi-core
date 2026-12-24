@@ -11,9 +11,12 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
@@ -27,7 +30,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
 use feagi_genome::basis::brain_region::BrainRegionID;
@@ -63,6 +66,27 @@ pub struct CountingEngineParameters {
     pub property_edits: Sender<()>,
     /// For every burst, if any synapse learns: how many there are, and a checksum of every weight and trace before the burst and after it
     pub weights: Sender<WeightsOfBurst>,
+    /// Has the engine run only the bursts it is told to. None for a brain that bursts on its own
+    pub script: Option<Script>,
+}
+
+/// Bursts that run when a test says so, each with another pattern in one area. The engine answers edits and queries also while it is held
+pub struct Script {
+    /// How many bursts to run now
+    pub bursts: Receiver<usize>,
+    /// Sent when they are done
+    pub done: Sender<()>,
+    /// Its index in the engine
+    pub area: usize,
+    pub neurons: usize,
+}
+
+impl Script {
+    /// The neurons that fire: all but some of the first 16, which tell this burst from others
+    fn pattern(&self, number: usize) -> Vec<NeuronSignal<FIQ>> {
+        let fires = |neuron: &usize| *neuron >= 16 || number >> neuron & 1 == 1;
+        (0..self.neurons).filter(fires).map(|neuron| NeuronSignal { neuron: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron), potential: 100.0 }).collect()
+    }
 }
 
 /// The learned weights and traces around one burst, as how many synapses learn and checksums of their bits
@@ -94,6 +118,8 @@ pub struct CountingEngine {
     parameters: CountingEngineParameters,
     last_counts: (usize, usize),
     steps_run: usize,
+    /// Bursts of the script still to run
+    bursts_left: usize,
 }
 
 impl BurstEngineNeuronIo<FIQ> for CountingEngine {}
@@ -106,7 +132,7 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
 
     async fn init_burst_engine(parameters: Self::InitParameters, engine_index: BurstEngineIndex, visualization_transmitter: ()) -> Result<Self, Self::InitError> {
         let inner = <InnerEngine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
-        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), steps_run: 0 })
+        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), steps_run: 0, bursts_left: 0 })
     }
 
     fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
@@ -125,6 +151,15 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
     }
 
     async fn run_burst(&mut self, send_visualization: bool) {
+        if let Some(script) = &self.parameters.script {
+            if self.bursts_left == 0 {
+                self.bursts_left = script.bursts.try_recv().unwrap_or(0);
+            }
+            if self.bursts_left == 0 {
+                return;
+            }
+            self.inner.force_neurons_to_fire(EngineCorticalIndex::quant_from_usize_unchecked(script.area), &script.pattern(self.bursts_left)).unwrap();
+        }
         let (synapses, before) = learned_checksum(self.inner.get_connectome_allocator_and_connectome_data().1);
         self.inner.run_burst(send_visualization).await;
         let (_, data) = self.inner.get_connectome_allocator_and_connectome_data();
@@ -136,6 +171,12 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
         if counts != self.last_counts {
             self.last_counts = counts;
             let _ = self.parameters.counts.send(counts);
+        }
+        if let Some(script) = &self.parameters.script {
+            self.bursts_left -= 1;
+            if self.bursts_left == 0 {
+                let _ = script.done.send(());
+            }
         }
     }
 }
@@ -265,6 +306,10 @@ pub struct RealBrain {
 
 impl RealBrain {
     pub fn start(genome: GenomeStorageLiteOrFull<FIQ>) -> Self {
+        Self::start_with(genome, None)
+    }
+
+    pub fn start_with(genome: GenomeStorageLiteOrFull<FIQ>, script: Option<Script>) -> Self {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (steps_sender, steps) = channel();
@@ -273,7 +318,7 @@ impl RealBrain {
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, (), CountingEngine> {
             initial_target_frequency: frequency,
             initial_visualization_frequency: frequency,
-            engine_init_parameters: CountingEngineParameters { counts: counts_sender, steps: steps_sender, property_edits: property_edits_sender, weights: weights_sender },
+            engine_init_parameters: CountingEngineParameters { counts: counts_sender, steps: steps_sender, property_edits: property_edits_sender, weights: weights_sender, script },
             neuron_io: None,
         };
         let (_visualization, (connectome_requester, connectome_responder)) = builder.spawn_related_channel_pairs();

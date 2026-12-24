@@ -2,7 +2,7 @@
 
 use super::cortical_area::cortical_area_info;
 use super::cortical_mapping::find_cortical_id;
-use super::memory_inspection::memory_item;
+use super::memory_inspection::{memory_item, on_page, LARGEST_PAGE_SIZE};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
@@ -11,11 +11,9 @@ use crate::genome_worker::genome_server::requests::categories::cortical_area::{C
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::memory_inspection::MOST_PER_MEMORY_PAGE;
 
-/// Memories on a page of the detail of a memory area, if the request doesn't say, and at most
+/// Memories on a page of the detail of a memory area, if the request doesn't say
 const PAGE_SIZE: u32 = 20;
-const LARGEST_PAGE_SIZE: u32 = MOST_PER_MEMORY_PAGE as u32;
 
 pub(super) async fn learning_frozen<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
@@ -174,13 +172,15 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
     let page = request.page.unwrap_or(0);
     let page_size = request.page_size.unwrap_or(PAGE_SIZE).clamp(1, LARGEST_PAGE_SIZE);
     let skip = page.saturating_mul(page_size);
-    let held = graph
-        .query_memories(&id, skip, page_size)
+    let mut held = graph
+        .query_memories(&id)
         .await
         .ok()
         .flatten()
         .ok_or(Error::IntrospectionUnavailable)?;
     let report = held.area;
+    // An area recalls or forms one memory per burst at the most, so two are only equal if they were read in different bursts
+    held.memories.sort_unstable_by_key(|(since_last_use, memory)| (*since_last_use, memory.birth_number));
     let mut upstream: Vec<u32> = graph
         .memory_inputs
         .keys()
@@ -211,7 +211,8 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
         page,
         page_size,
         memory_neuron_ids: Vec::new(),
-        has_more: skip.saturating_add(page_size) < report.memories,
-        memories: held.memories.iter().map(memory_item).collect(),
+        // By what was read, not by the count of the area, which can be of a later burst
+        has_more: (skip.saturating_add(page_size) as usize) < held.memories.len(),
+        memories: on_page(held.memories, page, page_size).map(|(_, memory)| memory_item(&memory)).collect(),
     })
 }

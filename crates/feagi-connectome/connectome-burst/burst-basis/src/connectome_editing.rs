@@ -471,6 +471,8 @@ pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     LearningTargetDoesNotLearn,
     #[error("A range of {0} learned mappings is longer than one reply holds")]
     LearnedMappingRangeTooLong(u32),
+    #[error("A range of {0} places in a memory area is longer than one reply holds")]
+    MemoryRangeTooLong(u32),
 
     #[cfg(feature = "allow-reshape-edits")]
     #[error("Error Reshaping")]
@@ -491,6 +493,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditError<FIQ> {
             ConnectomeEditError::MismatchedNeuronModel(_) => false,
             ConnectomeEditError::LearningTargetMissing | ConnectomeEditError::LearningTargetDoesNotLearn => false,
             ConnectomeEditError::LearnedMappingRangeTooLong(_) => false,
+            ConnectomeEditError::MemoryRangeTooLong(_) => false,
 
             #[cfg(feature = "allow-reshape-edits")]
             ConnectomeEditError::ConnectomeReshapingError(error) => error.is_corrupted(),
