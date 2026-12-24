@@ -6,6 +6,9 @@ use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{Feag
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::{FeagiChannelReceiveError, FeagiChannelTransmitError};
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::FeagiChannelEmbassy;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 #[derive(Debug, PartialEq)]
@@ -143,6 +146,51 @@ fn a_sender_that_waits_for_a_claimed_slot_is_woken() {
             drop(guard);
         });
     });
+}
+
+/// Asks a future once and then cancels it, as `select` does with the ones that weren't first
+fn is_ready_at_once<F: Future>(future: F) -> bool {
+    pin!(future).poll(&mut Context::from_waker(Waker::noop())).is_ready()
+}
+
+/// Nothing is sent, received or lost by it, whether it waited or was already done
+#[test]
+fn a_wait_that_is_cancelled_changes_nothing() {
+    let mut slots = slots();
+    let mut channel = Channel::<1>::new(slots.each_mut());
+    let (transmitter, receiver) = channel.split();
+    assert!(!is_ready_at_once(receiver.async_recv()));
+    assert!(!is_ready_at_once(receiver.async_recv_ref()));
+    assert!(receiver.is_empty() && transmitter.remaining() == 1);
+
+    transmitter.try_send(Number(1)).unwrap();
+    assert!(!is_ready_at_once(transmitter.async_send(Number(2))));
+    assert!(!is_ready_at_once(transmitter.async_send_ref()));
+    assert_eq!(receiver.try_recv().unwrap(), Number(1));
+    assert!(receiver.is_empty() && transmitter.remaining() == 1);
+
+    // With something there it doesn't wait at all, so a cancelled one can't have taken it
+    assert!(is_ready_at_once(transmitter.async_send(Number(3))));
+    assert!(is_ready_at_once(receiver.async_recv()));
+    assert!(receiver.is_empty() && transmitter.remaining() == 1);
+}
+
+/// Its slot is lost, whether it was to be sent or received. The others go on
+#[test]
+fn a_guard_that_is_forgotten_costs_only_its_slot() {
+    let mut slots = slots();
+    let mut channel = Channel::<3>::new(slots.each_mut());
+    let (transmitter, receiver) = channel.split();
+    core::mem::forget(transmitter.try_send_ref().unwrap());
+    assert!(receiver.is_empty() && transmitter.remaining() == 2);
+    transmitter.try_send(Number(1)).unwrap();
+    core::mem::forget(receiver.try_recv_ref().unwrap());
+    assert!(receiver.is_empty() && transmitter.remaining() == 1);
+    for number in 2..5 {
+        transmitter.try_send(Number(number)).unwrap();
+        assert!(transmitter.is_full());
+        assert_eq!(receiver.try_recv().unwrap(), Number(number));
+    }
 }
 
 #[test]

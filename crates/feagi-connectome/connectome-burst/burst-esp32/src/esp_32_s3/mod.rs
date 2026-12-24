@@ -6,12 +6,12 @@ pub mod burst_loop;
 pub mod connectome;
 pub mod edits;
 pub mod engine;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod engine_matches_burst_cpu_tests;
 pub mod input_output;
 pub mod neuron_block;
 pub mod neuron_model_dynamics;
 // Not on a chip, also if another crate of its program switches the feature on
-#[cfg(all(test, feature = "allow-reshape-edits"))]
-mod engine_matches_burst_cpu_tests;
 #[cfg(all(feature = "allow-reshape-edits", not(target_os = "none")))]
 pub mod on_computer;
 pub mod potential_loops;
