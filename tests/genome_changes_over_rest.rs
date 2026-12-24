@@ -205,3 +205,41 @@ fn a_reset_clears_the_record() {
     let page = read_since(address, 1);
     assert_eq!((page["changes"].as_array().map(Vec::len), &page["gap"]), (Some(0), &json!(true)), "{page}");
 }
+
+#[test]
+fn every_kind_of_edit_is_listed_whole_and_a_limit_out_of_range_is_refused() {
+    let (_server, address) = start_server(start_genome());
+    let path = "/v1/morphology/morphology";
+    let patterns = json!([[["*", 1, "?"], [0, 0, 0]]]);
+    let edits = [
+        ("POST", path, json!({"morphology_name": "v", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[0, 1, 2]]}})),
+        ("PUT", path, json!({"morphology_name": "v", "morphology_type": "patterns", "morphology_parameters": {"patterns": patterns}})),
+        ("PUT", "/v1/morphology/rename", json!({"old_morphology_id": "v", "new_morphology_id": "w"})),
+        ("DELETE", path, json!({"morphology_name": "w"})),
+    ];
+    for (method, path, body) in &edits {
+        let (status, reply) = call(address, method, path, Some(body), None);
+        assert_eq!(status, 200, "{method} {path} {reply}");
+    }
+    let page = read_since(address, 0);
+    let operations: Vec<Value> = page["changes"].as_array().expect("a page").iter().map(|change| change["operation"].clone()).collect();
+    assert_eq!(
+        operations,
+        [
+            json!({"kind": "create_morphology", "morphology_id": "v", "morphology": {"type": "vectors", "parameters": [[0, 1, 2]]}}),
+            json!({"kind": "update_morphology", "morphology_id": "v", "morphology": {"type": "patterns", "parameters": patterns}}),
+            json!({"kind": "rename_morphology", "old_id": "v", "new_id": "w"}),
+            json!({"kind": "delete_morphology", "morphology_id": "w"}),
+        ],
+        "{page}"
+    );
+    // A cursor from before a restart is ahead of the newest number
+    assert_eq!((read_since(address, 4)["gap"].clone(), read_since(address, 5)["gap"].clone()), (json!(false), json!(true)));
+    for limit in [0, 10_001] {
+        let (status, reply) = call(address, "GET", &format!("/v1/genome/changes?since=0&limit={limit}"), None, None);
+        let text = reply.to_string();
+        assert!(status != 200 && text.contains("Ask for between 1 and 10000 entries of the change history at a time"), "{status} {text}");
+    }
+    let (status, reply) = call(address, "GET", "/v1/genome/changes?since=0&limit=10000", None, None);
+    assert_eq!(status, 200, "{reply}");
+}

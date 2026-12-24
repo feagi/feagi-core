@@ -79,7 +79,7 @@ pub(crate) struct ChangesSince {
     /// 0 if nothing was recorded
     pub latest_sequence: u32,
     pub oldest_available_sequence: Option<u32>,
-    /// Entries after the cursor were dropped
+    /// Entries after the cursor were dropped, or the cursor is not of this history
     pub gap: bool,
     pub has_more: bool,
 }
@@ -169,7 +169,8 @@ impl ChangeLog {
             changes,
             latest_sequence: self.latest_sequence,
             oldest_available_sequence,
-            gap: since.saturating_add(1) < first_held,
+            // A cursor ahead of the newest number is from before a restart
+            gap: since.saturating_add(1) < first_held || since > self.latest_sequence,
             has_more: rest.next().is_some(),
         }
     }
@@ -207,7 +208,7 @@ mod tests {
         let page = log.since(19_997, 2);
         assert_eq!(page.changes.iter().map(|change| change.sequence).collect::<Vec<_>>(), [19_998, 19_999]);
         assert!(page.has_more);
-        assert!(!log.since(20_000, 1).gap);
+        assert!(!log.since(20_000, 1).gap && log.since(20_001, 1).gap);
     }
 
     #[test]
