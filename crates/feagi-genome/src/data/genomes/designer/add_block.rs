@@ -90,6 +90,11 @@ pub(crate) fn remake_synapses<FIQ: FeagiIndexQuantization>(
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
+    /// Whether a block can be added to this region
+    pub(crate) fn has_region(&self, id: &BrainRegionID) -> bool {
+        id == self.get_root_brain_region_id() || self.inner_brain_regions.contains_key(id)
+    }
+
     /// Adds the block in a new region, then resumes. All is checked first; what was added before an engine refusal is taken out again
     pub(crate) async fn add_block(&mut self, block: GenomeStorageLite<FIQ>, request: &AdditionRequest) -> Result<AdditionReport, AddBlockError<FIQ>> {
         if self.is_engine_damaged {

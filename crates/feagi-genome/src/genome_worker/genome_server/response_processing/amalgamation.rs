@@ -142,9 +142,20 @@ pub(crate) async fn place_waiting<FIQ: FeagiIndexQuantization>(
         feagi_warn!(component::GENOME, "The waiting block is {expected}, and {} was asked for", to.amalgamation_id);
         return Err(PlaceError::AmalgamationIdMismatch(words(OTHER_WAITS)));
     }
+    // A parent or position that is refused leaves the block waiting, so that the user can choose another one
+    let parent = BrainRegionID::try_from_uuid_str(&to.brain_region_id).ok().filter(|id| designer.has_region(id));
+    let Some(parent) = parent else {
+        feagi_warn!(component::GENOME, "The block was not added: there is no brain region {}", to.brain_region_id);
+        return Err(PlaceError::Refused(words(NO_PARENT)));
+    };
+    let origin = GenomeObjectCoordinate3D::new_from_array([to.circuit_origin_x, to.circuit_origin_y, to.circuit_origin_z].map(i64::from));
+    if amalgamations.waiting.as_ref().is_some_and(|waiting| !waiting.block.fits_at(origin)) {
+        feagi_warn!(component::GENOME, "The block was not added: it would be placed out of range");
+        return Err(PlaceError::Refused(words(OUT_OF_RANGE)));
+    }
     let waiting = amalgamations.waiting.take().ok_or(PlaceError::NoAmalgamationPending)?;
     let summary = waiting.summary.clone();
-    let placed = add(designer, waiting, to).await;
+    let placed = add(designer, waiting, parent, origin).await;
     amalgamations.record(summary, if placed.is_ok() { "confirmed" } else { "cancelled" });
     Ok(reply(
         designer,
@@ -162,15 +173,12 @@ pub(crate) async fn place_waiting<FIQ: FeagiIndexQuantization>(
 async fn add<FIQ: FeagiIndexQuantization>(
     designer: &mut GenomeDesigner<FIQ>,
     waiting: WaitingBlock<FIQ>,
-    to: &CreateAmalgamationDestinationFeagiRequestMessage,
+    parent_region: BrainRegionID,
+    origin: GenomeObjectCoordinate3D,
 ) -> Result<AdditionReport, (bool, ErrorWords)> {
-    let parent_region = BrainRegionID::try_from_uuid_str(&to.brain_region_id).map_err(|_| {
-        feagi_warn!(component::GENOME, "The block was not added: {} is no brain region ID", to.brain_region_id);
-        (false, words(NO_PARENT))
-    })?;
     let request = AdditionRequest {
         title: waiting.summary.genome_title,
-        origin: GenomeObjectCoordinate3D::new_from_array([to.circuit_origin_x, to.circuit_origin_y, to.circuit_origin_z].map(i64::from)),
+        origin,
         parent_region,
         new_region: waiting.region,
         from_this_brain: waiting.from_this_brain,
