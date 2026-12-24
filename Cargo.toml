@@ -133,7 +133,6 @@ heapless = {workspace = true, optional = true}
 serde_json = {workspace = true, optional = true, default-features = false}
 
 [dev-dependencies]
-flate2 = "1.1.10"
 # The agent's way for async programs is tried on a real runtime
 tokio = { version = "1.53", features = ["rt", "time"] }
 
@@ -153,11 +152,6 @@ required-features = ["runtime_feagi_design_server"]
 [[example]]
 name = "migrate_genome"
 required-features = ["legacy-genomes"]
-
-# Plays the recorded input of the old core on converted genomes, and compares every fire
-[[test]]
-name = "replay_recordings"
-required-features = ["legacy-genomes", "runtime_feagi_design_server"]
 
 # Loading another genome into a running brain
 [[test]]

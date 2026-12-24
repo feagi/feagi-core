@@ -934,7 +934,7 @@ fn a_block_waits_by_file_name_or_as_an_old_genome() {
             .len()
     };
     let before = areas();
-    let (status, queued) = queue(address, BY_PAYLOAD, include_bytes!("replay_recordings/circuit/circuit.genome"));
+    let (status, queued) = queue(address, BY_PAYLOAD, include_bytes!("../crates/feagi-migrator/tests/replay_recordings/circuit/circuit.genome"));
     assert_eq!(status, 200, "{queued}");
     assert_eq!(waiting(address)["amalgamation_id"], queued["amalgamation_id"]);
     // An old genome says what was converted, a genome file has nothing to say
@@ -957,7 +957,7 @@ fn a_block_refused_for_its_position_is_added_when_sent_again() {
     let address = brain.address;
     let root = root_region(address);
     // The interface takes small positions only, so a far one is put into an old genome, which is text
-    let mut file: Value = serde_json::from_slice(include_bytes!("replay_recordings/circuit/circuit.genome")).unwrap();
+    let mut file: Value = serde_json::from_slice(include_bytes!("../crates/feagi-migrator/tests/replay_recordings/circuit/circuit.genome")).unwrap();
     for (key, value) in file["blueprint"].as_object_mut().unwrap() {
         if key.ends_with("-cx-rcordx-i") {
             *value = json!(i64::MAX - 10);

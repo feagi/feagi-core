@@ -1090,7 +1090,6 @@ dependencies = [
  "feagi-io-units",
  "feagi-migrator",
  "feagi-pns",
- "flate2",
  "heapless 0.9.3",
  "postcard",
  "serde",
@@ -1202,7 +1201,13 @@ dependencies = [
 name = "feagi-migrator"
 version = "0.1.1"
 dependencies = [
+ "feagi-basis",
+ "feagi-connectome",
+ "feagi-genome",
+ "flate2",
  "migrator-legacy-v7",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

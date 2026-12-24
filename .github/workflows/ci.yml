@@ -49,7 +49,7 @@ jobs:
 
       # Needs the old crates, to read the circuit's genome, so it is not part of the tests above
       - name: Compare firing with a recording of the old core
-        run: cargo test --locked --features legacy-genomes --test replay_recordings
+        run: cargo test --locked -p feagi-migrator --features legacy-genomes --test replay_recordings
 
       # The old formats can be dropped: a brain still uploads without them
       - name: Upload a brain without the old formats
