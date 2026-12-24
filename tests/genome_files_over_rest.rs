@@ -948,35 +948,3 @@ fn a_block_waits_by_file_name_or_as_an_old_genome() {
 }
 
 //endregion
-
-#[test]
-fn a_refused_position_keeps_the_block_waiting_for_another_one() {
-    let brain = Brain::start(essentials(), None);
-    let address = brain.address;
-    let root = root_region(address);
-    // The interface takes small positions only, so a far one is put into an old genome, which is text
-    let mut file: Value = serde_json::from_slice(include_bytes!("replay_recordings/circuit/circuit.genome")).unwrap();
-    for (key, value) in file["blueprint"].as_object_mut().unwrap() {
-        if key.ends_with("-cx-rcordx-i") {
-            *value = json!(i64::MAX - 10);
-        }
-    }
-    let (status, queued) = queue(address, BY_PAYLOAD, &serde_json::to_vec(&file).unwrap());
-    assert_eq!(status, 200, "{queued}");
-    let id = queued["amalgamation_id"].as_str().unwrap();
-    let confirm = |x: i32| {
-        let path = format!(
-            "/v1/genome/amalgamation_destination?circuit_origin_x={x}&circuit_origin_y=0&circuit_origin_z=0&amalgamation_id={id}&rewire_mode=rewire_all"
-        );
-        call(address, "POST", &path, Some(&json!({"brain_region_id": root})))
-    };
-
-    let (status, reply) = confirm(40);
-    assert_eq!(status, 400, "{reply}");
-    assert_eq!(reply["message"], "The circuit doesn't fit at this position. Choose another one. The brain is unchanged");
-    assert_eq!(waiting(address)["amalgamation_id"], id);
-
-    let (status, reply) = confirm(-40);
-    assert_eq!(status, 200, "{reply}");
-    assert_eq!(waiting(address), Value::Null);
-}

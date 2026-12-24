@@ -605,15 +605,6 @@ fn moved(position: GenomeObjectCoordinate3D, origin: GenomeObjectCoordinate3D) -
     ]))
 }
 
-impl<FIQ: FeagiIndexQuantization> GenomeStorageLite<FIQ> {
-    /// Whether every area and region can be moved by the origin, to be asked before the block is given up to be added
-    pub(crate) fn fits_at(&self, origin: GenomeObjectCoordinate3D) -> bool {
-        let areas = self.cortical_areas.values().map(|area| area.positioning.position_3d);
-        let regions = self.inner_brain_regions.values().map(|region| region.hierarchy.positioning.position_3d);
-        areas.chain(regions).all(|position| moved(position, origin).is_some())
-    }
-}
-
 /// The brain's rules for the block's, by name. Only rules that a connection keeps are added
 struct RulePlan<'a, FIQ: FeagiIndexQuantization> {
     block: &'a Rules<FIQ>,
