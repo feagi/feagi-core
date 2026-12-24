@@ -106,6 +106,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     pub rest_web_page_access: WebPageAccess,
     pub zenoh_configuration: ZenohConfiguration,
     /// Where others reach the REST server and Zenoh, told to the programs that ask
+    ///
+    /// Set `zenoh` to the address and port where other programs reach FEAGI's live data. Without it, they can't find it.
     pub advertised_addresses: AdvertisedAddresses,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,

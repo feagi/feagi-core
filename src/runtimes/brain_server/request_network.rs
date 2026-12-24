@@ -34,7 +34,7 @@ pub struct AdvertisedAddresses {
 define_request_message_category! {
     category_name: "Network",
     base_path: "v1/network",
-    category_description: "Where programs reach this FEAGI Core",
+    category_description: "Where programs reach this FEAGI",
     read: {
         "ConnectionInfo": {
             path: "connection_info",
@@ -49,7 +49,7 @@ define_request_message_category! {
 }
 
 /// What a client of Zenoh is told when the program gave no address
-const NO_ZENOH_ADDRESS: &str = "FEAGI Core was not told the address where other programs reach it";
+const NO_ZENOH_ADDRESS: &str = "Programs can't find FEAGI's live data. Its address wasn't set when FEAGI started";
 
 /// The reply for a brain server reached at `addresses`. `zenoh_listens` is whether its Zenoh takes connections,
 /// which the brain server's does over WebSocket only
