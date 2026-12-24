@@ -17,7 +17,7 @@ const CANDIDATE: &str = "candidate";
 
 pub(crate) async fn agent_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<AgentRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph: &mut GenomeDesigner<FIQ>,
+    graph: &GenomeDesigner<FIQ>,
     unit_areas: Option<&UnitAreasResponder<FIQ>>,
 ) -> bool {
     responder

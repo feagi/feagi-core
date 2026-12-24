@@ -48,7 +48,7 @@ use feagi_pns::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
 use feagi_pns::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
 use feagi_pns::registry::is_newer;
 use feagi_pns::safe_stop::SafeStop;
-use genome::{count_motor, proximity, sensor_to_motor_genome, Fiq, DEPTH};
+use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
