@@ -45,7 +45,7 @@ pub(crate) struct WeightsReset {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct IncomingWeightsReset {
     /// Mappings into the area that learn
-    pub(crate) mappings: u64,
+    pub(crate) mappings: u32,
     pub(crate) synapses: u64,
 }
 

@@ -768,7 +768,7 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
             .areas
             .iter()
             .filter(|output| output.area == area.link.engine_index)
-            .map(|output| usize::try_from(output.number_fired).expect("a length of a list of this host"))
+            .map(|output| output.number_fired.quant_to_usize())
             .sum::<usize>()
     };
     let max_bytes = BRAIN_HEADER_BYTES
@@ -789,7 +789,7 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
         has_charges,
     } in &output.areas
     {
-        let number_fired = usize::try_from(*number_fired).expect("a length of a list of this host");
+        let number_fired = number_fired.quant_to_usize();
         let (of_area, rest) = fired.split_at(number_fired);
         fired = rest;
         let (charges_of_area, rest) = charges.split_at(if *has_charges { number_fired } else { 0 });

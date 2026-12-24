@@ -410,7 +410,7 @@ impl TestBrain {
 
     fn bursts(&mut self) -> u64 {
         match block_on_thread(self.designer.request_edit(ConnectomeEditQueryMetrics.into())).unwrap() {
-            Resultant::QueryMetrics(metrics) => metrics.0.bursts,
+            Resultant::QueryMetrics(metrics) => u64::from(metrics.0.bursts),
             _ => panic!("not metrics"),
         }
     }

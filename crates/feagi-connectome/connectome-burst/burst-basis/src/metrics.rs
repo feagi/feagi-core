@@ -6,14 +6,15 @@ use core::time::Duration;
 /// What a burst engine has measured since its genome was loaded
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BurstEngineMetrics {
-    pub bursts: u64,
+    /// Wraps around, so a reader that waits for a burst compares by difference
+    pub bursts: u32,
     pub burst_time_longest: Duration,
     /// Bursts that took longer than the time they were given, and by how much
-    pub late_bursts: u64,
+    pub late_bursts: u32,
     pub late_by_total: Duration,
     pub late_by_longest: Duration,
     /// Visualizations that were due, but found no free slot
-    pub visualizations_skipped: u64,
+    pub visualizations_skipped: u32,
     /// How many times a learned mapping first refused a new link for lack of room, which is when it is found to be full. It counts events, so it never goes down, also not when a mapping is
     /// removed. Worked out when the metrics are asked for, not in a burst
     pub learned_mappings_filled: u32,

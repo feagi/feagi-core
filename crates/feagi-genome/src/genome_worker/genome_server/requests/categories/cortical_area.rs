@@ -279,7 +279,7 @@ pub(crate) struct CorticalAreaResetItem {
 pub(crate) struct CorticalAreaResetWeightsItem {
     pub cortical_id: CorticalIdentifierBase64,
     /// Connections into the area that learn
-    pub mappings_reset: u64,
+    pub mappings_reset: u32,
     pub synapses_reset: u64,
 }
 
