@@ -41,6 +41,19 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
 
+      # Only the outer crate is published
+      - name: Check that no inner crate can be published
+        run: |
+          set -o pipefail
+          # Not covered yet, needs Amir's agreement: feagi-basis-proc-common and feagi-macro-components
+          wrong=$(cargo metadata --no-deps --format-version 1 | jq -r '
+            ["feagi-basis-proc-common", "feagi-macro-components"] as $waiting
+            | ([.packages[] | select(.name != "feagi-core" and .publish != []) | .name] - $waiting
+               | map("\(.) lacks publish = false"))
+              + ($waiting - [.packages[].name] | map("\(.) is listed as not covered and does not exist"))
+            | .[]')
+          if [ -n "$wrong" ]; then echo "$wrong"; exit 1; fi
+
       - name: Build the workspace
         run: cargo build --workspace --locked
 
