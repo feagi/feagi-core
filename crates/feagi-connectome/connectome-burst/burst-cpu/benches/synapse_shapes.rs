@@ -5,7 +5,6 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
-    VoxelToVoxelMappingEntry,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -142,12 +141,10 @@ fn connect_all(engine: &mut Engine, source: Area, destination: Area) {
         .into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
     let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
-        mappings: vec![VoxelToVoxelMappingEntry {
-            source_index: source.0,
-            destination_index: destination.0,
-            synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
-            delay: SynapticDelay::SHORTEST,
-        }],
+        source_index: source.0,
+        destination_index: destination.0,
+        synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+        delay: SynapticDelay::SHORTEST,
     };
     assert!(pollster::block_on(engine.run_connectome_edit(add.into())).is_ok());
 }

@@ -29,7 +29,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
@@ -123,12 +123,12 @@ impl Circuit {
         );
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(1), layout(self.neurons), ()).unwrap().into_enum();
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: self.power,
             destination_index: index,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
             delay: SynapticDelay::SHORTEST,
-        }] };
+        };
         assert!(block_on_thread(self.engine.run_connectome_edit(add.into())).is_ok());
         self.areas.push(first_byte);
     }

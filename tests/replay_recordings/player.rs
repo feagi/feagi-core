@@ -46,7 +46,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -152,12 +152,12 @@ fn add_mapping(engine: &mut Engine, source: CorticalIndex, destination: Cortical
             axon_bundle_variance: (),
         },
     );
-    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
+    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
         source_index: source,
         destination_index: destination,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(),
         delay: SynapticDelay::SHORTEST,
-    }] };
+    };
     block_on_thread(engine.run_connectome_edit(add.into())).expect("the engine refused a mapping of the player");
 }
 

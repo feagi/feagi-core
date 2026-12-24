@@ -2,7 +2,7 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::neuron_io::BurstEngineNeuronIo;
 use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
@@ -215,12 +215,12 @@ async fn add_power_to_feagi_legacy(engine: &mut InnerEngine, legacy_dimensions: 
 
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(POWER_DIMENSIONS), layout(legacy_dimensions), ()).unwrap().into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
-    let add_mapping = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
+    let add_mapping = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
         source_index: power,
         destination_index: legacy,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
         delay: SynapticDelay::SHORTEST,
-    }] };
+    };
     assert!(engine.run_connectome_edit(add_mapping.into()).await.is_ok());
 }
 

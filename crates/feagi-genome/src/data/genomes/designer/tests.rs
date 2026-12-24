@@ -155,7 +155,7 @@ impl BurstEngine<F, ()> for CountingEngine {
                 self.pending_fate = None;
                 return Ok(Resultant::CheckAxonBundleRemoval(ConnectomeEditResultantCheckAxonBundleRemoval(Some(AxonBundleRemovalRefusal::HasMappingList))));
             }
-            (Some(Fate::RefuseAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_))) => {
+            (Some(Fate::RefuseAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_) | ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntriesAdd(_))) => {
                 if left == 0 {
                     self.pending_fate = None;
                     return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));

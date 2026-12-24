@@ -7,7 +7,7 @@ use super::learned_links_tests::{
     ORD, UP, UP2,
 };
 use super::plastic_synapses_tests::{add_cortical_area, add_mapping, area_neurogenesis_with, layout};
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, VoxelToVoxelMappingEntry};
+use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
@@ -193,7 +193,7 @@ fn build(rig: &RigRecording, delay: SynapticDelay) -> Brain {
         let mapper = ConnectivityRuleMapperKnownList::init_generator(layout(5), layout(5), ConnectivityRuleKnownListParameters(pairs))
             .unwrap()
             .into_enum();
-        let add = VoxelToVoxelMappingEntry {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: brain.area(STRONG),
             destination_index: brain.area(ORD),
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(

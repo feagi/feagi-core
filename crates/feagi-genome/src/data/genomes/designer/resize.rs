@@ -43,9 +43,13 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ForgottenMemories, ResizeMemories,
-    VoxelToVoxelMappingEntry, MOST_AREAS_PER_RESIZE,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, MOST_AREAS_PER_RESIZE,
 };
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
+
+/// The most areas one resize takes: the area and its twins. The engine resizes one per step, so this only bounds how long bursting
+/// stands still. The number is that of the memory areas that can forget, as one reply names both
+const MOST_AREAS_RESIZED_TOGETHER: usize = MOST_AREAS_PER_RESIZE;
 
 /// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would be more neurons than can be
 /// indexed
@@ -266,7 +270,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         let new_unit_area = unit_area.map(|unit_area| resized_unit_area(id, &unit_area, dimensions, channels)).transpose()?;
         let forgetting = self.memory_areas_forgetting(&resized);
-        if resized.len() > MOST_AREAS_PER_RESIZE || forgetting.len() > MOST_AREAS_PER_RESIZE {
+        if resized.len() > MOST_AREAS_RESIZED_TOGETHER || forgetting.len() > MOST_AREAS_PER_RESIZE {
             return Err(Error::TooManyAreas(*id));
         }
         if memories == ResizeMemories::Refuse && !forgetting.is_empty() {
@@ -583,7 +587,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 }
             }
         }
-        let mappings = attached.entries.iter().map(|entry| VoxelToVoxelMappingEntry {
+        let mappings = attached.entries.iter().map(|entry| ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: self.index_of(&entry.mapping.source),
             destination_index: self.index_of(&entry.mapping.destination),
             synaptogenesis: copy_of(if is_old_size { &entry.old } else { &entry.new }).into(),

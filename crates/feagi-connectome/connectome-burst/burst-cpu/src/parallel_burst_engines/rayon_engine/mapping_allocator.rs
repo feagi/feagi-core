@@ -14,8 +14,8 @@ use crate::parallel_burst_engines::rayon_engine::memory_limit::{
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
 use connectome_basis::modulation::ModulatorListIndex;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
+    ConnectomeReshapeError, ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStep,
+    ConnectomeReshapeStepHandler, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::neuron_models::NMKind;
@@ -38,8 +38,21 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         step: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
+        let mapping_axon_index = self.add_mapping_entries(vec![step], data)?[0];
+        Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd { mapping_axon_index })
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<<ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
         let mapping_axon_indexes = self.add_mapping_entries(step.mappings, data)?;
-        Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd { mapping_axon_indexes })
+        Ok(ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd { mapping_axon_indexes })
     }
 }
 
@@ -85,7 +98,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     // TODO check the layouts of the mapper are those of the areas
     fn add_mapping_entries(
         &mut self,
-        mappings: Vec<VoxelToVoxelMappingEntry<FIQ>>,
+        mappings: Vec<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>, ConnectomeReshapeError<FIQ>> {
         let mut adding = Adding { synapses: data.phase_5_synapse_dynamics.synapses.len(), needed: data.estimate_held(), definitions: Vec::new(), trains: Vec::new() };
@@ -121,7 +134,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         // Nothing below can fail unless the connectome is already corrupted
         let mut axon_bundles = Vec::with_capacity(mappings.len());
         let mut sources = Vec::new();
-        for VoxelToVoxelMappingEntry { source_index, destination_index, synaptogenesis, delay } in mappings {
+        for ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis, delay } in mappings {
             let source = Endpoint { index: source_index, neuron_start: self.area_details(&source_index)?.occupied_phase_2_engine_neuron_slots.0.quant_to_usize() };
             let neuron_start = self.area_details(&destination_index)?.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
             let destination = Endpoint { index: destination_index, neuron_start };
@@ -152,7 +165,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Checks one mapping of those being added, and adds what it takes to `adding`. Changes nothing
     fn check_mapping<SM: RayonSynapseModel>(
         &self,
-        mapping: &VoxelToVoxelMappingEntry<FIQ>,
+        mapping: &ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>,
         synaptogenesis: &impl VoxelToVoxelSynaptogenesis<FIQ, SM>,
         adding: &mut Adding<FIQ>,
         data: &RayonConnectome<FIQ>,
@@ -610,7 +623,8 @@ pub(super) mod tests {
     use burst_basis::burst_engine::BurstEngine;
     use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditResultantEnum};
     use burst_basis::connectome_reshaping::{
-        ConnectomeReshapeError, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
+        ConnectomeReshapeError, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd,
+        ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
     };
     use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
     use feagi_basis::parallelism::block_on_thread;
@@ -634,6 +648,11 @@ pub(super) mod tests {
 
     /// Adds the mappings in one step
     pub(in super::super) fn add(brain: &mut Brain, mappings: &[(usize, usize, u8, bool)]) -> Result<(), ConnectomeReshapeError<Fiq>> {
+        add_by(brain, mappings, true)
+    }
+
+    /// Adds the mappings with one step for all of them, or with one step for each
+    fn add_by(brain: &mut Brain, mappings: &[(usize, usize, u8, bool)], together: bool) -> Result<(), ConnectomeReshapeError<Fiq>> {
         let mut places = Vec::new();
         let entries = mappings
             .iter()
@@ -648,14 +667,25 @@ pub(super) mod tests {
                 };
                 places.push(place_of_synapse);
                 let delay = SynapticDelay::new(delay).unwrap();
-                VoxelToVoxelMappingEntry { source_index: brain.area(from), destination_index: brain.area(to), synaptogenesis, delay }
+                ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index: brain.area(from), destination_index: brain.area(to), synaptogenesis, delay }
             })
             .collect();
-        let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: entries };
-        let bundles = match block_on_thread(brain.engine.run_connectome_edit(step.into())) {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added))) => added.mapping_axon_indexes,
-            Err(ConnectomeEditError::ConnectomeReshapingError(error)) => return Err(error),
+        let mut run = |step| match block_on_thread(brain.engine.run_connectome_edit(step)) {
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(resultant)) => Ok(resultant),
+            Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
             _ => panic!("the engine answered with something else"),
+        };
+        let bundles = if together {
+            match run(ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd { mappings: entries }.into())? {
+                ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntriesAdd(added) => added.mapping_axon_indexes,
+                _ => panic!("the engine answered with something else"),
+            }
+        } else {
+            let one_by_one = entries.into_iter().map(|step| match run(step.into())? {
+                ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added) => Ok(added.mapping_axon_index),
+                _ => panic!("the engine answered with something else"),
+            });
+            one_by_one.collect::<Result<Vec<_>, ConnectomeReshapeError<Fiq>>>()?
         };
         for ((&(from, to, delay, _), axon_bundle), places) in mappings.iter().zip(bundles).zip(places) {
             let plastic = places.map(|place_of_synapse| PlasticMapping { axon_bundle, place_of_synapse });
@@ -697,9 +727,7 @@ pub(super) mod tests {
     fn mappings_added_together_give_the_connectome_that_adding_them_one_by_one_gives() {
         let (mut together, mut single) = (brain_with_room_in_it(), brain_with_room_in_it());
         add(&mut together, &TOGETHER).unwrap();
-        for mapping in TOGETHER {
-            add(&mut single, &[mapping]).unwrap();
-        }
+        add_by(&mut single, &TOGETHER, false).unwrap();
         assert_eq!(arrays(&together), arrays(&single));
         assert_eq!((together.state(), together.lengths()), (single.state(), single.lengths()));
         together.check_integrity();

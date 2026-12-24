@@ -13,7 +13,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaResize,
     ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputAdd,
     ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
-    VoxelToVoxelMappingEntry,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -307,7 +307,7 @@ impl Brain {
 
     pub(super) fn link_delayed(&mut self, from: usize, to: usize, delay: SynapticDelay) {
         let (a, b) = ((self.area(from), self.placed(from).neurons), (self.area(to), self.placed(to).neurons));
-        let add = VoxelToVoxelMappingEntry {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: a.0,
             destination_index: b.0,
             synaptogenesis: connect_data(a.1, b.1),

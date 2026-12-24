@@ -6,7 +6,7 @@ use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultan
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet,
     ConnectomeReshapeStepModulationReplace,
-    ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry, ModulatorPlacement,
+    ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
@@ -389,12 +389,12 @@ impl New {
         destination: Area,
         synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<Fiq>>,
     ) -> ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<Fiq> {
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: source,
             destination_index: destination,
             synaptogenesis,
             delay: SynapticDelay::SHORTEST,
-        }] };
+        };
         match self.edit(add.into()) {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => added,
             _ => panic!("wrong resultant"),
@@ -446,7 +446,7 @@ fn run_new(spec: &Spec) -> Vec<Burst> {
                 Some(learning) => new.map_learning(source, destination, mapper, m.strength, learning),
                 None => new.map(source, destination, mapper, m.strength),
             }
-            .mapping_axon_indexes[0]
+            .mapping_axon_index
         })
         .collect();
 

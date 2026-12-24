@@ -33,7 +33,7 @@ fn step_of(edit: &ConnectomeEditEnum<F>) -> Option<Refused> {
         ConnectomeReshapeStepEnum::CorticalAreaRemove(_) => Some(Refused::AreaRemoval),
         ConnectomeReshapeStepEnum::CorticalAreaResize(_) => Some(Refused::AreaResize),
         ConnectomeReshapeStepEnum::AxonBundleRemove(_) => Some(Refused::MappingRemoval),
-        ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_) => Some(Refused::MappingAdd),
+        ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_) | ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntriesAdd(_) => Some(Refused::MappingAdd),
         ConnectomeReshapeStepEnum::MemoryInputRemove(_) => Some(Refused::MemoryInputRemoval),
         ConnectomeReshapeStepEnum::LearnedMappingRemove(_) => Some(Refused::LearnedMappingRemoval),
         ConnectomeReshapeStepEnum::AxonBundlePlasticityReplace(_) => Some(Refused::Plasticity),

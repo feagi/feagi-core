@@ -8,7 +8,7 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum, ConnectomeEditTimeBudget};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
-    ConnectomeReshapeStepModulationReplace, VoxelToVoxelMappingEntry, ModulatorPlacement,
+    ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::leak_regulation::{
@@ -59,7 +59,7 @@ pub(super) fn edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) -> Connec
 pub(super) fn connect(engine: &mut Engine, (source, sources): (Area, usize), (destination, destinations): (Area, usize)) -> Bundle {
     add_mapping(
         engine,
-        VoxelToVoxelMappingEntry {
+        ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
             source_index: source,
             destination_index: destination,
             synaptogenesis: connect_data(sources, destinations),
