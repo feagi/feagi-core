@@ -386,7 +386,7 @@ fn legacy_case(index: u32, seen: &mut Seen) {
                 &universal.cortical_level_psp,
                 &inverse_cpu[neuron],
                 &mut flags[neuron],
-                SpikeTrain::new(&spike_trains[neuron * spike_train_words..(neuron + 1) * spike_train_words]),
+                || SpikeTrain::new(&spike_trains[neuron * spike_train_words..(neuron + 1) * spike_train_words]),
                 cpu::NeuronRandom::new(run_cpu.with(burst), first_neuron + neuron),
             );
         }
@@ -652,7 +652,7 @@ fn power_fires_as_on_the_cpu_engine() {
                 &universal.cortical_level_psp,
                 &cpu::InverseOutgoingConnectionCount::new_from_count::<Fiq>(counts[neuron]),
                 &mut flags,
-                SpikeTrain::new(&[]),
+                || SpikeTrain::new(&[]),
                 cpu::NeuronRandom::new(cpu::SeededRandom::from_seed(0), neuron),
             );
             assert!(flags.scratch_is_firing());

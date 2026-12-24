@@ -351,7 +351,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            <CPUParallelNeuronDynamics<FIQ, NMExclusivePowerQuantKind> as NeuronCPUParallelDynamics<FIQ, NMExclusivePowerQuantFloat32>>::own_spike_train(spike_train),
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -388,7 +388,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiLegacyQuantStandard32Bit>>::own_spike_train(spike_train),
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -425,7 +425,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            <CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiAdvancedQuantStandard32Bit>>::own_spike_train(spike_train),
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -462,7 +462,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            <CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiSimpleQuantStandard32Bit>>::own_spike_train(spike_train),
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }
@@ -505,7 +505,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.cortical_level_psp,
                             inversed_outgoing_connection_count,
                             this_neuron_flags,
-                            <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>>::own_spike_train(spike_train),
+                            spike_train,
                             NeuronRandom::new(burst_random, neuron_index.quant_to_usize()),
                     );
                 }

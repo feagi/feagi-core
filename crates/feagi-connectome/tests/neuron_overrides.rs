@@ -107,7 +107,7 @@ impl Neuron {
             &potential(PSP),
             &InverseOutgoingConnectionCount::new_from_count::<FIQ>(1),
             &mut self.flags,
-            SpikeTrain::new(&[]),
+            || SpikeTrain::new(&[]),
             NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst as u32), self.index.quant_to_usize()),
         );
         self.burst += 1;

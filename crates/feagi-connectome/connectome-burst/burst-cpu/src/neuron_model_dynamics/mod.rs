@@ -56,7 +56,7 @@ where
     ) -> (); // TODO return type?
 
     /// called per neuron, outputs the firing potential (to processing buffer) to be further post processed (or ignored) and if we are firing
-    fn process_model_neuron_dynamics(
+    fn process_model_neuron_dynamics<'train>(
         // Inputs as the incoming potential, but is output as the firing potential
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         burst_delta: &BurstDelta,
@@ -71,9 +71,9 @@ where
         neuron_internal:&mut NM::NeuronDataInternal,
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
-        // What the neuron did up to the burst before, as far back as its model or anything else asked for. Empty if
-        // nothing asked (`RayonNeuronModel::spike_train_bursts`) or its model does not read it (`READS_SPIKE_TRAIN`)
-        spike_train: SpikeTrain<'_>,
+        // Reads what the neuron did up to the burst before, as far back as its model or anything else asked for. Empty if nothing
+        // asked (`RayonNeuronModel::spike_train_bursts`). A model that does not call it pays nothing for it
+        spike_train: impl FnOnce() -> SpikeTrain<'train>,
         // For anything left to chance
         random: NeuronRandom,
     ) -> bool; // true if firing
@@ -84,29 +84,16 @@ where
     /// If a neuron of this model can only fire in bursts it gets input in. Power, for one, needs none
     const FIRES_ONLY_WITH_INPUT: bool = false;
 
-    /// If a neuron of this model reads its spike train. Power, for one, does not
-    const READS_SPIKE_TRAIN: bool = false;
-
-    /// The spike train to pass to a neuron. `read` only runs for models that read it
-    #[inline(always)]
-    fn own_spike_train<'a>(read: impl FnOnce() -> SpikeTrain<'a>) -> SpikeTrain<'a> {
-        if Self::READS_SPIKE_TRAIN {
-            read()
-        } else {
-            SpikeTrain::new(&[])
-        }
-    }
-
     /// A burst in which the neuron got no input, so it can't fire. Only called for models that fire
     /// only with input
-    fn process_model_neuron_without_input(
+    fn process_model_neuron_without_input<'train>(
         _processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         _cortical_properties: &NM::CorticalDataProperties,
         _cortical_scratch: &NM::CorticalDataScratch,
         _area_state: &NM::AreaState,
         _neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
-        _spike_train: SpikeTrain<'_>,
+        _spike_train: impl FnOnce() -> SpikeTrain<'train>,
     ) {
     }
 
@@ -126,7 +113,7 @@ where
     /// called per neuron, calls `process_model_neuron_dynamics`, stores if the neuron is firing in
     /// its flags, and if it is, does the psp postprocessing upon it. The caller has already summed
     /// the incoming potentials into `processing_buffer`. DO NOT override this implementation!
-    fn process_neuron_dynamics_for_psp(
+    fn process_neuron_dynamics_for_psp<'train>(
         // Inputs as the incoming potential, but is output as the firing potential
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         current_burst_index: &BurstIndex,
@@ -144,7 +131,7 @@ where
         cortical_level_psp: &CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         neuron_inversed_outgoing_connection_count: &InverseOutgoingConnectionCount<NM::MembranePotentialQuant>,
         neuron_flags: &mut PerNeuronUbiquitousFlags,
-        spike_train: SpikeTrain<'_>,
+        spike_train: impl FnOnce() -> SpikeTrain<'train>,
         random: NeuronRandom,
     ) {
         

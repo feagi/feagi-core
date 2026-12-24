@@ -34,7 +34,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> where NM: NMFeagiSimp
         ()
     }
 
-    fn process_model_neuron_dynamics(
+    fn process_model_neuron_dynamics<'train>(
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         burst_delta: &BurstDelta,
         layout_context: &NeuronLayoutOf<FIQ, NM>,
@@ -46,7 +46,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> where NM: NMFeagiSimp
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
-        _spike_train: SpikeTrain<'_>,
+        _spike_train: impl FnOnce() -> SpikeTrain<'train>,
         _random: NeuronRandom,
     ) -> bool {
         use connectome_basis::neuron_models::neuron_models::feagi_simple::wrapped::*;

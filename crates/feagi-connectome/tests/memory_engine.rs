@@ -1053,7 +1053,7 @@ fn dynamics(
         internal,
         &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
         &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
-        SpikeTrain::new(&[]),
+        || SpikeTrain::new(&[]),
         NeuronRandom::new(SeededRandom::from_seed(0), 0),
     )
 }

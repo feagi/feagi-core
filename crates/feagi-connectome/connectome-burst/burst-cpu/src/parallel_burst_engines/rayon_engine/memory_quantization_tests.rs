@@ -201,7 +201,7 @@ where
                     &mut neuron.internal,
                     &mut neuron.scratch,
                     &mut neuron.variance,
-                    SpikeTrain::new(&[]),
+                    || SpikeTrain::new(&[]),
                     NeuronRandom::new(SeededRandom::from_seed(0), slot),
                 )
             })

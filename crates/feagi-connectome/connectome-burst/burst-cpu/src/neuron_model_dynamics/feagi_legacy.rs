@@ -94,9 +94,7 @@ where
         set_area_terms::<NM>(modulators.signals(), cortical_properties, homeostat, step, area_state);
     }
 
-    const READS_SPIKE_TRAIN: bool = true;
-
-    fn process_model_neuron_dynamics(
+    fn process_model_neuron_dynamics<'train>(
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         burst_delta: &BurstDelta,
         layout_context: &NeuronLayoutOf<FIQ, NM>,
@@ -108,7 +106,7 @@ where
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
-        spike_train: SpikeTrain<'_>,
+        spike_train: impl FnOnce() -> SpikeTrain<'train>,
         random: NeuronRandom,
     ) -> bool {
         // Replicates the dynamics of the previous FEAGI engine (`process_single_neuron` in its
@@ -123,6 +121,7 @@ where
         // The leak variability is not used, but neither did the previous engine
 
         // Before anything can end the step, so that a resting neuron takes its bursts in too
+        let spike_train = spike_train();
         take_in_burst::<NM>(area_state, &mut neuron_scratch.leak_state, spike_train);
 
         // Fired recently, so all input is lost. There is no charge to keep, as firing left it at 0
@@ -164,16 +163,16 @@ where
 
     const FIRES_ONLY_WITH_INPUT: bool = true;
 
-    fn process_model_neuron_without_input(
+    fn process_model_neuron_without_input<'train>(
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         cortical_properties: &NM::CorticalDataProperties,
         _cortical_scratch: &NM::CorticalDataScratch,
         area_state: &NM::AreaState,
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
-        spike_train: SpikeTrain<'_>,
+        spike_train: impl FnOnce() -> SpikeTrain<'train>,
     ) {
-        take_in_burst::<NM>(area_state, &mut neuron_scratch.leak_state, spike_train);
+        take_in_burst::<NM>(area_state, &mut neuron_scratch.leak_state, spike_train());
         // A resting neuron only counts down. One that is not resting has a quiet burst, which leaves a gap in
         // its train and so ends a run
         if !rest_for_a_burst::<NM>(neuron_internal) {

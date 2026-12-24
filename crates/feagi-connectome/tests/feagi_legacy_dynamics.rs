@@ -113,7 +113,7 @@ impl Neuron {
                 &area_state,
                 &mut self.internal,
                 &mut self.scratch,
-                SpikeTrain::new(&self.train),
+                || SpikeTrain::new(&self.train),
             );
             false
         } else {
@@ -130,7 +130,7 @@ impl Neuron {
                 &mut self.internal,
                 &mut self.scratch,
                 &mut self.variance,
-                SpikeTrain::new(&self.train),
+                || SpikeTrain::new(&self.train),
                 NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst), self.index.quant_to_usize()),
             )
         };
