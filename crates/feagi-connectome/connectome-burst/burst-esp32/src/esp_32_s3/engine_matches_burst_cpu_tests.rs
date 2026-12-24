@@ -11,7 +11,7 @@ use super::saving::{S3ConnectomeMemory, S3NeuronModelMemory};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
     AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditCorticalAreaProperties,
-    ConnectomeEditError, ConnectomeEditHandler, CorticalAreaRemovalRefusal,
+    ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditHandler, CorticalAreaRemovalRefusal,
 };
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use burst_basis::multi_engine::BurstEngineIndex;
@@ -96,6 +96,8 @@ use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use heapless::Vec as FixedVec;
 use std::collections::HashMap;
 use std::mem::{discriminant, Discriminant};
+
+use super::test_brains::{add_area, add_mapping};
 
 type Fiq = FeagiIndexQuantizationLow;
 type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -421,27 +423,30 @@ impl Both {
         let engine_index = BurstEngineIndex(run_seed as u8 % 3);
         let mut cpu = block_on_thread(<CpuEngine as BurstEngine<Fiq, ()>>::init_burst_engine(parameters, engine_index, ())).unwrap();
         let mut filler = S3ConnectomeFiller::<Fiq>::default();
+        let mut load = |step: ConnectomeEditEnum<Fiq>| {
+            filler.take(&step).unwrap();
+            let Ok(resultant) = block_on_thread(cpu.run_connectome_edit(step)) else {
+                panic!("burst-cpu refused a step")
+            };
+            filler.answered(&resultant);
+        };
         for (neurogenesis, _) in areas {
-            filler.add_cortical_area(neurogenesis).unwrap();
             let add = ConnectomeReshapeStepCorticalAreaAdd {
                 cortical_area_neurogenesis: neurogenesis.clone(),
             };
-            assert!(block_on_thread(cpu.run_connectome_edit(add.into())).is_ok());
+            load(add.into());
         }
         for mapping in mappings {
             let (source_index, destination_index) = (area(mapping.source), area(mapping.destination));
-            filler
-                .add_mapping(source_index, destination_index, &mapping.synaptogenesis(), SynapticDelay::SHORTEST)
-                .unwrap();
             let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
                 source_index,
                 destination_index,
                 synaptogenesis: mapping.synaptogenesis(),
                 delay: SynapticDelay::SHORTEST,
             };
-            assert!(block_on_thread(cpu.run_connectome_edit(add.into())).is_ok());
+            load(add.into());
         }
-        let connectome = filler.finish();
+        let connectome = filler.finish().unwrap();
         let s3 = S3Engine::new(connectome, run_seed, engine_index).unwrap();
         let neurons = areas.iter().map(|(_, neurons)| *neurons).collect();
         Self { cpu, s3, neurons }
@@ -1096,43 +1101,42 @@ fn plain_area(random: &mut Random) -> Neurogenesis {
 }
 
 #[test]
-fn a_mapping_it_cant_run_is_refused_and_leaves_the_rest_as_it_was() {
+fn a_mapping_it_cant_run_is_refused() {
     let random = &mut Random(1);
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
-    let first = filler.add_cortical_area(&plain_area(random)).unwrap();
+    let first = add_area(&mut filler, 0, &plain_area(random)).unwrap();
     let rule = |to| {
         ConnectivityRuleMapperAllToAll::init_generator(layout([4, 1, 1, 1]), layout(to), ())
             .unwrap()
             .into_enum()
     };
-    let fits = mapping(rule([4, 1, 1, 1]), 1.0);
+    let fits = || mapping(rule([4, 1, 1, 1]), 1.0);
     let late = SynapticDelay::new(2).unwrap();
-    assert_eq!(filler.add_mapping(first, first, &fits, late), Err(S3FillingError::UnsupportedDelay));
     assert_eq!(
-        filler.add_mapping(first, area(1), &fits, SynapticDelay::SHORTEST),
+        add_mapping(&mut filler, first, first, fits(), late),
+        Err(S3FillingError::UnsupportedDelay)
+    );
+    assert_eq!(
+        add_mapping(&mut filler, first, area(1), fits(), SynapticDelay::SHORTEST),
         Err(S3FillingError::UnknownCorticalArea)
     );
     let too_big = mapping(rule([5, 1, 1, 1]), 1.0);
     assert_eq!(
-        filler.add_mapping(first, first, &too_big, SynapticDelay::SHORTEST),
+        add_mapping(&mut filler, first, first, too_big, SynapticDelay::SHORTEST),
         Err(S3FillingError::MismatchedCorticalAreaSize)
     );
-    assert_eq!(filler.add_mapping(first, first, &fits, SynapticDelay::SHORTEST), Ok(()));
-    let connectome = filler.finish();
-    assert_eq!(connectome.check(), Ok(()));
-    assert_eq!(connectome.axon_bundles.table_axon_bundle.len(), 1);
+    assert_eq!(add_mapping(&mut filler, first, first, fits(), SynapticDelay::SHORTEST), Ok(()));
+    assert_eq!(filler.finish().err(), Some(S3FillingError::UnsupportedDelay));
 }
 
 /// To answer that nothing refuses the removal would mean that the engine would do it
 #[test]
 fn it_never_says_that_it_would_remove_something() {
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
-    let there = filler.add_cortical_area(&plain_area(&mut Random(5))).unwrap();
+    let there = add_area(&mut filler, 0, &plain_area(&mut Random(5))).unwrap();
     let rule = ConnectivityRuleMapperAllToAll::init_generator(layout([4, 1, 1, 1]), layout([4, 1, 1, 1]), ()).unwrap();
-    filler
-        .add_mapping(there, there, &mapping(rule.into_enum(), 1.0), SynapticDelay::SHORTEST)
-        .unwrap();
-    let mut engine = S3Engine::new(filler.finish(), 0, BurstEngineIndex(0)).unwrap();
+    add_mapping(&mut filler, there, there, mapping(rule.into_enum(), 1.0), SynapticDelay::SHORTEST).unwrap();
+    let mut engine = S3Engine::new(filler.finish().unwrap(), 0, BurstEngineIndex(0)).unwrap();
 
     let mut check_area = |area| {
         let edit = ConnectomeEditCheckRemovals { area };
@@ -1156,17 +1160,17 @@ fn more_neurons_than_the_index_counts_are_refused() {
     let random = &mut Random(2);
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
     let big = legacy(legacy_properties(random), [250, 250, 1, 1], 0.0);
-    filler.add_cortical_area(&big).unwrap();
+    add_area(&mut filler, 0, &big).unwrap();
     assert!(matches!(
-        filler.add_cortical_area(&big),
+        add_area(&mut filler, 1, &big),
         Err(S3FillingError::ExceedsIndexQuantization {
             what: "neurons",
             needed: 125_000,
             most: 65_535
         })
     ));
-    filler.add_cortical_area(&plain_area(random)).unwrap();
-    assert_eq!(filler.finish().check(), Ok(()));
+    add_area(&mut filler, 2, &plain_area(random)).unwrap();
+    assert!(matches!(filler.finish().err(), Some(S3FillingError::ExceedsIndexQuantization { .. })));
 }
 
 #[test]
@@ -1182,8 +1186,8 @@ fn a_refused_edit_says_why() {
         firing_threshold_increment_z: Potential::QUANT_ZERO,
     };
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
-    filler.add_cortical_area(&legacy(plain.clone(), [4, 1, 1, 1], 0.0)).unwrap();
-    let mut engine = S3Engine::new(filler.finish(), 0, BurstEngineIndex(0)).unwrap();
+    add_area(&mut filler, 0, &legacy(plain.clone(), [4, 1, 1, 1], 0.0)).unwrap();
+    let mut engine = S3Engine::new(filler.finish().unwrap(), 0, BurstEngineIndex(0)).unwrap();
     let mut edit = |index: usize, new_properties| {
         let edit = ConnectomeEditCorticalAreaProperties {
             engine_cortical_index: area(index),
@@ -1227,8 +1231,8 @@ fn a_refused_edit_says_why() {
 #[test]
 fn arrays_the_vector_unit_cant_read_are_refused() {
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
-    filler.add_cortical_area(&plain_area(&mut Random(3))).unwrap();
-    let mut connectome = filler.finish();
+    add_area(&mut filler, 0, &plain_area(&mut Random(3))).unwrap();
+    let mut connectome = filler.finish().unwrap();
     let one_off = vec![Potential::QUANT_ZERO; 16].leak();
     let start = one_off.as_ptr().align_offset(16) + 1;
     connectome.neurons.potentials = &mut one_off[start..start + 4];

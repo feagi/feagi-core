@@ -44,6 +44,8 @@ use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+
+use super::test_brains::{add_area, add_mapping};
 use heapless::Vec as FixedVec;
 
 type Fiq = FeagiIndexQuantizationLow;
@@ -117,13 +119,13 @@ fn legacy(threshold_increment: f32, is_accumulating_charge: bool) -> NMEnum<NMNe
 
 fn brain() -> S3Connectome<Fiq> {
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
-    let power = filler.add_cortical_area(&power()).unwrap();
-    let first = filler.add_cortical_area(&legacy(0.25, true)).unwrap();
-    let second = filler.add_cortical_area(&legacy(0.0, false)).unwrap();
+    let power = add_area(&mut filler, 0, &power()).unwrap();
+    let first = add_area(&mut filler, 1, &legacy(0.25, true)).unwrap();
+    let second = add_area(&mut filler, 2, &legacy(0.0, false)).unwrap();
     let mut connect = |source, destination, rule: ConnectivityRuleMapperEnum<Fiq>| {
         let generator: VoxelToVoxelSynaptogenesisGenerator<Fiq, _> = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(rule);
         let mapping = SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into();
-        filler.add_mapping(source, destination, &mapping, SynapticDelay::SHORTEST).unwrap();
+        add_mapping(&mut filler, source, destination, mapping, SynapticDelay::SHORTEST).unwrap();
     };
     let to_the_right = |by: usize| ConnectivityRuleVectorElement {
         x: (true, QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(by)),
@@ -153,7 +155,7 @@ fn brain() -> S3Connectome<Fiq> {
             .unwrap()
             .into_enum(),
     );
-    let brain = filler.finish();
+    let brain = filler.finish().unwrap();
     let bundles = &brain.axon_bundles;
     assert!(
         !bundles.rows.is_empty() && !bundles.list_destinations.is_empty(),

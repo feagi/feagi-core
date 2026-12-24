@@ -7,7 +7,7 @@ use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputCho
 use burst_esp32::esp_32_s3::burst_loop::{run_burst_loop, S3Answer, S3BurstLoopChannels, S3Request};
 use burst_esp32::esp_32_s3::engine::S3BurstEngine;
 use burst_esp32::esp_32_s3::input_output::{S3BurstInput, S3BurstOutput, S3InputArea, S3OutputArea, S3WaitingInput};
-use burst_esp32::esp_32_s3::on_computer::S3ConnectomeFiller;
+use burst_esp32::esp_32_s3::on_computer::{self, S3ConnectomeFiller};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
@@ -44,6 +44,9 @@ use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
 use std::sync::{Mutex, MutexGuard};
+
+mod common;
+use common::{add_area, add_mapping};
 
 type Fiq = FeagiIndexQuantizationLow;
 type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -111,12 +114,12 @@ fn generator() -> NeurogenesisGeneratorUniformDefault<Fiq, NMFeagiLegacyQuantSta
 /// Three areas in a row, one to one
 fn engine() -> Engine {
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
-    for _ in 0..3 {
+    for index in 0..3 {
         let generator = generator();
         let neurogenesis = NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
             generator,
         )));
-        filler.add_cortical_area(&neurogenesis).unwrap();
+        add_area(&mut filler, index, &neurogenesis).unwrap();
     }
     for source in 0..2 {
         let rule = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
@@ -124,11 +127,9 @@ fn engine() -> Engine {
             .into_enum();
         let generator: VoxelToVoxelSynaptogenesisGenerator<Fiq, _> = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(rule);
         let mapping = SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into();
-        filler
-            .add_mapping(area(source), area(source + 1), &mapping, SynapticDelay::SHORTEST)
-            .unwrap();
+        add_mapping(&mut filler, area(source), area(source + 1), mapping, SynapticDelay::SHORTEST).unwrap();
     }
-    S3BurstEngine::new(filler.finish(), 1, BurstEngineIndex(0)).unwrap()
+    S3BurstEngine::new(filler.finish().unwrap(), 1, BurstEngineIndex(0)).unwrap()
 }
 
 fn signal(neuron: usize, potential: f32) -> NeuronSignal<Fiq> {

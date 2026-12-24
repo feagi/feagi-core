@@ -20,7 +20,7 @@ alloc = [
     "serde/alloc", "heapless/alloc",
     "feagi-basis/alloc", "connectome-basis/alloc", "burst-basis/alloc",
 ]
-# Only so that it builds next to an engine that can add and remove areas. This one can't
+# Prepares a brain on a computer from the steps it is loaded with, and builds next to an engine that can add and remove areas. This one can't
 allow-reshape-edits = [
     "alloc",
     "burst-basis/allow-reshape-edits",
@@ -54,8 +54,8 @@ thiserror = {workspace = true}
 crc32fast = {workspace = true} # Tells a damaged brain, as it does a genome file
 
 [dev-dependencies]
-# This crate itself, with what prepares a brain on a computer
-burst-esp32 = { path = ".", features = ["alloc"] }
+# This crate itself, with what prepares a brain on a computer from the steps it is loaded with
+burst-esp32 = { path = ".", features = ["allow-reshape-edits"] }
 # The rules and the bursts of each engine are compared with those of the CPU engine, which builds its brain by adding areas
 burst-cpu = { path = "../burst-cpu", features = ["rayon", "allow-reshape-edits"] }
 burst-basis = { path = "../burst-basis", features = ["allow-reshape-edits"] }

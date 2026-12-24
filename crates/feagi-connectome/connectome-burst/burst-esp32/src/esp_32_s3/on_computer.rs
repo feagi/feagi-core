@@ -3,12 +3,15 @@
 // Here and not in `lib.rs`, so that nothing else of the engine can reach a heap
 extern crate alloc;
 
+use self::alloc::collections::BTreeMap;
 use self::alloc::vec;
 use self::alloc::vec::Vec;
 use super::connectome::*;
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::neuron_model_dynamics::{InverseOutgoingConnectionCount, NeuronS3Dynamics};
 use super::synapse_dynamics::S3Row;
+use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};
+use burst_basis::connectome_reshaping::{ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum};
 use connectome_basis::neuron_layout::NeuronLayoutParameters;
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
@@ -33,7 +36,7 @@ use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::BurstIndex;
 
-/// Why a brain can't run on this engine. What was added before stays usable
+/// Why a brain can't run on this engine
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum S3FillingError {
     #[error("The ESP32-S3 engine doesn't run this neuron model yet")]
@@ -42,6 +45,20 @@ pub enum S3FillingError {
     UnsupportedSynapseModel,
     #[error("The ESP32-S3 engine doesn't run delays of more than one burst yet")]
     UnsupportedDelay,
+    #[error("The ESP32-S3 engine doesn't run memory areas yet")]
+    UnsupportedMemory,
+    #[error("The ESP32-S3 engine doesn't run learned mappings yet")]
+    UnsupportedLearnedMapping,
+    #[error("The ESP32-S3 engine doesn't run modulators yet")]
+    UnsupportedModulators,
+    #[error("The ESP32-S3 engine doesn't run a constant leak or one that tunes itself yet")]
+    UnsupportedLeakRegulation,
+    #[error("A brain for the ESP32-S3 can only be built up here, not changed")]
+    UnsupportedEdit,
+    #[error("The mapping names a cortical area that was refused")]
+    RefusedCorticalArea,
+    #[error("The filler was never told which number the cortical area before got")]
+    UnansweredCorticalArea,
     #[error("The mapping names a cortical area that wasn't added")]
     UnknownCorticalArea,
     #[error("The connectivity rule was made for cortical areas of another size")]
@@ -59,7 +76,8 @@ struct ModelOnComputer<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> {
     variance: Vec<NM::NeuronDataVariance>,
 }
 
-/// Takes areas and mappings in the order a brain gives them, then turns into what the engine runs
+/// Takes a brain the way it is loaded into any other engine, step by step, then turns into what the engine runs. If it refused a step,
+/// there is no brain
 pub struct S3ConnectomeFiller<FIQ: FeagiIndexQuantization> {
     table_cortical: Vec<S3TableCorticalElement<FIQ>>,
     exclusive_power_float_32: ModelOnComputer<FIQ, NMExclusivePowerQuantFloat32>,
@@ -74,6 +92,18 @@ pub struct S3ConnectomeFiller<FIQ: FeagiIndexQuantization> {
     rows: Vec<S3Row<FIQ>>,
     list_starts: Vec<EngineSynapseIndex<FIQ::SynapseIndexCountQuant>>,
     list_destinations: Vec<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>>,
+    loading: Loading<FIQ>,
+    first_refusal: Option<S3FillingError>,
+}
+
+/// Where an area that was handed over with [`S3ConnectomeFiller::take`] is in this engine. None if it was refused
+type Place<FIQ> = Option<EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>>;
+
+/// The areas by the number that whatever loads the brain knows them by
+struct Loading<FIQ: FeagiIndexQuantization> {
+    places: BTreeMap<usize, Place<FIQ>>,
+    /// The last area, until its number is known
+    unanswered: Option<Place<FIQ>>,
 }
 
 impl<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> Default for ModelOnComputer<FIQ, NM> {
@@ -101,12 +131,17 @@ impl<FIQ: FeagiIndexQuantization> Default for S3ConnectomeFiller<FIQ> {
             rows: vec![],
             list_starts: vec![],
             list_destinations: vec![],
+            loading: Loading {
+                places: BTreeMap::new(),
+                unanswered: None,
+            },
+            first_refusal: None,
         }
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
-    pub fn add_cortical_area(
+    fn add_cortical_area(
         &mut self,
         neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
     ) -> Result<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, S3FillingError> {
@@ -211,7 +246,7 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
         last.and_then(|area| place(area.first_share, area.neurons())).map_or(0, |place| place.end)
     }
 
-    pub fn add_mapping(
+    fn add_mapping(
         &mut self,
         source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -292,8 +327,11 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
         self.parts.push(shape);
     }
 
-    /// What it holds, ready to run. The memory is never given back
-    pub fn finish(self) -> S3Connectome<FIQ> {
+    /// The brain, ready to run, or why it was refused first. The memory is never given back
+    pub fn finish(self) -> Result<S3Connectome<FIQ>, S3FillingError> {
+        if let Some(refusal) = self.first_refusal {
+            return Err(refusal);
+        }
         let mut shares = vec![];
         let mut busy = vec![];
         for area in &self.table_cortical {
@@ -310,7 +348,7 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             );
         }
         let number_blocks = busy.len();
-        S3Connectome {
+        Ok(S3Connectome {
             neurons: S3NeuronArrays {
                 table_cortical: QuantIndexedSliceMut::new(self.table_cortical.leak()),
                 potentials: aligned_zeros(self.number_potentials),
@@ -334,6 +372,81 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             },
             burst_index: BurstIndex::default(),
             burst_index_started_over: false,
+        })
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
+    /// Refuses what the engine can't run. A step that was refused put nothing into the brain, so the steps after it can still be tried,
+    /// to find all reasons. An area whose number was never told is given up, and mappings that name it are refused
+    pub fn take(&mut self, step: &ConnectomeEditEnum<FIQ>) -> Result<(), S3FillingError> {
+        let taken = self.take_step(step);
+        if let Err(refusal) = taken {
+            self.first_refusal.get_or_insert(refusal);
+        }
+        taken
+    }
+
+    fn take_step(&mut self, step: &ConnectomeEditEnum<FIQ>) -> Result<(), S3FillingError> {
+        match step {
+            ConnectomeEditEnum::EditConnectomeStep(step) => self.take_reshape_step(step),
+            // These change nothing. Every step is listed, so that a new one has to decide
+            ConnectomeEditEnum::Nothing(_) | ConnectomeEditEnum::QueryMetrics(_) => Ok(()),
+            ConnectomeEditEnum::CheckRemovals(_) | ConnectomeEditEnum::CheckAxonBundleRemoval(_) => Ok(()),
+            ConnectomeEditEnum::QueryLearnedMapping(_) | ConnectomeEditEnum::QueryMemoryArea(_) => Ok(()),
+            ConnectomeEditEnum::QueryMemories(_) | ConnectomeEditEnum::QueryMemory(_) => Ok(()),
+            ConnectomeEditEnum::QueryMemoryNeurons(_) | ConnectomeEditEnum::QueryMemoryLinks(_) => Ok(()),
+            // How long a burst may take on the engine that is asked, which says nothing about the brain
+            ConnectomeEditEnum::TimeBudget(_) => Ok(()),
+            ConnectomeEditEnum::CorticalAreaProperties(_) => Err(S3FillingError::UnsupportedEdit),
+            ConnectomeEditEnum::LearningSwitch(_) | ConnectomeEditEnum::ResetWeights(_) => Err(S3FillingError::UnsupportedEdit),
+        }
+    }
+
+    /// Has to be told what the step gave before the next one, as mappings name areas by the numbers in there
+    pub fn answered(&mut self, resultant: &ConnectomeEditResultantEnum<FIQ>) {
+        if let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) = resultant {
+            if let Some(place) = self.loading.unanswered.take() {
+                self.loading.places.insert(added.new_cortical_index.quant_to_usize(), place);
+            }
+        }
+    }
+
+    fn take_reshape_step(&mut self, step: &ConnectomeReshapeStepEnum<FIQ>) -> Result<(), S3FillingError> {
+        match step {
+            ConnectomeReshapeStepEnum::CorticalAreaAdd(add) => {
+                let added = match self.loading.unanswered {
+                    None => self.add_cortical_area(&add.cortical_area_neurogenesis),
+                    Some(_) => Err(S3FillingError::UnansweredCorticalArea),
+                };
+                self.loading.unanswered = Some(added.ok());
+                added.map(|_| ())
+            }
+            ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(add) => {
+                let place = |area: EngineCorticalIndex<_>| match self.loading.places.get(&area.quant_to_usize()) {
+                    Some(Some(place)) => Ok(*place),
+                    Some(None) => Err(S3FillingError::RefusedCorticalArea),
+                    None => Err(S3FillingError::UnknownCorticalArea),
+                };
+                let (source, destination) = (place(add.source_index)?, place(add.destination_index)?);
+                self.add_mapping(source, destination, &add.synaptogenesis, add.delay)
+            }
+            ConnectomeReshapeStepEnum::MemoryInputAdd(_) | ConnectomeReshapeStepEnum::MemoryInputRemove(_) => Err(S3FillingError::UnsupportedMemory),
+            ConnectomeReshapeStepEnum::MemoryReplayAdd(_) | ConnectomeReshapeStepEnum::MemoryTemporalDepthSet(_) => {
+                Err(S3FillingError::UnsupportedMemory)
+            }
+            // Without any it takes away what there was, and here there never are any
+            ConnectomeReshapeStepEnum::ModulationReplace(replace) if replace.modulators.is_empty() => Ok(()),
+            ConnectomeReshapeStepEnum::ModulationReplace(_) => Err(S3FillingError::UnsupportedModulators),
+            ConnectomeReshapeStepEnum::LeakRegulationSet(set) if set.settings.is_none() => Ok(()),
+            ConnectomeReshapeStepEnum::LeakRegulationSet(_) => Err(S3FillingError::UnsupportedLeakRegulation),
+            ConnectomeReshapeStepEnum::LearnedMappingAdd(_)
+            | ConnectomeReshapeStepEnum::LearnedMappingRemove(_)
+            | ConnectomeReshapeStepEnum::LearnedMappingSettingsReplace(_) => Err(S3FillingError::UnsupportedLearnedMapping),
+            ConnectomeReshapeStepEnum::CorticalAreaRemove(_)
+            | ConnectomeReshapeStepEnum::CorticalAreaResize(_)
+            | ConnectomeReshapeStepEnum::AxonBundleRemove(_)
+            | ConnectomeReshapeStepEnum::AxonBundlePlasticityReplace(_) => Err(S3FillingError::UnsupportedEdit),
         }
     }
 }
