@@ -4,7 +4,7 @@ use super::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, Link, NotConfi
 use crate::frames::{place_of, FrameWriter, SensorHeader};
 use crate::registry::is_newer;
 use core::time::Duration;
-use feagi_io_units::{CoderError, GridLayout, PercentageLayout, SinkFull, ValueCount, Voxel};
+use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, ValueCount, Voxel};
 use std::time::Instant;
 
 /// [`FeagiAgent::send_confirmed`] sends a value again after this many bursts without it being used
@@ -27,6 +27,13 @@ pub enum ValueShape {
         channels: u16,
         size: [u32; 3],
     },
+    /// A picture per channel, given as bytes: rows from the top, then columns, then colours
+    Picture {
+        channels: u16,
+        width: u32,
+        height: u32,
+        colours: Colours,
+    },
 }
 
 impl ValueShape {
@@ -34,6 +41,16 @@ impl ValueShape {
         Self::Grid {
             channels: layout.channels().get(),
             size: [layout.width(), layout.height(), layout.depth()],
+        }
+    }
+
+    fn of_picture(layout: &PictureLayout) -> Self {
+        let shape = layout.shape();
+        Self::Picture {
+            channels: layout.channels().get(),
+            width: shape.width(),
+            height: shape.height(),
+            colours: shape.colours(),
         }
     }
 
@@ -50,14 +67,14 @@ impl ValueShape {
 pub(super) enum SensorLayout {
     Percentage(PercentageLayout),
     Grid(GridLayout),
+    Picture(PictureLayout),
 }
 
-impl SensorLayout {
-    fn encode(&self, channel: u16, values: &[f32], write: impl FnMut(Voxel) -> Result<(), SinkFull>) -> Result<(), CoderError> {
-        match self {
-            Self::Percentage(layout) => layout.encode(channel, values, write),
-            Self::Grid(layout) => layout.encode(channel, values, write),
-        }
+/// Takes what a coder writes into a buffer, which has no end
+fn push(voxels: &mut Vec<Voxel>) -> impl FnMut(Voxel) -> Result<(), SinkFull> + '_ {
+    |voxel| {
+        voxels.push(voxel);
+        Ok(())
     }
 }
 
@@ -67,7 +84,21 @@ pub(super) struct SensorArea {
     /// What each channel sent last. Sent again whenever another channel of the unit gets a new value, as brains
     /// only keep what came last
     pub(super) channels: Vec<Vec<Voxel>>,
+    /// Where the next value of a channel is written. It and the channel's buffer change places, so that no value
+    /// needs new memory
+    pub(super) spare: Vec<Voxel>,
     pub(super) number: Option<u16>,
+}
+
+impl SensorArea {
+    /// Replaces the voxels of a channel by those `encode` writes. After an error the channel keeps what it had
+    fn keep(&mut self, channel: u16, encode: impl FnOnce(&mut Vec<Voxel>) -> Result<(), CoderError>) -> Result<(), FeagiAgentError> {
+        let voxels = self.channels.get_mut(usize::from(channel)).ok_or(FeagiAgentError::NoSuchSensor)?;
+        self.spare.clear();
+        encode(&mut self.spare).map_err(FeagiAgentError::Value)?;
+        core::mem::swap(voxels, &mut self.spare);
+        Ok(())
+    }
 }
 
 impl FeagiAgent {
@@ -79,6 +110,7 @@ impl FeagiAgent {
             UnitState::Sensor { areas, .. } => Some(match &areas.get(area)?.layout {
                 SensorLayout::Percentage(layout) => ValueShape::of(layout),
                 SensorLayout::Grid(layout) => ValueShape::of_grid(layout),
+                SensorLayout::Picture(layout) => ValueShape::of_picture(layout),
             }),
             _ => None,
         }
@@ -87,18 +119,33 @@ impl FeagiAgent {
     /// Keeps the values of a channel for the next [`Self::send`]. `unit` is the place of the unit in the list the agent
     /// was made with
     pub fn set_sensor(&mut self, unit: usize, area: usize, channel: u16, values: &[f32]) -> Result<(), FeagiAgentError> {
+        self.set_area(unit, area, |area| match area.layout {
+            SensorLayout::Percentage(layout) => area.keep(channel, |voxels| layout.encode(channel, values, push(voxels))),
+            SensorLayout::Grid(layout) => area.keep(channel, |voxels| layout.encode(channel, values, push(voxels))),
+            SensorLayout::Picture(_) => Err(FeagiAgentError::OtherKindOfSensor),
+        })
+    }
+
+    /// Like [`Self::set_sensor`], for a sensor of pictures. `picture` has one byte per width, height and colour of the
+    /// channel: rows from the top, then columns, then colours
+    pub fn set_sensor_picture(&mut self, unit: usize, area: usize, channel: u16, picture: &[u8]) -> Result<(), FeagiAgentError> {
+        self.set_area(unit, area, |area| match area.layout {
+            SensorLayout::Picture(layout) => area.keep(channel, |voxels| layout.encode(channel, picture, push(voxels))),
+            SensorLayout::Percentage(_) | SensorLayout::Grid(_) => Err(FeagiAgentError::OtherKindOfSensor),
+        })
+    }
+
+    /// Gives an area of a sensor a new value, and marks the unit for the next [`Self::send`] if it took it
+    fn set_area(
+        &mut self,
+        unit: usize,
+        area: usize,
+        set: impl FnOnce(&mut SensorArea) -> Result<(), FeagiAgentError>,
+    ) -> Result<(), FeagiAgentError> {
         let Some(UnitState::Sensor { areas, has_new, was_set }) = self.units.get_mut(unit) else {
             return Err(FeagiAgentError::NoSuchSensor);
         };
-        let area = areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?;
-        let voxels = area.channels.get_mut(usize::from(channel)).ok_or(FeagiAgentError::NoSuchSensor)?;
-        let mut encoded = Vec::with_capacity(voxels.len());
-        let encoding = area.layout.encode(channel, values, |voxel| {
-            encoded.push(voxel);
-            Ok(())
-        });
-        encoding.map_err(FeagiAgentError::Value)?;
-        *voxels = encoded;
+        set(areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?)?;
         *has_new = true;
         *was_set = true;
         Ok(())
@@ -186,4 +233,82 @@ impl FeagiAgent {
     }
 
     //endregion
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    use crate::registration::FeagiAgentIdentifier;
+    use crate::safe_stop::SafeStop;
+    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use feagi_io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+
+    /// A 4 by 2 RGB picture sensor and a proximity sensor, never connected
+    fn agent() -> FeagiAgent {
+        let picture = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision))
+            .with_channel_size(0, [4, 2, 3])
+            .expect("a picture can have this size");
+        let number = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity));
+        let mut config = ZenohConfigurationBuilder::new();
+        config.set_ws_client_target("127.0.0.1:1".parse().expect("an address"));
+        let name = FeagiAgentIdentifier::try_new("test").expect("a name");
+        FeagiAgent::new(config.build().expect("settings"), name, &[picture, number], SafeStop::LeftToController).expect("an agent")
+    }
+
+    /// The voxels a picture unit would send, as x, y, z and strength
+    fn kept(agent: &FeagiAgent) -> Vec<([u32; 3], f32)> {
+        let UnitState::Sensor { areas, .. } = &agent.units[0] else {
+            panic!("a sensor")
+        };
+        areas[0].channels[0].iter().map(|voxel| (voxel.xyz(), voxel.strength_value())).collect()
+    }
+
+    fn buffer(agent: &FeagiAgent) -> *const Voxel {
+        let UnitState::Sensor { areas, .. } = &agent.units[0] else {
+            panic!("a sensor")
+        };
+        areas[0].channels[0].as_ptr()
+    }
+
+    #[test]
+    fn a_picture_is_kept_as_the_core_codes_it() {
+        let mut agent = agent();
+        let mut picture = [0; 24];
+        picture[0] = 200; // Top row, first column, first colour
+        picture[23] = 2; // Bottom row, last column, last colour
+        picture[1] = 1; // Dark noise, left out
+        assert_eq!(agent.set_sensor_picture(0, 0, 0, &picture), Ok(()));
+        assert_eq!(kept(&agent), [([0, 1, 0], 200.0), ([3, 0, 2], 2.0)]);
+        assert_eq!(agent.set_sensor_picture(0, 0, 0, &[0; 24]), Ok(()));
+        assert_eq!(kept(&agent), []);
+    }
+
+    #[test]
+    fn what_cannot_be_taken_leaves_the_value() {
+        let mut agent = agent();
+        agent.set_sensor_picture(0, 0, 0, &[9; 24]).expect("a picture");
+        let before = kept(&agent);
+        let wrong_length = FeagiAgentError::Value(CoderError::WrongPictureLength { expected: 24, got: 23 });
+        assert_eq!(agent.set_sensor_picture(0, 0, 0, &[9; 23]), Err(wrong_length));
+        assert_eq!(agent.set_sensor(0, 0, 0, &[0.5]), Err(FeagiAgentError::OtherKindOfSensor));
+        assert_eq!(agent.set_sensor_picture(1, 0, 0, &[9; 24]), Err(FeagiAgentError::OtherKindOfSensor));
+        for (unit, area, channel) in [(2, 0, 0), (0, 1, 0), (0, 0, 1)] {
+            assert_eq!(
+                agent.set_sensor_picture(unit, area, channel, &[9; 24]),
+                Err(FeagiAgentError::NoSuchSensor)
+            );
+        }
+        assert_eq!(kept(&agent), before);
+    }
+
+    #[test]
+    fn later_pictures_reuse_the_buffers() {
+        let mut agent = agent();
+        let mut buffers = Vec::new();
+        for _ in 0..6 {
+            agent.set_sensor_picture(0, 0, 0, &[9; 24]).expect("a picture");
+            buffers.push(buffer(&agent));
+        }
+        assert_eq!(buffers[2..4], buffers[4..6]);
+    }
 }
