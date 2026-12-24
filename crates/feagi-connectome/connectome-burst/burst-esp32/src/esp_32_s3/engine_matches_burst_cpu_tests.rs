@@ -1,5 +1,5 @@
 //! Runs random brains on the engine of the ESP32-S3 and on `burst-cpu`, burst by burst with the same input and edits. The same
-//! neurons have to fire, with the same charge
+//! neurons have to fire, and after it every neuron has to hold the same charge
 
 use super::connectome::{S3Connectome, S3ConnectomeError, S3SynapsesShape};
 use super::engine::S3BurstEngine;
@@ -9,7 +9,7 @@ use super::saving::{S3ConnectomeMemory, S3NeuronModelMemory};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
     AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditCorticalAreaProperties,
-    ConnectomeEditHandler, CorticalAreaRemovalRefusal,
+    ConnectomeEditError, ConnectomeEditHandler, CorticalAreaRemovalRefusal,
 };
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use burst_basis::multi_engine::BurstEngineIndex;
@@ -17,6 +17,7 @@ use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+use connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -33,8 +34,11 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
+use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
+    ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel,
+};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
@@ -44,8 +48,14 @@ use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::patter
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
     ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters,
 };
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
+    ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
+};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
     ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters,
+};
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{
+    ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     all_to_all::ConnectivityRuleMapperAllToAll, first_to_last::ConnectivityRuleMapperFirstToLast, last_to_first::ConnectivityRuleMapperLastToFirst,
@@ -63,13 +73,19 @@ use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxe
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
+    VoxelToVoxelSynapseInternalStorage, VoxelToVoxelSynaptogenesisStorage, VoxelToVoxelSynaptogenesisStorageParameters,
+};
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use heapless::Vec as FixedVec;
+use std::collections::HashMap;
+use std::mem::{discriminant, Discriminant};
 
 type Fiq = FeagiIndexQuantizationLow;
 type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -82,7 +98,14 @@ type S3Engine = S3BurstEngine<Fiq>;
 type Potential = CorticalAreaNeuronPotential<f32>;
 
 const CASES: u32 = if cfg!(debug_assertions) { 600 } else { 20_000 };
+const LARGE_CASES: u32 = 400;
+const LONG_CASES: u32 = 5;
 const BURSTS: usize = 40;
+const LONG_RUN: usize = 100_000;
+/// Large areas can have more synapses than a test has time for
+const MOST_SYNAPSES: usize = 2_000_000;
+/// How many kinds of connectivity rules the core has
+const RULES: usize = 17;
 
 //region Random brains
 
@@ -115,8 +138,23 @@ impl Random {
     }
 }
 
-/// Up to 100 neurons, now and then with several in a voxel
-fn dimensions(random: &mut Random) -> [usize; 4] {
+/// How large the areas of a brain are
+#[derive(Clone, Copy, PartialEq)]
+enum Areas {
+    /// Up to 100 neurons, now and then with several in a voxel
+    Small,
+    /// 1,000 to 8,000 neurons, as in real brains
+    Large,
+}
+
+fn dimensions(random: &mut Random, areas: Areas) -> [usize; 4] {
+    if areas == Areas::Large {
+        return match random.below(3) {
+            0 => [random.pick(&[1000, 1023, 1024, 1025, 4097, 8000]), 1, 1, 1],
+            1 => [10 + random.below(11), 10 + random.below(11), 10 + random.below(6), 1 + random.below(2)],
+            _ => [40 + random.below(41), 25 + random.below(76), 1, 1],
+        };
+    }
     match random.below(4) {
         0 => [random.pick(&[1, 31, 32, 33, 64, 65, 100]), 1, 1, 1],
         1 => [1 + random.below(4), 1 + random.below(4), 1 + random.below(4), 1 + random.below(2)],
@@ -190,6 +228,23 @@ fn legacy(properties: NeuronModelEditableCorticalProperties<Legacy>, dimensions:
     )))
 }
 
+/// The same area as data of a running brain: every neuron has a value of its own
+fn stored_legacy(random: &mut Random, properties: NeuronModelEditableCorticalProperties<Legacy>, dimensions: [usize; 4]) -> Neurogenesis {
+    let neurons = dimensions.iter().product::<usize>();
+    let rests = (0..neurons).map(|_| NMFeagiLegacyDataNeuronInternal {
+        refractory_countdown: Period::new(random.pick(&[0.0, 0.0, 1.0, 2.0, 5.0])),
+    });
+    let storage = NeurogenesisByStorage::new(
+        layout(dimensions),
+        properties.universal_properties,
+        properties.cortical_properties,
+        Default::default(),
+        properties.cortical_variance,
+        rests.collect(),
+    );
+    NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage)))
+}
+
 fn power(universal_properties: NeuronModelUniversalCorticalProperties<Power>, dimensions: [usize; 4]) -> Neurogenesis {
     let generator = NeurogenesisGeneratorUniformDefault {
         universal_properties,
@@ -208,7 +263,10 @@ fn connectivity_rule(random: &mut Random, from: [usize; 4], to: [usize; 4]) -> O
         R::init_generator(layout(from), layout(to), ()).ok().map(R::into_enum)
     }
     let neurons = |dimensions: [usize; 4]| dimensions.iter().product::<usize>();
-    match random.below(14) {
+    let mut voxel =
+        |of: [usize; 4]| CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([random.below(of[0]), random.below(of[1]), random.below(of[2])]);
+    let (source, destination) = (voxel(from), voxel(to));
+    match random.below(17) {
         0 => plain::<ConnectivityRuleMapperAllToAll<Fiq>>(from, to),
         1 | 2 => plain::<ConnectivityRuleMapperProjector<Fiq>>(from, to),
         3 => plain::<ConnectivityRuleMapperTransposeXY<Fiq>>(from, to),
@@ -241,7 +299,19 @@ fn connectivity_rule(random: &mut Random, from: [usize; 4], to: [usize; 4]) -> O
                 .ok()
                 .map(ConnectivityRuleMapper::into_enum)
         }
-        12 => {
+        12 => ConnectivityRuleMapperAllToVoxel::init_generator(layout(from), layout(to), ConnectivityRuleAllToVoxelParameters(destination))
+            .ok()
+            .map(ConnectivityRuleMapper::into_enum),
+        13 => ConnectivityRuleMapperVoxelToAll::init_generator(layout(from), layout(to), ConnectivityRuleVoxelToAllParameters(source))
+            .ok()
+            .map(ConnectivityRuleMapper::into_enum),
+        14 => {
+            let parameters = ConnectivityRuleSingleVoxelMapParameters { source, destination };
+            ConnectivityRuleMapperSingleVoxelMap::init_generator(layout(from), layout(to), parameters)
+                .ok()
+                .map(ConnectivityRuleMapper::into_enum)
+        }
+        15 => {
             use PatternElementValue::*;
             let mut axis = |of: &[PatternElementValue]| [random.pick(of), random.pick(of), random.pick(of)];
             let mut pair = || ConnectivityRulePatternPair {
@@ -263,17 +333,54 @@ fn connectivity_rule(random: &mut Random, from: [usize; 4], to: [usize; 4]) -> O
     }
 }
 
+/// A mapping, and if it is given as data of a running brain or as what makes that data
+#[derive(Clone)]
+struct RandomMapping {
+    source: usize,
+    destination: usize,
+    rule: ConnectivityRuleMapperEnum<Fiq>,
+    multiplier: f32,
+    is_stored: bool,
+}
+
+impl RandomMapping {
+    fn synaptogenesis(&self) -> Mapping {
+        let rule = self.rule.clone();
+        let axon_bundle_properties = SMV2VMultiplierDataAxonBundleProperties {
+            multiplier: V2VMultiplier::new(self.multiplier),
+        };
+        let synaptogenesis = if self.is_stored {
+            let parameters = VoxelToVoxelSynaptogenesisStorageParameters {
+                synapse_internal_data: VoxelToVoxelSynapseInternalStorage(vec![(); rule.number_of_neuron_pairs().quant_to_usize()]),
+                axon_bundle_properties,
+                axon_bundle_internal: (),
+                axon_bundle_scratch: (),
+                axon_bundle_variance: (),
+            };
+            VoxelToVoxelSynaptogenesisStorage::<Fiq, Multiplier>::new(rule, parameters).into_storage_or_generator_enum()
+        } else {
+            let parameters = VoxelToVoxelSynaptogenesisGeneratorParameters {
+                axon_bundle_properties,
+                axon_bundle_internal: (),
+                axon_bundle_scratch: (),
+                axon_bundle_variance: (),
+            };
+            VoxelToVoxelSynaptogenesisGenerator::<Fiq, Multiplier>::new(rule, parameters).into_storage_or_generator_enum()
+        };
+        SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into()
+    }
+}
+
 fn mapping(rule: ConnectivityRuleMapperEnum<Fiq>, multiplier: f32) -> Mapping {
-    let parameters = VoxelToVoxelSynaptogenesisGeneratorParameters {
-        axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties {
-            multiplier: V2VMultiplier::new(multiplier),
-        },
-        axon_bundle_internal: (),
-        axon_bundle_scratch: (),
-        axon_bundle_variance: (),
-    };
-    let synaptogenesis = VoxelToVoxelSynaptogenesisGenerator::<Fiq, Multiplier>::new(rule, parameters);
-    SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into()
+    let (source, destination, is_stored) = (0, 0, false);
+    RandomMapping {
+        source,
+        destination,
+        rule,
+        multiplier,
+        is_stored,
+    }
+    .synaptogenesis()
 }
 
 //endregion
@@ -293,7 +400,7 @@ struct Both {
 }
 
 impl Both {
-    fn new(areas: &[(Neurogenesis, usize)], mappings: &[(usize, usize, ConnectivityRuleMapperEnum<Fiq>, f32)], run_seed: u64) -> Self {
+    fn new(areas: &[(Neurogenesis, usize)], mappings: &[RandomMapping], run_seed: u64) -> Self {
         let parameters = CPURayonBurstEngineInitParameters {
             run_seed,
             ..Default::default()
@@ -308,20 +415,15 @@ impl Both {
             };
             assert!(block_on_thread(cpu.run_connectome_edit(add.into())).is_ok());
         }
-        for (source, destination, rule, multiplier) in mappings {
-            let (source_index, destination_index) = (area(*source), area(*destination));
+        for mapping in mappings {
+            let (source_index, destination_index) = (area(mapping.source), area(mapping.destination));
             filler
-                .add_mapping(
-                    source_index,
-                    destination_index,
-                    &mapping(rule.clone(), *multiplier),
-                    SynapticDelay::SHORTEST,
-                )
+                .add_mapping(source_index, destination_index, &mapping.synaptogenesis(), SynapticDelay::SHORTEST)
                 .unwrap();
             let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
                 source_index,
                 destination_index,
-                synaptogenesis: mapping(rule.clone(), *multiplier),
+                synaptogenesis: mapping.synaptogenesis(),
                 delay: SynapticDelay::SHORTEST,
             };
             assert!(block_on_thread(cpu.run_connectome_edit(add.into())).is_ok());
@@ -379,7 +481,7 @@ impl Both {
         };
         let done = block_on_thread(self.s3.connectome_allocator.handle_edit(edit(), &mut self.s3.connectome));
         if let Err(error) = done {
-            assert!(!error.is_connectome_corrupted());
+            assert_no_place(&error);
             return false;
         }
         assert!(block_on_thread(self.cpu.run_connectome_edit(edit().into())).is_ok());
@@ -421,6 +523,25 @@ impl Both {
         }
         total
     }
+
+    /// Compares what every neuron holds, also of those that didn't fire
+    fn compare_charges(&mut self, what: &str) {
+        let on_cpu = self.cpu.get_connectome_allocator_and_connectome_data().1;
+        for (index, on_s3) in self.s3.connectome.neurons.table_cortical.iter().enumerate() {
+            let on_s3 = &self.s3.connectome.neurons.potentials[on_s3.potentials()];
+            let table = on_cpu.table_cortical.cortical_lookups.get(area(index)).unwrap();
+            let start = table.model_neuron_quant_start.quant_to_usize();
+            let on_cpu = match table.neuron_model_quant_identifier {
+                NMKind::ExclusivePower(_) => on_cpu.neuron_potentials.exclusive_power_float_32.store(),
+                _ => on_cpu.neuron_potentials.feagi_legacy_32_bit.store(),
+            };
+            let pairs = on_s3.iter().zip(&on_cpu[start..start + self.neurons[index]]);
+            for (neuron, (on_s3, on_cpu)) in pairs.enumerate() {
+                let (on_s3, on_cpu) = (Bits::of(on_s3.quant_to_f32()), Bits::of(on_cpu.quant_to_f32()));
+                assert_eq!(on_s3, on_cpu, "{what}, area {index}, neuron {neuron}: what it holds");
+            }
+        }
+    }
 }
 
 //endregion
@@ -458,15 +579,41 @@ struct Seen {
     areas_with_offsets: usize,
     areas_with_shares: usize,
     areas_with_spike_trains: usize,
+    stored_areas: usize,
+    stored_mappings: usize,
+    /// Brains in which nothing fired in the last 1,000 bursts
+    quiet_at_the_end: usize,
+    /// How many mappings were made with each connectivity rule
+    rules: HashMap<Discriminant<ConnectivityRuleMapperEnum<Fiq>>, usize>,
 }
 
-#[test]
-fn random_brains_fire_as_on_burst_cpu() {
-    let only = std::env::var("CASE").ok().map(|case| case.parse::<u32>().unwrap());
-    let mut seen = Seen::default();
-    for case in only.map_or(0..CASES, |case| case..case + 1) {
+/// Which random brains run, for how long, and what is compared
+struct Runs {
+    cases: core::ops::Range<u32>,
+    areas: Areas,
+    bursts: usize,
+    /// What every neuron holds is compared after every so many bursts
+    compare_charges_every: usize,
+    /// The chance of an edit for an area and burst, in percent
+    edits: usize,
+    /// Every so many cases starts from a saved brain. None if none does
+    save_every: Option<u32>,
+}
+
+impl Runs {
+    fn run(self) -> Seen {
+        let mut seen = Seen::default();
+        for case in self.cases.clone() {
+            self.run_case(case, &mut seen);
+        }
+        println!("{seen:?}");
+        seen
+    }
+
+    fn run_case(&self, case: u32, seen: &mut Seen) {
         let random = &mut Random(0xB2A1_u64 ^ u64::from(case).wrapping_mul(0xD6E8_FEB8_6659_FD93));
-        let sizes: Vec<[usize; 4]> = (0..1 + random.below(6)).map(|_| dimensions(random)).collect();
+        let most_areas = if self.areas == Areas::Large { 4 } else { 6 };
+        let sizes: Vec<[usize; 4]> = (0..1 + random.below(most_areas)).map(|_| dimensions(random, self.areas)).collect();
         let mut is_legacy = vec![];
         let areas: Vec<(Neurogenesis, usize)> = sizes
             .iter()
@@ -474,7 +621,12 @@ fn random_brains_fire_as_on_burst_cpu() {
                 is_legacy.push(random.chance(75));
                 let neurogenesis = if is_legacy[is_legacy.len() - 1] {
                     let properties = legacy_properties(random);
-                    legacy(properties, *size, random.pick(&[0.0, 0.0, 0.0, 2.0]))
+                    if random.chance(30) {
+                        seen.stored_areas += 1;
+                        stored_legacy(random, properties, *size)
+                    } else {
+                        legacy(properties, *size, random.pick(&[0.0, 0.0, 0.0, 2.0]))
+                    }
                 } else {
                     power(universal_properties(random), *size)
                 };
@@ -484,19 +636,32 @@ fn random_brains_fire_as_on_burst_cpu() {
         let mut mappings = vec![];
         for _ in 0..random.below(11) {
             let (source, destination) = (random.below(areas.len()), random.below(areas.len()));
-            if let Some(rule) = connectivity_rule(random, sizes[source], sizes[destination]) {
-                let multiplier = random.pick(&[1.0, 1.0, 0.5, 0.1, 0.7, -0.3, -1.0, 0.0]);
-                mappings.push((source, destination, rule, multiplier));
+            let Some(rule) = connectivity_rule(random, sizes[source], sizes[destination]) else {
+                continue;
+            };
+            if rule.number_of_neuron_pairs().quant_to_usize() > MOST_SYNAPSES {
+                continue;
             }
+            *seen.rules.entry(discriminant(&rule)).or_default() += 1;
+            let (multiplier, is_stored) = (random.pick(&[1.0, 1.0, 0.5, 0.1, 0.7, -0.3, -1.0, 0.0]), random.chance(30));
+            seen.stored_mappings += usize::from(is_stored);
+            mappings.push(RandomMapping {
+                source,
+                destination,
+                rule,
+                multiplier,
+                is_stored,
+            });
         }
         let run_seed = random.next();
         let mut both = Both::new(&areas, &mappings, run_seed);
         seen.count_shapes(&both.s3);
 
-        if case % 20 == 0 {
+        if self.save_every.is_some_and(|every| case.is_multiple_of(every)) {
             both.save_and_load(run_seed);
         }
-        for burst in 0..BURSTS {
+        let mut fires_at_the_end = 0;
+        for burst in 0..self.bursts {
             for (index, neurons) in both.neurons.clone().into_iter().enumerate() {
                 if random.chance(30) {
                     let signals: Vec<NeuronSignal<Fiq>> = (0..random.below(6))
@@ -507,7 +672,7 @@ fn random_brains_fire_as_on_burst_cpu() {
                         .collect();
                     both.input(index, &signals);
                 }
-                if is_legacy[index] && random.chance(4) {
+                if is_legacy[index] && random.chance(self.edits) {
                     let is_done = both.edit(index, &legacy_properties(random));
                     seen.edits += usize::from(is_done);
                     seen.refused_edits += usize::from(!is_done);
@@ -516,15 +681,144 @@ fn random_brains_fire_as_on_burst_cpu() {
             let neurons = &both.s3.connectome.neurons;
             let blocks = neurons.busy.iter().zip(neurons.got_input.iter());
             seen.passed_over_blocks += blocks.filter(|(busy, got_input)| (**busy | **got_input) == NeuronMask::NONE).count();
-            seen.fires += both.burst(&format!("case {case}, burst {burst}"));
+            let fires = both.burst(&format!("case {case}, burst {burst}"));
+            seen.fires += fires;
+            fires_at_the_end += if burst + 1000 >= self.bursts { fires } else { 0 };
+            if (burst + 1) % self.compare_charges_every == 0 {
+                both.compare_charges(&format!("case {case}, burst {burst}"));
+            }
         }
+        seen.quiet_at_the_end += usize::from(fires_at_the_end == 0);
         let sums = &both.s3.connectome.neurons.sums;
         assert!(sums.iter().all(|sum| *sum == Potential::QUANT_ZERO), "case {case}: a sum is left over");
     }
-    println!("{seen:?}");
-    if only.is_none() {
+}
+
+/// The only reason to refuse properties of the right model for an area that is there
+fn assert_no_place(error: &ConnectomeEditError<Fiq>) {
+    let is_it = matches!(error, ConnectomeEditError::GeneralEngineFailure(reason, false) if reason.starts_with("The area was loaded with"));
+    assert!(is_it, "{error:?}");
+}
+
+/// All cases, or the one in the environment variable `CASE`
+fn cases(all: u32) -> (core::ops::Range<u32>, bool) {
+    match std::env::var("CASE") {
+        Ok(case) => (case.parse().map(|case: u32| case..case + 1).unwrap(), false),
+        Err(_) => (0..all, true),
+    }
+}
+
+#[test]
+fn random_brains_fire_as_on_burst_cpu() {
+    let (cases, are_all) = cases(CASES);
+    let runs = Runs {
+        cases,
+        areas: Areas::Small,
+        bursts: BURSTS,
+        compare_charges_every: 1,
+        edits: 4,
+        save_every: Some(20),
+    };
+    let seen = runs.run();
+    if are_all {
         seen.check();
     }
+}
+
+#[test]
+#[ignore = "takes long, run in release"]
+fn large_random_brains_fire_as_on_burst_cpu() {
+    let (cases, are_all) = cases(LARGE_CASES);
+    let runs = Runs {
+        cases,
+        areas: Areas::Large,
+        bursts: BURSTS,
+        compare_charges_every: 1,
+        edits: 4,
+        save_every: None,
+    };
+    let seen = runs.run();
+    if are_all {
+        seen.check();
+    }
+}
+
+/// Rounding, counters or chance that differ a little would show here
+#[test]
+#[ignore = "takes long, run in release"]
+fn random_brains_are_the_same_after_100_000_bursts() {
+    let (cases, _) = cases(LONG_CASES);
+    let runs = Runs {
+        cases,
+        areas: Areas::Small,
+        bursts: LONG_RUN,
+        compare_charges_every: 1000,
+        edits: 0,
+        save_every: None,
+    };
+    assert_eq!(runs.run().quiet_at_the_end, 0, "a brain that is quiet says nothing");
+}
+
+/// A sum is rounded after every mapping, so their order can decide if a neuron fires. Here one engine gets the last two swapped
+#[test]
+fn mappings_in_another_order_are_noticed() {
+    let (one, zero) = (Potential::new(1.0), Potential::new(0.0));
+    let mut properties = legacy_properties(&mut Random(7));
+    properties.universal_properties = NeuronModelUniversalCorticalProperties {
+        cortical_level_psp: one,
+        is_psp_uniform: true,
+        is_psp_using_neuron_potential: false,
+    };
+    properties.cortical_properties.refractory_period = Period::new(0.0);
+    properties.cortical_properties.firing_threshold = Potential::new(0.5);
+    properties.cortical_properties.firing_threshold_limit = zero;
+    properties.cortical_properties.excitability = one;
+    properties.cortical_properties.consecutive_fire_count_max = 0;
+    properties.cortical_variance = NMFeagiLegacyDataCorticalVariance {
+        firing_threshold_increment_x: zero,
+        firing_threshold_increment_y: zero,
+        firing_threshold_increment_z: zero,
+    };
+    let one_neuron = [1, 1, 1, 1];
+    let brain = |multipliers: [f32; 3]| {
+        let areas = [(); 2].map(|_| (legacy(properties.clone(), one_neuron, 0.0), 1));
+        let mappings = multipliers.map(|multiplier| RandomMapping {
+            source: 0,
+            destination: 1,
+            rule: ConnectivityRuleMapperAllToAll::init_generator(layout(one_neuron), layout(one_neuron), ())
+                .unwrap()
+                .into_enum(),
+            multiplier,
+            is_stored: false,
+        });
+        Both::new(&areas, &mappings, 0)
+    };
+    // If the second neuron fires on burst-cpu, and on the engine of the ESP32-S3
+    let fires = |mut both: Both| {
+        both.input(
+            0,
+            &[NeuronSignal {
+                neuron: Neuron::quant_from_usize_unchecked(0),
+                potential: 1.0,
+            }],
+        );
+        for _ in 0..2 {
+            block_on_thread(both.cpu.run_burst(false));
+            both.s3.run_a_burst();
+        }
+        let (mut on_cpu, mut on_s3) = (false, false);
+        both.cpu.for_each_fired_neuron(area(1), |_| on_cpu = true).unwrap();
+        both.s3.for_each_fired_neuron(area(1), |_| on_s3 = true).unwrap();
+        (on_cpu, on_s3)
+    };
+    let (in_order, swapped) = ([1e8, -1e8, 1.0], [1e8, 1.0, -1e8]);
+    assert_eq!(fires(brain(in_order)), (true, true));
+    assert_eq!(fires(brain(swapped)), (false, false));
+    let one_swapped = Both {
+        s3: brain(swapped).s3,
+        ..brain(in_order)
+    };
+    assert_eq!(fires(one_swapped), (true, false));
 }
 
 impl Seen {
@@ -565,8 +859,12 @@ impl Seen {
             self.areas_with_offsets,
             self.areas_with_shares,
             self.areas_with_spike_trains,
+            self.stored_areas,
+            self.stored_mappings,
         ];
         assert!(counts.iter().all(|count| *count >= 50), "{self:?}");
+        assert_eq!(self.rules.len(), RULES, "a connectivity rule was never used: {self:?}");
+        assert!(self.rules.values().all(|count| *count >= 10), "{self:?}");
     }
 }
 
@@ -648,6 +946,61 @@ fn more_neurons_than_the_index_counts_are_refused() {
     ));
     filler.add_cortical_area(&plain_area(random)).unwrap();
     assert_eq!(filler.finish().check(), Ok(()));
+}
+
+#[test]
+fn a_refused_edit_says_why() {
+    let mut plain = legacy_properties(&mut Random(7));
+    plain.universal_properties.is_psp_uniform = true;
+    plain.cortical_properties.refractory_period = Period::new(0.0);
+    plain.cortical_properties.snooze_period = Period::new(0.0);
+    plain.cortical_properties.consecutive_fire_count_max = 0;
+    plain.cortical_variance = NMFeagiLegacyDataCorticalVariance {
+        firing_threshold_increment_x: Potential::QUANT_ZERO,
+        firing_threshold_increment_y: Potential::QUANT_ZERO,
+        firing_threshold_increment_z: Potential::QUANT_ZERO,
+    };
+    let mut filler = S3ConnectomeFiller::<Fiq>::default();
+    filler.add_cortical_area(&legacy(plain.clone(), [4, 1, 1, 1], 0.0)).unwrap();
+    let mut engine = S3Engine::new(filler.finish(), 0, BurstEngineIndex(0)).unwrap();
+    let mut edit = |index: usize, new_properties| {
+        let edit = ConnectomeEditCorticalAreaProperties {
+            engine_cortical_index: area(index),
+            new_properties,
+        };
+        block_on_thread(engine.connectome_allocator.handle_edit(edit, &mut engine.connectome)).map(|_| ())
+    };
+    let of_legacy = |properties| NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties));
+    type Change = fn(&mut NeuronModelEditableCorticalProperties<Legacy>);
+    let changes: [(Change, &str); 4] = [
+        (|new| new.cortical_properties.refractory_period = Period::new(1.0), "rests of its neurons"),
+        (|new| new.universal_properties.is_psp_uniform = false, "shared potentials"),
+        (
+            |new| new.cortical_properties.consecutive_fire_count_max = 3,
+            "shorter memory of its fires",
+        ),
+        (
+            |new| new.cortical_variance.firing_threshold_increment_x = Potential::new(0.1),
+            "threshold per neuron",
+        ),
+    ];
+    for (change, reason) in changes {
+        let mut new = plain.clone();
+        change(&mut new);
+        let error = edit(0, of_legacy(new)).unwrap_err();
+        assert_no_place(&error);
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+    let there_is_none = edit(1, of_legacy(plain.clone()));
+    assert!(matches!(there_is_none, Err(ConnectomeEditError::InvalidCorticalAreaIndex(index)) if index == area(1)));
+    let of_power = NeuronModelEditableCorticalProperties::<Power> {
+        universal_properties: universal_properties(&mut Random(8)),
+        cortical_properties: NMExclusivePowerDataCorticalProperties::new(),
+        cortical_variance: NMExclusivePowerDataCorticalVariance::new(),
+    };
+    let another_model = edit(0, NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(of_power)));
+    assert!(matches!(another_model, Err(ConnectomeEditError::MismatchedNeuronModel(index)) if index == area(0)));
+    assert!(edit(0, of_legacy(plain)).is_ok());
 }
 
 #[test]
