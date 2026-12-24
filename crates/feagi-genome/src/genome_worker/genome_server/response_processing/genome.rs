@@ -1,6 +1,7 @@
 //! Requests about the genome as a whole
 
 use crate::basis::cortical_unit::{AreaCoding, Frames, Unit};
+use crate::genome_worker::genome_server::change_log::{ChangeLog, MAX_ENTRIES};
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::requests::categories::genome::{
@@ -16,11 +17,13 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     designer: &GenomeDesigner<FIQ>,
+    changes: &ChangeLog,
     amalgamations: &mut Amalgamations,
 ) -> bool {
     responder
         .try_process_next(async |request: GenomeRequests| match &request {
             GenomeRequests::Nothing => GenomeResponses::Nothing,
+            GenomeRequests::ReadChanges(m) => GenomeResponses::ReadChanges(changes_after(changes, m.since, m.limit)),
             GenomeRequests::ReadCorticalTemplate(_) => {
                 let templates = unit_codes::sensors()
                     .chain(unit_codes::motors())
@@ -66,6 +69,21 @@ pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
         })
         .await
         .is_ok()
+}
+
+fn changes_after(changes: &ChangeLog, since: u32, limit: Option<u32>) -> Result<ReadChangesFeagiRequestMessageResponse, ReadChangesFeagiRequestMessageError> {
+    let limit = limit.unwrap_or(MAX_ENTRIES);
+    if !(1..=MAX_ENTRIES).contains(&limit) {
+        return Err(ReadChangesFeagiRequestMessageError::InvalidLimit);
+    }
+    let page = changes.since(since, limit);
+    Ok(ReadChangesFeagiRequestMessageResponse {
+        changes: page.changes,
+        latest_sequence: page.latest_sequence,
+        oldest_available_sequence: page.oldest_available_sequence,
+        gap: page.gap,
+        has_more: page.has_more,
+    })
 }
 
 /// What a unit is, and every coding each of its areas can have

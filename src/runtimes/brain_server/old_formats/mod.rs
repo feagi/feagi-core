@@ -2,6 +2,7 @@
 //! depends on it: the REST server reads and answers as the messages say if it is not given [`OldFormats`]
 
 mod body_and_query;
+mod changes;
 mod circuit_size;
 mod form;
 mod genome_file;

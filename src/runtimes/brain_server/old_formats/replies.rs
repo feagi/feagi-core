@@ -187,6 +187,7 @@ impl OldCalls for GenomeRequestCategory {
     fn write(response: GenomeResponses) -> RestReply<GenomeResponses> {
         let body = match &response {
             GenomeResponses::ReadCircuits(Ok(reply)) => bare(&reply.circuits),
+            GenomeResponses::ReadChanges(Ok(reply)) => super::changes::page(reply),
             GenomeResponses::ReadAmalgamation(Ok(reply)) => bare(&OldPending { pending: reply.pending.as_ref().map(OldWaiting::new) }),
             GenomeResponses::ReadAmalgamationHistory(Ok(reply)) => bare(&reply.history.iter().map(OldHistory::new).collect::<Vec<_>>()),
             _ => None,

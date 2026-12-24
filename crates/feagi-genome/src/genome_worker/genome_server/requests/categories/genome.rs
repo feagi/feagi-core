@@ -2,6 +2,7 @@
 //!
 //! Converted from the old `genome` endpoints.
 
+use crate::genome_worker::genome_server::change_log::GenomeChange;
 use crate::basis::brain_region_ports::PortSizes;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
@@ -90,6 +91,25 @@ define_request_message_category! {
     base_path: "v1/genome",
     category_description: "Loading, saving, inspecting and amalgamating genomes",
     read: {
+        "Changes": {
+            path: "changes",
+            description: "Show the brain's change history after a given point, oldest first",
+            alloc_only: true,
+            payload: {
+                since: u32, "The number of the newest change history entry you have already read. Use 0 to get all of them",
+                limit: Option<u32>, "The most change history entries to return, from 1 to 10000. The default is 10000",
+            },
+            response: {
+                changes: Vec<GenomeChange>,
+                latest_sequence: Option<u32>, "The number of the newest change history entry, or 0 if there is none",
+                oldest_available_sequence: Option<u32>, "The number of the oldest change history entry FEAGI still has",
+                gap: bool, "True if part of the change history after `since` is no longer there. Then get the whole brain from FEAGI again",
+                has_more: bool, "True if the change history has more entries after these",
+            },
+            error: {
+                InvalidLimit: "Ask for between 1 and 10000 entries of the change history at a time",
+            },
+        },
         "FileName": {
             path: "file_name",
             description: "Get the current genome file name",
