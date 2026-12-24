@@ -26,6 +26,9 @@ pub trait MemoryNeuronDynamics {
 
     /// True if the neuron fires in this burst. Moves every pending fire one burst closer. Call it once per burst
     fn take_due_fire(&mut self) -> bool;
+
+    /// False if created at clock value `burst` or in the 65,535 bursts after it: such a fire may be of the slot's previous neuron
+    fn was_created_before(&self, burst: u32) -> bool;
 }
 
 impl<NM: NMFeagiLegacyMemoryTrait> MemoryNeuronDynamics for MemoryNeuron<NM> {
@@ -44,6 +47,11 @@ impl<NM: NMFeagiLegacyMemoryTrait> MemoryNeuronDynamics for MemoryNeuron<NM> {
         let is_due = self.due_fires & 1 != 0;
         self.due_fires >>= 1;
         is_due
+    }
+
+    #[inline]
+    fn was_created_before(&self, burst: u32) -> bool {
+        self.created.wrapping_sub(burst) > u16::MAX as u32
     }
 }
 

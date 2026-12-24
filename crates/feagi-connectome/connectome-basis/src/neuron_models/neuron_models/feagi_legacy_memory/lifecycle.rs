@@ -96,11 +96,6 @@ impl<NM: NMFeagiLegacyMemoryTrait> MemoryNeuron<NM> {
     pub const fn is_long_term(&self) -> bool {
         matches!(self.state, MemoryNeuronState::LongTerm)
     }
-
-    /// False if created at clock value `burst` or in the 65,535 bursts after it: such a fire may be of the slot's previous neuron
-    pub const fn was_created_before(&self, burst: u32) -> bool {
-        self.created.wrapping_sub(burst) > u16::MAX as u32
-    }
 }
 
 /// What the area decides on, and what only the step changes. Not a defaults struct: the old core's defaults (20, 3 and 100) belong to
@@ -131,6 +126,8 @@ pub struct MemoryCounters {
     pub in_use: u32,
     /// Long-term neurons
     pub long_term: u32,
+    // The next two are the engine's own, found again from the slots. They stay here because saved genome files hold them, and go when
+    // the file format next changes
     /// Entries in the list of short-term slots
     pub short_term_listed: u32,
     /// No slot below this is free
