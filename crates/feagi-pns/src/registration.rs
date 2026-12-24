@@ -170,6 +170,18 @@ impl AcceptedRegistration {
     }
 }
 
+/// How the agent that has a sensor is named to a person
+struct AgentInUse<'a>(Option<&'a FeagiAgentIdentifier>);
+
+impl core::fmt::Display for AgentInUse<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(name) => write!(formatter, "the agent \"{}\"", name.as_str()),
+            None => formatter.write_str("an agent without a name"),
+        }
+    }
+}
+
 /// A brain's reply to a registration request
 #[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the areas
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,7 +250,7 @@ pub enum RegistrationRefusal {
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
-    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\". Disconnect that agent first", used_by.as_ref().map_or("", |name| name.as_str()))]
+    #[error("Area {area} of unit {unit} is a sensor that already gets its values from {}. Disconnect that agent first", AgentInUse(used_by.as_ref()))]
     SensorInUse { unit: u8, area: u8, used_by: Option<FeagiAgentIdentifier> },
     /// `place` is the place of the area in the request
     #[error("The brain has no area with the ID of stimulated area {place}")]
