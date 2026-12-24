@@ -1,14 +1,5 @@
-//! `feagi-trainer` command-line entry point (plan Phase 1e).
-//!
-//! Subcommands:
-//! - `run --config <path> [--out <path>]` — load a [`RunConfig`] bundle, validate its selectors,
-//!   ingest + plan the dataset, then (with the `remote-runtime` feature) drive a closed-loop
-//!   rollout against a live FEAGI and emit a `Scorecard`.
-//! - `versions` (default) — print the crate identity and contract schema versions.
-//!
-//! The binary keeps no orchestration logic of its own: it parses arguments, performs file I/O,
-//! and delegates to the library ([`feagi_trainer::run_config`]). Transport endpoints are read
-//! from the environment at execution time so they never enter run provenance.
+//! `feagi-trainer` CLI: `run --config <path> [--out <path>]` and `versions` (default).
+//! Endpoints come from the environment so they never enter run provenance.
 
 use std::error::Error;
 
@@ -83,10 +74,7 @@ fn parse_run_args(args: &[String]) -> Result<(String, Option<String>), Box<dyn E
     Ok((config_path, out_path))
 }
 
-/// Runs the closed-loop rollout against a live FEAGI and writes the scorecard.
-///
-/// The registration endpoint and burst frequency are read from the environment at execution time
-/// so they are never persisted in run provenance.
+/// Runs a rollout against a live FEAGI and writes the scorecard; endpoint and burst rate come from the environment.
 #[cfg(feature = "remote-runtime")]
 fn execute(
     config: &RunConfig,

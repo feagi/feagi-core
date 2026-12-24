@@ -47,12 +47,8 @@ pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Makes a second custom or memory area with the size, the neuron settings, the leak and the modulators of another one, in the same
-    /// region. With its mappings, the copy is connected as the other one is, by the same modulators too, so that no copy of a gated mapping
-    /// is open. Memory inputs are copied with twins of their own, and learned mappings with their rules. What mappings and memories learned
-    /// is not copied, and no modulator watches the copy. No memory area forgets anything: one that gets the copy as another input keeps its
-    /// memories, though it does not recognize them in bursts in which the copy fires too. Everything known is checked first, and the copy
-    /// goes again if the connectome refuses its connections. The connectome is paused once for all of it
+    /// Clones a custom or memory area with settings, modulators and connections (memory inputs get own twins); learned data is not copied.
+    /// No memory is forgotten, the copy goes again if connections are refused, and the connectome is paused once.
     pub(crate) async fn clone_cortical_area(
         &mut self,
         source: CorticalIdentifier,

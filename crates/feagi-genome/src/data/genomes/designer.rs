@@ -688,11 +688,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
-    /// Adds a memory input to the connectome, then its twin if it has one, then the input to the genome,
-    /// listing the areas it joins as connected in their contexts. The areas must be in the genome. If the connectome refuses the twin,
-    /// the input goes again
-    ///
-    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    /// Adds a memory input and its twin to connectome and genome; if the connectome refuses the twin, the input goes again.
+    /// Pauses the connectome: call `resume_connectome` after all edits.
     pub(crate) async fn insert_memory_input(
         &mut self,
         this_id: CorticalMappingMemoryInputIdentifier,
@@ -738,10 +735,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
-    /// Adds a learned mapping to the connectome, then to the genome, listing the two areas as connected in their contexts. The areas must
-    /// be in the genome
-    ///
-    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    /// Adds a learned mapping to connectome and genome; both areas must be in the genome.
+    /// Pauses the connectome: call `resume_connectome` after all edits.
     pub(crate) async fn insert_learned_mapping(
         &mut self,
         this_id: CorticalMappingLearnedMappingIdentifier,

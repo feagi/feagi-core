@@ -1,8 +1,5 @@
 #![cfg(feature = "std")]
-//! A thousand edits of cortical areas in a row, through the genome manager, with the engine bursting at 1,000 Hz: creating, moving,
-//! renaming, resizing and deleting, and about a fifth that are wrong on purpose. Nothing may panic or hang, every reply comes within 2
-//! seconds, the wrong ones are refused and the others are not, and after every 50 edits the engine holds as many neurons and synapses as
-//! the genome says, the regions and the places in the visualization agree, and the engine still bursts
+//! A thousand area edits at 1,000 Hz, some wrong on purpose: no panic or hang, replies within 2 s, engine and genome stay in step.
 
 mod common;
 
@@ -147,9 +144,7 @@ fn all_to_all(multiplier: f32) -> Value {
            "ltd_multiplier": 1, "plasticity_window": 30, "synaptic_delay_bursts": 1})
 }
 
-/// Five hundred edits with mappings deleted among them: creating, resizing, deleting areas, deleting the mapping of a pair that has one,
-/// and about a fifth that are wrong on purpose. After every 50 the engine holds as many neurons and synapses as the genome says, and
-/// each deleted pair is gone from the list of mappings and the others are still there
+/// 500 edits including mapping deletes; genome and engine stay in step and only the deleted pairs are gone.
 #[test]
 fn five_hundred_edits_with_mapping_deletes_mixed_in_keep_the_genome_and_the_engine_the_same() {
     const MAPPING_EDITS: usize = 500;

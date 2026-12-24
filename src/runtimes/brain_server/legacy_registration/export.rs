@@ -1,6 +1,4 @@
-//! From requests for units back to the old JSON, for agents that registered without it. Only settings that a request says
-//! in full are written. A unit whose settings need more, such as the colour space of a picture or the sample rate of a
-//! sound, is listed as not written instead of getting made up values.
+//! Unit requests back to old registration JSON; units needing settings a request lacks are listed as not written.
 
 use super::format::{
     Channel, Coder, Depth, DimensionsBlock, Entry, Flags, FrameName, Item, LegacyRegistration, Loose, MidiBlock, Other, PositioningName, ServoBlock,

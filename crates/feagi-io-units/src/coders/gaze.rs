@@ -68,9 +68,8 @@ pub struct GazeLayout {
 }
 
 impl GazeLayout {
-    /// A unit's coder comes from `CheckedUnit::coder`. `centre` is width, height and depth of the centre area. A centre that is one deep and
-    /// wider than 2 or higher than 1 is a plane: the place of its voxels is the centre. Any
-    /// other centre is two columns that are read as percentages along the depth.
+    /// `centre` is width, height, depth. One deep and wider than 2 or higher than 1 is a plane (voxel place is the centre),
+    /// else two columns of percentages along depth.
     pub fn new(channels: NonZeroU16, placement: Placement, centre: [u32; 3], size_depth: u32) -> Result<Self, CoderError> {
         let [width, height, depth] = centre;
         Ok(Self {
@@ -100,9 +99,7 @@ impl GazeLayout {
         self.channels.get() as usize * COLUMNS_PER_CHANNEL
     }
 
-    /// Reads the voxels of one burst. `scratch` needs `scratch_columns`, `states` and
-    /// `changed` one entry per channel. A centre plane is one place for the whole area, so
-    /// every channel takes it.
+    /// Reads one burst; `scratch` needs `scratch_columns`, `states` and `changed` one per channel. A centre plane applies to every channel.
     pub fn decode<'v>(
         &self,
         centre: impl Iterator<Item = &'v Voxel>,

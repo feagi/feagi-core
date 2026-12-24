@@ -66,9 +66,8 @@ impl GridLayout {
         self.values() * self.channels.get() as usize
     }
 
-    /// The voxels of one channel's grid, in the order of its values: X slowest, then Y, then Z.
-    /// Every value above the smallest is written, with its strength kept in -1 to 1; not-a-number
-    /// is left out. The grid must have exactly the values of the layout.
+    /// Writes one channel's voxels (X slowest, then Y, Z) for values above the smallest, clamped to -1 to 1, NaN skipped.
+    /// `grid` must have exactly the layout's values.
     pub fn encode(&self, channel: u16, grid: &[f32], mut write: impl FnMut(Voxel) -> Result<(), SinkFull>) -> Result<(), CoderError> {
         let first_x = first_x(self.channels, self.width, channel)?;
         if grid.len() != self.values() {
@@ -86,9 +85,8 @@ impl GridLayout {
         Ok(())
     }
 
-    /// Reads the voxels of one burst into the grids of the channels, one after another in `grids`.
-    /// A voxel outside the area is skipped; a strength of 0 is not, and strengths are kept in -1
-    /// to 1. A later voxel wins. Clearing and the `changed` flags are as for `PictureLayout::decode`.
+    /// Reads one burst into the channel grids; outside voxels are skipped, strength 0 counts, strengths kept in -1 to 1, later voxels win.
+    /// Clearing and `changed` as in `PictureLayout::decode`.
     pub fn decode<'v>(&self, voxels: impl Iterator<Item = &'v Voxel>, grids: &mut [f32], changed: &mut [bool]) -> Result<(), CoderError> {
         require_len(grids.len(), self.values_total())?;
         let grids = grids.get_mut(..self.values_total()).ok_or(CoderError::BadLayout)?;

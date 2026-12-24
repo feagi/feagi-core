@@ -1,7 +1,4 @@
-//! ILSVRC2012_ID (1-based) to WordNet id.
-//!
-//! Validation ground truth uses this order. It is not alphabetical.
-//! ID 1 is `n02119789`. The table is the published challenge mapping, not the images.
+//! ILSVRC2012_ID (1-based, not alphabetical) to WordNet id, the validation ground truth order.
 
 /// WordNet id for ILSVRC2012_ID `index + 1`.
 pub(super) static ILSVRC2012_WNIDS: [&str; 1000] = [

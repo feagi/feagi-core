@@ -1,12 +1,5 @@
-//! Memory areas in the burst. Two phases, each of them one loop:
-//!
-//! - Phase 2c, over the watched areas: one fingerprint of the neurons that fired in this burst. It comes right after the neurons ran, when
-//!   nothing changes the birth numbers of a source that is a memory area itself
-//! - Phase 1 of the next burst, over the memory areas: an area first plays back, in its twins, what its neurons that fired saw. Then it finds
-//!   or makes the neuron of the pattern and schedules its fire
-//!
-//! An area only writes data it owns: its own slots, and its twins, which have one owner each. What it reads of other areas, the fingerprints
-//! and who fired in the firing phase, nobody writes in phase 1. So no order of areas or threads changes a result
+//! Memory areas in the burst: phase 2c fingerprints what fired in watched areas, phase 1 of the next burst replays and matches patterns.
+//! An area writes only data it owns, so area and thread order never change a result.
 
 use crate::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonConnectome, RayonInputSlotQuant, RayonDataCorticalModelCollection, RayonDataCorticalModelElement, RayonDataNeuronMembranePotentialsCollection,
@@ -587,10 +580,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         self.pattern_fires[at as usize % length] = PatternFire { clock: at, slot: slot.quant_to_usize() as u32, birth };
     }
 
-    /// Plays back, in every twin, what the neurons of this area that fired in the last `depth` bursts saw: a neuron that fired `k` bursts
-    /// before the last one plays position `k` of its window. `clock` is the area's own clock before this burst's step, so a fire `k`
-    /// bursts back counts for a neuron only if it was made before the clock of that burst: a reused slot must not play the fires of the
-    /// neuron before. One item per twin
+    /// Plays what recently fired memory neurons saw into every twin: a neuron that fired `k` bursts before the last plays window position `k`.
+    /// `clock` is the area clock before this burst; a reused slot must not play the previous neuron's fires.
     fn replay<Memory: NMFeagiLegacyMemoryTrait>(
         &mut self,
         ctx: &PhaseOneReads<'_, FIQ>,
@@ -641,10 +632,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         });
     }
 
-    /// Stores the window of the neuron just made in `slot`: for each twin and each position `p` of the window (0 is the oldest), the neurons
-    /// of the source that fired `depth - 1 - p` bursts before the last one. The sources are first packed to one bit per neuron, in parts,
-    /// and the pool is then filled from the set bits. If the pool is full it doubles, here, in the task of this area alone. If it can't
-    /// grow, the neuron stays without a replay
+    /// Stores the new neuron's window in `slot` per twin and position (0 is oldest). The pool doubles when full.
+    /// If it can't grow, the neuron stays without a replay.
     fn store_window(&mut self, slot: FIQ::NeuronIndexCountQuant, sources: &[RayonMemorySource<FIQ>], fires: &PastFires<'_, FIQ>) {
         let depth = self.window.len();
         let inputs = &self.inputs;
@@ -991,11 +980,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         Some((total, pool.free_blocks() as usize))
     }
 
-    /// After the properties of a memory area were replaced. A new temporal depth gives the window the new length, and it starts empty,
-    /// as the bursts it held were seen with another depth. If the depth grew, the firing phase keeps longer spike trains of the area and
-    /// of its sources that have a twin. Everything else is read from the properties in every step.
-    ///
-    /// The memories of another depth stay, but are never recognised again. `memory_depth.rs` has the area forget them
+    /// After a memory area's properties changed: a new depth empties the window and lengthens spike trains if it grew.
+    /// Memories of another depth stay but are never recognised; `memory_depth.rs` has the area forget them.
     pub(super) fn after_property_edit(
         &mut self,
         firing: &mut RayonFiring<FIQ>,

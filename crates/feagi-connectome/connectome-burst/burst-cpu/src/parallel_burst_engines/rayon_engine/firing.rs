@@ -1,15 +1,5 @@
-//! The firing phase. Right after the neuron dynamics it works out, once for everyone, what the neurons did:
-//! the visualization, and later the spike trains and the activity of whole areas. Amir, on 2026-12-20: "a
-//! seperate phase, immediately following the neuron dynamics, to process those results for visualiztion, to
-//! measure the activity for entire cortical areas (this is needed for some gating functionality), and to
-//! compute spike trains". Design: `28-firing-phase-design.md`.
-//!
-//! Its loop goes over groups of 32 neurons of the same area. A group packs who fired into one word, which is
-//! also its word of the visualization, copied there after the loop, and moves the spike train of each of its neurons on by one burst. No two
-//! groups write to the same place.
-//!
-//! A spike train is kept only for areas something asked for, as far back as the one that asked furthest, in whole
-//! words of 32 bursts.
+//! The firing phase, right after neuron dynamics: visualization, spike trains and area activity, in groups of 32 neurons of one area.
+//! Spike trains are kept only for areas that asked, in whole words of 32 bursts, as far back as the longest ask.
 
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
@@ -250,13 +240,9 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         }
     }
 
-    /// Empties the spike train of one neuron, by its index in its area, so a neuron that takes its place doesn't read as having fired when
-    /// the one before did. Does nothing for an area without trains. Only in phase 1, which writes no trains otherwise
-    ///
+    /// Empties one neuron's spike train so a successor doesn't read as fired; no-op without trains.
     /// # Safety
-    /// Nothing may read or write the train of this neuron at the same time. In phase 1 that holds for a memory area's own neurons: only the
-    /// area itself reads the trains of its own neurons, its replay ran before in the same task, and a source with a twin is never a memory
-    /// area (`memory_allocator.rs` refuses it), so no other area reads them. The firing phase, which writes them, doesn't run now
+    /// Only in phase 1, when nothing else reads or writes this neuron's train (true for a memory area's own neurons).
     pub(super) unsafe fn forget_spike_train(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: usize) {
         let Some(place) = self.train_places.get(area.quant_to_usize()).copied().flatten() else {
             return;

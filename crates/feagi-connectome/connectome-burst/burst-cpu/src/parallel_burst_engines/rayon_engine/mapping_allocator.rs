@@ -169,9 +169,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         Ok(needed)
     }
 
-    /// Writes the synapses of an axon bundle at the end of the synapse arrays, and its data in the tables. `slot` is the slot of an axon
-    /// bundle that exists, as in a resize, and else a free slot is taken or a new one made. With `model_slot`, the data of the axon bundle
-    /// in its synapse model goes there. Changes no list of areas, and lays out no input slots
+    /// Appends an axon bundle's synapses and table data, in `slot` if given (resize) else a free or new one, and in `model_slot` if given.
+    /// Changes no area list and lays out no input slots.
     pub(super) fn write_mapping<SM: RayonSynapseModel>(
         &mut self,
         slot: Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,

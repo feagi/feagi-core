@@ -1,9 +1,4 @@
-//! Integration test: the pure data-pipeline axes compose end-to-end on an IRIS-shaped CSV.
-//!
-//! Exercises Adapter (CSV -> IRSample) -> Sampler (deterministic order) -> MetricPack
-//! (classification) without any FEAGI runtime. Predictions are synthesized deterministically
-//! here (one deliberate error) purely to validate that the axes plumb together and the
-//! metrics are computed correctly; real predictions come from the FEAGI binding layer later.
+//! CSV adapter, sampler and classification metrics on IRIS-shaped data, with synthesized predictions.
 
 use feagi_trainer::adapters::{TabularCsvAdapter, TabularCsvConfig};
 use feagi_trainer::contracts::common::Split;

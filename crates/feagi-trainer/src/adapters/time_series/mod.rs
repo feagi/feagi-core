@@ -1,8 +1,4 @@
-//! Annotated time-series adapter — WFDB or a canonical analog package to class-labeled windows.
-//!
-//! Cityscapes is a folder-layout codec for image+mask. This adapter is the same idea for
-//! analog+events: the dataset brand (MIT-BIH, PTB-XL, a local package) is configuration,
-//! not a separate engine path.
+//! Annotated time-series adapter: WFDB or an analog package to labeled windows; the dataset brand is configuration.
 
 mod config;
 mod corpus;

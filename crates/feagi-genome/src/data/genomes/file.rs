@@ -1,13 +1,5 @@
-//! Saving and loading a genome as a compact binary file.
-//!
-//! The file holds only what defines the genome: the regions, the areas with their neuron settings,
-//! the connectivity rules that are not built in, and for each mapping entry its rule, the two
-//! layouts its mapper was made for, and its synapse parameters. Everything derived (the mapper of
-//! each entry, and so every connected pair) is rebuilt on loading, through [`GenomeBuilder`], so
-//! that a file can never hand the engine data that was not checked.
-//!
-//! Layout of the file: the marker, the schema number, the index size level, the kind, the checksum
-//! of what follows, then the saved form in `postcard`. See [`GenomeStorageLiteOrFull::to_file_bytes`].
+//! The binary genome file: marker, schema, index size level, kind, checksum, then the saved form in `postcard`.
+//! Mappers and pairs are rebuilt on load through [`GenomeBuilder`], so all data is checked.
 
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::basis::brain_region_ports::RegionPorts;
@@ -239,10 +231,8 @@ struct SavedRule<FIQ: FeagiIndexQuantization> {
     container: ConnectivityRuleMappingContainerEnum<FIQ>,
 }
 
-/// A voxel to voxel mapping entry as saved: the rule and the layouts its mapper was made for, not
-/// the mapper itself.
-///
-/// The fields are stored by position, so a change of the fields changes the genome file
+/// A voxel to voxel mapping entry as saved: rule and layouts, not the mapper.
+/// Fields are stored by position, so changing them changes the genome file.
 #[derive(Serialize, Deserialize)]
 #[serde(bound = "")]
 struct SavedMappingEntry<FIQ: FeagiIndexQuantization> {
@@ -321,9 +311,7 @@ impl<FIQ: FeagiIndexQuantization> SavedModulator<FIQ> {
     }
 }
 
-/// What a genome file holds. Every list is sorted by the `postcard` bytes of the ID of each record
-/// (no ID type has an order of its own), except the inner regions, which are put in order parents
-/// first, so that the same genome always gives the same bytes
+/// What a genome file holds, sorted by the `postcard` bytes of IDs (inner regions parents first), so bytes are deterministic.
 #[derive(Serialize, Deserialize)]
 #[serde(bound = "")]
 struct GenomeStorageSaved<FIQ: FeagiIndexQuantization> {
@@ -756,13 +744,8 @@ impl<'de, FIQ: FeagiIndexQuantization> Deserialize<'de> for GenomeStorageLite<FI
 //region File Bytes
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
-    /// The genome as the bytes of a genome file: the marker `FEAGIGEN`, the schema number (2 bytes,
-    /// little-endian), the index size level (1 byte), the kind (1 byte), the checksum of what
-    /// follows (4 bytes, little-endian, CRC-32), then the saved form in `postcard`.
-    ///
-    /// The same genome always gives the same bytes. Opening and writing the file is left to the
-    /// caller. Fails for a full genome, which cannot be saved yet, and for a mapping entry whose
-    /// rule and layouts could not rebuild it
+    /// Genome file bytes: `FEAGIGEN`, schema (2 bytes LE), index size level, kind, CRC-32 (4 bytes LE), then `postcard`; deterministic.
+    /// Fails for a full genome and for mapping entries that could not be rebuilt.
     pub fn to_file_bytes(&self) -> Result<Vec<u8>, GenomeFileSaveError> {
         let genome = match self {
             GenomeStorageLiteOrFull::Lite(genome) => genome,
@@ -779,9 +762,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
         Ok(bytes)
     }
 
-    /// Reads the bytes of a genome file made by [`Self::to_file_bytes`]. Checks the marker, the
-    /// schema, the index size level, the kind and the checksum, then builds the genome through
-    /// [`GenomeBuilder`], so that anything the file holds is checked. Never panics, whatever the bytes
+    /// Reads bytes of [`Self::to_file_bytes`], checking header, checksum and contents through [`GenomeBuilder`]. Never panics.
     pub fn from_file_bytes(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
         if bytes.len() < GENOME_FILE_HEADER_LENGTH {
             return Err(GenomeFileLoadError::TooShort { length: bytes.len() });

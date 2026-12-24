@@ -77,11 +77,8 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-    /// Has a memory area forget every memory, and empties the learned mappings at either end of it. Its settings, inputs, twins, clock and
-    /// birth numbers stay, so a new memory is never taken for one that is gone. Gives how many memories it held.
-    ///
-    /// The words of who fired in the newest burst are not emptied. Only the replay reads them, for slots below the high water mark, which
-    /// is 0 from here on, and a memory made later is younger than those fires
+    /// Forgets every memory of the area and empties learned mappings at either end; settings, inputs, twins, clock and birth numbers stay.
+    /// Returns how many memories it held.
     pub(super) fn forget_memories(&self, area: Area<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<u32, ConnectomeReshapeError<FIQ>> {
         match data.memory_areas.kind_of(area).ok_or(ConnectomeReshapeError::UnknownFailure)? {
             NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => self.forget_memories_of::<NMFeagiLegacyMemoryQuantStandard32Bit>(area, data),

@@ -1,15 +1,5 @@
-//! What the brain's frames say, burst by burst: whether it runs, which sensor frame it has used,
-//! and which motor output counts as the answer to the sample being presented.
-//!
-//! FEAGI sends one frame after every burst and names only the motor areas that fired. A burst is
-//! an output when a motor area fired in it, or when it is the first silent one after firing. The
-//! newest output wins. Bursts from before the submitted sensor frame was used don't count, so a
-//! sample never gets the answer to an earlier one.
-//!
-//! A sensor frame is only sure to be input for the burst that uses it first. The genome says if an
-//! area holds its last frame for one more, and cameras usually don't. So a burst that got no new
-//! frame may have had no input. Silence that follows from that says nothing about the sample, so it
-//! doesn't replace an answer, and the sample counts as interrupted.
+//! Motor output answering the current sample: the newest burst with firing motors (or first silent one after), once the sensor frame was used.
+//! Silence after a burst with no new frame replaces no answer; the sample counts as interrupted.
 
 use feagi_pns::frames::{BrainHeader, BrainState, FrameError};
 use feagi_pns::registry::is_newer;

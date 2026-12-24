@@ -1,31 +1,5 @@
-//! Run executor — turns a planned sample stream into a [`RunSummary`] + [`Scorecard`]
-//! (design Section 5.7/5.9, plan Phase 1c).
-//!
-//! The executor owns the closed-loop orchestration only; every behaviour-bearing decision is
-//! delegated to a plugin axis so new dataset/architecture combinations are supported by
-//! composing plugins, never by editing this loop (ADR-002):
-//!
-//! ```text
-//! train: sample -> encoder -> runtime.submit_sensory -> runtime.step
-//! test:  sample -> encoder -> runtime.submit_sensory -> runtime.step
-//!        -> optional collect_motor -> decoder -> PredictionRecord
-//! ...then: metric pack(observed predictions, targets) -> RunSummary
-//! ```
-//!
-//! Dataset train does not read the OPU and does not inject Pain/Pleasure. Affect for
-//! learning is owned by the genome. Dataset test scores a motor frame when one arrives
-//! and emits [`RunEventKind::Warning`] when FEAGI is silent.
-//!
-//! It is transport-agnostic by construction: the same loop drives the deterministic
-//! [`StubFeagiRuntime`](crate::binding::StubFeagiRuntime) and the remote runtime, because
-//! it is generic over [`FeagiRuntime`] and binds the encoder/decoder frame types to that
-//! runtime's `SensoryFrame`/`MotorFrame` (so the three cannot be mismatched at compile time).
-//!
-//! Determinism: the loop performs no wall-clock reads and no I/O of its own. Timestamps on the
-//! emitted [`RunSummary`] are left `None` for the caller (CLI) to fill, keeping unit tests
-//! reproducible. The `Scorecard` is assembled by a separate pure transform
-//! ([`assemble_scorecard`]) so all provenance fields are supplied explicitly by the caller and
-//! none are silently defaulted.
+//! Run executor from samples to [`RunSummary`] and [`Scorecard`]; behaviour lives in plugins, no I/O or wall clock.
+//! Train only steps; test also scores motor frames, warning on silence. No Pain or Pleasure is injected.
 
 use std::collections::BTreeMap;
 
@@ -53,13 +27,7 @@ use crate::plugins::{MetricPackPlugin, MetricResult};
 use crate::resume::{PredictionState, ResumeExport, ResumeFrom};
 use crate::run_data::{ColumnSpec, EventTime, RunDataSink, RunDataValue, TableSpec};
 
-/// Tuning knobs for one rollout that are not part of the immutable [`RunSpec`] provenance.
-///
-/// `ticks_per_sample` is how many FEAGI bursts to advance between submitting a sample's
-/// sensory frame and collecting its motor frame. `silence_bursts` is how many further bursts
-/// to advance with no new sensory frame before the next sample. Both are supplied by the
-/// caller (resolved from run/binding configuration) rather than hardcoded, so the same
-/// executor serves fast stubs and slower live brains.
+/// Rollout knobs outside [`RunSpec`]: `ticks_per_sample` bursts before collecting, `silence_bursts` without input before the next sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutorConfig {
     /// Number of bursts to step the runtime per sample (must be non-zero).
@@ -295,9 +263,7 @@ type SegmentationProgressPreview = (Option<String>, Option<String>, Option<Strin
 
 const PNG_SIGNATURE: [u8; 4] = [137, 80, 78, 71];
 
-/// Live run preview of the image just submitted to an image input, plus the colorized mask when
-/// the target is a segmentation mask. An image-input sample with any other target (a class label)
-/// previews the image alone; a byte payload that is not a PNG previews nothing.
+/// Preview of the submitted image, plus the colored mask for segmentation targets; non-PNG bytes preview nothing.
 fn segmentation_progress_preview(sample: &IRSample, decoder_profile: &DecoderBindingProfile) -> Result<SegmentationProgressPreview, TrainerError> {
     let Payload::Bytes(image_png) = &sample.payload else {
         return Ok((None, None, None));
@@ -344,12 +310,7 @@ fn segmentation_preview_name(sample: &IRSample) -> String {
     }
 }
 
-/// The artifacts produced by a single rollout over a sample stream.
-///
-/// `predictions` are the per-sample evidence (one [`PredictionRecord`] per sample, in visit
-/// order); `metric_result` is the aggregate scoring over the labeled subset; `summary` is the
-/// terminal [`RunSummary`]. The caller composes these into a [`Scorecard`] via
-/// [`assemble_scorecard`] and persists them as it sees fit.
+/// One rollout's results: predictions per sample in visit order, aggregate metrics and summary.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RolloutOutcome {
     /// Terminal lifecycle summary + headline metrics.
@@ -362,13 +323,7 @@ pub struct RolloutOutcome {
     pub resume: ResumeExport,
 }
 
-/// Explicit, caller-sourced provenance required to bind a [`Scorecard`] to exact dataset bytes
-/// and an execution environment.
-///
-/// These fields are intentionally *not* derived inside the executor: `dataset_asset_id`,
-/// `dataset_version`, and `dataset_content_hash` come from the resolved
-/// [`DatasetManifest`](crate::contracts::DatasetManifest); `backend_fingerprint` describes the
-/// concrete runtime. Supplying them explicitly avoids inventing identity-bearing values.
+/// Caller-supplied dataset and backend provenance for a [`Scorecard`]; never derived in the executor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScorecardProvenance {
     /// Identity assigned to the produced scorecard.
@@ -389,23 +344,8 @@ pub struct ScorecardProvenance {
     pub sample_draw_seed: Option<u64>,
 }
 
-/// Drives one closed-loop rollout over `samples` (already in sampler order) and returns the
-/// per-sample predictions, aggregate metrics, and terminal [`RunSummary`].
-///
-/// For each sample the loop encodes the sample, submits it, and steps the runtime. Train
-/// samples stop there. Test/val samples collect a motor frame when FEAGI publishes one,
-/// decode it, and score labeled detections. A silent OPU emits a warning and does not fail
-/// the run. The trainer does not inject Pain/Pleasure; that stays inside the genome.
-///
-/// The encoder/decoder frame types are bound to the runtime's `SensoryFrame`/`MotorFrame`, so a
-/// mismatched binding is a compile error rather than a runtime failure.
-///
-/// # Errors
-/// Returns the first [`TrainerError`] raised by any stage (encode/submit/step/collect/decode/
-/// reward/metric). The loop is fail-fast and deterministic: it does not partially score.
-///
-/// `repeat` is the zero-based index of this pass over the samples; it fills the `repeat` column
-/// of the `samples` table and the episode of its events.
+/// One rollout over `samples` in order; train only steps, test/val scores motor frames. `repeat` (from 0) fills the `repeat` column.
+/// Returns the first stage [`TrainerError`]; no partial scoring.
 #[allow(clippy::too_many_arguments)]
 pub fn run_rollout<R, E, D, RP, M, S>(
     run_id: &RunId,
@@ -495,30 +435,8 @@ where
     )
 }
 
-/// Same rollout as [`run_rollout_with_events`], continuing from `resume` ("pause and save,
-/// resume later").
-///
-/// The loop starts at sample `resume.first_index` of the (deterministic) sampler order. The
-/// predictions of the earlier segments come back through `resume.engine_state`, so the returned
-/// predictions, metrics and summary cover the whole run: a split run scores exactly like an
-/// unsplit one. A skip ends the segment at the sample boundary; `outcome.resume` then holds the
-/// next `first_index` and the state to pass back, with `partial` set. A silence gap in progress
-/// at the stop is not replayed on resume.
-/// Closed-loop rollout that streams [`RunEvent`]s through `events` and
-/// honours cooperative cancellation via `cancel` (ADR-011).
-///
-/// A `Progress` event is emitted after each sample is recorded (`repeat_index = 0`,
-/// `repeat_total = 1`), and one final `MetricUpdate { scope: Aggregate }` is emitted after
-/// scoring. The lifecycle events (`Running` / `Completed` / `Failed` / `ScorecardReady`) are owned
-/// by the [`RunControl`](crate::control::RunControl) layer, not this function.
-///
-/// Cancellation is checked at the top of each sample iteration; if requested the loop stops
-/// immediately with [`TrainerError::Cancelled`] and does not partially score. A skip request
-/// finishes the in-flight sample (or silence gap), then scores the samples already seen.
-///
-/// # Errors
-/// Returns the first [`TrainerError`] raised by any stage, or [`TrainerError::Cancelled`] if a
-/// stop was requested mid-rollout.
+/// [`run_rollout_with_events`] from `resume`, scoring like an unsplit run; emits progress, honours cancel and skip (`partial`).
+/// Returns the first stage [`TrainerError`], or [`TrainerError::Cancelled`].
 #[allow(clippy::too_many_arguments)]
 pub fn run_rollout_with_events_from<R, E, D, RP, M, S>(
     run_id: &RunId,
@@ -684,23 +602,12 @@ where
     })
 }
 
-/// Assembles a portable [`Scorecard`] from the immutable run provenance ([`RunSpec`]), the
-/// computed `metrics`, and the explicit dataset/backend `provenance`.
-///
-/// This is a pure mapping: every scorecard field is copied from a named source (the `RunSpec`,
-/// the metric map, or the supplied [`ScorecardProvenance`]). It performs no I/O and invents no
-/// identity — consistent with the Scorecard being generated entirely locally and offline
-/// (ADR-006, ADR-012).
+/// Builds a [`Scorecard`] from [`RunSpec`], metrics and provenance; pure, no I/O.
 pub fn assemble_scorecard(run_spec: &RunSpec, metrics: &BTreeMap<String, f64>, provenance: ScorecardProvenance) -> Scorecard {
     assemble_scorecard_inner(run_spec, metrics, None, None, provenance, Vec::new(), None)
 }
 
-/// Assembles a [`Scorecard`] for an N-seed repeated run.
-///
-/// Identical to [`assemble_scorecard`] but additionally stamps the per-metric distribution
-/// (`metric_stats`); `metrics` should be the per-metric means (the point estimates). The `n` and
-/// `confidence_level` recorded inside each [`MetricStat`](crate::contracts::MetricStat) make the
-/// repeat protocol part of the scorecard provenance.
+/// [`assemble_scorecard`] for N-seed runs, adding `metric_stats`; `metrics` should be the per-metric means.
 pub fn assemble_scorecard_with_stats(
     run_spec: &RunSpec,
     metrics: &BTreeMap<String, f64>,
@@ -795,13 +702,7 @@ pub fn scorecard_skip_from_summary(summary: &RunSummary) -> Option<ScorecardSkip
     })
 }
 
-/// Tuning knobs for one closed-loop control rollout (plan Phase 1d).
-///
-/// These are *execution* knobs, not immutable `RunSpec` provenance: `episodes` is the number of
-/// episodes rolled (the aggregation window `K`), `max_steps` caps each episode, `ticks_per_step`
-/// is how many FEAGI bursts advance per control step, and `seed` is the base RNG seed (episode
-/// `e` resets with `seed + e`, so the run is reproducible — plan Section 9). The pinned
-/// pendulum values live in the `EvaluationSpec`/`RunConfig`, never hardcoded here.
+/// Control rollout knobs: `episodes`, `max_steps` per episode, `ticks_per_step` bursts and `seed` (episode `e` uses `seed + e`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlConfig {
     /// Number of episodes to roll (the aggregation window, `K`).
@@ -878,27 +779,8 @@ fn scale_action(normalized: &[f64], bounds: &(Vec<f64>, Vec<f64>)) -> Result<Vec
         .collect())
 }
 
-/// Drives a closed-loop embodied/control rollout over `config.episodes` episodes and scores the
-/// episodic outcome.
-///
-/// PARKED (ADR-014/ADR-015): this is the executor for the superseded "Topology C — Trainer drives
-/// the sim" model. The live embodied path is the parallel co-agent model (the controller owns
-/// physics; the Trainer injects training signals on disjoint cortical I/O). Retained only for a
-/// possible trainer-owned, no-controller sim path; not wired into `RunConfig`/CLI.
-///
-/// Per step the loop encodes the environment observation, submits it, steps FEAGI, collects +
-/// decodes the motor frame into a normalized action, scales it to the environment's actuator
-/// bounds, applies it, and injects the environment-derived reward into FEAGI's affect channels.
-/// An episode ends on environment failure (`terminated`) or at `max_steps` (`truncated`); the
-/// completed [`EpisodeTrajectory`]s are scored by the episodic metric pack.
-///
-/// This is the embodied counterpart of [`run_rollout`]: it shares no state with the offline
-/// path and leaves it unchanged. The decoder must emit [`TypedPrediction::Vector`] (a continuous
-/// action); any other variant is an explicit error.
-///
-/// # Errors
-/// Returns the first [`TrainerError`] from any stage; the loop is fail-fast and does not
-/// partially score.
+/// PARKED (ADR-014/015) Trainer-drives-the-sim control rollout, not wired into `RunConfig` or CLI.
+/// Returns the first [`TrainerError`]; decoders must emit [`TypedPrediction::Vector`].
 #[allow(clippy::too_many_arguments)]
 pub fn run_control_rollout<Env, R, E, D, RP, M>(
     run_id: &RunId,

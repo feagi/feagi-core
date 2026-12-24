@@ -112,9 +112,8 @@ impl<FIQ: FeagiIndexQuantization> SMV2VData<SMVoxelToVoxelSynaptogenesisGenerato
 }
 
 impl SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
-    /// Builds the generator from these properties and the mapper of its connectivity rule. The part that
-    /// belongs to a brain starts at its default, and what is worked out from the properties is worked out
-    /// again. Refuses properties that cannot be used
+    /// Builds the generator from these properties and the rule's mapper; brain data starts at default, derived data is recomputed.
+    /// Refuses properties that cannot be used.
     pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
         self,
         mapper: ConnectivityRuleMapperEnum<FIQ>,

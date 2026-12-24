@@ -204,9 +204,7 @@ impl BurstEngine<F, ()> for CountingEngine {
     }
 }
 
-/// Every synapse by the area it leaves, the area it enters and the neuron it leaves, and what the neurons of areas count as their outgoing
-/// connections: the connections as the areas see them, whatever order the bundles and slots are in. The charges are left out, as the engine
-/// is bursting while the test looks
+/// Every synapse by source area, destination area and source neuron, plus outgoing counts, independent of order; charges are left out.
 fn connection_shape(data: &<InnerEngine as BurstEngine<F, ()>>::ConnectomeData) -> String {
     let mut synapses: Vec<(usize, usize, usize)> = data
         .phase_5_synapse_dynamics
@@ -417,9 +415,7 @@ impl TestBrain {
         }
     }
 
-    /// Whether the engine runs bursts, within a time
-    /// Has the burst loop tell the engine a new time budget, and waits until it did. The loop sends that edit itself, whenever its
-    /// rate changes or it resumes, so a fate sent before must still be there for the edit of the genome manager
+    /// Makes the burst loop send its own time budget edit and waits, so a previously sent fate must survive for the genome manager's edit.
     fn let_the_loop_send_its_own_edit(&mut self) {
         block_on_thread(self.designer.set_target_frequency(TargetFrequency::new_from_frequency(900.0).unwrap())).unwrap();
         assert!(self.is_bursting());
@@ -1955,9 +1951,7 @@ fn one_neuron(threshold: f32) -> CorticalTypedStorageOrGenerator<F> {
     CSTProcessingInterconnect::new_spawning_request::<F, NMNeurogenesisGeneratorTag<F>>(neurogenesis, ()).export_internal_neurogenesis()
 }
 
-/// The genome with the leak `leak` on Driven, and from Driven a mapping of each delay to an area of its own. Saved to a
-/// file and loaded again, so that what is judged is what the file held. `power_multiplier` is the strength of the mapping from
-/// Power, which shares its output among its synapses
+/// A genome with `leak` on Driven and mappings from Driven per delay, saved and reloaded. `power_multiplier` is Power's mapping strength.
 fn leak_genome(leak: LeakRegulationSettings, delays: [u8; 3], power_multiplier: f32) -> (GenomeStorageLite<F>, CorticalIdentifier, [CorticalIdentifier; 3]) {
     let mut builder = GenomeBuilder::<F>::init_void(
         GenomeObjectMetadata::new("Leak and delay".to_string(), String::new()),

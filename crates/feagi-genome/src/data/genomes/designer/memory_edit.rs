@@ -61,10 +61,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(answer.0)
     }
 
-    /// Makes the neurons of `source` that fire patterns of the memory area `memory`, while the brain runs. An Interconnect source gets a new
-    /// twin, an area that plays back what the memory area saw in it. Every other source is only watched. Gives whether anything was made: a
-    /// pair that has the input already is left as it is. Everything known is checked first, and the twin goes again if the connectome
-    /// refuses the input. The connectome is paused once for all of it
+    /// Makes `source` feed patterns to memory area `memory`, with a twin for an Interconnect source; an existing input is left as is.
+    /// Returns whether anything was made; if the input is refused the twin goes again.
     pub(crate) async fn create_memory_input(
         &mut self,
         source: CorticalIdentifier,
@@ -154,9 +152,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Err(Error::InputRefused(refused))
     }
 
-    /// Takes a memory input away while the brain runs, and the twin that plays it back with everything connected to that twin. The memories
-    /// stay. Everything is checked first, so a refusal changes nothing. The input must exist. A modulator that watched the twin stays without a
-    /// driver, as in `delete_cortical_areas`
+    /// Removes a memory input, its twin and everything connected to the twin; memories stay. A refusal changes nothing.
+    /// A modulator watching the twin stays without a driver.
     pub(super) async fn remove_memory_input(&mut self, input_id: CorticalMappingMemoryInputIdentifier) -> Result<(), DeleteMappingError<FIQ>> {
         let twin = self.memory_inputs[&input_id].twin;
         if let Some(twin) = twin {

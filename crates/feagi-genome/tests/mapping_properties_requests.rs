@@ -1,7 +1,5 @@
 #![cfg(feature = "std")]
-//! Replacing the rules of a mapping through the genome manager, with a real burst engine behind it: the values BV sends by default are
-//! accepted, every field the genome can't hold yet is refused with an error of its own that changes nothing, and what is read back is
-//! what was sent
+//! Mapping rule replacement with a real engine: BV defaults accepted, unsupported fields refused, reads return what was sent.
 
 mod common;
 

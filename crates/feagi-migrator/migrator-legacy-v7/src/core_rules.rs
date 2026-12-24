@@ -1,10 +1,4 @@
-//! The core rules of the old core. When it loads a genome and one of the 30 core morphology names
-//! is missing (`ensure_core_components`), it replaces every definition it ships with its own and
-//! adds the missing ones. Rules the genome uses then mean what the old core ships, not what the
-//! file says. This does the same before anything is translated, and says so in the report.
-//!
-//! The definitions come from the published crate (`feagi_evolutionary::add_core_morphologies`),
-//! not from a copy. Only the 30 names are listed here (`CORE_RULE_NAMES`).
+//! Like the old core, replaces its shipped rule definitions when one of `CORE_RULE_NAMES` is missing, and reports it.
 
 use crate::constants::*;
 use crate::error::MigrateError;

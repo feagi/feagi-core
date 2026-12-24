@@ -1,24 +1,5 @@
-//! What learned connections cost the engine, in pairs, as other builds make a machine noisy. The circuit: power fires 5 source areas (each
-//! one neuron per burst, walking with a prime period) that are the inputs of a memory area of 50,000 slots, so it makes a new memory in
-//! every burst, and power fires an ordinary area `destination` of 1,000 neurons that fires in every burst. Learned mapping: memory area to
-//! `destination`, learning every burst (co-firing, window of 4).
-//!
-//! How the links are made: no link is written by hand. Before anything counts, the engine runs bursts until the mapping holds its links
-//! (every new memory is a source candidate and every neuron of `destination` a destination candidate, so each new memory makes 1,000
-//! links). The mapping's limit (`most_links`) is the target, so it is full from then on: it makes no more links, and the ones it has go on
-//! sending and learning in every burst. The link count is read back from the engine and the run stops if it is not the target.
-//! One engine runs under the default limit (`most_links: None`): it is built on another brain, whose memory area makes only one memory (one
-//! source area with a single neuron that fires in every burst), so its mapping holds exactly 1 x 1,000 links and stays there.
-//!
-//! All engines are built at once. Then, in every round, each engine runs 10 bursts in turn, so a slow moment of the machine hits all of them.
-//! Engines: the same brain without the learned mapping (twice, to show the noise), and with a mapping of 1,000, 100,000 and 1,000,000 links
-//! (each with its own limit); then the one-memory brain without the mapping, and with 1,000 links under the default limit.
-//! Each is reported as the median over the rounds of its time per 10 bursts, its ratio to the no-mapping engine of its own brain in the same
-//! round, and the cost per link and burst, worked out from the difference to that engine
-//!
-//! cargo bench --offline -p burst-cpu --bench learned_links --features rayon,allow-reshape-edits [-- ROUNDS]
-//!
-//! The default is 100 rounds
+//! Benchmarks the engine cost of learned mappings at several link counts against a no-mapping baseline, engines in turns (default 100 rounds).
+//! `cargo bench --offline -p burst-cpu --bench learned_links --features rayon,allow-reshape-edits [-- ROUNDS]`
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum};

@@ -1,6 +1,4 @@
-//! The version 7 genome as the chain of `feagi-evolutionary` leaves it (nested form), as typed
-//! structs. Every struct has a catch-all map for keys it does not name. Those keys are only ever
-//! counted and named in the report, never read.
+//! The nested version 7 genome as typed structs; unknown keys are only counted and reported, never read.
 
 use crate::constants::OLD_MAX_SEED;
 use crate::leak::RateLeakBlock;
@@ -38,9 +36,7 @@ pub struct GenomeV7 {
     pub other: CatchAll,
 }
 
-/// A value of the type the old core reads, or anything else, which the old core reads as a missing
-/// value (`as_u64`, `as_f64`, `as_str`, `as_bool` of `serde_json::Value`). A whole number is read
-/// by `u64` only when it is written without a decimal point and is not negative
+/// A value of the type the old core reads, or anything else, read as missing; whole numbers need no decimal point and no sign.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum Lenient<T> {
@@ -216,9 +212,7 @@ impl ConnectionV7 {
     }
 }
 
-/// A number of a connection that the old core reads as an unsigned whole number only
-/// (`serde_json::Value::as_u64`). It treats a fraction, a negative number and one written with a
-/// decimal point, like `3.0`, as if the field was missing
+/// A connection number the old core reads only as unsigned whole; fractions, negatives and `3.0` count as missing.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(untagged)]
 pub enum OldCoreNumber {
@@ -381,11 +375,7 @@ pub struct MorphologyV7 {
 }
 
 impl MorphologyV7 {
-    /// The type, and whether it was inferred. When `type` is missing the old core works it out from
-    /// the parameters (`infer_morphology_type_from_params`, `feagi-evolutionary` `genome/converter.rs`):
-    /// vectors, then patterns, then `src_seed` (composite), then empty or `function` (functions); no
-    /// parameters at all means functions. A type that is present is used as written, known or not.
-    /// None if there is no type and the parameters name none
+    /// The morphology type, and whether inferred from the parameters (vectors, patterns, `src_seed`, functions) as the old core does.
     pub fn kind_and_inferred(&self) -> Option<(&str, bool)> {
         if let Some(kind) = self.kind.as_deref() {
             return Some((kind, false));

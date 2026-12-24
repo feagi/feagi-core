@@ -1,7 +1,4 @@
-//! Misc OPU class decoder: argmax over Z. Parallel slots sit on Y.
-//!
-//! Reads the voxels of a Misc OPU. P at (0, y = slot, z = class) is that class activation.
-//! One image is slot 0, so the class column is `1 × 1 × C`, the same axis as the class teacher.
+//! Misc OPU class decoder: argmax over Z, slot on Y.
 
 use feagi_io_units::{MotorUnit, Unit};
 

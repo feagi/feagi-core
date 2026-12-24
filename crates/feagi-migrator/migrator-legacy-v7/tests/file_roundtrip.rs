@@ -1,10 +1,5 @@
-//! Saves each reference genome as a genome file, loads it again, and saves that again. Needs the
-//! old genome files; the folder comes from the environment variable named below, and the test is
-//! left out of a plain test run:
-//!
-//! ```text
-//! FEAGI_REFERENCE_GENOMES=<folder> cargo test -p migrator-legacy-v7 --features legacy-genomes --test file_roundtrip -- --ignored
-//! ```
+//! Saves, loads and saves each reference genome; ignored in a plain test run.
+//! `FEAGI_REFERENCE_GENOMES=<folder> cargo test -p migrator-legacy-v7 --features legacy-genomes --test file_roundtrip -- --ignored`
 #![cfg(feature = "legacy-genomes")]
 
 #[path = "../../../feagi-genome/tests/genome_file_support/mod.rs"]
@@ -44,13 +39,8 @@ fn every_reference_genome_survives_save_and_load() {
     }
 }
 
-/// Converts every genome of a list (one path per line, `#` lines are comments, paths relative to a root), saves it, loads it
-/// and saves it again, and counts what became of each ordinary learning connection (memory rules left out). Prints the
-/// counts per outcome. Files are numbered by their line in the list, as the files are private:
-///
-/// ```text
-/// FEAGI_REFERENCE_GENOME_LIST=<list> FEAGI_REFERENCE_GENOME_ROOT=<root> cargo test -p migrator-legacy-v7 --features legacy-genomes --test file_roundtrip -- --ignored --nocapture every_listed
-/// ```
+/// Converts, saves and reloads listed genomes (one path per line, `#` comments), counting learning connection outcomes by line number.
+/// `FEAGI_REFERENCE_GENOME_LIST=.. FEAGI_REFERENCE_GENOME_ROOT=.. cargo test .. --test file_roundtrip -- --ignored every_listed`
 #[test]
 #[ignore = "needs FEAGI_REFERENCE_GENOME_LIST and FEAGI_REFERENCE_GENOME_ROOT"]
 fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connections() {

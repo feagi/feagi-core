@@ -354,9 +354,7 @@ fn ranges_that_reach_past_the_edge_skip_nothing() {
 
 //endregion
 
-/// Every pair overlaps all others, and together they cut the axis at every position. That is the most
-/// work the rule can have per synapse. The limits only have to catch work that grows without reason, so
-/// they are far from tight
+/// Worst case: all pairs overlap and cut the axis everywhere. The limits only catch runaway work.
 #[test]
 fn many_overlapping_pairs_finish_in_time() {
     let rule: Vec<Pair> = (0..2000).map(|index| ([Wildcard; 3], [Wildcard, NumberRange(0, index % 50), Wildcard])).collect();

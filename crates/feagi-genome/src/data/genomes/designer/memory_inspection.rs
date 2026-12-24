@@ -101,9 +101,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(answer.0)
     }
 
-    /// One memory: what it is, what it saw in each source, and its links. The first `skip` neurons of each source and links of each area are
-    /// left out. The connectome is asked once per source and per linked area, and bursts go on in between, so the memory can be forgotten on
-    /// the way. That is the error then, as each question names it by birth number
+    /// One memory, what it saw and its links, skipping `skip` entries. Bursts run between queries, so it may be forgotten meanwhile (an error).
     pub(crate) async fn inspect_memory(
         &mut self,
         area: CorticalIdentifier,

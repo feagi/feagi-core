@@ -1,13 +1,4 @@
-//! Public, versioned data contracts — the stable seam between `feagi-trainer` and its
-//! consumers (the closed-source "FEAGI Trainer" app, Composer, and headless callers).
-//!
-//! Each contract carries a `schema_version` (wire/format) and is additionally versioned by
-//! the crate's semver (API). Evolution is additive where possible; a breaking format change
-//! bumps the relevant `SCHEMA_VERSION` and the crate major (ADR-006).
-//!
-//! v1 contracts: [`DatasetManifest`], [`IRSample`], [`RunSpec`], [`Scorecard`],
-//! [`EvaluationSpec`], [`PredictionRecord`], [`RunSummary`], [`RunEvent`]. (Plugin-axis
-//! descriptors arrive with later engine/UI wiring.)
+//! Public versioned contracts: additive where possible; breaking format changes bump `SCHEMA_VERSION` and the crate major.
 
 pub mod common;
 pub mod dataset_manifest;

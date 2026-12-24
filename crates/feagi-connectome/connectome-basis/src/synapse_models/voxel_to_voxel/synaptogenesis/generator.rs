@@ -9,9 +9,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRule
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
-/// What defines a synaptogenesis generator apart from its connectivity rule mapper: the axon bundle
-/// level data. This is what a genome file holds for a mapping entry, as the mapper is rebuilt from
-/// the rule and the two layouts
+/// The axon bundle level data of a synaptogenesis generator, as a genome file holds it; the mapper is rebuilt from the rule and layouts.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
 pub struct VoxelToVoxelSynaptogenesisGeneratorParameters<SM>

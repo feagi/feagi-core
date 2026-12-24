@@ -1,8 +1,4 @@
-//! Bridge from the plasticity numbers of the previous core to the properties of a plastic axon bundle.
-//!
-//! Callers read their own input format (an old genome file, a REST request) into [`LegacyPlasticNumbers`]
-//! and call [`plastic_properties_from_legacy_numbers`]. This module reads no JSON and no mode text, and
-//! holds no defaults: the caller gives every value.
+//! Bridge from previous core plasticity numbers to plastic bundle properties. Reads no JSON or mode text and has no defaults.
 
 use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
@@ -41,9 +37,7 @@ pub enum LegacyPlasticNumbersError {
     InvalidMaxWeight(f32),
 }
 
-/// The properties of a plastic axon bundle that hold the old numbers. The weights start at the size of the
-/// multiplier, and the synapses inhibit if it is below 0. The axon bundle is not associative, as the old
-/// connections it comes from were not memory connections
+/// Plastic bundle properties from old numbers: weights start at the multiplier size, negative inhibits, not associative.
 pub fn plastic_properties_from_legacy_numbers(
     numbers: &LegacyPlasticNumbers,
 ) -> Result<SMV2VPlasticDataAxonBundleProperties, LegacyPlasticNumbersError> {

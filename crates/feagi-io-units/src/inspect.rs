@@ -1,6 +1,4 @@
-//! What one voxel of a percentage area means, and which bin gives a value. For tools that look
-//! at an area on a computer. Double precision is allowed here, because the old answers depend
-//! on it; a chip program that does not call this module does not contain it.
+//! What a percentage area voxel means and which bin gives a value, for computer tools. Double precision, to match the old answers.
 
 use crate::coders::percentage::{half_power, Column, PercentageLayout};
 use crate::coders::CoderError;

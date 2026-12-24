@@ -55,12 +55,8 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Delet
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Deletes cortical areas, with their connections, memory inputs and the twins that go with them. Everything is checked first, so
-    /// a refusal changes nothing. The connectome is paused for the whole list, and resumed once at the end. The same area
-    /// twice counts once.
-    ///
-    /// A modulator that watched one of them stays, but nothing starts it any more until it gets another area to watch, so a gate of it stays
-    /// closed. The result names these modulators
+    /// Deletes areas with their connections, memory inputs and twins, in one pause; a refusal changes nothing, duplicates count once.
+    /// Modulators that watched them stay without a driver, so their gates stay closed; the result names them.
     pub(crate) async fn delete_cortical_areas(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
         let result = self.delete_cortical_areas_edit(requested).await;
         self.refresh_ports();

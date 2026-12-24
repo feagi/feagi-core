@@ -2,10 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What a modulator changes. Each kind acts on one kind of target
-///
-/// The previous engine has two more, which wait for what they act on: recording in memory areas, and forgetting. They go at the end, so
-/// that the numbers of the others stay, which genome files hold
+/// What a modulator changes; each kind acts on one kind of target.
+/// Genome files hold the variant numbers, so new kinds go at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModulatorKind {
     /// Threshold of the neurons of an area

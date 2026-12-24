@@ -202,9 +202,7 @@ fn unsigned_fractional_adds_halves_largest_first() {
     assert_eq!(run.values, [0.75]);
 }
 
-/// Proven by running the old core: a fractional value in an area deeper than 149 also
-/// lit every voxel from Z 149 on, because `0.5^150` is 0 in 32 bits. The voxels now stop where the
-/// weight is gone.
+/// The old core lit every voxel from Z 149 on, as `0.5^150` is 0 in 32 bits; voxels now stop where the weight is gone.
 #[test]
 fn fractional_in_a_deep_area_stops_where_the_weight_is_gone() {
     // what the old core wrote for 0.5 at depth 200: Z 0, then Z 149 to 199

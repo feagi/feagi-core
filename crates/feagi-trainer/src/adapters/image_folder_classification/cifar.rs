@@ -1,8 +1,4 @@
-//! CIFAR-10 and CIFAR-100 binary batches.
-//!
-//! CIFAR-10 records are 3,073 bytes: one label, then 1,024 red, green, and blue bytes.
-//! CIFAR-100 records are 3,074 bytes: coarse label, fine label, then the same pixels.
-//! This reader uses the fine label. Pixels are row-major inside each channel.
+//! CIFAR binary batches: CIFAR-10 records are 3,073 bytes, CIFAR-100 3,074 (fine label used). Row-major per channel.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

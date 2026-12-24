@@ -19,10 +19,7 @@ pub(crate) fn unit_channels(channels: u32) -> Result<NonZeroU16, TrainerError> {
         .ok_or_else(|| TrainerError::Config(format!("a unit has 1 to {} channels, got {channels}", u16::MAX)))
 }
 
-/// The voxels of a grid of `size` in which only `cells` have a value. A cell given twice keeps its
-/// last value. FEAGI's grid coder limits the values to -1 to 1 and leaves out the ones near zero.
-///
-/// `source` starts the error about a cell outside the grid.
+/// Grid voxels for `cells` (a repeat keeps the last), values limited to -1 to 1, near zero left out. `source` starts the out-of-grid error.
 pub(crate) fn grid_voxels(size: [u32; 3], cells: impl IntoIterator<Item = ([u32; 3], f32)>, source: &str) -> Result<Vec<Voxel>, TrainerError> {
     let [width, height, depth] = size;
     let layout = GridLayout::new(NonZeroU16::MIN, width, height, depth).map_err(config_error)?;

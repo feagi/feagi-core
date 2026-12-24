@@ -1,12 +1,5 @@
-//! IO plates: which sensor and motor areas each agent holds.
-//!
-//! An agent, known by its UUIDv7, owns at most one plate. The plate holds the ids of its areas. A sensor or motor area on no plate
-//! is unassigned. The anchor is where viewers lay the plate out, the areas themselves never move.
-//!
-//! Each agent numbers its own units from any index. Where that index is taken, the plate keeps which group of the unit it was given
-//! instead, and the agent goes on addressing the device by its own index.
-//!
-//! Everything here is pure: nothing reads or changes a genome or a connectome.
+//! IO plates: each agent (UUIDv7) owns at most one plate of sensor and motor area ids; areas on none are unassigned.
+//! A plate maps an agent's unit index to another group if taken. Pure: no genome or connectome access.
 
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_io_units::{Unit, UnitArea};
@@ -134,9 +127,8 @@ impl IoPlates {
             .ok_or(IoPlateError::UnknownPlate(plate_id))
     }
 
-    /// Puts areas on the plate of `owner`, making the plate if the owner has none. `new_plate_id` and `new_anchor` are those of a
-    /// plate made now, except that the anchor of any plate after the first follows the last one. An existing plate keeps its id and
-    /// anchor, and takes the label and scope given. All is checked before anything is changed
+    /// Puts areas on the owner's plate, creating it if needed (later anchors follow the last); existing plates keep id and anchor.
+    /// All is checked before anything changes.
     #[allow(clippy::too_many_arguments)]
     pub fn assign(
         &mut self,
@@ -312,14 +304,8 @@ fn slot(unit: &DeclaredIoUnit, held: Option<&Vec<&ExistingIoArea>>) -> Slot {
     }
 }
 
-/// Decides the group each declared unit and index gets on a plate. Per unit, in this order:
-///
-/// 1. the entry the plate already has (`kept`);
-/// 2. the declared index, if no area of the unit is in that group, or every area there is unassigned and unused and those also
-///    declared have the size asked for;
-/// 3. the lowest such group.
-///
-/// All areas of a unit share its groups, whatever their coding. Declared indexes are all given out before any unit moves to another
+/// The group each declared unit index gets: the kept one, else the declared one if free or unused at the right size, else the lowest free.
+/// A unit's areas share groups; declared indexes are given out first.
 pub fn allocate_unit_indexes(
     kept: &[IoIndexEntry],
     declared: &[DeclaredIoUnit],

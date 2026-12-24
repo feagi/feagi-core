@@ -1,18 +1,5 @@
-//! Control API — the transport-agnostic seam a host (desktop app, CI) drives a run through.
-//!
-//! Per ADR-011 the Control API is a **library surface**, not a network service: the open crate
-//! exposes a [`RunControl`] trait, a [`RunEventSink`] the engine emits through, and a
-//! [`CancelToken`] for cooperative stop and pause. A host (e.g. a `feagi-desktop` Tauri plugin) implements
-//! the transport by supplying a sink that re-emits each [`RunEvent`] as a Tauri event, and by
-//! holding the cancel token. The crate opens no socket of its own, preserving the open/closed and
-//! embedded/RTOS invariants (ADR-006).
-//!
-//! [`ClosureRunControl`] is the reference implementation: it wraps a host-supplied rollout closure
-//! (which performs the actual `submit -> step -> collect -> score` work and emits progress/metric
-//! events) and layers the run lifecycle on top — status transitions plus the `Running` /
-//! `ScorecardReady` / `Completed` / `Skipped` / `Failed` lifecycle events. Keeping execution behind a closure
-//! makes the controller independent of which `FeagiRuntime` is used (stub, remote, embedded) and
-//! fully testable without a live backend.
+//! Control API, a library with no network: [`RunControl`], [`RunEventSink`] and [`CancelToken`] a host drives a run through.
+//! [`ClosureRunControl`] is the reference implementation.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -55,13 +42,8 @@ struct CancelInner {
     cv: Condvar,
 }
 
-/// A cloneable, thread-safe cooperative-cancellation and pause handle for a run.
-///
-/// The engine checks [`interrupt`](Self::interrupt) at safe points (e.g. between samples).
-/// A host calls [`cancel`](Self::cancel) to abort without scoring, [`skip`](Self::skip) to end
-/// the split after the current sample/tick and score what was seen, or
-/// [`pause`](Self::pause) / [`resume`](Self::resume) to hold and continue. All are cooperative
-/// — they never interrupt mid-step.
+/// Cloneable cooperative [`cancel`](Self::cancel) (no scoring), [`skip`](Self::skip) (score what was seen), [`pause`](Self::pause) and resume.
+/// Checked at [`interrupt`](Self::interrupt) points, never mid-step.
 #[derive(Debug, Clone)]
 pub struct CancelToken(Arc<CancelInner>);
 
@@ -89,10 +71,7 @@ impl CancelToken {
         self.0.cv.notify_all();
     }
 
-    /// Ends the current split after the in-flight sample/tick and scores samples already seen.
-    ///
-    /// Distinct from [`cancel`](Self::cancel): skip is a successful partial run, not an error.
-    /// Idempotent and callable from any thread. Cancel still wins if both are requested.
+    /// Ends the split after the sample in flight and scores those seen, a successful partial run. Idempotent; cancel wins.
     pub fn skip(&self) {
         self.0.skipped.store(true, Ordering::SeqCst);
         self.0.cv.notify_all();
@@ -154,10 +133,7 @@ impl CancelToken {
         self.is_cancelled()
     }
 
-    /// Parks while paused, then fails if cancellation was requested.
-    ///
-    /// # Errors
-    /// [`TrainerError::Cancelled`] with `cancelled_message` when the host has stopped the run.
+    /// Parks while paused; then [`TrainerError::Cancelled`] with `cancelled_message` if cancelled.
     pub fn interrupt(&self, cancelled_message: String) -> Result<(), TrainerError> {
         self.park_if_paused();
         if self.is_cancelled() {
@@ -167,10 +143,7 @@ impl CancelToken {
     }
 }
 
-/// Receives the [`RunEvent`]s a run emits, in emission order.
-///
-/// Implementations must not block the engine for long: a desktop host typically forwards each
-/// event onto a channel / Tauri event and returns immediately.
+/// Receives a run's [`RunEvent`]s in order; MUST not block the engine for long.
 pub trait RunEventSink {
     /// Handles one event. Called synchronously from the engine in emission order.
     fn emit(&mut self, event: RunEvent);
@@ -197,12 +170,7 @@ impl RunEventSink for CollectingEventSink {
     }
 }
 
-/// The host-facing control surface for a single run.
-///
-/// A host validates a [`RunConfig`](crate::run_config::RunConfig) (via
-/// [`validate_supported`](crate::run_config::RunConfig::validate_supported)) before constructing a
-/// controller, then drives the run through this trait. Lifecycle events are streamed to the sink
-/// passed to [`execute`](Self::execute); the terminal [`RunSummary`] is returned.
+/// Host control of one run; validate the config first ([`validate_supported`](crate::run_config::RunConfig::validate_supported)).
 pub trait RunControl {
     /// The cooperative-cancellation handle for this run (clone and hand to a host stop button).
     fn cancel_token(&self) -> CancelToken;
@@ -210,23 +178,12 @@ pub trait RunControl {
     /// The latest known lifecycle status.
     fn status(&self) -> RunStatus;
 
-    /// Runs to completion, streaming [`RunEvent`]s through `events`, and returns the terminal
-    /// summary.
-    ///
-    /// # Errors
-    /// Propagates the rollout error (including [`TrainerError::Cancelled`] on cooperative stop); a
-    /// `Cancelled` event (other errors: `Failed`) is emitted before the error is returned.
+    /// Runs to completion, streaming events, and returns the summary.
+    /// Returns the rollout error after a `Cancelled` or `Failed` event.
     fn execute(&mut self, events: &mut dyn RunEventSink) -> Result<RunSummary, TrainerError>;
 }
 
-/// Reference [`RunControl`] that wraps a host-supplied rollout closure and layers run lifecycle
-/// events + status transitions on top.
-///
-/// The closure receives the event sink and the cancel token so it can stream `Progress` /
-/// `MetricUpdate` events and observe cancellation while it executes (e.g. by calling
-/// [`run_rollout_with_events`](crate::executor::run_rollout_with_events)). It returns the terminal
-/// [`RunSummary`]; if that summary carries a `scorecard_id`, a `ScorecardReady` event is emitted
-/// before `Completed`.
+/// Reference [`RunControl`] around a rollout closure, adding lifecycle events; `ScorecardReady` comes before `Completed`.
 pub struct ClosureRunControl<F> {
     run_id: crate::contracts::RunId,
     status: RunStatus,

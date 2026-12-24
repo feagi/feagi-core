@@ -1,13 +1,4 @@
-//! Episodic-control metric axis — evaluation from rolled-out episode trajectories.
-//!
-//! Unlike [`MetricPackPlugin`](crate::plugins::MetricPackPlugin) (which scores aligned
-//! prediction/target pairs from a static dataset), embodied/control tasks are scored from
-//! *trajectories* produced by a closed-loop rollout: there is no per-step ground-truth target,
-//! and success is episodic (design Section 5.8; `FEAGI_TRAINER_TRAINING_PARADIGMS.md` §2.4).
-//!
-//! This axis is purely additive — it does not change the offline prediction/target metric
-//! path. A control run produces [`EpisodeTrajectory`]s instead of `PredictionRecord`s and
-//! scores them with an [`EpisodicMetricPack`].
+//! Episodic metric axis: scores closed-loop control runs from [`EpisodeTrajectory`]s with an [`EpisodicMetricPack`].
 
 use crate::contracts::common::PluginRef;
 use crate::error::TrainerError;
@@ -22,11 +13,7 @@ pub enum EpisodeOutcome {
     Truncated,
 }
 
-/// One completed episode's trajectory: per-step rewards in visit order plus how it ended.
-///
-/// `step_rewards.len()` is the number of control steps the agent survived (= balance
-/// duration). The terminal step is included, so a survival-reward task has one reward entry
-/// per step taken.
+/// One completed episode: per-step rewards in order, terminal step included, and how it ended.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EpisodeTrajectory {
     /// Per-step scalar rewards, in visit order.
@@ -47,16 +34,11 @@ impl EpisodeTrajectory {
     }
 }
 
-/// Scores a set of episode trajectories for an embodied/control task family.
-///
-/// Mirrors [`MetricPackPlugin`](crate::plugins::MetricPackPlugin) for the closed-loop case:
-/// pure, deterministic, and never reads the runtime or environment directly.
+/// Scores episode trajectories of a control task; pure and deterministic.
 pub trait EpisodicMetricPack {
     /// Identifies this metric pack (axis provenance).
     fn plugin_ref(&self) -> PluginRef;
 
-    /// Computes aggregate metrics from completed episode trajectories.
-    ///
-    /// Returns an explicit error on empty input (a control run must roll at least one episode).
+    /// Aggregate metrics from completed episodes; empty input is an error.
     fn evaluate(&self, episodes: &[EpisodeTrajectory]) -> Result<MetricResult, TrainerError>;
 }

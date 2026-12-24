@@ -1,6 +1,4 @@
-//! Brings an old genome file to schema 7 with the chain of the published `feagi-evolutionary`
-//! (flat file to nested form, schema 2 to 7, unit clean-up), then reads it into typed structs.
-//! Never the loaded `RuntimeGenome`, which adds random region ids and seeds.
+//! Brings an old genome to schema 7 with `feagi-evolutionary` and reads it typed, never as `RuntimeGenome`, which adds random ids and seeds.
 
 use crate::constants::SCHEMA_VERSION_IN;
 use crate::error::MigrateError;

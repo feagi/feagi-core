@@ -1,10 +1,5 @@
-//! Held-out split by speaker.
-//!
-//! Every token of a speaker stays in one split. Within each chosen group the speakers are
-//! sorted by id, shuffled with [`crate::adapters::sample_draw::shuffled_order`], and the
-//! first `round(count * fraction)` speakers of that permutation are held out. The group
-//! changes the seed so two groups of the same size do not share a permutation:
-//! `seed * 0x9E3779B97F4A7C15 + tag`, with tags 1, 2, and 3 for men, women, and children.
+//! Held-out split by speaker: per group, `round(count * fraction)` speakers of a shuffle seeded `seed * 0x9E3779B97F4A7C15 + tag`
+//! (tags 1, 2, 3 for men, women, children).
 
 use crate::adapters::sample_draw::shuffled_order;
 use crate::error::TrainerError;

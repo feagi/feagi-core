@@ -1,9 +1,4 @@
-//! Classification metric pack — accuracy, macro precision/recall/F1, and confusion matrix.
-//!
-//! Operates on single-label class predictions and targets. Aggregates are computed over the
-//! union of target class ids and answered prediction class ids; macro averages weight every
-//! class equally. A readout with no class (silent) or a tie for the top score is wrong for its
-//! true class, counted in that class's total, and never a false positive for any class.
+//! Classification metrics over single labels, classes weighted equally; silent or tied readouts are wrong but never false positives.
 
 use std::collections::BTreeMap;
 
@@ -89,10 +84,7 @@ pub fn confusion_summary(matrix: &ConfusionMatrix, targets: &[TypedTarget]) -> C
     }
 }
 
-/// Per-class correct counts for the results view.
-///
-/// A class is included only when at least one scored target used it. The label is the first
-/// target label recorded for that class id. When a target has no label, the class id text is used.
+/// Per-class correct counts for classes with targets; label is the first recorded, else the id.
 pub fn class_breakdown_rows(matrix: &ConfusionMatrix, targets: &[TypedTarget]) -> Vec<ClassBreakdown> {
     let labels = target_labels(targets);
     matrix

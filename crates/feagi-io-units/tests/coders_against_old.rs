@@ -1,18 +1,5 @@
-//! The percentage coders against recorded answers of the old core.
-//!
-//! `data/old_percentage_coders.json` holds what the old encoders, decoders and tool paths of
-//! `feagi-sensorimotor` (old core commit 1e7c21b9) answered for chosen inputs, mostly edges: the limits and
-//! their neighbours, every kind of bin edge, depths 1 to 1024, voxels outside the area, strength 0 and
-//! not a number, values that are refused, and runs of several bursts with kept values. The file is written
-//! by a program that contains only the old code. Every number is compared bit for bit.
-//!
-//! Left out because the old answer is wrong and the new code differs on purpose: signed values with 2 to
-//! 4 parts in the decoder (the old decoder reads the wrong columns), and boolean units with more than one
-//! pin (the old encoder repeats each pin once per pin).
-//!
-//! Recorded cases that hold an old bug the user decided to fix are marked as such and counted apart, never
-//! edited: a fractional value in an area deeper than 149 also lit every voxel from Z 149 on, and
-//! hovering that named the wrong channel of an area with several values per channel.
+//! Percentage coders against old core answers in `data/old_percentage_coders.json`, bit for bit.
+//! Intentional differences are left out, and recorded old bugs are counted apart, never edit them.
 
 use core::num::NonZeroU16;
 
@@ -29,9 +16,8 @@ use serde::Deserialize;
 type Strength = Option<f32>;
 type VoxelIn = (u32, u32, u32, Strength);
 
-/// values, signed, fractional, depth, channels, the values of every channel (`null` is not a number, 1e39 is
-/// infinity), and the voxels as
-/// X and Z pairs (all at Y 0 with strength 1), or `null` when the old encoder refused the call.
+/// values, signed, fractional, depth, channels, channel values (`null` NaN, 1e39 infinity), voxels as X,Z pairs (Y 0, strength 1) or `null`
+/// if refused.
 #[derive(Deserialize)]
 struct EncoderCase(u8, u8, u8, u32, u32, Vec<Vec<Strength>>, Option<Vec<u32>>);
 

@@ -1,8 +1,4 @@
-//! Shuffled sampler — visits every sample once, in a seeded random order.
-//!
-//! The plan is a permutation of `0..sample_count` fixed by the seed: the same seed gives the
-//! same order, different seeds give different orders. It shares the SplitMix64 generator with
-//! the capped-split draw in `adapters::sample_draw`.
+//! Shuffled sampler: a seeded permutation of `0..sample_count`.
 
 use crate::adapters::sample_draw::shuffled_order;
 use crate::contracts::common::{PluginId, PluginRef};

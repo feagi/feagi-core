@@ -1,7 +1,4 @@
-//! Graded-P Misc encoder for streamed amplitude (A) and class teacher (B).
-//!
-//! Uses FEAGI's grid coder for the teacher: each non-zero cell is a voxel at (x, y, z) with P = value.
-//! Amplitude area is `N×1×bins`. Teacher area is `1×N×C`: slot on Y, class on Z, P = 1.0.
+//! Misc encoder for amplitude (`N×1×bins`) and class teacher (`1×N×C`, slot on Y, class on Z, P = 1.0).
 
 use feagi_io_units::Voxel;
 

@@ -1,7 +1,4 @@
-//! Metric-pack axis — evaluation from persisted predictions + targets (design Section 5.8).
-//!
-//! Metric packs are pure: they consume aligned prediction/target sequences and emit named
-//! metric values plus an optional confusion matrix. They never read the runtime.
+//! Metric pack axis: pure metrics and optional confusion matrix from aligned predictions and targets.
 
 use std::collections::BTreeMap;
 
@@ -45,13 +42,7 @@ pub struct MetricResult {
 }
 
 impl MetricResult {
-    /// Merges this result's metric values into a scorecard-bound metrics map.
-    ///
-    /// This is the wiring used to combine an orthogonal pack (e.g. the spike-cost pack, whose
-    /// keys are `cost.`-namespaced) into the same `Scorecard::metrics` map as a primary pack.
-    /// A key collision is an explicit error rather than a silent overwrite, so two packs can
-    /// never quietly clobber each other's metrics. The confusion matrix is intentionally not
-    /// merged (it has no scalar representation).
+    /// Merges metric values into a scorecard map; a key collision is an error. The confusion matrix is not merged.
     pub fn merge_into(&self, target: &mut BTreeMap<String, f64>) -> Result<(), TrainerError> {
         for (key, value) in &self.metrics {
             if target.contains_key(key) {
@@ -70,9 +61,6 @@ pub trait MetricPackPlugin {
     /// Identifies this metric pack (axis provenance).
     fn plugin_ref(&self) -> PluginRef;
 
-    /// Computes metrics from aligned `predictions` and `targets`.
-    ///
-    /// Returns an explicit error on length mismatch, empty input, or a prediction/target
-    /// whose variant does not match the pack's task family.
+    /// Metrics from aligned pairs; length mismatch, empty input or a wrong variant is an error.
     fn evaluate(&self, predictions: &[TypedPrediction], targets: &[TypedTarget]) -> Result<MetricResult, TrainerError>;
 }

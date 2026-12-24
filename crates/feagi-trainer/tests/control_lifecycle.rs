@@ -1,11 +1,4 @@
-//! Integration test: the Control API (`control::ClosureRunControl`) composed with the
-//! event-streaming executor (`executor::run_rollout_with_events`).
-//!
-//! This exercises the full ADR-011 seam a desktop/headless host uses: a host-supplied rollout
-//! closure runs a real rollout against a stub runtime (the only stubbed collaborator, per the
-//! project's mocking policy) and streams `Progress` / `MetricUpdate` events; the controller layers
-//! the run lifecycle (`Running` -> `ScorecardReady` -> `Completed` / `Skipped`, or `Failed`) and
-//! manages status. Successful, skipped, and cooperatively-cancelled paths are covered.
+//! Control API with the event streaming executor on a stub runtime: success, skip and cancel paths.
 
 use std::collections::BTreeMap;
 

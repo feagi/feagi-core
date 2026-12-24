@@ -44,9 +44,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .get(&CorticalMappingLearnedMappingIdentifier { source, destination })
     }
 
-    /// Makes a learned mapping between two areas, without links and with the default limit. If there is one, it is given these settings where
-    /// it stands: its links, its limit and whether its learning is stopped stay. Equal settings send nothing. `modulators` act on it, in this order. `is_associative` is set here.
-    /// The connectome is paused for the edit, and resumed at the end
+    /// Creates a learned mapping (default limit, `is_associative` set) or updates its settings, keeping links, limit and freeze; equal is a no-op.
+    /// Pauses and resumes the connectome.
     pub(crate) async fn set_learned_mapping(
         &mut self,
         source: CorticalIdentifier,

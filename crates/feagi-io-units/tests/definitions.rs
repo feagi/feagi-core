@@ -3,9 +3,7 @@ mod common;
 use common::fixture;
 use feagi_io_units::{AllowedFrames, MotorUnit, Unit};
 
-/// The two differences of the analog pin sensor that the user decided on 2026-12-20 (U3): it has
-/// ten levels by default and a depth up to 1024, where the old core had 8 x 8 x 1 and a depth of 1.
-/// Nothing else may differ. To take U3 out, remove this constant and the lines marked `U3`.
+/// The only allowed differences (U3): the analog pin sensor's 10 levels and depth up to 1024. To undo, remove this and lines marked `U3`.
 const ANALOG_PINS_DECIDED: [(&str, &str, &str); 2] = [
     ("sensor AnalogGPIO: area 0 default size", "[1, 1, 10]", "[8, 8, 1]"),
     ("sensor AnalogGPIO: area 0 largest size", "[1024, 1024, 1024]", "[1024, 1024, 1]"),

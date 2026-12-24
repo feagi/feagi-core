@@ -1,15 +1,5 @@
-//! Spectral-sequence score.
-//!
-//! Each frame is a log-frequency magnitude vector from the Trainer's
-//! log-spectrum analyser.
-//! The band count is `band_count`. A frame is mean-centered and L2-normalised so a uniform
-//! gain, inside the analyser floor and ceiling, does not change it.
-//!
-//! The attempt is scored by a same-length slide, not DTW: this crate has no sequence metric,
-//! and DTW would need step costs this score does not take. `d` is the minimum mean per-frame
-//! L2. `d_silence` is that distance from the target to an all-zero sequence of the same
-//! length. `score = clamp(1 - d / d_silence, 0, 1)`. A silent attempt, or an attempt flagged
-//! not brain-driven, scores 0 and sets the matching flag.
+//! Score `clamp(1 - d / d_silence, 0, 1)`, `d` the minimum same-length slide mean L2 of mean-centered, L2-normalised frames.
+//! Silent or not brain-driven attempts score 0.
 
 use serde::{Deserialize, Serialize};
 

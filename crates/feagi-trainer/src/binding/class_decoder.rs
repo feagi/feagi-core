@@ -1,13 +1,4 @@
-//! Single-label class decoder selector over FEAGI's motor coders.
-//!
-//! Selects FEAGI's percentage coder (`CountOutput` template) with one channel per class,
-//! reads each channel's decoded activation, and returns the argmax as the predicted class.
-//! Implements no decoding math beyond configuring/driving the native coder and mapping its
-//! output into the typed contract.
-//!
-//! Convention for the IRIS slice: the classes map to one `CountOutput` area at unit index 0
-//! with one channel per class. The pinned genome's OPU area must have the size these
-//! parameters give.
+//! Class decoder over the percentage coder (`CountOutput`), argmax of one channel per class at unit 0; the OPU area must match that size.
 
 use feagi_io_units::{MotorUnit, Unit};
 

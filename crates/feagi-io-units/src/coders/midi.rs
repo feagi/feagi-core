@@ -1,6 +1,5 @@
-//! MIDI: one instrument in two areas. A note is a voxel at `(channel * notes + note, 0, 0)` that
-//! fires with its strength times 255. A control is a column of an unsigned percentage at
-//! `(channel * 5 + control, 0, z)`, written and read by the percentage coder.
+//! MIDI in two areas: a note is a voxel at `(channel * notes + note, 0, 0)` with strength times 255; a control is an unsigned percentage
+//! column at `(channel * 5 + control, 0, z)`.
 
 use core::num::{NonZeroU16, NonZeroU32};
 
@@ -109,9 +108,7 @@ impl MidiLayout {
         MidiControl::COUNT * self.channels.get() as usize
     }
 
-    /// The voxels of the notes of one channel, one for each strength above 0. A voxel fires with
-    /// its strength times 255, and a strength is not limited. The strengths must be one per note
-    /// column.
+    /// One voxel per note strength above 0, at strength times 255, not limited. One strength per note column.
     pub fn encode_notes(&self, channel: u16, strengths: &[f32], mut write: impl FnMut(Voxel) -> Result<(), SinkFull>) -> Result<(), CoderError> {
         let first_x = first_x(self.channels, self.notes, channel)?;
         if strengths.len() != self.notes() as usize {
@@ -128,9 +125,7 @@ impl MidiLayout {
         Ok(())
     }
 
-    /// The voxels of the controls of one channel. A level is kept in 0 to 1 and written by the
-    /// percentage coder; a control that is not driven writes nothing. A level that is not a
-    /// number is an error, and nothing is written then.
+    /// Writes control voxels, levels kept in 0 to 1; undriven controls write nothing. A NaN level is an error and writes nothing.
     pub fn encode_controls(
         &self,
         channel: u16,
@@ -154,16 +149,8 @@ impl MidiLayout {
         Ok(())
     }
 
-    /// Reads the voxels of one burst: `note_voxels` of the notes area and `control_voxels` of the
-    /// controls area. `notes` takes one strength per note column and `controls` one level per
-    /// control, the channels one after another. `columns` is scratch with `scratch_columns`
-    /// entries.
-    ///
-    /// Everything is made silent first and every flag in `changed` is set, also when the burst has
-    /// no voxel at all, so a burst must come in one piece. For notes, a voxel outside the area is
-    /// skipped, and so is a strength of 0 or less or one that is not finite; a strength divided
-    /// by 255 is kept in 0 to 1 and the strongest wins. For controls, a strength of 0 is skipped
-    /// and a negative one counts; a control without voxels is `None`.
+    /// Reads one whole burst: all silenced first, notes kept in 0 to 1 (strongest wins, non-positive or non-finite skipped), a control without
+    /// voxels `None` (strength 0 skipped, negative counts). `columns` needs `scratch_columns` entries.
     pub fn decode<'v, N, C>(
         &self,
         note_voxels: N,

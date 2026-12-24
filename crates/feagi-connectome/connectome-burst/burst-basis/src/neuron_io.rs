@@ -29,9 +29,8 @@ impl<FIQ: FeagiIndexQuantization> Copy for NeuronSignal<FIQ> {}
 /// How a burst engine lets bodies be connected to it. All of it happens between bursts, in place. An engine that
 /// doesn't offer it leaves the functions as they are
 pub trait BurstEngineNeuronIo<FIQ: FeagiIndexQuantization> {
-    /// Adds to what neurons of an area start the next burst with, by the same rules as input through
-    /// synapses: a potential of 0 is no input, and the model decides if a negative one counts. The same neuron
-    /// given twice gets both. Changes nothing on an error
+    /// Adds input to neurons for the next burst, by the synapse input rules (0 is none; the model decides on negatives). Repeats add up.
+    /// An error changes nothing.
     fn add_neuron_input(
         &mut self,
         _area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -40,9 +39,8 @@ pub trait BurstEngineNeuronIo<FIQ: FeagiIndexQuantization> {
         Err(NeuronIoError::NotOffered)
     }
 
-    /// Makes neurons of an area fire in the next burst, whatever their model says, and send this potential. It takes the
-    /// place of the charge they had. A neuron something already forced for that burst stays as it is. Changes nothing on
-    /// an error
+    /// Forces neurons to fire in the next burst with this potential, replacing their charge. Already forced neurons stay as they are.
+    /// An error changes nothing.
     fn force_neurons_to_fire(
         &mut self,
         _area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,

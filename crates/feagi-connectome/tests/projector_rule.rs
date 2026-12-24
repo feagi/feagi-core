@@ -39,9 +39,8 @@ fn try_mapper<F: FeagiIndexQuantization>(rule: Rule, source: NeuronLayoutVoxel<F
 
 const RULES: [Rule; 4] = [Rule::Projector, Rule::TransposeXY, Rule::TransposeYZ, Rule::TransposeXZ];
 
-/// For areas of one row: the destination positions of each source position, and how many positions the
-/// destination has. Made by running `syn_projector` of the old core, not by hand, apart from 14 to 16 and
-/// back: the old core connects position 8 of 16 to position 6 of 14 there, as 32 bit floats round it down
+/// One-row areas: destinations of each source position and destination size, from the old core's `syn_projector`,
+/// except 14 to 16 and back, where the old core's f32 rounding differs.
 const ROWS: &[(&[Range<usize>], usize)] = &[
     (&[0..1, 0..1, 1..2, 1..2], 2),
     (&[0..2, 2..4], 4),

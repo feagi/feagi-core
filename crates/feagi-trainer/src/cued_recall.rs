@@ -1,17 +1,5 @@
-//! Cued recall: a generic task that cues a gesture slot, gates learning, and scores what the
-//! brain recalls. It never computes poses for the body: it holds named input roles, reads
-//! fired voxels per burst, and counts matches.
-//!
-//! Phases per slot: **Learn** (cue held, `learn_enable` held during the hold), **Check**
-//! (`learn_enable` released, cue held at the home bin, one hold per gesture), **Follow**
-//! (named in the config, run in a later stage; reported `not_ready` with the missing roles).
-//!
-//! Windows (all in bursts, counted from the first burst of the hold): scoring uses hold bursts
-//! `settle ..= hold-1`. Learn's hold starts on the burst `learn_enable` is first held; Check's hold
-//! starts on `t0`, the first burst where the human state equals Learn's `human_ref`.
-//!
-//! Every area is named by the caller's config (the Trainer holds no area names). The brain is
-//! reached through [`CuedRecallBrain`], so the transport lives with the caller.
+//! Cued recall: cue a gesture slot, gate learning (Learn, Check, later Follow) and count what the brain recalls, via [`CuedRecallBrain`].
+//! Times are bursts from the hold's start; scoring uses `settle ..= hold-1`. Area names come from config.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -142,10 +130,7 @@ pub struct SlotConfig {
     pub skip: Option<String>,
 }
 
-/// Timings of a run in seconds. Every field has a default (`Default`), so a config may give only
-/// the fields it changes. The defaults are whole numbers of bursts at any refresh rate that is a
-/// multiple of 2 Hz; a run at another rate must set its own. The one home of these defaults:
-/// clients read them through [`Defaults`].
+/// Run timings in seconds, all with defaults, whole bursts at multiples of 2 Hz only. Clients read them through [`Defaults`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct TimingS {
@@ -568,10 +553,8 @@ pub fn run_learn_start<B: CuedRecallBrain>(brain: &mut B, plan: &CuedRecallPlan)
     Ok(session)
 }
 
-/// Learn, one gesture: per repeat, hold the cue for `prepare` bursts (the body moves), then hold
-/// `learn_enable` too for `hold` bursts and release it; the cue stays held. The caller may
-/// abandon the step on any error and call it again: it starts from its prepare step and leaves
-/// no state behind but the holds, which the caller releases.
+/// Learns one gesture: per repeat, cue for `prepare` bursts, then `learn_enable` for `hold`.
+/// Safe to call again after an error; the caller releases the holds.
 pub fn run_learn_slot<B: CuedRecallBrain>(brain: &mut B, plan: &CuedRecallPlan, slot: u32) -> Result<SlotSamples, TrainerError> {
     let cfg = &plan.config;
     let b = plan.bursts;
@@ -791,9 +774,7 @@ mod tests {
         CuedRecallConfig::from_json(&v.to_string())
     }
 
-    /// A scripted brain at 20 Hz. Robot pose follows the held cue bin; the human shows the
-    /// cued gesture while learning and `human_bin` from burst `human_from` otherwise; recall
-    /// fires the learned pose in `recall_hits` of every 10 bursts when the cue is at home.
+    /// Scripted 20 Hz brain: pose follows the cue, the human shows the cue or `human_bin`, recall fires in `recall_hits` of 10 bursts.
     struct Fake {
         burst: u64,
         held: BTreeMap<Role, Vec<[u32; 3]>>,

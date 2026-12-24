@@ -66,15 +66,8 @@ impl TextLayout {
         Ok(())
     }
 
-    /// Reads the voxels of one burst into the tokens of the channels. A strength above 0 sets
-    /// its bit, anything else clears it, and a later voxel wins. A voxel outside the area is
-    /// skipped. A channel with a voxel and no bit set has no token; a channel without voxels
-    /// keeps its token.
-    ///
-    /// The first voxel that lands in a channel whose flag in `changed` is false starts its value
-    /// from nothing and sets the flag. The flags are never cleared here: the caller clears them at
-    /// the start of a burst, and may hand over one burst in several parts, so a channel is cleared
-    /// once per burst.
+    /// Reads voxels into tokens: above 0 sets a bit, else clears; a channel with no bit set has none. A channel's first voxel resets it and sets
+    /// `changed`, which the caller clears once per burst. Silent channels keep their token.
     pub fn decode<'v>(&self, voxels: impl Iterator<Item = &'v Voxel>, tokens: &mut [Option<u32>], changed: &mut [bool]) -> Result<(), CoderError> {
         let channels = usize::from(self.channels.get());
         require_len(tokens.len(), channels)?;

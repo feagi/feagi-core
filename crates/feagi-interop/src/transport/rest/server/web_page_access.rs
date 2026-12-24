@@ -1,10 +1,5 @@
-//! Which web pages may use the REST server. A browser lets a web page read a server's answers only
-//! if the server sends cross-origin (CORS) headers, but it does not stop a page from sending a
-//! request. So one setting does both jobs: pages it allows get the headers, and every other page is
-//! refused with 403 before the request is routed or acted on.
-//!
-//! Requests without an `Origin` header (programs, not web pages) are served as they always were.
-//! Works without `std` and without `alloc`
+//! Web page access for the REST server: allowed origins get CORS headers, others get 403 before routing; no `Origin` is served as before.
+//! Works without `std` and `alloc`.
 
 use picoserve::io::Read;
 use picoserve::request::RequestParts;

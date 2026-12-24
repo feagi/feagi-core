@@ -288,9 +288,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(resumed?)
     }
 
-    /// Makes a modulator, then resumes the connectome. `driver` is the area it watches: any that no modulator watches or made for itself.
-    /// Without one it gets an area of its own, in the root region and with its name. Nothing lists it yet, and no effect is running.
-    /// Everything known is checked first, and the genome is unchanged on an error
+    /// Creates a modulator and resumes the connectome. `driver` is an area no modulator watches or made; without one it gets its own in the root.
+    /// The genome is unchanged on an error.
     pub(crate) async fn create_modulator(
         &mut self,
         name: String,
@@ -359,10 +358,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(id)
     }
 
-    /// Changes the settings of a modulator, then resumes the connectome. A modulator that watches nothing can get a driver as well, any area
-    /// that no modulator watches or made for itself. The driver a modulator has stays. A running effect goes on, unless the duration or the
-    /// pause is another one now: then it ends, as it would last as long as it was started for. The kind only changes while nothing lists
-    /// it. The genome is unchanged on an error
+    /// Changes a modulator and resumes. A driver can be added but not replaced; kind changes only while unlisted; new duration or pause ends
+    /// a running effect. The genome is unchanged on an error.
     pub(crate) async fn change_modulator(
         &mut self,
         id: &ModulatorID,
@@ -497,10 +494,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     //region Sending
 
-    /// For an edit that the connectome refuses while modulators have to do with it: sends all but `left_out`, if there is any of it. Once the
-    /// edit is done, or failed, all have to be sent again
-    ///
-    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    /// Sends all modulators but `left_out`, for edits the connectome refuses; all must be sent again after.
+    /// Pauses the connectome: call `resume_connectome` after all edits.
     pub(super) async fn leave_out_modulators(&mut self, left_out: LeftOut<'_>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         match self.has_modulators(left_out) {
             true => self.send_modulators_without(left_out).await,
@@ -536,10 +531,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         sent
     }
 
-    /// Sends all modulators to the connectome with who lists them, as the genome has them now. An effect that is running goes on there if
-    /// its modulator still watches the same area
-    ///
-    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    /// Sends all modulators and their lists; a running effect goes on if its driver is unchanged.
+    /// Pauses the connectome: call `resume_connectome` after all edits.
     pub(super) async fn send_modulators(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         self.send_modulators_without(LeftOut::Nothing).await
     }

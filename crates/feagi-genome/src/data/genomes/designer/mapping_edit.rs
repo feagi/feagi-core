@@ -460,9 +460,7 @@ fn serves<FIQ: FeagiIndexQuantization>(
     }
 }
 
-/// For each requested rule, in order, the stored rule that serves it and the settings to set there (None if nothing changes). None if the
-/// counts differ or a rule finds no stored one: the mapping is rebuilt then. Stored entries have no order, so every round goes through
-/// them by the index of their axon bundle, first for one with the same modulators
+/// For each requested rule, the stored rule that serves it and settings to set, matching modulators first; None means rebuild.
 fn pair_rules<FIQ: FeagiIndexQuantization>(
     new: &[NewMappingRule],
     old: &[StoredRule<FIQ>],
@@ -560,11 +558,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .map(|(_, properties)| properties)
     }
 
-    /// Replaces the rules of the mapping from one area to another with new ones. Everything known is checked first. If every requested rule
-    /// finds a stored one that differs at most in its plasticity settings (see `serves`) and modulators, only those are set, where the synapses
-    /// stand, and what was learned stays; rules equal to the stored ones send nothing. Otherwise one axon bundle per rule is made fresh,
-    /// so what was learned in the pair is lost: the new axon bundles are added first, and the old ones removed after, so that a refused
-    /// add leaves the old mapping as it was. No rules removes the mapping. The connectome is paused for the edit, and resumed at the end
+    /// Replaces a mapping's rules; all checked first, no rules removes it. Changes of only plasticity or modulators keep what was learned, else it
+    /// is lost; new bundles go in before old ones go, so a refusal keeps the old mapping.
     pub(crate) async fn replace_mapping(
         &mut self,
         source: CorticalIdentifier,
@@ -653,9 +648,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(MappingApplied::Rebuilt)
     }
 
-    /// Gives a user defined connectivity rule another definition, and makes every mapping that uses it anew, in one pause. What was learned in
-    /// those mappings is lost. The kind of rule may change, and its identifier with it. The mappings are checked against the new definition
-    /// first, and if the connectome refuses, the old definition and all mappings are as they were
+    /// Redefines a user connectivity rule (kind and ID may change) and rebuilds its mappings in one pause, losing what they learned.
+    /// A refusal changes nothing.
     pub(crate) async fn redefine_connectivity_rule(
         &mut self,
         old_id: ConnectivityRuleIdentifier,
@@ -789,9 +783,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(prepared)
     }
 
-    /// Makes the synapses of these mappings anew, in one pause. The new axon bundles of all of them are added first, and the old ones removed
-    /// after, so that a refused add leaves every mapping as it was. On an error the genome has the old mappings, and otherwise the new ones,
-    /// with whether the connectome went on afterwards
+    /// Rebuilds these mappings in one pause, new bundles before removing old, so a refused add changes nothing.
+    /// On error the genome has the old mappings.
     pub(super) async fn rebuild_mappings(
         &mut self,
         mappings: Vec<(CorticalMappingVoxelToVoxelIdentifier, PreparedRules<FIQ>)>,
@@ -881,9 +874,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         before
     }
 
-    /// Sets the modulators and the plasticity of axon bundles where they stand, in one pause. If a step is refused, the ones before it are
-    /// undone, and the genome stays as it was. After all steps the genome entries get the new properties and scratch, and keep their internal
-    /// part
+    /// Sets modulators and plasticity of bundles in place in one pause; a refused step undoes the earlier ones.
     async fn change_mapping_in_place(
         &mut self,
         pair: CorticalMappingVoxelToVoxelIdentifier,

@@ -1,7 +1,4 @@
-//! `RunSummary` v1 — the terminal status + headline metrics of a run.
-//!
-//! Summarizes a run's lifecycle outcome and aggregate metrics, and links to the generated
-//! `Scorecard` (design Section 5.7/5.9). Per-sample detail lives in `PredictionRecord`s.
+//! `RunSummary` v1: final status and headline metrics of a run, with a link to the `Scorecard`.
 
 use std::collections::BTreeMap;
 

@@ -1,18 +1,10 @@
-//! Encoding-scheme registry (design Appendix E).
-//!
-//! Encoding *scheme* (how a value becomes spikes) is a dimension distinct from data *type*.
-//! FEAGI exposes population/positional coding today; rate/temporal/value are registered here
-//! so a researcher can select them, but resolving an unavailable scheme is an explicit error
-//! (no silent fallback to positional coding). When core adds those coders, only `resolve`
-//! changes — the contract and selection UX stay stable.
+//! Registry of encoding schemes (value to spikes); an unavailable scheme is an error, never a fallback.
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::TrainerError;
 
-/// Bin spacing along the cortical column for population coding.
-///
-/// Maps to FEAGI's `PercentageNeuronPositioning` at selection time.
+/// Bin spacing along the column for population coding (`PercentageNeuronPositioning`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BinSpacing {
@@ -22,9 +14,7 @@ pub enum BinSpacing {
     Fractional,
 }
 
-/// A neural encoding scheme selectable per run.
-///
-/// Tagged by `scheme` on the wire so it is self-describing in provenance.
+/// A neural encoding scheme selectable per run, tagged by `scheme` on the wire.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "scheme", rename_all = "snake_case")]
 pub enum EncodingScheme {
@@ -76,10 +66,8 @@ impl EncodingScheme {
         matches!(self, EncodingScheme::PopulationSingleSpike { .. } | EncodingScheme::Value)
     }
 
-    /// Resolves the scheme to a concrete configuration, or fails explicitly.
-    ///
-    /// Returns [`TrainerError::Config`] for a scheme that has no backing FEAGI coder yet, or
-    /// for invalid parameters (e.g. zero bins). Never falls back to a different scheme.
+    /// Resolves the scheme to a configuration.
+    /// [`TrainerError::Config`] for a scheme without a FEAGI coder or bad parameters (e.g. zero bins).
     pub fn resolve(&self) -> Result<ResolvedEncodingScheme, TrainerError> {
         match self {
             EncodingScheme::PopulationSingleSpike { bins, spacing } => {

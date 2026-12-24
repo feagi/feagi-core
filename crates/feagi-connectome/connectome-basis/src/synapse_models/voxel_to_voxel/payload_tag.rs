@@ -34,9 +34,7 @@ impl<FIQ: FeagiIndexQuantization> SMV2VDataTag for SMVoxelToVoxelSynaptogenesisG
 
 impl<FIQ: FeagiIndexQuantization> SynaptogenesisTag<FIQ> for SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>{}
 
-/// Tag selecting only the parameters of the synaptogenesis generator of a voxel to voxel mapping
-/// entry, without its connectivity rule mapper. These hold what belongs to a brain and what is
-/// worked out as well, so a genome file does not store them. Resizing keeps them whole
+/// Tag selecting only a mapping entry's generator parameters, without the mapper. Genome files don't store them; resizing keeps them whole.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SMVoxelToVoxelSynaptogenesisGeneratorParametersTag;
 

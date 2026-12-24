@@ -1,8 +1,5 @@
-//! Threshold and excitability of the neurons of an area through real bursts
-//!
-//! Timing used throughout: a modulator without a duration gets its signal from the driver's fires of burst `b`, and
-//! the neurons of its area use it in burst `b + 1`. The area's input is the same in every burst, so in burst
-//! `b >= 1` it fires or not only by what the factors say
+//! Neuron threshold and excitability through real bursts. A modulator without duration acts in burst `b + 1` on driver fires of burst `b`.
+//! The input is constant, so from burst 1 firing depends only on the factors.
 
 use super::*;
 use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;

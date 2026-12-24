@@ -1,9 +1,4 @@
-//! Integration test: a balance phase against a fake controller control server over real HTTP.
-//!
-//! The fake server speaks the controller contract the Trainer relies on: `POST /command` with
-//! an `action`, the `{ok, result}` envelope, `link: {state, epoch}` on `reset_episode`,
-//! `measure` and `status`, and HTTP 503 with `retryable: true` when its physics loop is busy.
-//! It knows no robot: the model is a few generically named bodies.
+//! Balance phase tests against a fake, robot-free controller server over real HTTP.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

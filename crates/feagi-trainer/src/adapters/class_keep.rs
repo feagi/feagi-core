@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 use crate::contracts::{IRSample, TypedTarget};
 use crate::error::TrainerError;
 
-/// Rejects unknown labels and percents outside 0..=100.
-///
-/// A missing label keeps 100% of that class. An empty map keeps every sample.
+/// Rejects unknown labels and percents outside 0..=100. A missing label, or an empty map, keeps everything.
 pub fn validate_class_keep_percents(percents: &BTreeMap<String, u32>, class_labels: &[String]) -> Result<(), String> {
     if percents.is_empty() {
         return Ok(());
@@ -74,12 +72,7 @@ pub fn apply_class_keep_percents(
     Ok(kept)
 }
 
-/// Caps `samples` at `max_samples`. `None` keeps all.
-///
-/// Without `draw_seed` the first `max_samples` items in encounter order are kept. With it, a
-/// seeded uniform subset is kept, still in encounter order (see [`super::sample_draw`]).
-/// Classification adapters use [`apply_balanced_max_samples`] so a seeded cap covers classes
-/// evenly instead of this uniform draw.
+/// Caps `samples` at `max_samples` (`None` keeps all): the first ones, or with `draw_seed` a seeded subset, in encounter order.
 pub fn apply_max_samples<T>(samples: Vec<T>, max_samples: Option<u64>, draw_seed: Option<u64>) -> Result<Vec<T>, TrainerError> {
     let Some(max) = max_samples else {
         return Ok(samples);
@@ -112,11 +105,7 @@ pub fn apply_max_samples<T>(samples: Vec<T>, max_samples: Option<u64>, draw_seed
         .collect())
 }
 
-/// Caps `samples` at `max_samples`, balancing a seeded draw across classes.
-///
-/// Without `draw_seed` this is the first `max_samples` items, matching [`apply_max_samples`].
-/// With a seed, each class receives as equal a share of the cap as its size allows
-/// ([`super::sample_draw::draw_balanced_indices`]). Kept items stay in encounter order.
+/// Like [`apply_max_samples`], but a seeded draw gives each class as equal a share as its size allows.
 pub fn apply_balanced_max_samples<T>(
     samples: Vec<T>,
     max_samples: Option<u64>,

@@ -1,18 +1,5 @@
-//! Where a reward signal goes in the brain.
-//!
-//! FEAGI learns from reward through `synaptic.reward` modulators: a modulator acts when its
-//! driver area fires, and the sign of its `magnitude_percent` says reward (+) or punishment (-).
-//! A run may name a list of those modulators. [`RewardTargets::resolve`] reads the genome's
-//! modulator listing (`GET /v1/modulator/modulators`, `{instance_id: {type, magnitude_percent,
-//! driver_cortical_id, ...}}`) once at run start and splits the listed drivers by sign:
-//!
-//! - [`AffectChannel::Pleasure`] and [`AffectChannel::Hope`] stimulate the drivers of listed
-//!   modulators with a positive magnitude;
-//! - [`AffectChannel::Pain`] and [`AffectChannel::Fear`] stimulate the drivers of listed
-//!   modulators with a negative magnitude.
-//!
-//! An empty list keeps the older behavior: each channel stimulates its core affect area
-//! (Pain, Pleasure, Fear, Hope), so experiments saved before the list existed run unchanged.
+//! Where rewards go: listed `synaptic.reward` modulator drivers, positive magnitude for Pleasure and Hope, negative for Pain and Fear.
+//! An empty list uses the core affect areas.
 
 use serde_json::Value;
 
@@ -54,13 +41,8 @@ impl RewardTargets {
         Self::default()
     }
 
-    /// Resolve `modulator_ids` against a modulator listing. An empty list yields
-    /// [`RewardTargets::core_affect`].
-    ///
-    /// Rejects, with [`TrainerError::Config`]: a blank or repeated id, an id the listing does
-    /// not have, a modulator whose type is not `synaptic.reward`, a zero or non-finite
-    /// magnitude, an unreadable driver id, and a listed driver that also drives a reward
-    /// modulator of the opposite sign (stimulating it would reward and punish at once).
+    /// Resolves `modulator_ids` against the listing (empty: core affect). Rejects blank, repeated, unknown or non-reward ids,
+    /// zero or non-finite magnitudes, unreadable drivers and drivers of opposite signs.
     pub fn resolve(modulator_ids: &[String], listing: &Value) -> Result<Self, TrainerError> {
         if modulator_ids.is_empty() {
             return Ok(Self::core_affect());
@@ -133,9 +115,7 @@ impl RewardTargets {
     }
 }
 
-/// Core affect area a channel stimulates when no reward modulators are listed.
-///
-/// An error when this FEAGI build doesn't have the core affect areas.
+/// The core affect area of a channel; errors if this FEAGI build lacks it.
 pub fn core_affect_cortical_id(channel: AffectChannel) -> Result<CorticalIdentifier, TrainerError> {
     let (name, id) = match channel {
         AffectChannel::Pain => ("Pain", *b"___pain_"),

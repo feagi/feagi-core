@@ -1,7 +1,4 @@
-//! Connections that learn: what an old connection says about learning, read as the old core reads it
-//! (`register_stdp_mapping_for_rule` and `validate_plastic_rule_options`, `connectome_manager.rs`), and made into
-//! the properties of a plastic mapping. A connection the old core would refuse, or that needs a classifier,
-//! is skipped with its own reason.
+//! Reads learning connections as the old core does into plastic mapping properties; refused or classifier ones are skipped with a reason.
 
 use crate::constants::*;
 use crate::input::{read_text, ConnectionV7, Lenient, RuleV7};

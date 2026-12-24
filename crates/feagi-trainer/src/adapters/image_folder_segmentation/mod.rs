@@ -1,8 +1,4 @@
-//! Image-folder semantic segmentation adapter — maps paired image/label files into `IRSample`s.
-//!
-//! Dataset-specific layout is selected by explicit configuration (`cityscapes_fine` or
-//! `paired_folders`). All filesystem access uses `source.uri` as the dataset root; `source.bytes`
-//! is unused.
+//! Image-folder segmentation adapter (`cityscapes_fine` or `paired_folders`); `source.uri` is the root, `source.bytes` is unused.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};

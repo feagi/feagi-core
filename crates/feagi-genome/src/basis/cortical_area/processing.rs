@@ -594,9 +594,7 @@ pub mod memory {
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use serde::{Deserialize, Serialize};
 
-    /// How many memory neurons an area has room for if nobody sets a cap. The previous engine shared as
-    /// many between all areas, so no area forgets earlier than it did there. This is the one place the
-    /// number is written
+    /// The memory neuron room of an area without a cap, the same as the previous engine shared between all areas.
     pub const MEMORIES_OF_AN_UNCAPPED_AREA: usize = 50_000;
 
     /// The potentials of a memory area are those of the one quantization it has
@@ -612,9 +610,7 @@ pub mod memory {
     const DEFAULT_PATTERN_FIRING_POTENTIAL: f32 = 1.5;
     const DEFAULT_RECALL_THRESHOLD: f32 = 1.0;
 
-    /// What a new memory area gets: its universal properties (psp 1, not uniform, not from the
-    /// potential) and its memory settings (depth 1, lifespan 9, growth 1, long-term threshold 100,
-    /// no cap, makes room, firing potential 1.5, recall threshold 1, the rest 0)
+    /// Universal properties and memory settings of a new memory area.
     pub fn default_memory_settings() -> (
         NeuronModelUniversalCorticalProperties<NMFeagiLegacyMemoryQuantStandard32Bit>,
         NMFeagiLegacyMemoryDataCorticalProperties<NMFeagiLegacyMemoryQuantStandard32Bit>,
@@ -840,14 +836,8 @@ pub mod memory {
         PeriodNotWhole,
     }
 
-    /// What every memory area added to a genome goes through, which does nothing for any other area.
-    /// Checks the number of slots, from 1 to `u32::MAX - 1`, that every potential is finite, that
-    /// neither the lifespan of a new memory nor the long-term threshold is 0, that both and the growth
-    /// are whole numbers the area can count, and that the refractory
-    /// and the snooze period are whole numbers of 0 or more. A
-    /// generator also gets its counters, its learning switch and its neuron data back to their
-    /// defaults, as a genome holds the design of a brain and no memories, and a clock or a birth
-    /// number from a file means nothing. Stored neuron data stays as it is
+    /// Checks and resets a new memory area: slots 1 to `u32::MAX - 1`, finite potentials, lifespans not 0, lifespans and growth whole and countable,
+    /// refractory and snooze whole and at least 0. A generator's counters, learning switch and neuron data reset. Other areas are untouched.
     #[cfg(feature = "alloc")]
     pub(crate) fn prepare_new_memory_area<FIQ: FeagiIndexQuantization>(neurogenesis: &mut CorticalTypedStorageOrGenerator<FIQ>) -> Result<(), MemoryAreaProblem> {
         let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(model)) = neurogenesis else {

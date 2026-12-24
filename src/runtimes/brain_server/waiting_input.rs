@@ -1,10 +1,4 @@
-//! What waits to be passed on to the burst loop: the newest values of sensors, and stimuli. Plain data: no threads, no
-//! network, no clock
-//!
-//! The burst loop keeps one set of signals per area until a burst uses it, and a newer one replaces it. That is right for a
-//! sensor. A stimulus must be given once, whatever comes after it. So only one input with a stimulus for an area is on its way
-//! at a time, and what comes meanwhile is added up here. Neurons that are forced to fire replace nothing and add to nothing,
-//! so they are only passed on
+//! Input waiting for the burst loop, plain data. Newer sensor values replace; a stimulus is delivered exactly once, so later ones add up here.
 
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;

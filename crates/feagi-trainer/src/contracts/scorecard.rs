@@ -1,19 +1,5 @@
-//! `Scorecard` v1 — a portable, verifiable benchmark result bound to a connectome.
-//!
-//! A `Scorecard` is the Trainer's terminal evaluation artifact (ADR-012): a separate,
-//! versioned record that *references* the brain under test (it never mutates a genome), so
-//! one connectome can carry many scorecards — one per dataset/protocol — plus a history.
-//!
-//! It is generated **entirely locally and offline** by the open `feagi-trainer` crate from
-//! the run inputs (the pinned connectome, the resolved `DatasetManifest`, the `RunSpec`
-//! protocol) and the computed metrics; it performs no Composer/cloud I/O (ADR-006). The
-//! `status`/`visibility` lifecycle fields live here so feagi-desktop + Composer can drive
-//! publishing, Brain-Hub binding, and competitions/leaderboards *without changing the
-//! Trainer* (ADR-012). Scorecards default to `status: self_reported`, `visibility: local`.
-//!
-//! Verification is by re-run: given the pinned `connectome_hash` + dataset version +
-//! `evaluation_protocol_version`, any party can re-execute and confirm the metrics within
-//! tolerance, at which point `status` becomes `verified` (ADR-003, ADR-012).
+//! `Scorecard` v1: a portable result referencing a connectome, made offline and verified by re-run.
+//! Defaults to `self_reported` and `local`.
 
 use std::collections::BTreeMap;
 
@@ -30,10 +16,7 @@ use super::verdict::Verdict;
 /// Wire/format version of the `Scorecard` contract.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Verification state of a scorecard's metrics (ADR-012).
-///
-/// A scorecard is `SelfReported` when produced by its author and becomes `Verified` only
-/// when an independent re-run reproduces the metrics within tolerance.
+/// `SelfReported` until an independent re-run reproduces the metrics within tolerance (`Verified`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScorecardStatus {
@@ -54,11 +37,7 @@ pub struct ScorecardSkip {
     pub evaluated_samples: u64,
 }
 
-/// Publication state of a scorecard (ADR-012).
-///
-/// Scorecards are generated and stored locally by default. Publishing is a distinct,
-/// user-triggered action owned by feagi-desktop + Composer (with a public-genome
-/// prerequisite); the Trainer never publishes and never sets this beyond `Local`.
+/// Publication state; publishing is owned by desktop and Composer, the Trainer never sets beyond `Local`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScorecardVisibility {
@@ -68,11 +47,7 @@ pub enum ScorecardVisibility {
     Published,
 }
 
-/// Fingerprint of the execution environment that produced the metrics (ADR-003).
-///
-/// CPU is the deterministic verification baseline; GPU is recorded as a fingerprint only and
-/// is not verification-grade for published scorecards. Crate/version fields anchor the
-/// software identity used for the run.
+/// Execution environment of the metrics; CPU is the verification baseline, GPU is not verification grade.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BackendFingerprint {
     /// Execution backend used for the run.
@@ -98,11 +73,7 @@ pub struct Scorecard {
     pub connectome_hash: ConnectomeHash,
     /// Optional lineage reference to the source genome version.
     pub genome_version_id: Option<GenomeVersionId>,
-    /// Genome schema version the pinned `connectome_hash` / `genome_version_id` were authored
-    /// under. Lifted verbatim from [`RunSpec::genome_schema_version`]; see that field for the
-    /// as-authored vs as-executed policy. A hash is only unambiguous when paired with the
-    /// schema version it was computed under, since the genome's serialized form (and thus its
-    /// signature hashes) evolves with the schema. Optional + additive (ADR-006).
+    /// As [`RunSpec::genome_schema_version`]; a hash is ambiguous without it. Optional and additive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genome_schema_version: Option<u32>,
     /// Stable asset id of the dataset scored against (resolves locally now — ADR-012).
@@ -122,22 +93,14 @@ pub struct Scorecard {
     /// Computed metric values (deterministically ordered). For a multi-seed run these are the
     /// per-metric means (the point estimates); for a single run they are that run's values.
     pub metrics: BTreeMap<String, f64>,
-    /// Per-class correct counts for a single-label classification score.
-    ///
-    /// Empty for every other task. Older scorecards omit the field and load as empty
-    /// (additive, ADR-006). The results table reads this; it is not part of the
-    /// verification identity.
+    /// Per-class correct counts for single-label classification, else empty; not part of the verification identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub class_breakdown: Vec<ClassBreakdown>,
     /// Sparse confusion matrix of a single-label classification score. Older scorecards omit
     /// it and load without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confusion: Option<ConfusionSummary>,
-    /// Per-metric distribution across N-seed repeats (mean/stddev/confidence interval).
-    ///
-    /// Present only for multi-seed runs; omitted (and absent from the wire form) for single
-    /// runs so the contract stays backward-compatible (additive evolution, ADR-006). The `n`
-    /// and `confidence_level` inside each [`MetricStat`] record the repeat provenance.
+    /// Per-metric statistics across seed repeats; only for multi-seed runs, omitted from the wire otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metric_stats: Option<BTreeMap<String, MetricStat>>,
     /// Verification state of the metrics.
@@ -147,22 +110,13 @@ pub struct Scorecard {
     /// Present when the operator ended the split before every planned sample ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip: Option<ScorecardSkip>,
-    /// Wall-clock duration of this phase, in milliseconds.
-    ///
-    /// Stamped by the host after the rollout returns. It is a measurement of one execution,
-    /// not part of the verification identity: a re-run can match the metrics with a different
-    /// duration. Absent on scorecards produced before this field existed (ADR-006).
+    /// Wall-clock duration of the phase (ms), stamped by the host; not part of the verification identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<u64>,
-    /// Seed of the random subset a capped split was scored on.
-    ///
-    /// Absent when the split ran whole or kept its first samples. Re-running with this seed and
-    /// the same cap scores the same samples (ADR-003).
+    /// Seed of the random subset a capped split was scored on; absent if whole or the first samples were kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_draw_seed: Option<u64>,
-    /// Pass verdict of the unassisted test phase against a stated bar. Absent when no bar was
-    /// given, the phase is not a test phase, or too few attempts ran (unmeasured). Older
-    /// scorecards omit it (ADR-006).
+    /// Verdict of the unassisted test phase; absent without a bar, outside test or with too few attempts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
     /// Free-form, deterministically ordered metadata.

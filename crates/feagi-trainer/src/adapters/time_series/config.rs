@@ -1,7 +1,4 @@
-//! Explicit configuration for annotated time-series ingest (ECG and other analog streams).
-//!
-//! Every field is required by the caller. The adapter never infers window size, class labels,
-//! channel names, or edge policy.
+//! Explicit configuration for annotated time-series ingest; every field is required, nothing inferred.
 
 use std::collections::BTreeMap;
 
@@ -40,10 +37,7 @@ pub enum UnknownLabelPolicy {
     Exclude,
 }
 
-/// How analog samples are scaled before encoding.
-///
-/// `None` leaves physical units unchanged (the ECG trainer path). Min-max modes exist only
-/// when a coder requires `[0, 1]` (population Z bins).
+/// Analog scaling before encoding: `None` keeps physical units; min-max only for coders that need `[0, 1]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeSeriesNormalize {
@@ -110,10 +104,7 @@ pub struct TimeSeriesPackageConfig {
     pub split_id: SplitId,
     /// Analog scaling applied before the amplitude offset.
     pub normalize: TimeSeriesNormalize,
-    /// Finite value added to every encoded sample. Zero leaves the scaled sample unchanged.
-    ///
-    /// `Eq` below treats this as a comparable config field. `validate` rejects non-finite values,
-    /// which is what makes that comparison reflexive.
+    /// Added to every encoded sample. `validate` rejects non-finite values, which `Eq` relies on.
     pub amplitude_offset: f64,
     /// Policy for events too close to an episode edge.
     pub incomplete_window_policy: IncompleteWindowPolicy,

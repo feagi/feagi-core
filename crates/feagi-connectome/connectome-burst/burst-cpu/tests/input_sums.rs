@@ -115,17 +115,8 @@ fn connect(engine: &mut Engine, source: (EngineCorticalIndex<u16>, usize), desti
     assert!(block_on_thread(engine.run_connectome_edit(add.into())).is_ok());
 }
 
-/// A neuron that keeps 2^24 gets two inputs of 1 in one burst. Gives if it fired afterwards, which it does only with a
-/// threshold of 2^24 + 2 if the inputs were added up first
-///
-/// ```text
-/// power -> gate_a (1 neuron, sends 2^24) ------------> keeper (fires from 2^24 + 2)
-///   |
-///   +----> gate_b (1 neuron, sends 1) -> gate_c (2 neurons, send 1 each) -> keeper
-/// ```
-///
-/// Burst 0 the power neuron fires, burst 1 the gates a and b, so the keeper has 2^24 after it. Burst 2 the two neurons
-/// of gate c, so the keeper gets its two ones at the end of it
+/// Returns if a neuron holding 2^24 (`gate_a`) fired after getting two inputs of 1 (two `gate_c` neurons) in one burst;
+/// it does only with threshold 2^24 + 2 if the inputs were summed first.
 fn keeper_fires_with_two_inputs() -> bool {
     let (transmitter, receiver): (_, AllocVisualizationReceiver<Fiq>) = FeagiChannelAllocBuilder::create_channels(2);
     let parameters = CPURayonBurstEngineInitParameters { run_seed: 1, ..Default::default() };

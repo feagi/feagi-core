@@ -1,6 +1,4 @@
-//! Resizing a cortical area. A brain after a resize is the brain of one that was made with the area at its new size: the same fires, and
-//! every other area with the same charges, neuron values, flags, spike trains, weights and memories. The helpers are those of the tests of
-//! removing an area
+//! Area resize tests: a brain after a resize must behave and hold the same as one made with the new size.
 
 use super::area_removal_tests::{
     compare_runs, mix, id, BrainState, memory_neurogenesis, neurogenesis_of, refusals, small, some_fire_everywhere, world, Brain, Kind, Link, Placed, RemoveError, Rng, Refusals,
@@ -830,10 +828,8 @@ fn an_area_with_sixty_connections_is_resized_and_the_rest_goes_on_as_if_it_never
 
 //region Delays: what is on its way when an area is resized
 
-/// A brain with an area `X` (2) that a delay enters and one that leaves it, and a pair of areas that nothing touches. What every area fires
-/// follows from the meaning of a delay alone, so each burst is compared with that:
-/// - what was on its way to `X` is gone. What `X` and another source sent to `B` before arrives in the burst it was due
-/// - the new `X` gets what the source sends from the resize on, after the delay it has now
+/// A brain with area `X` (2), a delayed connection in and one out. After resize, what was on its way to `X` is gone, what `X` sent before still
+/// arrives, and new `X` gets what is sent from the resize on, with its new delay.
 struct InFlight {
     din_old: usize,
     din_new: usize,

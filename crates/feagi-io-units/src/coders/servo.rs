@@ -121,9 +121,8 @@ impl ServoLayout {
         self.channels.get() as usize * COLUMNS_PER_CHANNEL
     }
 
-    /// Reads the voxels of one burst. `scratch` needs `scratch_columns`, `states` and
-    /// `changed` one entry per channel. An absolute voxel wins over an incremental one. The
-    /// speed voxels are ignored when the unit has no speed area.
+    /// Reads one burst; `scratch` needs `scratch_columns`, `states` and `changed` one per channel.
+    /// Absolute voxels win over incremental; speed voxels are ignored without a speed area.
     pub fn decode<'v>(
         &self,
         absolute: impl Iterator<Item = &'v Voxel>,

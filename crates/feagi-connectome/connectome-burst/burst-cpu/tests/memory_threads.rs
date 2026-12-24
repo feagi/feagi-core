@@ -1,7 +1,4 @@
-//! 16 areas with 2 sources of 10,000 neurons each, 500 bursts: the state must not depend on the number of threads
-//!
-//! Fingerprints are summed in parallel chunks and merged in whatever order rayon likes, then the areas step in parallel. The final state
-//! of all slots, counters, indexes, rings and replay pools, written with Serde, must be equal byte by byte for 1, 2 and 8 threads.
+//! The final memory state of 16 areas after 500 bursts must be byte for byte equal for 1, 2 and 8 threads.
 #[path = "memory_support/mod.rs"]
 mod support;
 

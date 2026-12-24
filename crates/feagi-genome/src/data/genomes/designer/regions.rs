@@ -257,9 +257,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
-    /// Deletes a brain region with all regions and cortical areas in it, however deep. If the areas can't be deleted, the regions stay. A
-    /// modulator goes with the area in it that it made to be its driver. The result names those that watched another area in it, as
-    /// `delete_cortical_areas` does
+    /// Deletes a region with all regions and areas in it; if areas can't be deleted the regions stay.
+    /// A modulator goes with the driver area it made; the result names those that watched other areas.
     pub(crate) async fn delete_brain_region_and_members(
         &mut self,
         id: &BrainRegionID,

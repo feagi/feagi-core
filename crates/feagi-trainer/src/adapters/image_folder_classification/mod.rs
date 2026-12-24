@@ -1,10 +1,5 @@
-//! Image classification adapter.
-//!
-//! One dataset root holds `train`, `val`, and `test`, or a packed format in the root:
-//! MNIST IDX, CIFAR binary batches, SVHN MAT v5, or ILSVRC validation files.
-//! Folder schemas are class subfolders or filenames ending in `_x_y_z`.
-//! The operator class map is shared. A label that is not on that map is an error.
-//! Class voxels are `(x, 0, 0)`.
+//! Image classification adapter: `train`/`val`/`test` folders, or MNIST IDX, CIFAR, SVHN MAT v5 or ILSVRC files.
+//! A label missing from the class map is an error. Class voxels are `(x, 0, 0)`.
 
 mod cifar;
 mod ilsvrc2012;

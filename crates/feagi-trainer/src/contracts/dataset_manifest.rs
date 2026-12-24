@@ -1,8 +1,4 @@
-//! `DatasetManifest` v1 — versioned, immutable metadata describing an imported dataset.
-//!
-//! The manifest is the dataset registry record (design Section 5.1). It reserves the
-//! hosted-dataset-asset identifiers (`dataset_asset_id` + `dataset_version` + content hash)
-//! so the same ids later resolve to a hosted asset with no contract change (ADR-012).
+//! `DatasetManifest` v1: immutable, versioned dataset registry record with ids that later resolve to hosted assets.
 
 use serde::{Deserialize, Serialize};
 

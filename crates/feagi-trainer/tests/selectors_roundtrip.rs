@@ -1,8 +1,4 @@
-//! Integration tests for the population encoder + class decoder selectors.
-//!
-//! These exercise the real coders of `feagi-io-units` (no mocking of the subject under
-//! test). The decoder test transplants encoder-produced neurons into the OPU area so the
-//! decode runs against genuine coder output rather than hand-laid voxels.
+//! Population encoder and class decoder round trips on the real `feagi-io-units` coders.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;
@@ -71,9 +67,7 @@ fn encoder_produces_neurons_for_all_features() {
     assert!(!voxels.is_empty(), "expected spikes for the encoded features");
 }
 
-/// Encodes a single normalized scalar and decodes it back through the OPU path, returning
-/// the recovered activation. Exercises both selectors end-to-end, independent of the
-/// internal voxel layout.
+/// Encodes one normalized scalar and decodes it through the OPU path.
 fn roundtrip_decode_single(value: f64) -> f64 {
     let mut encoder = PopulationEncoder::new();
     let encoded = encoder.encode(&tabular_sample(vec![value]), &population_profile(1)).expect("encode");
