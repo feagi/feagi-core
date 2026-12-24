@@ -274,7 +274,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::CreateCorticalAreaProperties(m) => {
                     let learns = find_cortical_id(graph, &m.area.cortical_id).is_some_and(|id| graph.has_learned_synapses(id));
                     if learns {
-                        graph.refresh_learned_synapses().await;
+                        graph.refresh_learned_synapse_counts().await;
                     }
                     CorticalAreaResponses::CreateCorticalAreaProperties(
                         find_cortical_id(graph, &m.area.cortical_id)
@@ -286,7 +286,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::CreateMultiCorticalAreaProperties(m) => {
                     let learns = m.selection.cortical_id_list.iter().any(|id| find_cortical_id(graph, id).is_some_and(|id| graph.has_learned_synapses(id)));
                     if learns {
-                        graph.refresh_learned_synapses().await;
+                        graph.refresh_learned_synapse_counts().await;
                     }
                     // Unknown IDs are skipped
                     let areas = m

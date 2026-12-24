@@ -1253,7 +1253,7 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
 
 /// More learned mappings than the engine gives in one answer: the read that waits and the health check, which doesn't, count them all
 #[test]
-fn learned_synapses_are_counted_past_the_first_page() {
+fn learned_synapse_counts_go_past_one_reply() {
     const POWER: &str = "X19fcG93ZXI=";
     // One more than a page of 128 would do; 12 memory areas toward 11 areas
     const MEMORIES: usize = 12;

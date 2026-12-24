@@ -169,7 +169,7 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
     if !CSTProcessingMemory::owns_cortical_identifier(&id) {
         return Err(Error::NotAMemoryArea);
     }
-    graph.refresh_learned_synapses().await;
+    graph.refresh_learned_synapse_counts().await;
     let info = cortical_area_info(graph, &id).ok_or(Error::CorticalAreaNotFound)?;
     let page = request.page.unwrap_or(0);
     let page_size = request.page_size.unwrap_or(PAGE_SIZE).clamp(1, LARGEST_PAGE_SIZE);

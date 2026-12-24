@@ -80,7 +80,7 @@ pub(crate) async fn answer_brain_summary<FIQ: FeagiIndexQuantization>(
         .try_process_next(async |_question| BrainSummary {
             cortical_areas: genome.get_cortical_areas().len() as u64,
             neurons: genome.get_cortical_areas().values().map(|(area, _)| neuron_count_of(area)).sum(),
-            synapses: genome.knows_learned_synapses().then(|| genome.total_synapse_count()),
+            synapses: genome.knows_learned_synapse_counts().then(|| genome.total_synapse_count()),
             simulation_timestep: genome.get_target_frequency().duration_between_ticks(),
             burst_engine_answers: burst_metrics.engine_answers(),
             genome_loaded_at,
