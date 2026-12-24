@@ -17,7 +17,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
-use feagi_pns::registration::{MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
+use feagi_pns::registration::{check_units, UnitsError};
 
 /// The longest ID of an agent that registers over REST
 const MAX_AGENT_ID_BYTES: usize = 128;
@@ -163,20 +163,14 @@ fn check_size(agent_id: &str, units: &[CorticalUnitSpawnRequest]) -> Result<(), 
     if agent_id.is_empty() || agent_id.len() > MAX_AGENT_ID_BYTES {
         return Err(RegisterAgentError::Refused("The agent ID must have 1 to 128 bytes".to_string()));
     }
-    let (mut number_areas, mut number_voxels) = (0u64, 0u64);
-    for (unit, request) in units.iter().enumerate() {
-        let checked = request
-            .check()
-            .map_err(|_| RegisterAgentError::Refused(UnitAreasError::UnitRefused { unit: unit as u8 }.to_string()))?;
-        for area in checked.areas(0) {
-            number_areas += 1;
-            number_voxels = number_voxels.saturating_add(area.size().iter().map(|side| u64::from(*side)).product());
-        }
+    match check_units(units) {
+        // Over REST an agent may register nothing
+        Ok(_) | Err(UnitsError::NoUnits) => Ok(()),
+        Err(UnitsError::Unit { unit, .. }) => Err(RegisterAgentError::Refused(UnitAreasError::UnitRefused { unit }.to_string())),
+        Err(UnitsError::TooManyAreas | UnitsError::TooManyVoxels) => Err(RegisterAgentError::Refused(
+            "The units have more areas or voxels than one agent may have".to_string(),
+        )),
     }
-    if number_areas > MAX_AREAS_OF_AGENT as u64 || number_voxels > MAX_VOXELS_OF_AGENT {
-        return Err(RegisterAgentError::Refused("The units have more areas or voxels than one agent may have".to_string()));
-    }
-    Ok(())
 }
 
 fn size_differs<FIQ: FeagiIndexQuantization>(answer: &UnitAreasAnswer<FIQ>) -> RegisterAgentError {
