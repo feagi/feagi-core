@@ -74,10 +74,6 @@ type RestGroup = (
 #[allow(long_running_const_eval)] // It ends: the work grows with the number of routes only
 const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(RestGroup, ChannelBackend);
 
-/// Where the REST server shows the API documentation
-#[cfg(feature = "rest_open_api")]
-const SWAGGER_HTML_PATH: &str = "/swagger-ui/feagi-server.html";
-
 /// How many commands can be queued on the brain server worker at once. Only `Stop` is sent
 const COMMAND_QUEUE_LENGTH: usize = 1;
 
@@ -163,11 +159,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
         let (agent_question_requesters, agent_questions) = create_agent_question_channels();
         let (network_requester, network_responder) = NetworkRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
-        #[cfg(feature = "rest_open_api")]
-        let api_documentation_path = Some(SWAGGER_HTML_PATH);
-        #[cfg(not(feature = "rest_open_api"))]
-        let api_documentation_path = None;
-        let connection_info = connection_info(&self.advertised_addresses, api_documentation_path);
+        let connection_info = connection_info(&self.advertised_addresses, self.zenoh_configuration.ws_server_bind().is_some());
 
         // The REST server gets the requesters, as a group. None of the categories have
         // configurables yet. If it fails to start, the genome manager is dropped here, which

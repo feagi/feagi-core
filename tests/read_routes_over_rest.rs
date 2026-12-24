@@ -6,7 +6,8 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
-use feagi_core::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses, ReadConnectionInfoFeagiRequestMessageResponse};
+use feagi_core::interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
+use feagi_core::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
@@ -116,9 +117,9 @@ fn without_addresses(mut reply: Value) -> Value {
 fn connection_info(address: SocketAddr) -> Value {
     let (status, body) = call(address, "GET", "/v1/network/connection_info", None);
     assert_eq!(status, 200, "{body}");
-    // A program reads the reply as the message's own type
-    let read: ReadConnectionInfoFeagiRequestMessageResponse = serde_json::from_value(body.clone()).expect("the reply is read");
-    assert_eq!(serde_json::to_value(read).unwrap(), body);
+    // A program reads the zenoh section as the type the core offers
+    let zenoh: ZenohReachedAt = serde_json::from_value(body["zenoh"].clone()).expect("the section is read");
+    assert_eq!(serde_json::to_value(zenoh).unwrap(), body["zenoh"]);
     without_addresses(body)
 }
 
@@ -131,7 +132,7 @@ fn connection_info_says_the_addresses_the_program_gave() {
     let swagger_url = told["api"].as_object_mut().unwrap().remove("swagger_url");
     assert_eq!(
         swagger_url,
-        cfg!(feature = "rest_open_api").then(|| json!("http://brain.local:8000/swagger-ui/feagi-server.html"))
+        cfg!(feature = "rest_swagger_ui").then(|| json!("http://brain.local:8000/swagger-ui/feagi-server.html"))
     );
     assert_eq!(
         told,
@@ -150,7 +151,7 @@ fn connection_info_names_no_address_it_was_not_given() {
         json!({
             "api": {"enabled": true, "base_url": null, "host": null, "port": null},
             "zenoh": {"enabled": true, "host": null, "port": null, "endpoint": null,
-                "note": "FEAGI was not told the address other programs reach it at"},
+                "note": "FEAGI Core was not told the address where other programs reach it"},
         })
     );
 }

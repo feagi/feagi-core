@@ -9,8 +9,7 @@
 // more than the default depth to lay out its async body
 #![recursion_limit = "256"]
 
-// With `alloc` alone it holds only what a program needs to read what a brain server answers
-#[cfg(feature = "alloc")]
+#[cfg(feature = "runtime_feagi_design_server")]
 pub mod runtimes;
 pub extern crate feagi_basis;
 
@@ -44,7 +43,7 @@ pub mod interop {
         pub mod zenoh {
             #[cfg(feature = "std")]
             pub use feagi_interop::transport::zenoh::zenoh_worker_builder;
-            pub use feagi_interop::transport::zenoh::{zenoh_configuration, zenoh_liveliness_path, zenoh_visualization_key};
+            pub use feagi_interop::transport::zenoh::{zenoh_configuration, zenoh_liveliness_path, zenoh_reached_at, zenoh_visualization_key};
         }
 
         #[cfg(feature = "rest_server")]
