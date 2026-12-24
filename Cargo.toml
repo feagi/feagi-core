@@ -75,6 +75,11 @@ log-defmt = [
     "feagi-basis/log-defmt"
 ]
 
+# Channels between Embassy tasks, for programs on a chip
+embassy = [
+    "feagi-basis/embassy"
+]
+
 rest_server = [
     "feagi-interop/transport_rest"
 ]
@@ -246,6 +251,8 @@ crc32fast = {version = "1.5.2", default-features = false}
 zenoh = {version = "1.10.1", default-features = false}
 delegate = {version = "0.13.5"}
 libm = {version = "0.2.16", default-features = false}
+embassy-sync = {version = "0.9.0", default-features = false}
+critical-section = {version = "1.2.0"} # Tests only
 
 # Optional Feature Gated Crates
 tracing = { version = "0.1", default-features = false }  # Structured logging and diagnostics

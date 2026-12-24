@@ -59,6 +59,10 @@ jobs:
       - name: Run the Trainer against a live brain
         run: cargo test -p feagi-trainer --features remote-runtime --locked
 
+      # They need their feature and a clock, so the tests of the workspace don't run them
+      - name: Run the tests of the Embassy channels
+        run: cargo test -p feagi-basis --features std,embassy --test embassy_channels --locked
+
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
   # run once a night from the default branch, and only if its commit has not passed yet (`nightly-windows.yml`).
