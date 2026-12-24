@@ -327,7 +327,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= without_brain::<ModulatorRequestCategory>(&modulator).await;
             busy |= without_brain::<MorphologyRequestCategory>(&morphology).await;
             busy |= without_brain::<RegionRequestCategory>(&region).await;
-            // Answered as not implemented with or without a brain
+            // Answered the same with or without a brain
             busy |= feagi_genome_response(&feagi_genome).await;
             busy |= neuroplasticity_response(&neuroplasticity).await;
             let look = manager.unit_areas.as_ref().map(UnitAreasResponder::answer_next_without_brain);
