@@ -273,7 +273,7 @@ fn the_count_starts_over_when_a_genome_is_loaded() {
         assert!(start.elapsed() < WAIT_LIMIT, "the empty engine never ran bursts");
         std::thread::sleep(Duration::from_millis(1));
     }
-    let before_load = count_asked();
+    let before_load = u64::from(count_asked());
 
     let (genome_builder, _, _) = builder_with_stored_mapping();
     let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome_builder.export_as_storage_genome_lite()));

@@ -32,7 +32,7 @@ pub struct RegisteredAgent<Link> {
     session: NonZeroU32,
     areas: Vec<AgentArea<Link>>,
     max_frame_bytes: u64,
-    frames_received: u64,
+    frames_received: u32,
     newest_received: Option<u32>,
     newest_used: Option<u32>,
     refused: Option<(u32, FrameError)>,
@@ -55,8 +55,8 @@ impl<Link> RegisteredAgent<Link> {
         &self.areas
     }
 
-    /// Frames of this agent that were not refused, since it registered
-    pub fn frames_received(&self) -> u64 {
+    /// Frames of this agent that were not refused, since it registered. It stops at the highest value
+    pub fn frames_received(&self) -> u32 {
         self.frames_received
     }
 
@@ -118,7 +118,7 @@ impl<Link> RegisteredAgent<Link> {
             use_area(&self.areas[usize::from(frame_area.number)], frame_area);
         }
         self.newest_received = Some(header.sequence);
-        self.frames_received += 1;
+        self.frames_received = self.frames_received.saturating_add(1);
         Ok(header.sequence)
     }
 }

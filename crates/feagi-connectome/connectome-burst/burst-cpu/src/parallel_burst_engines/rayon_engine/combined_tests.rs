@@ -527,7 +527,7 @@ fn run_everything_with(threads: usize, asks: bool, excitability: f32, near_the_e
                 let ConnectomeEditResultantEnum::QueryMetrics(answer) = edit(&mut engine, ConnectomeEditQueryMetrics.into()) else {
                     panic!("the engine answered with something else");
                 };
-                assert_eq!((answer.0.bursts, answer.0.late_bursts), (burst as u64, burst as u64));
+                assert_eq!((answer.0.bursts, answer.0.late_bursts), (burst as u32, burst as u32));
             }
             if near_the_end_from == Some(burst) {
                 engine.rayon_data.burst_index = burst_index_before_end(3);

@@ -135,7 +135,7 @@ fn metrics_count_the_bursts_run() {
 /// The count goes on past what two bytes hold
 #[test]
 fn the_count_goes_on_past_65_535_bursts() {
-    const BURSTS: u64 = 70_000;
+    const BURSTS: u32 = 70_000;
     let (mut engine, _receiver) = engine();
     let start = Instant::now();
     for _ in 0..BURSTS {
@@ -201,11 +201,11 @@ fn skipped_visualizations_are_counted_when_the_channel_is_full() {
         received += 1;
     }
     assert_eq!(received, CHANNEL_SLOTS);
-    assert_eq!(metrics(&mut engine).visualizations_skipped, (6 - received) as u64);
+    assert_eq!(metrics(&mut engine).visualizations_skipped, (6 - received) as u32);
 
     // Not asked for, so not skipped
     run_bursts(&mut engine, 3, false);
-    assert_eq!(metrics(&mut engine).visualizations_skipped, (6 - received) as u64);
+    assert_eq!(metrics(&mut engine).visualizations_skipped, (6 - received) as u32);
 }
 
 #[test]
