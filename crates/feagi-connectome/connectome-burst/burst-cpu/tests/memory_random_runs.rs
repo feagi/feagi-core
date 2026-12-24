@@ -67,10 +67,10 @@ struct Naive {
     slots: Vec<Option<NaiveNeuron>>,
     clock: u32,
     next_birth: u32,
-    matched: u64,
-    evicted: u64,
-    no_room: u64,
-    blocked: u64,
+    matched: u32,
+    evicted: u32,
+    no_room: u32,
+    blocked: u32,
 }
 
 impl Naive {
