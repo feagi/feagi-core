@@ -325,12 +325,13 @@ fn unit_list(units: &[CorticalUnitSpawnRequest]) -> String {
 }
 
 /// For the person who started the run: who has the input, and what to do. `unit` is its place in the request.
-fn input_in_use(units: &[CorticalUnitSpawnRequest], unit: u8, used_by: &str) -> String {
+fn input_in_use(units: &[CorticalUnitSpawnRequest], unit: u8, used_by: Option<&str>) -> String {
     let input = units
         .get(usize::from(unit))
         .map_or_else(String::new, |unit| format!(" ({}, unit {})", unit.unit().definition().name, unit.group()));
+    let program = used_by.map_or_else(|| "A program without a name".to_owned(), |name| format!("The program \"{name}\""));
     format!(
-        "The program \"{used_by}\" already feeds this run's input{input}, so the run did not start. \
+        "{program} already feeds this run's input{input}, so the run did not start. \
          Stop that program, or give the run its own input area."
     )
 }
@@ -382,7 +383,7 @@ impl RemoteFeagiRuntime {
                     sleep(REGISTRATION_RETRY_PAUSE);
                 }
                 Err(ConnectionError::Refused(RegistrationRefusal::SensorInUse { unit, used_by, .. })) => {
-                    return Err(TrainerError::Runtime(input_in_use(&config.units, unit, used_by.as_ref().map_or("", |name| name.as_str()))));
+                    return Err(TrainerError::Runtime(input_in_use(&config.units, unit, used_by.as_ref().map(|name| name.as_str()))));
                 }
                 Err(error) => {
                     return Err(TrainerError::Runtime(format!(
