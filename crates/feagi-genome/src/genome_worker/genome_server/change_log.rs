@@ -1,5 +1,6 @@
 //! The record of genome changes: every successful edit, oldest dropped first
 
+use crate::genome_worker::genome_server::requests::categories::region::RegionType;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalAreaInfo, GroupMove};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
@@ -62,6 +63,41 @@ pub struct CreatedAreaParams {
     pub made_as: AreaOrigin,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CreatedRegionParams {
+    pub region_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_type: Option<RegionType>,
+    pub parent_id: Option<String>,
+    pub coordinate_2d: [i32; 2],
+    pub coordinate_3d: [i32; 3],
+    pub areas: Vec<CorticalIdentifierBase64>,
+    pub regions: Vec<String>,
+    pub designated_inputs: Vec<String>,
+    pub designated_outputs: Vec<String>,
+    pub port_encoding: BTreeMap<String, PortEncodingEntry>,
+}
+
+/// What an edit of a region changes. What isn't given stays
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RegionProperties {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinate_2d: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinate_3d: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub designated_inputs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub designated_outputs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_encoding: Option<BTreeMap<String, PortEncodingEntry>>,
+}
+
 /// A connectivity rule as it was made, including a seed that was rolled
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", content = "parameters", rename_all = "snake_case")]
@@ -91,6 +127,26 @@ pub enum GenomeChangeOperation {
     MoveIoGroups {
         moves: Vec<GroupMove>,
     },
+    CreateBrainRegion {
+        params: CreatedRegionParams,
+    },
+    UpdateBrainRegion {
+        region_id: String,
+        properties: RegionProperties,
+    },
+    /// With all that is in it
+    DeleteBrainRegion {
+        region_id: String,
+    },
+    /// What is in it goes to the region it is in
+    DeleteBrainRegionRaiseMembers {
+        region_id: String,
+    },
+    ChangeRegionMembership {
+        areas: Vec<CorticalIdentifierBase64>,
+        regions: Vec<String>,
+        to_region: String,
+    },
     /// Empty `mapping_data` deletes the mapping
     UpdateCorticalMapping {
         src_area_id: CorticalIdentifierBase64,
@@ -99,6 +155,28 @@ pub enum GenomeChangeOperation {
         /// The twin a memory input of this mapping plays back into
         #[serde(default, skip_serializing_if = "Option::is_none")]
         twin_cortical_id: Option<CorticalIdentifierBase64>,
+    },
+    /// The driver is made with the modulator if `made_driver`
+    CreateModulator {
+        modulator_id: String,
+        write: ModulatorInfo,
+        driver_cortical_id: CorticalIdentifierBase64,
+        made_driver: bool,
+    },
+    UpdateModulator {
+        modulator_id: String,
+        write: ModulatorInfo,
+    },
+    RenameModulator {
+        old_id: String,
+        new_id: String,
+    },
+    DeleteModulator {
+        modulator_id: String,
+        force: bool,
+    },
+    SetSimulationTimestep {
+        timestep_s: f64,
     },
     CreateMorphology {
         morphology_id: String,
@@ -129,10 +207,13 @@ pub struct AreaWithIncoming {
 #[serde(tag = "of", content = "value", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum ChangeSnapshot {
+    Timestep(f64),
     Rules(Vec<MappingRule>),
     AreaWithIncoming(AreaWithIncoming),
     Area(CorticalAreaInfo),
+    Region(RegionMembersEntry),
     Morphology(MorphologyDefinition),
+    Modulator(ModulatorInfo),
     Areas(BTreeMap<String, CorticalAreaInfo>),
 }
 

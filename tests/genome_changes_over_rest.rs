@@ -253,11 +253,6 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
         assert!(start.elapsed() < std::time::Duration::from_secs(60), "{}", health());
     }
     let root = health()["brain_regions_root"].clone();
-    // A custom area can't go into the root region. Edits of regions are not recorded yet
-    let made = json!({"title": "P", "parent_region_id": root, "coordinate_2d": [50, 0], "coordinate_3d": [50, 0, 0]});
-    let (status, made) = call(address, "POST", "/v1/region/region", Some(&made), None);
-    assert_eq!(status, 200, "{made}");
-    let holder = made["region_id"].clone();
     let mut last = 0;
     // Makes one request, and gives its reply and the entries it added
     let mut edit = |method: &str, path: &str, body: Value| -> (u16, Value, Vec<Value>) {
@@ -280,7 +275,10 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
     let custom = "/v1/cortical_area/custom_cortical_area";
     let area = "/v1/cortical_area/cortical_area";
     let mapping = "/v1/cortical_mapping/mapping_properties";
+    let region = "/v1/region/region";
 
+    let holder = json!({"title": "P", "parent_region_id": root, "coordinate_2d": [50, 0], "coordinate_3d": [50, 0, 0]});
+    let holder = one("POST", region, holder, "create_brain_region").0["region_id"].clone();
     let new_area =
         |name: &str, x: i32| json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [x, 0, 0], "brain_region_id": holder});
     let (made, change) = one("POST", custom, new_area("A", 0), "create_cortical_areas");
@@ -317,6 +315,33 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
     });
     let (_, sensor) = one("POST", area, unit, "create_cortical_areas");
     assert_eq!(sensor["operation"]["params"][0]["area_type"], "IPU", "{sensor}");
+
+    let c = copy["operation"]["params"][0]["cortical_id"].clone();
+    let new_region = json!({"title": "R", "parent_region_id": root, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0], "areas": [c]});
+    let r = one("POST", region, new_region.clone(), "create_brain_region").0["region_id"].clone();
+    one("PUT", region, json!({"region_id": r, "title": "R2"}), "update_brain_region");
+    let moved = json!({"cortical_area_id": c, "region_id": holder});
+    one("PUT", "/v1/region/change_cortical_area_region", moved, "change_region_membership");
+    one("DELETE", region, json!({"region_id": r}), "delete_brain_region_raise_members");
+    let r = one("POST", region, new_region, "create_brain_region").0["region_id"].clone();
+    one("DELETE", "/v1/region/region_and_members", json!({"region_id": r}), "delete_brain_region");
+
+    let gate = json!({"type": "synaptic.gate", "magnitude_percent": 100.0, "effect_duration_bursts": 3, "rest_bursts": 0, "graded": false});
+    one("POST", "/v1/modulator/modulator?modulator_id=Door", gate.clone(), "create_modulator");
+    one("PUT", "/v1/modulator/modulator?modulator_id=Door", gate, "update_modulator");
+    one(
+        "PUT",
+        "/v1/modulator/rename",
+        json!({"old_modulator_id": "Door", "new_modulator_id": "Gate"}),
+        "rename_modulator",
+    );
+    one("DELETE", "/v1/modulator/modulator", json!({"modulator_id": "Gate"}), "delete_modulator");
+    one(
+        "POST",
+        "/v1/burst_engine/simulation_timestep",
+        json!({"simulation_timestep": 0.002}),
+        "set_simulation_timestep",
+    );
 
     let (_, change) = one("DELETE", area, json!({"cortical_id": a}), "delete_cortical_area");
     assert!(change["before"]["area"]["area_type"].is_string(), "{change}");
