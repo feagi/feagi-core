@@ -248,15 +248,12 @@ async fn run_genome_file_worker<FIQ: FeagiIndexQuantization, Uploads: UploadCall
     });
     // The worker waits for a command or a request, whichever comes first, and the channel that has one wakes it
     poll_fn(|context| {
-        match at_work.get() {
-            Some(Category::Files) => _ = file_requests.as_mut().poll(context),
-            Some(Category::Uploads) => _ = upload_requests.as_mut().poll(context),
-            None => {}
-        }
-        if at_work.get().is_none() {
+        // Each at most once: one that takes its next request in the same round, after yielding, would leave the others out
+        // for as long as its requests keep coming
+        if !matches!(at_work.get(), Some(Category::Uploads)) {
             _ = file_requests.as_mut().poll(context);
         }
-        if at_work.get().is_none() {
+        if !matches!(at_work.get(), Some(Category::Files)) {
             _ = upload_requests.as_mut().poll(context);
         }
         if at_work.get().is_none() && commands.as_mut().poll(context).is_ready() {
