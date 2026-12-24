@@ -22,6 +22,7 @@ use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::{CorticalSubType, CorticalTypedStorageOrGenerator};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use crate::data::genomes::storage::GenomeStorageLite;
+use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
@@ -551,6 +552,28 @@ fn a_mapping_refused_while_loading_is_named() {
     let refusal = ConnectomeReshapeError::<F>::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }.to_string();
     let text = error.to_string();
     assert!(text.starts_with("The mapping from ") && text.ends_with(&refusal), "{text}");
+}
+
+/// An entry the engine refuses takes the entries of its mapping that were added before it away again
+#[test]
+fn a_refused_entry_takes_the_earlier_entries_of_its_mapping_away() {
+    let (mut twice, ids) = builder_without_mappings(false, &[]);
+    map_all_to_all(&mut twice, ids.a, [2, 2, 2], ids.b, [3, 1, 2]);
+    let pair = CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b };
+    let mapping = twice.export_as_storage_genome_lite().mappings_voxel_to_voxel.remove(&pair).unwrap();
+    let mapping = mapping.convert_synaptogenesis(GenesisDensityGeneratorOnly::synaptogenesis_into_storage_or_generator);
+
+    let mut brain = TestBrain::new(genome_without_mappings(false, &[0]).0);
+    let before = brain.engine_counts();
+    brain.steps_sent();
+    brain.fates.send(Fate::RefuseAddAfter(1)).unwrap();
+    block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap_err();
+    block_on_thread(brain.designer.resume_connectome()).unwrap();
+    // The first entry and its removal; the refused one never reaches the engine
+    assert_eq!(brain.steps_sent(), 2);
+    assert_eq!(brain.engine_counts(), before);
+    brain.check_counts();
+    brain.stop();
 }
 
 fn genome_with_regions_only() -> (GenomeStorageLite<F>, BrainRegionID) {
