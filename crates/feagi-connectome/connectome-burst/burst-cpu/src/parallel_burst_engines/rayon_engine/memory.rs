@@ -70,6 +70,7 @@ pub(super) trait RayonMemoryModel: RayonNeuronModel + NMFeagiLegacyMemoryTrait {
     fn potentials_mut<FIQ: FeagiIndexQuantization>(
         data: &mut RayonDataNeuronMembranePotentialsCollection<FIQ>,
     ) -> &mut MemoryPotentialData<FIQ, Self>;
+    fn cortical<FIQ: FeagiIndexQuantization>(data: &RayonDataCorticalModelCollection<FIQ>) -> &MemoryCorticalData<FIQ, Self>;
     fn cortical_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonDataCorticalModelCollection<FIQ>) -> &mut MemoryCorticalData<FIQ, Self>;
 }
 
@@ -90,6 +91,10 @@ impl RayonMemoryModel for NMFeagiLegacyMemoryQuantStandard32Bit {
         data: &mut RayonDataNeuronMembranePotentialsCollection<FIQ>,
     ) -> &mut MemoryPotentialData<FIQ, Self> {
         &mut data.feagi_legacy_memory_32_bit
+    }
+
+    fn cortical<FIQ: FeagiIndexQuantization>(data: &RayonDataCorticalModelCollection<FIQ>) -> &MemoryCorticalData<FIQ, Self> {
+        &data.feagi_legacy_memory_32_bit
     }
 
     fn cortical_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonDataCorticalModelCollection<FIQ>) -> &mut MemoryCorticalData<FIQ, Self> {
@@ -276,25 +281,22 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonMemoryAreas<FIQ> {
 
 //region Saved with the brain
 
+/// A count of an area as the reports carry it, which stops at the highest `u32`
+pub(super) fn count_as_reported(count: impl QuantizedUnsignedIntegerTrait) -> u32 {
+    u32::try_from(count.quant_to_u64_unchecked()).unwrap_or(u32::MAX)
+}
+
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
-    /// A memory area with its counters and learning switch, whichever its quantization. None if there is no such memory area
-    pub(super) fn memory_saved(
+    /// A memory area with its counters and learning switch. None if there is no such memory area. The area must be of the quantization
+    /// `NM`, as `kind_of` says
+    #[allow(clippy::type_complexity)]
+    pub(super) fn memory_saved<NM: RayonMemoryModel>(
         &self,
         memory: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    ) -> Option<(&RayonMemoryArea<FIQ>, &MemoryCounters, bool)> {
-        let kind = self.memory_areas.kind_of(memory)?;
+    ) -> Option<(&RayonMemoryArea<FIQ>, &MemoryCounters<NM::NeuronCount>, bool)> {
         let area = self.memory_areas.find(memory)?;
-        let (counters, is_frozen) = match kind {
-            NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
-                let saved = &self
-                    .cortical_model_data
-                    .feagi_legacy_memory_32_bit
-                    .get(area.cortical_quant_index)?
-                    .internal;
-                (&saved.counters, saved.is_learning_frozen)
-            }
-        };
-        Some((area, counters, is_frozen))
+        let saved = &NM::cortical(&self.cortical_model_data).get(area.cortical_quant_index)?.internal;
+        Some((area, &saved.counters, saved.is_learning_frozen))
     }
 }
 
@@ -719,7 +721,11 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
     }
 
     /// After a load or an add: the index, the list and the counts from the neurons alone
-    pub(super) fn rebuild<NM: NMFeagiLegacyMemoryTrait>(&mut self, neurons: &MemoryNeuronData<FIQ, NM>, counters: &mut MemoryCounters) {
+    pub(super) fn rebuild<NM: NMFeagiLegacyMemoryTrait>(
+        &mut self,
+        neurons: &MemoryNeuronData<FIQ, NM>,
+        counters: &mut MemoryCounters<NM::NeuronCount>,
+    ) {
         let mut slots: SharedMemoryNeurons<'_, FIQ, NM> = SharedMemoryNeurons {
             neurons,
             start: self.model_neuron_start,

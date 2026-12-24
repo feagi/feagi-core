@@ -48,13 +48,13 @@ fn page_of<T: Copy>(items: &mut [T], skip: u32, most: usize, order: impl Fn(&T, 
 struct Memories<'a, FIQ: FeagiIndexQuantization, NM: RayonMemoryModel> {
     neurons: &'a MemoryNeuronData<FIQ, NM>,
     area: &'a RayonMemoryArea<FIQ>,
-    counters: &'a MemoryCounters,
+    counters: &'a MemoryCounters<NM::NeuronCount>,
 }
 
 impl<'a, FIQ: FeagiIndexQuantization, NM: RayonMemoryModel> Memories<'a, FIQ, NM> {
     /// `area` must be of the quantization `NM`, as `kind_of` says
     fn of(data: &'a RayonConnectome<FIQ>, area: Area<FIQ>) -> Option<Self> {
-        let (area, counters, _) = data.memory_saved(area)?;
+        let (area, counters, _) = data.memory_saved::<NM>(area)?;
         Some(Self {
             neurons: NM::neurons(&data.neuron_model_data),
             area,

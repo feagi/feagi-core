@@ -373,7 +373,7 @@ impl Brain {
     }
 
     /// The counters of a memory area, as they are saved with the brain
-    fn counters(&mut self, memory: &Memory) -> MemoryCounters {
+    fn counters(&mut self, memory: &Memory) -> MemoryCounters<u32> {
         let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
         let index = NeuronModelCorticalQuantIndex::<u16>::quant_from_usize_unchecked(memory.ordinal);
         data.cortical_model_data.feagi_legacy_memory_32_bit.get(index).unwrap().internal.counters
@@ -794,7 +794,7 @@ fn a_closed_formation_creates_nothing_but_known_patterns_still_fire_and_everythi
 
 //region The same result on any number of threads
 
-type Trace = Vec<(Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters>)>;
+type Trace = Vec<(Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters<u32>>)>;
 
 /// A source of 10,000 neurons, and two memory areas, one of which watches the other
 fn threaded_trace() -> Trace {
@@ -837,7 +837,7 @@ fn memory_neurons_counters_and_fires_are_the_same_on_1_2_and_8_threads() {
 }
 
 /// Every burst: what the first twin fired, how many twins fired the same, and the counters and replay blocks of the memory area
-type ManyTwinsTrace = Vec<(Vec<usize>, usize, MemoryCounters, Option<(usize, usize)>)>;
+type ManyTwinsTrace = Vec<(Vec<usize>, usize, MemoryCounters<u32>, Option<(usize, usize)>)>;
 
 /// A memory area of 3 bursts with four twins of a source of 5,000 neurons. It makes a neuron in every burst, so that in the end it
 /// has enough slots for each twin to be replayed by a task of its own, and each window is packed in several parts
@@ -1481,7 +1481,7 @@ fn a_refused_step_leaves_the_circuit_as_it_was_and_the_twin_works_on() {
     assert!(plain == refused);
 }
 
-type TwinTrace = Vec<(Vec<usize>, Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters>)>;
+type TwinTrace = Vec<(Vec<usize>, Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters<u32>>)>;
 
 /// A source and a twin of 10,000 neurons, so that the frames are made in several parts. A memory area of 3 bursts has the
 /// twin, and a second one watches it
@@ -1601,3 +1601,12 @@ fn the_old_recordings_with_twin_fires_give_the_same_twin_fires_one_burst_later()
 }
 
 //endregion
+
+#[test]
+fn counts_that_do_not_fit_the_other_number_type_are_refused() {
+    let few = MemoryCounters::<u32> { in_use: 3, long_term: 2, matched: 70_000, ..Default::default() };
+    let narrow = few.requantize::<u16>().expect("the counts fit");
+    assert_eq!((narrow.in_use, narrow.long_term, narrow.matched), (3_u16, 2, 70_000));
+    let many = MemoryCounters::<u32> { in_use: 70_000, ..Default::default() };
+    assert!(many.requantize::<u16>().is_err());
+}

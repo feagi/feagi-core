@@ -2,11 +2,14 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::parallel_burst_engines::rayon_engine::memory::{count_as_reported, RayonMemoryModel};
 use burst_basis::connectome_editing::{
     ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditQueryMemoryArea, ConnectomeEditResultantQueryMemoryArea, ConnectomeEditStep,
     MemoryAreaReport,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -14,10 +17,17 @@ type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAr
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// None if there is no such area, or it is not a memory area
     pub(super) fn memory_area_report(&self, area: Area<FIQ>) -> Option<MemoryAreaReport> {
-        let (area, counters, is_learning_frozen) = self.memory_saved(area)?;
+        match self.memory_areas.kind_of(area)? {
+            NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => self.memory_area_report_of::<NMFeagiLegacyMemoryQuantStandard32Bit>(area),
+        }
+    }
+
+    /// The area must be of the quantization `NM`, as `kind_of` says
+    fn memory_area_report_of<NM: RayonMemoryModel>(&self, area: Area<FIQ>) -> Option<MemoryAreaReport> {
+        let (area, counters, is_learning_frozen) = self.memory_saved::<NM>(area)?;
         Some(MemoryAreaReport {
-            memories: counters.in_use,
-            long_term: counters.long_term,
+            memories: count_as_reported(counters.in_use),
+            long_term: count_as_reported(counters.long_term),
             // An area with more slots than this can't be added
             slots: area.slots as u32,
             evicted: counters.evicted,

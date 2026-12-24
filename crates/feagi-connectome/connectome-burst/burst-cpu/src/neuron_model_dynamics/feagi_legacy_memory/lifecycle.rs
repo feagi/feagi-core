@@ -26,6 +26,9 @@ pub trait MemoryNeuronDynamics {
 
     /// True if the neuron fires in this burst. Moves every pending fire one burst closer. Call it once per burst
     fn take_due_fire(&mut self) -> bool;
+
+    /// False if created at clock value `burst` or in the 65,535 bursts after it: such a fire may be of the slot's previous neuron
+    fn was_created_before(&self, burst: u32) -> bool;
 }
 
 impl<NM: NMFeagiLegacyMemoryTrait> MemoryNeuronDynamics for MemoryNeuron<NM> {
@@ -44,6 +47,11 @@ impl<NM: NMFeagiLegacyMemoryTrait> MemoryNeuronDynamics for MemoryNeuron<NM> {
         let is_due = self.due_fires & 1 != 0;
         self.due_fires >>= 1;
         is_due
+    }
+
+    #[inline]
+    fn was_created_before(&self, burst: u32) -> bool {
+        self.created.wrapping_sub(burst) > u16::MAX as u32
     }
 }
 
@@ -141,16 +149,19 @@ pub struct MemoryArea<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTr
     index: PatternIndex<'a, FIQ>,
     /// Slots of the short-term neurons. The first `short_term_listed` entries count. Order doesn't matter
     short_term: &'a mut [FIQ::NeuronIndexCountQuant],
-    counters: &'a mut MemoryCounters,
+    counters: &'a mut MemoryCounters<NM::NeuronCount>,
     model: PhantomData<NM>,
 }
 
 impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeuronSlots<FIQ, NM> + ?Sized> MemoryArea<'a, FIQ, NM, S> {
-    /// The most slots an area can have: every slot needs an index below the one that marks a free table entry, and the counters are `u32`
+    /// The most slots an area can have: every slot needs an index below the one that marks a free table entry, the model's count type must
+    /// hold the number of neurons, and the counters keep slot numbers as `u32`
     pub const MOST_SLOTS: usize = {
         let index = <FIQ::NeuronIndexCountQuant as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE;
-        if index < u32::MAX as usize {
-            index
+        let count = <NM::NeuronCount as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE;
+        let held = if index < count { index } else { count };
+        if held < u32::MAX as usize {
+            held
         } else {
             u32::MAX as usize - 1
         }
@@ -162,7 +173,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
         neurons: &'a mut S,
         index: PatternIndex<'a, FIQ>,
         short_term: &'a mut [FIQ::NeuronIndexCountQuant],
-        counters: &'a mut MemoryCounters,
+        counters: &'a mut MemoryCounters<NM::NeuronCount>,
     ) -> Option<Self> {
         let slots = neurons.len();
         if slots > Self::MOST_SLOTS || short_term.len() < slots || index.table_len() < PatternIndex::<FIQ>::table_length(slots) {
@@ -209,7 +220,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
         }
         self.unlist(slot);
         self.neurons.neuron_mut(slot).state = MemoryNeuronState::LongTerm;
-        self.counters.long_term += 1;
+        self.counters.long_term += NM::NeuronCount::QUANT_ONE;
         true
     }
 
@@ -227,8 +238,8 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
         self.index.clear();
         let slots = self.neurons.len() as u32;
         let mut listed = 0u32;
-        let mut in_use = 0u32;
-        let mut long_term = 0u32;
+        let mut in_use = NM::NeuronCount::QUANT_ZERO;
+        let mut long_term = NM::NeuronCount::QUANT_ZERO;
         let mut high_water = 0u32;
         let mut lowest_free = None;
         for place in 0..slots {
@@ -243,9 +254,9 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
                     self.short_term[listed as usize] = slot;
                     listed += 1;
                 }
-                MemoryNeuronState::LongTerm => long_term += 1,
+                MemoryNeuronState::LongTerm => long_term += NM::NeuronCount::QUANT_ONE,
             }
-            in_use += 1;
+            in_use += NM::NeuronCount::QUANT_ONE;
             high_water = place + 1;
             self.index.insert(slot, neuron.pattern);
         }
@@ -266,7 +277,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
             let neuron = self.neurons.neuron_mut(slot);
             if neuron.lifespan >= threshold {
                 neuron.state = MemoryNeuronState::LongTerm;
-                self.counters.long_term += 1;
+                self.counters.long_term += NM::NeuronCount::QUANT_ONE;
             } else {
                 self.short_term[kept] = slot;
                 kept += 1;
@@ -325,7 +336,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
             Some(most) => usize::try_from(most.quant_to_u64_unchecked()).unwrap_or(usize::MAX).min(slots),
             None => slots,
         };
-        if self.counters.in_use as usize >= limit {
+        if self.counters.in_use.quant_to_usize() >= limit {
             if !settings.makes_room {
                 self.counters.no_room = self.counters.no_room.saturating_add(1);
                 return MemoryStepOutcome::NoRoom;
@@ -365,7 +376,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
         let listed = self.counters.short_term_listed as usize;
         self.short_term[listed] = slot;
         self.counters.short_term_listed += 1;
-        self.counters.in_use += 1;
+        self.counters.in_use += NM::NeuronCount::QUANT_ONE;
         self.counters.slots_high_water = self.counters.slots_high_water.max(slot.quant_to_usize() as u32 + 1);
         MemoryStepOutcome::Created(slot)
     }
@@ -447,11 +458,11 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
         let neurons = &*self.neurons;
         self.index.remove(slot, neuron.pattern, |other| neurons.neuron(other).pattern);
         if neuron.is_long_term() {
-            self.counters.long_term -= 1;
+            self.counters.long_term -= NM::NeuronCount::QUANT_ONE;
         } else {
             self.unlist(slot);
         }
-        self.counters.in_use -= 1;
+        self.counters.in_use -= NM::NeuronCount::QUANT_ONE;
         self.counters.lowest_free_slot = self.counters.lowest_free_slot.min(slot.quant_to_usize() as u32);
         *self.neurons.neuron_mut(slot) = MemoryNeuron::default();
         on_removed(MemoryNeuronRemoved {

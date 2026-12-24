@@ -6,7 +6,7 @@ use crate::neuron_model_dynamics::feagi_legacy_memory::replay::NO_REPLAY_BLOCK;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
-use crate::parallel_burst_engines::rayon_engine::memory::{PatternFire, RayonMemoryAreas, RayonMemoryModel, RayonMemoryReplay};
+use crate::parallel_burst_engines::rayon_engine::memory::{count_as_reported, PatternFire, RayonMemoryAreas, RayonMemoryModel, RayonMemoryReplay};
 use crate::shared_structs::InverseOutgoingConnectionCount;
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -61,7 +61,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             .ok_or(ConnectomeReshapeError::UnknownFailure)?
             .internal
             .counters;
-        let memories = counters.in_use;
+        let memories = count_as_reported(counters.in_use);
 
         //region The neurons, and what is known of them
         let own = memory.model_neuron_start..memory.model_neuron_start + memory.slots;
