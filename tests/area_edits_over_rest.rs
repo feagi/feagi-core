@@ -967,6 +967,27 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
         };
         let others = synapses() - 160;
         let name = unit_area()["cortical_name"].clone();
+        let wanted_type = if cortical_type == "IPU" { "sensory" } else { "motor" };
+        let (_, geometry) = call(address, "GET", "/v1/cortical_area/cortical_area/geometry", None);
+        assert_eq!((&unit_area()["cortical_type"], &geometry[id]["cortical_type"]), (&json!(wanted_type), &json!(wanted_type)));
+        let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": id})));
+        let (_, many) = call(address, "POST", "/v1/cortical_area/multi/cortical_area_properties", Some(&json!({"cortical_id_list": [id]})));
+        assert_eq!(made["areas"][0]["area_type"], json!(cortical_type), "{made}");
+        assert_eq!(properties["area_type"], json!(cortical_type), "{properties}");
+        assert_eq!(many[id]["area_type"], json!(cortical_type), "{many}");
+        assert_eq!(unit_area()["area_type"], json!(cortical_type));
+        // What was read is taken when sent back, and the core's word is refused, for one area and for one of several
+        let core_word = if cortical_type == "IPU" { "Sensory" } else { "Motor" };
+        for (area_type, wanted) in [(cortical_type, 200), (core_word, 400)] {
+            let keys = json!({"area_type": area_type, "cortical_type": wanted_type});
+            let mut one = keys.clone();
+            one["cortical_id"] = json!(id);
+            let (status, reply) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&one));
+            assert_eq!(status, wanted, "{reply}");
+            let several = json!({"cortical_id_list": [id], id: keys});
+            let (status, reply) = call(address, "PUT", "/v1/cortical_area/multi/cortical_area", Some(&several));
+            assert_eq!(status, wanted, "{reply}");
+        }
         // The last one is as large as the first was, but split among two devices
         for (devices, per_device, size) in [(1, [2, 1, 5], [2, 1, 5]), (1, [8, 1, 10], [8, 1, 10]), (2, [2, 1, 10], [4, 1, 10])] {
             let (status, resized) = ask(devices, per_device);

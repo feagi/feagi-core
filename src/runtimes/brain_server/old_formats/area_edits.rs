@@ -22,6 +22,8 @@ use serde::de::value::StringDeserializer;
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
+use super::area_words;
+
 /// The requester of the genome's cortical areas, which the edits are sent on with
 pub type CorticalAreas = FeagiCategoryRequester<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>;
 
@@ -403,12 +405,16 @@ async fn edit_area(genome: &mut CorticalAreas, sent: SentAreaEdit) -> Result<Cor
     let SentAreaEdit { cortical_id, mut changes, others } = sent;
     // The area is only read if something may have to be left out. If it can't be read, the edit goes on as sent, and the genome says why
     let read = others.iter().any(|(key, value)| !asks_nothing(key, value)) || gives_setting_of_some_kinds(&changes);
-    let info = if read {
+    let mut info = if read {
         let message = CreateCorticalAreaPropertiesFeagiRequestMessage::new(CorticalAreaIdOnly { cortical_id });
         genome.request(message).await.ok().and_then(Result::ok).map(|response| response.info)
     } else {
         None
     };
+    // Old programs send back what they read, in their words
+    if let Some(info) = &mut info {
+        area_words::of_area(info);
+    }
     if let Some(info) = &info {
         drop_held_settings(&mut changes, info);
     }
@@ -441,7 +447,8 @@ async fn edit_areas(genome: &mut CorticalAreas, sent: SentMultiAreaEdit) -> Resu
     } else {
         None
     };
-    let infos = infos.unwrap_or_default();
+    let mut infos = infos.unwrap_or_default();
+    infos.values_mut().for_each(area_words::of_area);
 
     for (id, info) in &infos {
         if let Some(Ok(own)) = own.get_mut(id.as_str()) {

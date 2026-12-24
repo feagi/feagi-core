@@ -3,6 +3,7 @@
 //! edit. Nothing else depends on it
 
 mod area_edits;
+mod area_words;
 mod body_and_query;
 mod refusals;
 mod replies;
