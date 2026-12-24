@@ -39,26 +39,24 @@ fn areas_by_id<FIQ: FeagiIndexQuantization>(
 pub(super) fn record_created_areas(
     changes: &mut ChangeLog,
     group_id: Option<GenomeChangeID>,
-    area_type: &str,
-    areas: Vec<CorticalAreaInfo>,
-    made_as: impl Fn(&CorticalAreaInfo) -> AreaOrigin,
+    areas: Vec<(CorticalAreaInfo, AreaOrigin)>,
 ) {
     if areas.is_empty() {
         return;
     }
     let params = areas
         .iter()
-        .map(|info| CreatedAreaParams {
+        .map(|(info, made_as)| CreatedAreaParams {
             cortical_id: info.cortical_id,
             name: info.cortical_name.clone(),
             dimensions: info.cortical_dimensions,
             position: info.coordinates_3d,
             position_2d: info.coordinates_2d,
-            area_type: area_type.to_string(),
-            region_id: info.parent_region_id.clone().unwrap_or_default(),
-            made_as: made_as(info),
+            region_id: info.parent_region_id.clone(),
+            made_as: made_as.clone(),
         })
         .collect();
+    let areas: Vec<CorticalAreaInfo> = areas.into_iter().map(|(info, _)| info).collect();
     let after = match <[CorticalAreaInfo; 1]>::try_from(areas) {
         Ok([area]) => ChangeSnapshot::Area(area),
         Err(areas) => ChangeSnapshot::Areas(areas.into_iter().map(|info| (info.cortical_id.as_str().to_string(), info)).collect()),

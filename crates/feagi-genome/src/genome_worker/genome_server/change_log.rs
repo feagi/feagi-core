@@ -55,9 +55,8 @@ pub struct CreatedAreaParams {
     pub dimensions: [u32; 3],
     pub position: [i32; 3],
     pub position_2d: [i32; 2],
-    /// `IPU`, `OPU`, `Custom` or `Memory`
-    pub area_type: String,
-    pub region_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_id: Option<String>,
     #[serde(flatten)]
     pub made_as: AreaOrigin,
 }
