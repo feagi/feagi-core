@@ -47,16 +47,28 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
 
     let (old_edit_requester, _old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(OLD_EDIT_QUEUE_LENGTH);
 
-    let file_builder = GenomeFileWorkerBuilder::<FIQ>::new(None);
-    let (genome_file_requester, genome_file_responder) = file_builder.spawn_related_channel_pairs();
-    let (mut genome_files, ()) = file_builder.build_worker(&spawner, (genome_file_responder, genome_copy_requester)).unwrap();
+    // No genome is loaded here, so the other ends of what a load needs only have to be there
+    let neural_processor = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
+        initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ).unwrap(),
+        initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ).unwrap(),
+        engine_init_parameters: CPURayonBurstEngineInitParameters { run_seed: 0, ..Default::default() },
+        neuron_io: None,
+    };
+    let (_, (connectome, _connectome_responder)) = neural_processor.spawn_related_channel_pairs();
+    let (steps, _step_responder) = create_load_step_channels::<FIQ>();
+    let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
+    let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+
+    let file_builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
+    let ((genome_file_requester, genome_file_responder), (upload_requester, upload_responder)) = file_builder.spawn_related_channel_pairs();
+    let (mut genome_files, ()) = file_builder.build_worker(&spawner, (genome_file_responder, upload_responder, genome_copy_requester, loading)).unwrap();
 
     // The genome manager would say that the brain runs, without which nothing is saved
     let (state_notifier, state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
     state_notifier.notify(BrainAccess::Running);
 
     let configurables = (
-        GenomeFileRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
+        (GenomeFileRequestCategory::EMPTY_CONFIGURABLES.unwrap(), GenomeUploadRequestCategory::EMPTY_CONFIGURABLES.unwrap()),
         OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         GenomeManagerConfigurables::without_configurables(),
         SystemRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
@@ -64,7 +76,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     );
     let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, OldFormats>::new(address)
         .with_refusals(BrainRefusals::new(state_listener))
-        .build_worker(&spawner, ((genome_file_requester, old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
+        .build_worker(&spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
         .unwrap();
 
     // Answers the health check as the brain server worker does

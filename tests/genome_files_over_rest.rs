@@ -91,7 +91,7 @@ impl Brain {
             zenoh_configuration: zenoh.build().unwrap(),
             initial_genome: genome,
             run_seed: 0,
-            data_folder,
+            data_folder, built_in_genomes: Default::default(),
         };
         let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
         let start = Instant::now();

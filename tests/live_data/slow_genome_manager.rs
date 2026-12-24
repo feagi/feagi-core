@@ -172,6 +172,8 @@ fn an_agent_registers_again_when_the_areas_changed() {
     FeagiChannelTransmitter::try_send(&stand.answers, answer(0, UnitAreasAnswerKind::AreasChanged))
         .ok()
         .unwrap();
+    // The worker confirms that it ended the registrations, then releases them and asks again
+    assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::AreasChangedSeen), 0);
     let mut asked = [stand.next_question(), stand.next_question()];
     asked.sort_by_key(|question| question.kind == UnitAreasQuestionKind::Find);
     assert_eq!((asked[0].kind, asked[0].number), (UnitAreasQuestionKind::Release, first));

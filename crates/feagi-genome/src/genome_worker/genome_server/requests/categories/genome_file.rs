@@ -7,7 +7,7 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 /// Why a file request wasn't carried out. In all cases but `EngineGone` the brain is as it was
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum GenomeFileError {
-    #[error("The engine doesn't answer any more, so there is no brain. Restart FEAGI")]
+    #[error("The neural engine doesn't answer any more, so there is no brain. Restart FEAGI")]
     EngineGone,
     #[error("There is no brain, as the last load failed. Load a brain")]
     NoGenome,
@@ -31,10 +31,64 @@ impl FeagiMessageError for GenomeFileError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
+/// The part of a genome that the engine could not build
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum GenomePart {
+    #[error("brain region")]
+    BrainRegion,
+    #[error("cortical area")]
+    CorticalArea,
+    #[error("connection")]
+    Connection,
+    #[error("memory input")]
+    MemoryInput,
+    #[error("learned connection")]
+    LearnedConnection,
+    #[error("modulators")]
+    Modulators,
+    #[error("start")]
+    Start,
+    #[error("brain")]
+    Brain,
+}
+
+/// Why a genome was not loaded
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum GenomeLoadError {
+    #[error("This is not a brain file. Choose another file. The brain is unchanged")]
+    NotAGenome,
+    #[error("The file is damaged. Download or copy it again, or convert the original again. The brain is unchanged")]
+    FileDamaged,
+    #[error("The file has layout {found} and this FEAGI reads {expected}. Update FEAGI, or convert the original again. The brain is unchanged")]
+    UnsupportedVersion { found: u16, expected: u16 },
+    #[error("The file was made for index size {found} and this FEAGI uses {expected}. Convert the original again. The brain is unchanged")]
+    WrongIndexSize { found: u8, expected: u8 },
+    #[error("This is a Genome+ file, which can't be loaded yet. The brain is unchanged")]
+    IsAGenomePlus,
+    #[error("The file has no cortical areas. Choose another file. The brain is unchanged")]
+    GenomeWithoutCorticalAreas,
+    #[error("The file is larger than the limit of 16 MB. The brain is unchanged")]
+    FileTooLarge,
+    #[error("This FEAGI has no such built-in brain. Upload a file instead. The brain is unchanged")]
+    BuiltInGenomeMissing,
+    #[error("The brain is too big: it needs more than the {limit_mb} MB of memory it may use. No brain is running now. Load a smaller brain")]
+    BrainTooLarge { limit_mb: u64 },
+    #[error("The brain could not be built, at the step `{part}`. There is no brain now. Load another brain. The log has the reason")]
+    BuildFailed { part: GenomePart },
+    #[error("The neural engine doesn't answer any more, so there is no brain. Restart FEAGI")]
+    EngineGone,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl FeagiMessageError for GenomeLoadError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 define_request_message_category! {
     category_name: "GenomeFile",
     base_path: "v1/genome",
-    category_description: "Saving and downloading the running genome as a genome file",
+    category_description: "Loading, saving and downloading brains as files",
     read: {
         "Download": {
             path: "download",
@@ -56,6 +110,26 @@ define_request_message_category! {
         },
     },
     create: {
+        "UploadBarebones": {
+            path: "upload/barebones",
+            description: "Load the smallest built-in brain",
+            alloc_only: true,
+            response: {
+                cortical_area_count: u32,
+                brain_region_count: u32,
+            },
+            error: GenomeLoadError,
+        },
+        "UploadEssential": {
+            path: "upload/essential",
+            description: "Load the essential built-in brain",
+            alloc_only: true,
+            response: {
+                cortical_area_count: u32,
+                brain_region_count: u32,
+            },
+            error: GenomeLoadError,
+        },
         "Save": {
             path: "save",
             description: "Save the running genome to a genome file on FEAGI's computer",

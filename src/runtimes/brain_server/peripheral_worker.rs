@@ -171,6 +171,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     /// The frames that input is made of
     waiting_frames: Vec<(NonZeroU32, u32)>,
     outputs_changed: bool,
+    /// `AreasChanged` was read, and the genome manager waits to hear so
+    must_confirm_areas_changed: bool,
     /// If the burst loop was told to say what it used, and what fired
     is_watching: bool,
     /// A burst ran since a stimulus was passed on, but did not use it. A pause too short to be reported may have thrown it
@@ -218,6 +220,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         waiting_input: WaitingInput::default(),
         waiting_frames: Vec::new(),
         outputs_changed: false,
+        must_confirm_areas_changed: false,
         is_watching: false,
         must_ask_again: false,
         last_input: 0,
@@ -338,6 +341,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             return false;
         }
         let mut busy = false;
+        if self.must_confirm_areas_changed {
+            let question = UnitAreasQuestion { kind: UnitAreasQuestionKind::AreasChangedSeen, ..UnitAreasQuestion::default() };
+            // Tried again if there is no room
+            if self.unit_areas.questions.try_send(question).is_ok() {
+                self.must_confirm_areas_changed = false;
+                busy = true;
+            }
+        }
         while let Some(session) = self.ended_sessions.last() {
             let question = UnitAreasQuestion {
                 number: session.get(),
@@ -395,6 +406,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             busy = true;
             if answer.kind == UnitAreasAnswerKind::AreasChanged {
                 self.end_all_registrations();
+                self.must_confirm_areas_changed = true;
                 continue;
             }
             if answer.kind == UnitAreasAnswerKind::Stimulate {

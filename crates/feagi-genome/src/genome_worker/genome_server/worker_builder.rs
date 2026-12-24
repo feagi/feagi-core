@@ -3,6 +3,7 @@ use crate::genome_worker::genome_server::requests::categories::genome::FeagiGeno
 use crate::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use crate::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use crate::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
+use crate::genome_worker::genome_load::LoadStepResponder;
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::genome_worker::genome_server::genome_copy::GenomeCopyResponder;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
@@ -37,6 +38,7 @@ pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     genome_copies: Option<GenomeCopyResponder<FIQ>>,
     state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
     saving_signal: Option<FeagiSignalListenerStd<bool>>,
+    load_steps: Option<(LoadStepResponder<FIQ>, FeagiSignalNotifierStd<()>)>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
@@ -50,6 +52,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
             genome_copies: None,
             state_signal: None,
             saving_signal: None,
+            load_steps: None,
         }
     }
 
@@ -83,6 +86,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
     /// Also reports the genome as being saved while the signal says so
     pub fn with_saving_signal(mut self, saving_signal: FeagiSignalListenerStd<bool>) -> Self {
         self.saving_signal = Some(saving_signal);
+        self
+    }
+
+    /// Also swaps brains for whoever loads a genome, and signals when the old one is gone
+    pub fn with_load_steps(mut self, steps: LoadStepResponder<FIQ>, old_brain_gone: FeagiSignalNotifierStd<()>) -> Self {
+        self.load_steps = Some((steps, old_brain_gone));
         self
     }
 
@@ -133,9 +142,10 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         let genome_copies = self.genome_copies;
         let state_signal = self.state_signal;
         let saving_signal = self.saving_signal;
+        let load_steps = self.load_steps;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let handle = spawner.spawn_worker(move || {
-            let start = GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, saving_signal };
+            let start = GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, saving_signal, load_steps };
             run_genome_manager::<FIQ>(cmd_responder, responders, start)
         }).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))
