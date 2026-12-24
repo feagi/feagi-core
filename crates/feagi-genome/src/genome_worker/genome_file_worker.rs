@@ -110,6 +110,10 @@ async fn run_genome_file_worker<FIQ: FeagiIndexQuantization>(
     let mut files = GenomeFiles::<FIQ> { genome, data_folder, file_name: String::new() };
     let mut requests = pin!(async {
         while responder.async_process_next(async |request: GenomeFileRequests| files.answer(request).await).await.is_ok() {}
+        // Only `Stop`, or the end of the command channel, ends the worker. A worker that ends because nobody can send requests
+        // any more can miss a `Stop` published while its command responder is dropped, and the sender then waits forever
+        // (the TODO at the top of `feagi_worker.rs`)
+        core::future::pending::<()>().await;
     });
     // The worker waits for a command or a request, whichever comes first, and the channel that has one wakes it
     poll_fn(|context| {
