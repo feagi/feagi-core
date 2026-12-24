@@ -58,7 +58,7 @@ impl Brain {
         found.unwrap_or_else(|| panic!("no {cortical_type} in {body}")).0.clone()
     }
 
-    fn sensor(&self) -> String {
+    pub fn sensor(&self) -> String {
         self.area_of_type("IPU")
     }
 

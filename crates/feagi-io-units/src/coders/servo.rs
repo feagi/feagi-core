@@ -26,7 +26,13 @@ pub struct ServoState {
     target: f32,
     speed: f32,
     speed_set: bool,
+    step: f32,
+    fired: u8,
 }
+
+const FIRED_ABSOLUTE: u8 = 1;
+const FIRED_INCREMENTAL: u8 = 2;
+const FIRED_SPEED: u8 = 4;
 
 impl ServoState {
     pub const fn new() -> Self {
@@ -34,6 +40,8 @@ impl ServoState {
             target: START_TARGET,
             speed: START_SPEED,
             speed_set: false,
+            step: 0.0,
+            fired: 0,
         }
     }
 
@@ -45,6 +53,26 @@ impl ServoState {
     /// The speed limit, 0 to 1. It is 0 until the channel has had any activity.
     pub const fn speed(&self) -> f32 {
         self.speed
+    }
+
+    /// The absolute area fired for this channel in the last burst.
+    pub const fn absolute_fired(&self) -> bool {
+        self.fired & FIRED_ABSOLUTE != 0
+    }
+
+    /// The incremental area fired for this channel in the last burst.
+    pub const fn incremental_fired(&self) -> bool {
+        self.fired & FIRED_INCREMENTAL != 0
+    }
+
+    /// The speed area fired for this channel in the last burst.
+    pub const fn speed_fired(&self) -> bool {
+        self.fired & FIRED_SPEED != 0
+    }
+
+    /// How far the incremental area moved the target in the last burst.
+    pub const fn step(&self) -> f32 {
+        self.step
     }
 
     /// Whether the speed area has fired at least once.
@@ -164,6 +192,17 @@ impl ServoLayout {
             let [absolute, forward, backward, speed] = columns else { continue };
             let has_incremental = forward.has_voxels() || backward.has_voxels();
             let has_speed = speed.has_voxels();
+            state.step = 0.0;
+            state.fired = 0;
+            if absolute.has_voxels() {
+                state.fired |= FIRED_ABSOLUTE;
+            }
+            if has_incremental {
+                state.fired |= FIRED_INCREMENTAL;
+            }
+            if has_speed && self.speed_depth.is_some() {
+                state.fired |= FIRED_SPEED;
+            }
             if !absolute.has_voxels() && !has_incremental && !has_speed {
                 continue;
             }
@@ -181,7 +220,9 @@ impl ServoLayout {
                 } else {
                     0.0
                 };
-                state.target = (state.target + (up - down) * self.step).clamp(0.0, 1.0);
+                let before = state.target;
+                state.target = (before + (up - down) * self.step).clamp(0.0, 1.0);
+                state.step = state.target - before;
             }
             if let Some(speed_depth) = self.speed_depth {
                 if has_speed {

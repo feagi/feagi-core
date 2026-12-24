@@ -171,7 +171,7 @@ impl<Link> AgentRegistry<Link> {
         session: NonZeroU32,
         areas: Vec<AgentArea<Link>>,
     ) -> Result<Vec<RegisteredAgent<Link>>, TooManyAgents> {
-        let is_replaced = |agent: &RegisteredAgent<Link>| agent.id == id || agent.node_id == node_id;
+        let is_replaced = |agent: &RegisteredAgent<Link>| agent.id.is_same_name(&id) || agent.node_id == node_id;
         if self.agents.iter().filter(|agent| !is_replaced(agent)).count() >= MAX_AGENTS {
             return Err(TooManyAgents);
         }

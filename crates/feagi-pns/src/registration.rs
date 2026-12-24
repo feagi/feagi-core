@@ -3,6 +3,7 @@
 use crate::frames::{areas_bytes, FRAME_VERSION};
 use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
+pub use feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
 use feagi_io_units::{CorticalUnitSpawnRequest, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
@@ -22,55 +23,12 @@ pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
 const _: () = assert!(MAX_REGISTRATION_BYTES > MAX_AREAS_OF_AGENT * (2 + 8 + 2 * 3 * 5) + 16);
 
 const _: () =
-    assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + 64);
+    assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + FeagiAgentIdentifier::MAX_BYTES + 48);
 
 /// The ID of a cortical area, as the brain writes it
 pub type CorticalIdBytes = [u8; 8];
 
 pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_OF_AGENT>;
-
-/// A human-readable identifier of an agent instance. Up to 16 characters, none of `/ * $ ? #`
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "heapless::String<16>")]
-pub struct FeagiAgentIdentifier(heapless::String<16>);
-
-impl FeagiAgentIdentifier {
-    pub const MAX_LENGTH: usize = 16;
-
-    pub fn try_new(identifier: &str) -> Result<Self, FeagiAgentIdentifierError> {
-        heapless::String::try_from(identifier)
-            .map_err(|_| FeagiAgentIdentifierError::TooLong)?
-            .try_into()
-    }
-
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl TryFrom<heapless::String<16>> for FeagiAgentIdentifier {
-    type Error = FeagiAgentIdentifierError;
-
-    fn try_from(identifier: heapless::String<16>) -> Result<Self, Self::Error> {
-        if identifier.is_empty() {
-            return Err(FeagiAgentIdentifierError::Empty);
-        }
-        if identifier.bytes().any(|byte| matches!(byte, b'/' | b'*' | b'$' | b'?' | b'#')) {
-            return Err(FeagiAgentIdentifierError::InvalidCharacter);
-        }
-        Ok(Self(identifier))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum FeagiAgentIdentifierError {
-    #[error("Agent identifier must not be empty")]
-    Empty,
-    #[error("Agent identifier must be at most 16 characters")]
-    TooLong,
-    #[error("Agent identifier must not contain '/', '*', '$', '?', or '#'")]
-    InvalidCharacter,
-}
 
 /// Sent by an agent to register with a brain
 #[derive(Clone, Debug, Serialize, Deserialize)]

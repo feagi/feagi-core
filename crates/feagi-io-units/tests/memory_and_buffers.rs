@@ -87,7 +87,7 @@ const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Sensor(SensorUnit::AudioInput), 0, 4_105),
     (Unit::Sensor(SensorUnit::MidiInput), 5, 553),
     (Unit::Motor(MotorUnit::RotaryMotor), 1, 5),
-    (Unit::Motor(MotorUnit::PositionalServo), 4, 13),
+    (Unit::Motor(MotorUnit::PositionalServo), 4, 17),
     (Unit::Motor(MotorUnit::Muscle), 1, 5),
     (Unit::Motor(MotorUnit::Gaze), 3, 13),
     (Unit::Motor(MotorUnit::CountOutput), 1, 5),
@@ -110,7 +110,7 @@ fn every_unit_needs_the_memory_the_table_says() {
     // the sizes of the pieces: a scratch entry, and the state kept for one channel (the sliders: one per unit)
     let sizes = [
         ("Column", size_of::<Column>(), 8),
-        ("ServoState", size_of::<ServoState>(), 12),
+        ("ServoState", size_of::<ServoState>(), 16),
         ("GazeState", size_of::<GazeState>(), 12),
         ("SlidersState", size_of::<SlidersState>(), 16),
         ("PointerState", size_of::<PointerState>(), 12),

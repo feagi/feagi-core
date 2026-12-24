@@ -303,7 +303,7 @@ fn the_largest_registration_fits_and_is_read_back() {
         largest = largest.with_channel_size(area, [6, 1, 1024]).unwrap();
     }
     let stimulated = heapless::Vec::from_slice(&[[u8::MAX; 8]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap();
-    let request = AgentRegistrationRequest::new(id("sixteen letters!"), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
+    let request = AgentRegistrationRequest::new(id(&"\u{1F980}".repeat(FeagiAgentIdentifier::MAX_LENGTH)), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
     let mut buffer = [0; MAX_REGISTRATION_BYTES];
     let bytes = request.write(&mut buffer).unwrap();
     let read = AgentRegistrationRequest::read(bytes).unwrap();
@@ -410,14 +410,27 @@ fn requests_no_brain_could_accept_are_refused() {
 }
 
 #[test]
+fn agents_without_a_name_do_not_replace_each_other() {
+    let mut registry = AgentRegistry::<()>::default();
+    let session = NonZeroU32::new(SESSION).unwrap();
+    assert!(registry.register(id(""), node(1), session, Vec::new()).unwrap().is_empty());
+    assert!(registry.register(id(""), node(2), session, Vec::new()).unwrap().is_empty());
+    assert_eq!(registry.agents().len(), 2);
+}
+
+#[test]
 fn names_are_checked_when_read_too() {
-    assert_eq!(FeagiAgentIdentifier::try_new(""), Err(FeagiAgentIdentifierError::Empty));
+    assert_eq!(id("").as_str(), "");
+    let longest = "\u{e9}".repeat(32);
+    assert_eq!(id(&longest).as_str(), longest);
     assert_eq!(
-        FeagiAgentIdentifier::try_new("seventeen letters"),
+        FeagiAgentIdentifier::try_new(&"a".repeat(33)),
         Err(FeagiAgentIdentifierError::TooLong)
     );
     assert_eq!(FeagiAgentIdentifier::try_new("a/b"), Err(FeagiAgentIdentifierError::InvalidCharacter));
-    let mut buffer = [0; 32];
+    let mut buffer = [0; 64];
+    let written = postcard::to_slice(&*"a".repeat(33), &mut buffer).unwrap();
+    assert!(postcard::from_bytes::<FeagiAgentIdentifier>(written).is_err());
     let written = postcard::to_slice("a/b", &mut buffer).unwrap();
     assert!(postcard::from_bytes::<FeagiAgentIdentifier>(written).is_err());
 }
