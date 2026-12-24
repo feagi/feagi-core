@@ -1,8 +1,9 @@
+use super::amalgamation::{clone_region, Amalgamations};
 use crate::genome_worker::genome_server::requests::unread::Unread;
 use super::cortical_area::modulators_without_driver;
 use super::region_ports::{area_texts, board_violations, encoding_entries, ports_edit, EntryForm};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::{BTreeMap, HashMap};
 use super::cortical_mapping::find_cortical_id;
@@ -15,7 +16,8 @@ use crate::data::genomes::designer::{DeleteBrainRegionAndMembersError, DeleteCor
 
 pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<RegionRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph:  &mut GenomeDesigner<FIQ>
+    graph:  &mut GenomeDesigner<FIQ>,
+    amalgamations: &mut Amalgamations,
 ) -> bool {
 
     responder.try_process_next(
@@ -95,9 +97,7 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                 RegionRequests::CreateRegion(m) => {
                     RegionResponses::CreateRegion(create_region(graph, &m.region).map(|region| CreateRegionFeagiRequestMessageResponse { region }))
                 }
-                RegionRequests::CreateClone(_) => {
-                    RegionRequestCategory::not_implemented_response(&request)
-                }
+                RegionRequests::CreateClone(m) => RegionResponses::CreateClone(clone_region(graph, amalgamations, m)),
                 RegionRequests::EditRegion(m) => {
                     RegionResponses::EditRegion(edit_region(graph, &m.edit).map(|edited| EditRegionFeagiRequestMessageResponse { edited }))
                 }

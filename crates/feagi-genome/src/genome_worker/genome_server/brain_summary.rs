@@ -1,6 +1,7 @@
 //! The size and state of the running brain in one small answer, for whatever reports on the health of FEAGI. Not a request
 //! category, as programs outside read it as part of the health check
 
+use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
 use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
@@ -25,7 +26,7 @@ const CHANNEL_SLOTS: usize = 1;
 pub struct BrainSummaryQuestion;
 
 /// Answered in every state
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrainSummary {
     pub access: BrainAccess,
     /// A genome file is being written from a copy
@@ -38,6 +39,8 @@ pub struct BrainSummary {
     pub was_reset: bool,
     /// None without a brain
     pub brain: Option<BrainNumbers>,
+    /// The block that waits to be added
+    pub amalgamation_pending: Option<AmalgamationPendingSummary>,
 }
 
 /// The size and state of a brain. The counts are totals over all areas, so u64 at every index level
@@ -72,6 +75,7 @@ impl Recyclable for BrainSummary {
             brains_run: 0,
             was_reset: false,
             brain: None,
+            amalgamation_pending: None,
         }
     }
 }

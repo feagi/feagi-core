@@ -4,6 +4,7 @@
 //! The file worker does everything that takes long. The manager keeps answering, and only swaps the brains: the file worker asks it
 //! to start, then to replace the brain, waits for the manager's signal that the old one is gone, builds, and hands the new one over
 
+use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
 use crate::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LoadGenomeError};
 use crate::data::genomes::file::GenomeFileLoadError;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
@@ -48,6 +49,8 @@ pub enum LoadStep<FIQ: FeagiIndexQuantization> {
     Built(Option<GenomeDesigner<FIQ>>),
     /// A reset: the engine holds nothing any more, and no brain follows
     Reset,
+    /// A block that passed the checks waits to be added to the running brain. This isn't a step of a load
+    Queue(AmalgamationPendingSummary),
 }
 
 impl<FIQ: FeagiIndexQuantization> Recyclable for LoadStep<FIQ> {
@@ -81,7 +84,7 @@ pub fn create_load_step_channels<FIQ: FeagiIndexQuantization>() -> (LoadStepRequ
 //region Checks
 
 /// Which genome to load
-pub(crate) enum GenomeSource {
+pub enum GenomeSource {
     /// The bytes of a genome file
     Upload(Vec<u8>),
     Barebones,

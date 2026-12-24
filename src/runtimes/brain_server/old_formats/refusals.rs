@@ -214,7 +214,7 @@ without_data! {
         DeleteMorphologyFeagiRequestMessageError::MorphologyNotFound => 404,
     }
     // Brain regions
-    CreateRegionCloneError {}
+    CreateRegionCloneError { CreateRegionCloneError::RegionNotFound => 404, CreateRegionCloneError::RootRegionNotCloneable => 403, }
     ReadRegionFeagiRequestMessageError {
         ReadRegionFeagiRequestMessageError::RegionNotFound => 404,
     }
