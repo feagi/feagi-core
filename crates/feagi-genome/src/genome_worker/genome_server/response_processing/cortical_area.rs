@@ -364,8 +364,8 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     let result = make_custom_cortical_area(graph, request).await;
     let areas = new_areas(graph, &before);
     let is_memory = request.sub_group_id.as_ref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP));
-    let (area_type, made_as) = if is_memory { ("Memory", AreaOrigin::Memory) } else { ("Custom", AreaOrigin::Custom) };
-    record_created_areas(changes, None, area_type, areas, |_| made_as.clone());
+    let made_as = if is_memory { AreaOrigin::Memory } else { AreaOrigin::Custom };
+    record_created_areas(changes, None, areas.into_iter().map(|info| (info, made_as.clone())).collect());
     result
 }
 
@@ -454,9 +454,7 @@ async fn clone_and_record<FIQ: FeagiIndexQuantization>(
     let group = ChangeLog::new_group();
     let source_id = request.source_area_id;
     let copies: Vec<CorticalIdentifier> = areas.iter().map(|info| CorticalIdentifier::from(info.cortical_id)).collect();
-    // A copy of a memory area comes with no other area of its own
-    let area_type = if copies.iter().all(CSTProcessingMemory::owns_cortical_identifier) { "Memory" } else { "Custom" };
-    record_created_areas(changes, Some(group), area_type, areas, |_| AreaOrigin::Clone { source_id });
+    record_created_areas(changes, Some(group), areas.into_iter().map(|info| (info, AreaOrigin::Clone { source_id })).collect());
     for (source, destination) in mapping_pairs(graph, |_| true) {
         if copies.contains(&source) || copies.contains(&destination) {
             record_mapping(graph, changes, Some(group), source, destination, Vec::new());
@@ -548,28 +546,26 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
         let after = cortical_area_info(graph, &cortical_id).map(ChangeSnapshot::Area);
         changes.record_in(group, operation, Some(ChangeSnapshot::Area(was)), after);
     }
-    // Read from the genome before the record is made
-    let units: HashMap<CorticalIdentifierBase64, (Option<[u32; 3]>, u16)> = areas
-        .iter()
+    // The group, subunit and coding of an area are read from its unit area, which every area made here has
+    let made: Vec<(CorticalAreaInfo, AreaOrigin)> = areas
+        .into_iter()
         .filter_map(|info| {
             let (area, _) = graph.get_cortical_area(&CorticalIdentifier::from(info.cortical_id))?;
-            let coding = unit_codes::coding_number(area.get_unit_area()?.coding());
-            Some((info.cortical_id, (dimensions_per_channel(area), coding)))
+            let unit_area = area.get_unit_area()?;
+            let origin = AreaOrigin::Unit {
+                unit_key: request.cortical_id.clone(),
+                group_id: unit_area.group(),
+                subunit: unit_area.area(),
+                device_count: request.device_count.0,
+                per_device_dimensions: dimensions_per_channel(area),
+                data_type_config: unit_codes::coding_number(unit_area.coding()),
+                unit_position: request.coordinates_3d,
+                unit_name: request.cortical_name.clone(),
+            };
+            Some((info, origin))
         })
         .collect();
-    record_created_areas(changes, group, &request.cortical_type, areas, |info| {
-        let (per_device_dimensions, data_type_config) = units.get(&info.cortical_id).copied().unwrap_or_default();
-        AreaOrigin::Unit {
-            unit_key: request.cortical_id.clone(),
-            group_id: info.group_id.unwrap_or_default(),
-            subunit: info.subunit_id.unwrap_or_default(),
-            device_count: request.device_count.0,
-            per_device_dimensions,
-            data_type_config,
-            unit_position: request.coordinates_3d,
-            unit_name: request.cortical_name.clone(),
-        }
-    });
+    record_created_areas(changes, group, made);
     result
 }
 
