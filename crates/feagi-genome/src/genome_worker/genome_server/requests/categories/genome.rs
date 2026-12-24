@@ -93,21 +93,21 @@ define_request_message_category! {
     read: {
         "Changes": {
             path: "changes",
-            description: "List the changes made to the brain after a given point, oldest first",
+            description: "Show the brain's change history after a given point, oldest first",
             alloc_only: true,
             payload: {
-                since: u32, "Sequence of the newest change already read, 0 for all that are held",
-                limit: Option<u32>, "Most changes to return, 1 to 10000, which is the default",
+                since: u32, "The number of the newest change history entry you have already read. Use 0 to get all of them",
+                limit: Option<u32>, "The most change history entries to return, from 1 to 10000. The default is 10000",
             },
             response: {
                 changes: Vec<GenomeChange>,
-                latest_sequence: u32, "Of the newest change made, 0 if there is none",
-                oldest_available_sequence: Option<u32>, "Of the oldest change still held",
-                gap: bool, "Changes after `since` were dropped, so the genome has to be read in full",
-                has_more: bool, "There are changes after those returned",
+                latest_sequence: u32, "The number of the newest change history entry, or 0 if there is none",
+                oldest_available_sequence: Option<u32>, "The number of the oldest change history entry FEAGI still has",
+                gap: bool, "Part of the change history after `since` is no longer there. Read the whole brain again",
+                has_more: bool, "The change history has more entries after these",
             },
             error: {
-                InvalidLimit: "The limit must be between 1 and 10000",
+                InvalidLimit: "Ask for between 1 and 10000 entries of the change history at a time",
             },
         },
         "FileName": {
