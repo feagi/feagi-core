@@ -251,7 +251,7 @@ fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
     assert_eq!(refused(&[count_motor(), proximity()]), sensor_in_use(1));
     assert_eq!(
         sensor_in_use(1).to_string(),
-        "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\""
+        "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\". Disconnect that agent first"
     );
 
     // A connection lost in between would show here
