@@ -783,7 +783,7 @@ fn a_waiting_block_is_cancelled_and_what_cannot_be_cloned_is_refused() {
     assert_eq!(cancel(), cancelled);
 
     let (status, reply) = brain.clone_region(&brain.root, "Copy");
-    assert_eq!((status, &reply["message"]), (403, &json!("The root region cannot be cloned")));
+    assert_eq!((status, &reply["message"]), (403, &json!("The whole brain can't be copied as a circuit. Choose a circuit inside it. The brain is unchanged")));
     assert_eq!(brain.clone_region("00000000-0000-0000-0000-000000000000", "Copy").0, 404);
     assert_eq!(brain.history(), Vec::<String>::new());
 
@@ -805,7 +805,7 @@ fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
     assert_eq!(status, 200, "{queued}");
     let id = queued["amalgamation_id"].as_str().unwrap();
     let (status, reply) = brain.clone_region(&source, "Again");
-    let pending_text = "An amalgamation is already pending; cancel it first";
+    let pending_text = "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged";
     assert_eq!((status, &reply["message"]), (400, &json!(pending_text)));
     let (status, reply) = brain.confirm("other", &brain.root);
     let mismatch = "A different circuit is waiting now. Try again. The brain is unchanged";
@@ -827,7 +827,7 @@ fn a_block_that_cannot_be_placed_stops_waiting_and_changes_nothing() {
     let before = (brain.members(), brain.area_count());
     let (status, reply) = brain.confirm(queued["amalgamation_id"].as_str().unwrap(), "00000000-0000-0000-0000-000000000000");
     assert_eq!(status, 400, "{reply}");
-    assert_eq!(reply["message"], "The circuit you want to add this to doesn't exist. Choose another one. The brain is unchanged");
+    assert_eq!(reply["message"], "The circuit you want to add this to doesn't exist. Add this circuit again and choose another place. The brain is unchanged");
     assert_eq!((brain.members(), brain.area_count()), before);
     assert_eq!(brain.waiting(), Value::Null);
     assert_eq!(brain.history(), ["pending", "cancelled"]);

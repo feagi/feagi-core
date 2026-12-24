@@ -298,8 +298,8 @@ region::EditRegionError::NotImplemented 400 {"code":400,"message":"This isn't av
 region::EditRegionError::BlankTitle 400 {"code":400,"message":"The title is blank"}
 region::EditRegionError::InvalidRegionId 400 {"code":400,"message":"The given region_id is not a valid region ID"}
 region::EditRegionError::RegionIdTaken 400 {"code":400,"message":"There is a brain region with that region_id already"}
-region::EditRegionError::RegionNotFound 400 {"code":400,"message":"No brain region has that ID"}
-region::EditRegionError::NoRegionToDelete 404 {"code":404,"message":"No brain region has that ID"}
+region::EditRegionError::RegionNotFound 400 {"code":400,"message":"This circuit doesn't exist. Choose another one. The brain is unchanged"}
+region::EditRegionError::NoRegionToDelete 404 {"code":404,"message":"This circuit doesn't exist. Choose another one. The brain is unchanged"}
 region::EditRegionError::ParentRegionNotFound 400 {"code":400,"message":"No brain region has the ID given as parent_region_id"}
 region::EditRegionError::RootRegion 400 {"code":400,"message":"The root region can't be moved or deleted"}
 region::EditRegionError::CorticalAreaNotFound 400 {"code":400,"message":"A cortical area does not exist"}
@@ -320,11 +320,11 @@ region::EditRegionError::PortRefused 409 {"code":409,"message":"a\/b \"c\" d\\e\
 region::EditRegionError::FieldRequired 400 {"code":400,"message":"cortical_area_id required","error_data":{"FieldRequired":"CorticalAreaId"}}
 region::EditRegionError::FieldNotSupported 400 {"code":400,"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type","error_data":{"FieldNotSupported":"Other"}}
 region::EditRegionError::ModulatorUsedOutside 400 {"code":400,"message":"Cortical area X19fcG93ZXI= was made by a modulator to start it, and 2 others outside of the region use that modulator","error_data":{"ModulatorUsedOutside":{"area":"X19fcG93ZXI=","users":2}}}
-region::ReadRegionFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"No brain region has that ID"}
+region::ReadRegionFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"This circuit doesn't exist. Choose another one. The brain is unchanged"}
 region::ReadRegionFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
-region::CreateCloneFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"No brain region has that ID"}
-region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 403 {"code":403,"message":"The root region cannot be cloned"}
-region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending 400 {"code":400,"message":"An amalgamation is already pending; cancel it first"}
+region::CreateCloneFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"This circuit doesn't exist. Choose another one. The brain is unchanged"}
+region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 403 {"code":403,"message":"The whole brain can't be copied as a circuit. Choose a circuit inside it. The brain is unchanged"}
+region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending 400 {"code":400,"message":"Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged"}
 region::CreateCloneFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 stub_errors::LegacyStubError::MissingShock 400 {"code":400,"message":"Missing 'shock' field"}
 stub_errors::LegacyStubError::MissingConfig 400 {"code":400,"message":"Missing 'config' field"}
