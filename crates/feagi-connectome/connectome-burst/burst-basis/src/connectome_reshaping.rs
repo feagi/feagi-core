@@ -397,7 +397,7 @@ pub struct ConnectomeReshapeStepLearnedMappingAdd<FIQ: FeagiIndexQuantization> {
     /// The most links it holds. None: the default, which is in `learned_links.rs`
     pub most_links: Option<NonZeroU32>,
     /// What a mapping removed and added again had counted: the new links it had no room for
-    pub links_refused: u64,
+    pub links_refused: u32,
     /// And if it was ever full. False and 0 for a new mapping
     pub was_ever_full: bool,
 }

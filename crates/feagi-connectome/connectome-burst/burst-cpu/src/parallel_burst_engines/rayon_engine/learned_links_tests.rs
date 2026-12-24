@@ -4,7 +4,10 @@ use super::area_removal_tests::{Brain, Kind, Placed, RemoveError, MEMORY_SLOTS};
 use super::connectome::RayonConnectome;
 use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area, Fiq};
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport};
+use burst_basis::connectome_editing::{
+    ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapseCounts, ConnectomeEditResultantEnum,
+    LearnedMappingReport, LEARNED_SYNAPSES_REPLY_CAPACITY,
+};
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd};
 use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
@@ -977,6 +980,39 @@ fn a_full_store_refuses_counts_goes_on_learning_and_is_reported_once() {
     brain.remove(ORD);
     assert_eq!(report_of(&mut brain, memory, ordinary), None);
     assert_eq!(filled(&mut brain), 1);
+}
+
+/// The destinations in the reply to a range of learned mappings, or how long the range was if the engine refused it
+fn counted_destinations(brain: &mut Brain, mappings: core::ops::Range<u32>) -> Result<Vec<Area>, u32> {
+    let edit: burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = ConnectomeEditQueryLearnedSynapseCounts { mappings }.into();
+    assert!(!edit.pauses_bursting());
+    match block_on_thread(brain.engine.run_connectome_edit(edit)) {
+        Ok(ConnectomeEditResultantEnum::QueryLearnedSynapseCounts(reply)) => Ok(reply.0.iter().map(|held| held.destination).collect()),
+        Err(ConnectomeEditError::LearnedMappingRangeTooLong(asked)) => Err(asked),
+        _ => panic!("the engine answered with something else"),
+    }
+}
+
+#[test]
+fn a_range_of_learned_mappings_is_counted_and_a_range_longer_than_a_reply_is_refused() {
+    const FIRST: usize = 100;
+    let capacity = LEARNED_SYNAPSES_REPLY_CAPACITY as u32;
+    let mut brain = scene(MemorySpec::plain());
+    assert_eq!(counted_destinations(&mut brain, 0..capacity), Ok(vec![]), "there is no learned mapping yet");
+    for id in FIRST..=FIRST + LEARNED_SYNAPSES_REPLY_CAPACITY {
+        brain.add(id, 1, Kind::Input, 1.0);
+        learned(&mut brain, MEM, id, props(3, 1, 3, 1, PlasticityMode::CoFiring));
+    }
+    let added: Vec<Area> = (FIRST..=FIRST + LEARNED_SYNAPSES_REPLY_CAPACITY).map(|id| brain.area(id)).collect();
+
+    assert_eq!(counted_destinations(&mut brain, 0..capacity), Ok(added[..LEARNED_SYNAPSES_REPLY_CAPACITY].to_vec()));
+    assert_eq!(counted_destinations(&mut brain, capacity..2 * capacity), Ok(added[LEARNED_SYNAPSES_REPLY_CAPACITY..].to_vec()));
+    assert_eq!(counted_destinations(&mut brain, 3..7), Ok(added[3..7].to_vec()));
+    assert_eq!(counted_destinations(&mut brain, 7..7), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, core::ops::Range { start: 7, end: 3 }), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, 10 * capacity..11 * capacity), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, u32::MAX - 1..u32::MAX), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, 0..capacity + 1), Err(capacity + 1));
 }
 
 #[test]

@@ -507,14 +507,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// How many synapses the mapping from one area to another has, the learned ones included. 0 if they have none
     pub(crate) fn mapping_synapse_count(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> u64 {
         let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
-        let learned = self.learned_mappings.contains_key(&learned).then(|| self.learned_synapses.get(&learned)).flatten();
+        let learned = self.learned_mappings.contains_key(&learned).then(|| self.learned_counts.get(&learned)).flatten();
         self.wired_synapse_count(source, destination) + learned.map_or(0, |&(count, _)| count.quant_to_u64_unchecked())
     }
 
-    /// The synapses of the learned mapping of a pair and the most it holds. None if the pair has none
+    /// The synapses of the learned mapping of a pair and its synapse limit. None if the pair has none
     pub(crate) fn learned_synapse_counts(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<(FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)> {
         let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
-        self.learned_mappings.contains_key(&learned).then(|| self.learned_synapses.get(&learned)).flatten().copied()
+        self.learned_mappings.contains_key(&learned).then(|| self.learned_counts.get(&learned)).flatten().copied()
     }
 
     /// If an area is an end of a learned mapping, so that its counts grow while the brain learns
@@ -538,7 +538,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// How many synapses all mappings together have
     pub(crate) fn total_synapse_count(&self) -> u64 {
         let wired: u64 = self.mappings_voxel_to_voxel.keys().map(|pair| self.wired_synapse_count(pair.source, pair.destination)).sum();
-        let learned = self.learned_synapses.iter().filter(|(pair, _)| self.learned_mappings.contains_key(*pair));
+        let learned = self.learned_counts.iter().filter(|(pair, _)| self.learned_mappings.contains_key(*pair));
         wired + learned.map(|(_, &(count, _))| count.quant_to_u64_unchecked()).sum::<u64>()
     }
 

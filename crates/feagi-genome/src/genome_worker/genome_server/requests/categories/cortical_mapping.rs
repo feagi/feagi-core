@@ -31,7 +31,7 @@ impl PlasticityNumber {
 }
 
 /// One connection rule of a mapping from a source to a destination cortical area
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MappingRule {
     /// ID of the morphology defining the connection pattern
     pub morphology_id: String, // This is the name

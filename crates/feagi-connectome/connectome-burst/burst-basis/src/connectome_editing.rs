@@ -139,7 +139,7 @@ create_step_and_result_enums! {
     TimeBudget: ConnectomeEditTimeBudget => ConnectomeEditResultantTimeBudget,
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
     QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
-    QueryLearnedSynapses: ConnectomeEditQueryLearnedSynapses => ConnectomeEditResultantQueryLearnedSynapses<FIQ>,
+    QueryLearnedSynapseCounts: ConnectomeEditQueryLearnedSynapseCounts => ConnectomeEditResultantQueryLearnedSynapseCounts<FIQ>,
     QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
     QueryMemories: ConnectomeEditQueryMemories<FIQ> => ConnectomeEditResultantQueryMemories,
     QueryMemory: ConnectomeEditQueryMemory<FIQ> => ConnectomeEditResultantQueryMemory,
@@ -154,7 +154,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
     /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::QueryMetrics(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapses(_) | Self::QueryMemoryArea(_) => {
+            Self::QueryMetrics(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapseCounts(_) | Self::QueryMemoryArea(_) => {
                 false
             }
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) | Self::CheckRoom(_) => false,
@@ -257,8 +257,8 @@ pub struct LearnedMappingReport {
     pub links: u32,
     /// The most it holds. A new link beyond it is refused
     pub most_links: u32,
-    /// New links that were refused for lack of room, since the mapping was made
-    pub links_refused: u64,
+    /// New links that were refused for lack of room, since the mapping was made. Stops at the highest value
+    pub links_refused: u32,
     /// If a new link was ever refused, which is when it is first found to be full: it is set then, not at the moment its last room is used.
     /// Once true, it stays
     pub was_ever_full: bool,
@@ -270,28 +270,31 @@ pub struct LearnedMappingReport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantQueryLearnedMapping(pub Option<LearnedMappingReport>);
 
-/// The most learned mappings in one answer
-pub const MOST_PER_LEARNED_PAGE: usize = 128;
+/// The most learned mappings whose synapse counts one reply holds
+pub const LEARNED_SYNAPSES_REPLY_CAPACITY: usize = 128;
 
-/// Asks how many synapses every learned mapping holds, a page at a time. Changes nothing, so bursting does not pause for it
-#[derive(Debug, Clone, Copy)]
-pub struct ConnectomeEditQueryLearnedSynapses {
-    /// Mappings to pass over. A fixed type, as in the paged memory questions: a number of mappings has no quantization type
-    pub skip: u32,
+/// Asks for the synapse counts of a range of the learned mappings. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone)]
+pub struct ConnectomeEditQueryLearnedSynapseCounts {
+    /// Places in the engine's list of learned mappings, at most [`LEARNED_SYNAPSES_REPLY_CAPACITY`] of them. A fixed type: a number
+    /// of mappings has no quantization type
+    pub mappings: core::ops::Range<u32>,
 }
 
-/// The synapses of one learned mapping
+/// How many synapses one learned mapping holds and can hold
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LearnedSynapses<FIQ: FeagiIndexQuantization> {
+pub struct LearnedSynapseCounts<FIQ: FeagiIndexQuantization> {
     pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub count: FIQ::SynapseIndexCountQuant,
-    /// The most it holds
+    /// How many synapses the mapping can hold
     pub limit: FIQ::SynapseIndexCountQuant,
 }
 
-/// Fewer than a full page: there are no more
-pub struct ConnectomeEditResultantQueryLearnedSynapses<FIQ: FeagiIndexQuantization>(pub heapless::Vec<LearnedSynapses<FIQ>, MOST_PER_LEARNED_PAGE>);
+/// The counts of the mappings in the range, in the order of their places. A place past the end of the list has none
+pub struct ConnectomeEditResultantQueryLearnedSynapseCounts<FIQ: FeagiIndexQuantization>(
+    pub heapless::Vec<LearnedSynapseCounts<FIQ>, LEARNED_SYNAPSES_REPLY_CAPACITY>,
+);
 
 //endregion
 
@@ -303,7 +306,7 @@ pub struct ConnectomeEditQueryMemoryArea<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
 }
 
-/// What a memory area holds. The totals count since the area was added
+/// What a memory area holds. The totals count since the area was added, and stop at the highest value
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemoryAreaReport {
     /// Memories it holds now, short-term and long-term
@@ -313,13 +316,13 @@ pub struct MemoryAreaReport {
     /// The most it has room for, whatever its cap
     pub slots: u32,
     /// Memories that went to make room for a new one
-    pub evicted: u64,
+    pub evicted: u32,
     /// New patterns that were not stored for lack of room
-    pub no_room: u64,
+    pub no_room: u32,
     /// New patterns that were not stored because learning was stopped
-    pub blocked: u64,
+    pub blocked: u32,
     /// Patterns that matched a memory
-    pub matched: u64,
+    pub matched: u32,
     /// If the switch saved with the brain stops its learning. A modulator can stop it too, which is not said here
     pub is_learning_frozen: bool,
 }
@@ -456,6 +459,8 @@ pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     LearningTargetMissing,
     #[error("What the edit names does not learn")]
     LearningTargetDoesNotLearn,
+    #[error("A range of {0} learned mappings is longer than one reply holds")]
+    LearnedMappingRangeTooLong(u32),
 
     #[cfg(feature = "allow-reshape-edits")]
     #[error("Error Reshaping")]
@@ -475,6 +480,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditError<FIQ> {
             ConnectomeEditError::InvalidCorticalAreaIndex(_) => false,
             ConnectomeEditError::MismatchedNeuronModel(_) => false,
             ConnectomeEditError::LearningTargetMissing | ConnectomeEditError::LearningTargetDoesNotLearn => false,
+            ConnectomeEditError::LearnedMappingRangeTooLong(_) => false,
 
             #[cfg(feature = "allow-reshape-edits")]
             ConnectomeEditError::ConnectomeReshapingError(error) => error.is_corrupted(),
