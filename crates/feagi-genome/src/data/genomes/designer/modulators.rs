@@ -220,6 +220,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &self,
         replaced: Option<(CorticalMappingVoxelToVoxelIdentifier, &[&[ModulatorID]])>,
     ) -> Option<CorticalIdentifier> {
+        reward_driver_among(&self.learners(replaced), |id| self.modulators.get(id))
+    }
+
+    /// Everything that learns: the area it ends in, and its list. `replaced` is as for [`Self::learning_into_reward_driver`]
+    pub(super) fn learners<'a>(
+        &'a self,
+        replaced: Option<(CorticalMappingVoxelToVoxelIdentifier, &[&'a [ModulatorID]])>,
+    ) -> Vec<(CorticalIdentifier, &'a [ModulatorID])> {
         let is_replaced = |source: CorticalIdentifier, destination: CorticalIdentifier| {
             replaced.is_some_and(|(mapping, _)| mapping.source == source && mapping.destination == destination)
         };
@@ -239,11 +247,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if let Some((id, lists)) = replaced {
             learners.extend(lists.iter().map(|list| (id.destination, *list)));
         }
-        let listed = learners.iter().flat_map(|(_, list)| list.iter()).filter_map(|id| self.modulators.get(id));
-        let mut drivers = listed
-            .filter(|modulator| modulator.settings.kind() == ModulatorKind::Reward)
-            .filter_map(|modulator| modulator.driver);
-        drivers.find(|driver| learners.iter().any(|(destination, _)| destination == driver))
+        learners
     }
 
     /// Whether the connectome can number the lists there are with this many more. Asked before an edit that ends with sending them
@@ -639,4 +643,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 /// How many lists, or modulators, there can be, as each must have an index
 fn most_lists<FIQ: FeagiIndexQuantization>() -> usize {
     ModulatorListIndex::<FIQ::CorticalAreaIndexCountQuant>::QUANT_MAX_USIZE.min(ModulatorListIndex::<FIQ::AxonBundleIndexCountQuant>::QUANT_MAX_USIZE)
+}
+
+/// The area, if any, among those learned into that also gives a reward to something that learns
+pub(super) fn reward_driver_among<'a>(
+    learners: &[(CorticalIdentifier, &[ModulatorID])],
+    modulator: impl Fn(&ModulatorID) -> Option<&'a ModulatorContainer>,
+) -> Option<CorticalIdentifier> {
+    let listed = learners.iter().flat_map(|(_, list)| list.iter()).filter_map(modulator);
+    let mut drivers = listed
+        .filter(|modulator| modulator.settings.kind() == ModulatorKind::Reward)
+        .filter_map(|modulator| modulator.driver);
+    drivers.find(|driver| learners.iter().any(|(destination, _)| destination == driver))
 }
