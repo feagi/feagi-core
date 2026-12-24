@@ -15,6 +15,7 @@ use super::modulation::{scale_output, RayonModulation};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::{FiringFactors, ModulatedStrength, ModulatorListIndex};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
@@ -44,7 +45,7 @@ use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
-use feagi_basis::BurstIndex;
+use feagi_basis::{BurstDelta, BurstIndex};
 use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
 use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
@@ -60,10 +61,12 @@ use half::{bf16, f16};
 // TODO Macroize all this
 
 pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
-    /// Bursts finished since the first cortical area was added, the only count of them. What neurons leave to chance and
-    /// where delayed inputs are both follow from it. Nothing but adding the first area to an empty engine may start it over,
-    /// or other neurons would fire
-    pub(super) bursts_run: u64,
+    /// Of the burst being run, and between bursts of the next one. What neurons leave to chance follows from how far it
+    /// is from its start. Nothing but its own end and adding the first area to an empty engine may start it over, or
+    /// other neurons would fire
+    pub(super) burst_index: BurstIndex,
+    /// If the burst index started over since the first area was added, so more bursts ran than it can tell
+    pub(super) burst_index_started_over: bool,
     pub measurements: BurstMeasurements,
     pub phase_1_cortical_dynamics: RayonPhase1CorticalDynamics<FIQ>,
     pub phase_2_neuron_dynamics: RayonPhase2NeuronDynamics<FIQ>,
@@ -98,7 +101,8 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
     fn default() -> Self {
         Self {
-            bursts_run: 0,
+            burst_index: BurstIndex::default(),
+            burst_index_started_over: false,
             measurements: BurstMeasurements::default(),
             phase_1_cortical_dynamics: RayonPhase1CorticalDynamics { cortical_indexes_dynamics: QuantIndexedVector::default() },
             phase_2_neuron_dynamics: RayonPhase2NeuronDynamics { neuron_indexes_dynamics: QuantIndexedVector::default(), neuron_flags: QuantIndexedVector::default() },
@@ -168,16 +172,28 @@ impl<FIQ: FeagiIndexQuantization> EngineConnectomeData<FIQ> for RayonConnectome<
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
-    /// Counts the burst that started at `started`, once all of its phases ran
+    /// Counts the burst that started at `started` and moves on to the next one, once all of its phases ran
     pub(super) fn finish_burst(&mut self, started: std::time::Instant) {
-        self.bursts_run = self.bursts_run.saturating_add(1);
-        self.measurements.finish_burst(started, self.bursts_run);
+        self.measurements.finish_burst(started);
+        // Increment burst at the end after we send everything, because rollovers take a while to manage
+        if self.burst_index.increment_with_rollover() {
+            self.burst_index_started_over = true;
+        }
+    }
+
+    /// How far the burst index is from its start. Goes round with it
+    pub(super) fn burst_index_from_start(&self) -> u32 {
+        *BurstDelta::from_burst_indexes(&self.burst_index, &BurstIndex::HALF_WAY).get_u32()
     }
 
     /// The bursts whose neurons have fired, the current one included, for the phases behind the firing phase. A spike
     /// train holds no fire from before it was kept, so nothing older than this is in any of them
     pub(super) fn bursts_fired(&self) -> u32 {
-        u32::try_from(self.bursts_run.saturating_add(1)).unwrap_or(u32::MAX)
+        if self.burst_index_started_over {
+            u32::MAX
+        } else {
+            self.burst_index_from_start() + 1
+        }
     }
 
     /// For checks: how many bursts back the firing phase keeps the spike trains of an area, 0 for none
@@ -204,11 +220,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             firing,
             delayed_inputs,
             learned_mappings,
-            bursts_run,
+            burst_index,
+            burst_index_started_over,
             ..
         } = self;
         // Before the first burst there is nothing to remember
-        if *bursts_run == 0 {
+        if *burst_index == BurstIndex::HALF_WAY && !*burst_index_started_over {
             return;
         }
         memory_areas.run_phase_1(
@@ -549,11 +566,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             .run_phase_2c(&self.phase_2_neuron_dynamics.neuron_flags, &self.neuron_model_data);
     }
 
-    /// What the drivers of modulators did in this burst becomes the signals everything reads from now on. Must
-    /// run after the synapses, which still read those of the burst before, and before the consolidation, as
-    /// a leak that changed already acts on it
-    pub(super) fn burst_phase_modulators(&mut self) {
+    /// Counts the burst for the leaks that regulate themselves. Must run before the consolidation, where those neurons leak
+    pub(super) fn burst_phase_leak_count(&mut self) {
         self.leak_regulation.count_burst();
+    }
+
+    /// What the drivers of modulators did in this burst becomes the signals everything reads from the next one on. Must
+    /// run after the synapses and the consolidation, which still read those of the burst before
+    pub(super) fn burst_phase_modulators(&mut self) {
         if self.modulation.is_empty() {
             return;
         }
@@ -801,15 +821,23 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         let start = axon_bundle.engine_synapse_start;
         let end = EngineSynapseIndex::new(start.deref() + axon_bundle.number_synapses.deref());
         let synapses = self.phase_5_synapse_dynamics.synapses.subslice(start..end).expect("an axon bundle only has synapses that are stored");
+        // A bundle without synapses may be of areas no spike trains are kept of
+        if axon_bundle.number_synapses.quant_to_usize() == 0 {
+            return;
+        }
+        let (source_words, source_width) = self.firing.area_spike_trains(&axon_bundle.source_cortical_index);
+        let (destination_words, destination_width) = self.firing.area_spike_trains(&axon_bundle.destination_cortical_index);
         synapses.rayon_iter().with_min_len(MIN_SYNAPSES_PER_TASK).enumerate().for_each(|(local_index, synapse)| {
             let synapse_index = EngineSynapseIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(start.quant_to_usize() + local_index);
             let model_index = axon_bundle.engine_synapse_index_to_model_quant_index(&synapse_index);
             // SAFETY: every engine synapse maps to its own model index
             let synapse_data = unsafe { SM::synapses(&self.synapse_model_data).get_mut_par(model_index) };
             let destination_neuron = destination_neurons.get(model_index).unwrap();
+            let source = source_area.engine_neuron_index_to_local_index(&synapse.source_neuron).quant_to_usize();
+            let destination = destination_area.engine_neuron_index_to_local_index(destination_neuron).quant_to_usize();
             Dynamics::process_model_synapse_learning::<P, S>(
-                self.firing.spike_train(&axon_bundle.source_cortical_index, source_area.engine_neuron_index_to_local_index(&synapse.source_neuron).quant_to_usize()),
-                self.firing.spike_train(&axon_bundle.destination_cortical_index, destination_area.engine_neuron_index_to_local_index(destination_neuron).quant_to_usize()),
+                SpikeTrain::new(&source_words[source * source_width..][..source_width]),
+                SpikeTrain::new(&destination_words[destination * destination_width..][..destination_width]),
                 &data.properties,
                 &data.scratch,
                 &mut synapse_data.internal,
@@ -820,8 +848,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// Every neuron adds up the input slots its synapses wrote to, as the potential it starts the next
     /// burst with. Must run after all synapses, as it clears the outgoing potential they read
     pub(super) fn burst_phase_6_synapse_consolidation(&mut self) {
-        self.delayed_inputs.find_places_in_rings(self.bursts_run);
-
         // Per neuron data is only written through `get_mut_par`, so the closure shares everything
         let this = &*self;
 
@@ -836,6 +862,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 _ => panic!("Unsupported QuantKind")
             );
         });
+
+        self.delayed_inputs.move_rings_on();
     }
 
     /// [`Self::burst_phase_6_synapse_consolidation`] for a single neuron. Must not run for the same
@@ -901,7 +929,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             <CPUParallelNeuronDynamics<FIQ, NM::QuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::is_lowered_by_negative_input(&cortical.properties)
         };
         if area.leak_regulation != LeakRegulationIndex::NONE {
-            // Its leak can change with this burst, so it leaks here and not at the end of its own step
+            // Its homeostat takes in whether it fired, so it leaks here and not at the end of its own step
             let local_index = area.engine_neuron_index_to_local_index(neuron_index).quant_to_usize();
             let modulation = self.modulation.levels().leak(area.modulation);
             self.leak_regulation.leak(area.leak_regulation, local_index, flags.scratch_is_firing(), &modulation, potential);

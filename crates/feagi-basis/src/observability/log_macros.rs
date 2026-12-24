@@ -24,7 +24,7 @@ macro_rules! feagi_error {
 }
 
 /// Logs an error for a component. See [`observability`](crate::observability) for what it becomes and the rules for a call.
-#[cfg(all(feature = "log-defmt", target_os = "none", not(feature = "log-tracing")))]
+#[cfg(all(feature = "log-defmt", target_os = "none"))]
 #[macro_export]
 macro_rules! feagi_error {
     ($component:expr, $format:literal $(, $argument:expr)* $(,)?) => {{
@@ -54,7 +54,7 @@ macro_rules! feagi_warn {
 }
 
 /// Logs a warning for a component. See [`observability`](crate::observability) for what it becomes and the rules for a call.
-#[cfg(all(feature = "log-defmt", target_os = "none", not(feature = "log-tracing")))]
+#[cfg(all(feature = "log-defmt", target_os = "none"))]
 #[macro_export]
 macro_rules! feagi_warn {
     ($component:expr, $format:literal $(, $argument:expr)* $(,)?) => {{
@@ -84,7 +84,7 @@ macro_rules! feagi_info {
 }
 
 /// Logs an info message for a component. See [`observability`](crate::observability) for what it becomes and the rules for a call.
-#[cfg(all(feature = "log-defmt", target_os = "none", not(feature = "log-tracing")))]
+#[cfg(all(feature = "log-defmt", target_os = "none"))]
 #[macro_export]
 macro_rules! feagi_info {
     ($component:expr, $format:literal $(, $argument:expr)* $(,)?) => {{
@@ -114,7 +114,7 @@ macro_rules! feagi_debug {
 }
 
 /// Logs a debug message for a component. See [`observability`](crate::observability) for what it becomes and the rules for a call.
-#[cfg(all(feature = "log-defmt", target_os = "none", not(feature = "log-tracing")))]
+#[cfg(all(feature = "log-defmt", target_os = "none"))]
 #[macro_export]
 macro_rules! feagi_debug {
     ($component:expr, $format:literal $(, $argument:expr)* $(,)?) => {{
@@ -144,7 +144,7 @@ macro_rules! feagi_trace {
 }
 
 /// Logs a trace message for a component. See [`observability`](crate::observability) for what it becomes and the rules for a call.
-#[cfg(all(feature = "log-defmt", target_os = "none", not(feature = "log-tracing")))]
+#[cfg(all(feature = "log-defmt", target_os = "none"))]
 #[macro_export]
 macro_rules! feagi_trace {
     ($component:expr, $format:literal $(, $argument:expr)* $(,)?) => {{

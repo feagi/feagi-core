@@ -2,9 +2,9 @@
 //!
 //! The macros `feagi_error!`, `feagi_warn!`, `feagi_info!`, `feagi_debug!` and `feagi_trace!` take a
 //! component (see [`component`]), a text and its values. They create no types. What they become
-//! depends on how `feagi-basis` is built:
+//! depends on how `feagi-basis` is built. At most one of the two logger features may be on:
 //! - `log-tracing`: a `tracing` event at that level, with the component as its target.
-//! - `log-defmt` on a bare metal target (and not `log-tracing`): a `defmt` frame. The component is
+//! - `log-defmt` on a bare metal target: a `defmt` frame. The component is
 //!   checked but not sent. On a target with an operating system, ESP-IDF included, this feature
 //!   does nothing.
 //! - neither: nothing. The text and values are still checked, and never evaluated.
@@ -19,8 +19,8 @@
 pub mod component;
 mod log_macros;
 
-#[cfg(all(feature = "log-tracing", feature = "log-defmt", target_os = "none"))]
-compile_error!("feagi-basis: choose one of `log-tracing` and `log-defmt` on a bare metal target");
+#[cfg(all(feature = "log-tracing", feature = "log-defmt"))]
+compile_error!("feagi-basis: choose one of `log-tracing` and `log-defmt`");
 
 /// Reached by the expanded log macros, so crates using them need no logging dependency of their own
 #[doc(hidden)]

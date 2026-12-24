@@ -2,8 +2,8 @@
 //!
 //! The neurons of a window go into blocks from a pool with a free list. Everything is a borrowed slice, so the same code runs
 //! on a chip, where the pool never grows, and on a desktop, where the caller may give it a larger slice and link the new blocks in.
+use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::{PoolRecord, RecordPool};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::record_pool::{PoolRecord, RecordPool, NO_RECORD};
 use connectome_basis::spike_train::SpikeTrain;
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub const REPLAY_NEURONS_PER_BLOCK: usize = 6;
 
 /// What a link holds when there is no next block, and what a slot holds when it has no blocks
-pub const NO_REPLAY_BLOCK: u32 = NO_RECORD;
+pub const NO_REPLAY_BLOCK: u32 = u32::MAX;
 
 /// A piece of a stored window: some neurons of one source, seen at one position of the window. 32 bytes with `u32` neuron indexes
 #[repr(C)]
@@ -42,6 +42,8 @@ impl<FIQ: FeagiIndexQuantization> ReplayBlock<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> PoolRecord for ReplayBlock<FIQ> {
+    type Link = u32;
+
     const EMPTY: Self = Self::EMPTY;
 
     fn next(&self) -> u32 {
@@ -99,7 +101,7 @@ impl<'a, FIQ: FeagiIndexQuantization> ReplayPool<'a, FIQ> {
     /// Puts the blocks from `from` to the end into the free list: for the first use (0), and after the caller gave the pool a longer
     /// slice (the old length). Blocks before `from` are not touched
     pub fn link_new_blocks(&mut self, from: usize) {
-        self.blocks.link_new_records(from as u32);
+        self.blocks.link_new_records(from);
     }
 
     /// How many blocks `neurons` neurons of one burst and source take
@@ -109,7 +111,7 @@ impl<'a, FIQ: FeagiIndexQuantization> ReplayPool<'a, FIQ> {
 
     /// How many blocks are free. Walks the free list, so it is for checks, not for every burst
     pub fn free_blocks(&self) -> usize {
-        self.blocks.free_records() as usize
+        self.blocks.free_records()
     }
 
     /// Adds one burst of one source to a slot. `burst` is the position in the window. On `ReplayPoolFull` the slot keeps **nothing**, not

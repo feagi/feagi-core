@@ -126,7 +126,6 @@ jobs:
           -p feagi-basis --no-default-features --features alloc
           -p feagi-basis --no-default-features --features log-tracing
           -p feagi-basis --no-default-features --features log-defmt
-          -p feagi-basis --no-default-features --features log-tracing,log-defmt
           -p feagi-io-units
           -p feagi-interop --no-default-features
           -p feagi-interop --no-default-features --features alloc

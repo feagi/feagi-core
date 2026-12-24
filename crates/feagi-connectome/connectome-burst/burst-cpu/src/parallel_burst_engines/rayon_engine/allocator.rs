@@ -486,9 +486,10 @@ mod reshaping {
 
             // Starting over with the first area of a genome makes its first burst the same one for what is left
             // to chance, however many ran before. The worker runs no bursts until all of the genome is loaded. Nothing else may set
-            // the count of bursts back
+            // the burst index or the count of bursts back
             if self.cortical_areas.iter().all(Option::is_none) {
-                data.bursts_run = 0;
+                data.burst_index = Default::default();
+                data.burst_index_started_over = false;
                 data.measurements.start_over();
                 // What happened before belongs to no neuron of it
                 data.memory_areas = Default::default();

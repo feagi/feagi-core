@@ -12,7 +12,7 @@ use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock,
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::QuantizedDecimalTrait;
 use support::{burst_of, parse_old_memory_line, settings_of, AreaStorage, Fiq, Model, Removed, Small};
 
 /// Slots of the area. The `cap_lru` trace limits the area by its setting, not by its slots
@@ -240,7 +240,7 @@ fn run<NM: NMMemoryFireHashingTrait>(trace: &Trace, initial_lifespan: u32, compa
                     "m{} long_term={} lifespan={} activations={}",
                     neuron.birth_number + 1,
                     neuron.is_long_term(),
-                    neuron.lifespan.deref().quant_to_usize() as u32,
+                    neuron.lifespan.deref().quant_to_f32() as u32,
                     neuron.matches
                 )
             })

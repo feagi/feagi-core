@@ -230,8 +230,15 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
 
     /// The spike train of a neuron, by its index in its area. The area must have them
     pub(super) fn spike_train(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: usize) -> SpikeTrain<'_> {
+        let (words, width) = self.area_spike_trains(area);
+        SpikeTrain::new(&words[neuron * width..][..width])
+    }
+
+    /// The words of the spike trains of an area, from its first neuron on, and how many each neuron has. The area must
+    /// have them
+    pub(super) fn area_spike_trains(&self, area: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> (&[u32], usize) {
         let place = self.train_places[area.quant_to_usize()].expect("spike trains are kept for every area something reads them of");
-        SpikeTrain::new(&self.train_words.store()[place.first_word + neuron * place.words_per_neuron..][..place.words_per_neuron])
+        (&self.train_words.store()[place.first_word..], place.words_per_neuron)
     }
 
     /// The spike train of a neuron, by its index in its area, or an empty one if nothing asked for trains of its area.

@@ -5,7 +5,35 @@ mod support;
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{
     MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome, MEMORY_FIRE_DELAY_BURSTS,
 };
-use support::{pattern_of, settings, AreaStorage, MemoryNeuron};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use feagi_basis::prelude::QuantizedDecimalTrait;
+use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+use support::{pattern_of, settings, settings_of, AreaStorage, MemoryNeuron, Model, Small};
+
+/// A lifespan stops growing at the highest number its type counts in ones, and counts down from there
+fn a_lifespan_at_the_limit<NM: NMMemoryFireHashingTrait>(expected_most: u32) {
+    let most = <NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u32;
+    assert_eq!(most, expected_most);
+    let mut storage = AreaStorage::<NM>::of(1);
+    // A threshold no genome can set, so that the neuron stays short-term
+    let near = settings_of::<NM>(most - 1, 3, 2 * most, None, true);
+    let step = |storage: &mut AreaStorage<NM>, pattern| {
+        storage.area().step(pattern, &near, MemoryGate::default(), |_| {});
+        storage.neurons[0].lifespan.deref().quant_to_f64()
+    };
+    let pattern = Some(pattern_of(&[1]));
+    assert_eq!(step(&mut storage, pattern), f64::from(most - 1));
+    assert_eq!(step(&mut storage, pattern), f64::from(most));
+    assert_eq!(step(&mut storage, pattern), f64::from(most));
+    assert_eq!(step(&mut storage, None), f64::from(most - 1));
+    assert_eq!(step(&mut storage, None), f64::from(most - 2));
+}
+
+#[test]
+fn a_memory_at_the_limit_neither_grows_past_it_nor_stops_counting_down() {
+    a_lifespan_at_the_limit::<Model>(1 << 24);
+    a_lifespan_at_the_limit::<Small>(1 << 11);
+}
 
 #[test]
 fn a_lowered_limit_keeps_the_count_until_neurons_expire() {
@@ -45,6 +73,30 @@ fn a_full_area_that_does_not_make_room_drops_the_pattern() {
     assert_eq!(outcome, MemoryStepOutcome::NoRoom);
     assert_eq!(storage.counters.no_room, 1);
     assert_eq!(storage.counters.in_use, 2);
+}
+
+#[test]
+fn the_totals_stop_at_the_highest_value() {
+    let mut storage = AreaStorage::new(1);
+    storage.counters.matched = u32::MAX;
+    storage.counters.evicted = u32::MAX;
+    storage.counters.no_room = u32::MAX;
+    storage.counters.blocked = u32::MAX;
+    let making_room = settings(50, 0, 1_000, None, true);
+    let fixed = settings(50, 0, 1_000, None, false);
+    let frozen = MemoryGate {
+        is_frozen: true,
+        ..MemoryGate::default()
+    };
+    let mut step = |number, rules, gate| storage.area().step(Some(pattern_of(&[number])), rules, gate, |_| {});
+    // Made, matched, made in the place of the first, dropped for lack of room, dropped while frozen
+    assert!(matches!(step(1, &making_room, MemoryGate::default()), MemoryStepOutcome::Created(_)));
+    assert!(matches!(step(1, &making_room, MemoryGate::default()), MemoryStepOutcome::Matched(_)));
+    assert!(matches!(step(2, &making_room, MemoryGate::default()), MemoryStepOutcome::Created(_)));
+    assert_eq!(step(3, &fixed, MemoryGate::default()), MemoryStepOutcome::NoRoom);
+    step(4, &making_room, frozen);
+    let counters = &storage.counters;
+    assert_eq!((counters.matched, counters.evicted, counters.no_room, counters.blocked), (u32::MAX, u32::MAX, u32::MAX, u32::MAX));
 }
 
 #[test]

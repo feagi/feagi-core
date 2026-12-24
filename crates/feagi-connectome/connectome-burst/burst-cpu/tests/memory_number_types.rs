@@ -16,6 +16,7 @@ use connectome_basis::spike_train::SpikeTrain;
 use core::num::NonZeroU16;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::quantization::quantizable::DataValueQuantizationError;
 use feagi_basis::BurstDelta;
 use half::f16;
 
@@ -30,9 +31,9 @@ fn properties(initial_lifespan: u32, rest: f32, snooze: f32) -> NMMemoryFireHash
     let potential = CorticalAreaNeuronPotential::new;
     NMMemoryFireHashingDataCorticalProperties::new(
         NonZeroU16::MIN,
-        wrapped::Lifespan::new(initial_lifespan),
-        wrapped::Lifespan::new(1),
-        wrapped::Lifespan::new(100),
+        wrapped::Period::new(initial_lifespan as f32),
+        wrapped::Period::new(1.0),
+        wrapped::Period::new(100.0),
         None,
         true,
         potential(1.5),
@@ -81,16 +82,16 @@ fn a_rest_and_snooze_above_65_535_bursts_run_in_full() {
 #[test]
 fn settings_and_neurons_are_converted_to_another_quantization() {
     let small = properties(9, 5.0, 2.0).requantize::<Small>().unwrap();
-    assert_eq!(small.initial_lifespan, wrapped::Lifespan::new(9u16));
-    assert_eq!(small.longterm_threshold, wrapped::Lifespan::new(100u16));
+    assert_eq!(small.initial_lifespan, wrapped::Period::new(f16::from_f32(9.0)));
+    assert_eq!(small.longterm_threshold, wrapped::Period::new(f16::from_f32(100.0)));
     assert_eq!(small.refractory_period, wrapped::Period::new(f16::from_f32(5.0)));
     assert_eq!(small.snooze_period, wrapped::Period::new(f16::from_f32(2.0)));
 
     let mut neuron = NMMemoryFireHashingDataNeuronInternal::<Model>::default();
-    neuron.memory.lifespan = wrapped::Lifespan::new(65_535);
+    neuron.memory.lifespan = wrapped::Period::new(2_048.0);
     neuron.refractory_countdown = wrapped::Period::new(3.0);
     let small = neuron.requantize::<Small>().unwrap();
-    assert_eq!(small.memory.lifespan, wrapped::Lifespan::new(u16::MAX));
+    assert_eq!(small.memory.lifespan, wrapped::Period::new(f16::from_f32(2_048.0)));
     assert_eq!(small.refractory_countdown, wrapped::Period::new(f16::from_f32(3.0)));
     assert_eq!(small.requantize::<Model>().unwrap(), neuron);
 }
@@ -98,10 +99,18 @@ fn settings_and_neurons_are_converted_to_another_quantization() {
 #[test]
 fn a_value_that_does_not_fit_is_an_error() {
     assert!(properties(70_000, 0.0, 0.0).requantize::<Small>().is_err());
+    // One above the highest number `f16` counts exactly. It would convert to a finite number, so it is the limit that refuses it
+    assert!(properties(2_048, 0.0, 0.0).requantize::<Small>().is_ok());
+    assert!(matches!(
+        properties(2_049, 0.0, 0.0).requantize::<Small>(),
+        Err(DataValueQuantizationError::QuantizationOutOfRange)
+    ));
     assert!(properties(9, 70_000.0, 0.0).requantize::<Small>().is_err());
     assert!(properties(9, 0.0, 70_000.0).requantize::<Small>().is_err());
+    // The same quantization refuses what is above its own limit
+    assert!(properties(1 << 25, 0.0, 0.0).requantize::<Model>().is_err());
     let mut memory = MemoryNeuron::<Model>::default();
-    memory.initial_lifespan = wrapped::Lifespan::new(70_000);
+    memory.initial_lifespan = wrapped::Period::new(70_000.0);
     assert!(memory.requantize::<Small>().is_err());
     let mut neuron = NMMemoryFireHashingDataNeuronInternal::<Model>::default();
     neuron.refractory_countdown = wrapped::Period::new(70_000.0);

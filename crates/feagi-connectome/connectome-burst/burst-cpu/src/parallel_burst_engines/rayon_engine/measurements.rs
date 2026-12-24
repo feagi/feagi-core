@@ -17,13 +17,14 @@ pub struct BurstMeasurements {
 }
 
 impl BurstMeasurements {
-    /// Finishes the burst that started at `started`, the `bursts_run`th since the genome was loaded. Reads the clock once
-    pub(super) fn finish_burst(&mut self, started: Instant, bursts_run: u64) {
+    /// Finishes the burst that started at `started` and counts it. Reads the clock once
+    pub(super) fn finish_burst(&mut self, started: Instant) {
         let ended = Instant::now();
         let since_previous = self.previous_burst_end.map(|previous| ended.saturating_duration_since(previous));
+        let bursts = self.metrics.bursts.saturating_add(1);
         record_burst(
             &mut self.metrics,
-            bursts_run,
+            bursts,
             ended.saturating_duration_since(started),
             self.time_budget,
             since_previous,
@@ -50,8 +51,8 @@ impl BurstMeasurements {
     }
 }
 
-/// Adds a burst to the metrics. `bursts_run` is the engine's count with this burst. Without a time budget, no burst is
-/// late. `since_previous` is the time since the previous burst ended, or `None` for the first burst after the schedule
+/// Adds a burst to the metrics. `bursts_run` counts the bursts since the genome was loaded, this one included. Without a
+/// time budget, no burst is late. `since_previous` is the time since the previous burst ended, or `None` for the first burst after the schedule
 /// started again
 fn record_burst(
     metrics: &mut BurstEngineMetrics,

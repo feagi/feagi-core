@@ -167,9 +167,9 @@ fn power_to_feagi_legacy() -> (Engine, CorticalIndex) {
 fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
     NMMemoryFireHashingDataCorticalProperties::new(
         core::num::NonZeroU16::new(depth).unwrap(),
-        memory_wrapped::Lifespan::new(100),
-        memory_wrapped::Lifespan::new(1),
-        memory_wrapped::Lifespan::new(1),
+        memory_wrapped::Period::new(100.0),
+        memory_wrapped::Period::new(1.0),
+        memory_wrapped::Period::new(1.0),
         None,
         true,
         CorticalAreaNeuronPotential::QUANT_ONE,
@@ -216,9 +216,9 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
     let mut position = PatternWindowPosition::default();
     // Any short-term neuron with a lifespan of 1 or more becomes long-term at the start of the next step
     let settings = MemorySettings {
-        initial_lifespan: memory_wrapped::Lifespan::new(100),
-        lifespan_growth: memory_wrapped::Lifespan::new(1),
-        longterm_threshold: memory_wrapped::Lifespan::new(1),
+        initial_lifespan: memory_wrapped::Period::new(100.0),
+        lifespan_growth: memory_wrapped::Period::new(1.0),
+        longterm_threshold: memory_wrapped::Period::new(1.0),
         most_neurons: None,
         makes_room: false,
     };

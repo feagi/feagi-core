@@ -1,24 +1,24 @@
 use serde::{Deserialize, Serialize};
 
-/// Defines the burst index, the current "tick" that the burst engine is on. u16 only but
-/// has a range of 32k as it starts from 32k and goes to 65k before looping for optimization and
+/// Defines the burst index, the current "tick" that the burst engine is on. u32 only but
+/// has a range of 2^31 as it starts from 2^31 and goes to 2^32 before looping for optimization and
 /// rollover reasons
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Hash, Eq)]
-pub struct BurstIndex(u16);
+pub struct BurstIndex(u32);
 
 impl BurstIndex {
-    /// Burst index starts counting at the half way point of u16
-    pub const HALF_WAY: BurstIndex = BurstIndex(u16::MAX / 2);
+    /// Burst index starts counting at the half way point of u32
+    pub const HALF_WAY: BurstIndex = BurstIndex(u32::MAX / 2);
     
-    pub fn get_u16(&self) -> &u16 {
+    pub fn get_u32(&self) -> &u32 {
         &self.0
     }
     
     /// Increments by one. If it is about to rollover, starts over at the HALF_WAY and returns true,
     /// otherwise simply increments and returns false
     pub fn increment_with_rollover(&mut self) -> bool {
-        if self.0 == u16::MAX {
-            self.0 = u16::MAX / 2;
+        if self.0 == u32::MAX {
+            self.0 = u32::MAX / 2;
             true
         } else {
             self.0 += 1;
@@ -35,10 +35,10 @@ impl Default for BurstIndex {
 
 /// Defines some delta (number of bursts) since some event. Used more commonly in models directly
 /// since we care about the time since something, not timestamps. Dependent on comparing 2
-/// 'BurstIndex's. The effective range is 1 (happened previous burst) to 32k, as the interval of
-/// `BurstIndex` is also 32k. A value of 0 indicates the current burst
+/// 'BurstIndex's. The effective range is 1 (happened previous burst) to 2^31, as the interval of
+/// `BurstIndex` is also 2^31. A value of 0 indicates the current burst
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Hash, Eq, Default)]
-pub struct BurstDelta(u16);
+pub struct BurstDelta(u32);
 
 impl BurstDelta {
     pub fn from_burst_indexes(current_index: &BurstIndex, previous_activity_index: &BurstIndex) -> BurstDelta {
@@ -52,7 +52,7 @@ impl BurstDelta {
         *self = Self::from_burst_indexes(current_index, previous_activity_index);
     }
 
-    pub fn get_u16(&self) -> &u16 {
+    pub fn get_u32(&self) -> &u32 {
         &self.0
     }
 }

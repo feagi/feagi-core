@@ -317,8 +317,8 @@ mod tests {
             ("neuron", 1, 0, 1),
             ("burst", 1, 1, 0),
             ("seed", 2, 0, 0),
-            // What the burst index of the engine goes round after
-            ("round of the burst index", 1, 32_769, 0),
+            // What a two byte burst index would go round after
+            ("32,769 bursts", 1, 32_769, 0),
         ];
         for (what, seed, later, further) in others {
             let same = count(|burst, neuron| of(1, burst, neuron).happens(0.5) == of(seed, burst + later, neuron + further).happens(0.5));

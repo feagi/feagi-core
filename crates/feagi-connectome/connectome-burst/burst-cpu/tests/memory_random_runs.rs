@@ -70,10 +70,10 @@ struct Naive {
     slots: Vec<Option<NaiveNeuron>>,
     clock: u32,
     next_birth: u32,
-    matched: u64,
-    evicted: u64,
-    no_room: u64,
-    blocked: u64,
+    matched: u32,
+    evicted: u32,
+    no_room: u32,
+    blocked: u32,
 }
 
 impl Naive {
@@ -118,7 +118,7 @@ impl Naive {
         let now = self.clock;
         if !gate.is_frozen {
             for neuron in self.slots.iter_mut().flatten() {
-                if !neuron.long_term && neuron.lifespan >= config.longterm_threshold.deref() {
+                if !neuron.long_term && neuron.lifespan >= config.longterm_threshold.deref() as u32 {
                     neuron.long_term = true;
                 }
             }
@@ -216,12 +216,12 @@ impl Naive {
         self.slots[slot] = Some(NaiveNeuron {
             pattern,
             birth: self.next_birth,
-            lifespan: config.initial_lifespan.deref(),
+            lifespan: config.initial_lifespan.deref() as u32,
             last_match: now,
             matches: 1,
             created: now,
-            growth: config.lifespan_growth.deref(),
-            initial: config.initial_lifespan.deref(),
+            growth: config.lifespan_growth.deref() as u32,
+            initial: config.initial_lifespan.deref() as u32,
             long_term: false,
         });
         self.next_birth = self.next_birth.wrapping_add(1);

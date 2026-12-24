@@ -25,7 +25,6 @@ pub mod quant_standard_32_bit {
 
     impl NMMemoryFireHashingTrait for NMMemoryFireHashingQuantStandard32Bit {
         type Period = f32;
-        type Lifespan = u32;
         type FireCount = u16;
         type NeuronCount = u32;
     }
