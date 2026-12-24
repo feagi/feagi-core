@@ -33,12 +33,12 @@ pub(super) struct RestRegistration<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> RestRegistration<FIQ> {
-    /// Answers the next call, if there is one. Returns whether one was answered
+    /// Waits for the next call and answers it. Returns false once no more can come
     pub(super) async fn answer_next(&mut self) -> bool {
         let Self { calls, unit_areas, cortical_areas, keeper, creates_missing_areas } = self;
         let mut registrar = Registrar { unit_areas, cortical_areas, keeper, creates_missing_areas: *creates_missing_areas };
         calls
-            .try_process_next(async |request| match &request {
+            .async_process_next(async |request| match &request {
                 AgentRegistrationRequests::Nothing => AgentRegistrationRequestCategory::not_implemented_response(&request),
                 AgentRegistrationRequests::CreateRegister(m) => {
                     let registered = registrar.register(&m.agent_id, &m.units, m.motor_rate_hz, &m.as_sent).await;
