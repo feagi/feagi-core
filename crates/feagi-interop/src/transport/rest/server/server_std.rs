@@ -3,13 +3,14 @@
 // TODO allow reconfiguring poll rate as a config var?
 
 use crate::transport::rest::server::error::FeagiRestServerError;
-use crate::transport::rest::server::file_routes::{FileRouter, RestFiles, CLOSE_CONNECTION};
-use crate::transport::rest::server::server_basis::routing::{FeagiRestGroupRouter, RestCategoryRoutes};
-use crate::transport::rest::server::server_basis::{build_router, AsMessages, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
+use crate::transport::rest::server::server_basis::routing::RestCategoryRoutes;
+use crate::transport::rest::server::server_basis::{build_router_with_routes, serve_slot, AsMessages, GroupRestRoutes, RestServerWorkerBuilder};
 use crate::transport::rest::server::web_page_access::{WebPageAccess, WebPageAccessLayer};
-use core::future::Future;
+use core::cell::Cell;
+use core::future::{poll_fn, Future};
 use core::marker::PhantomData;
-use std::sync::mpsc;
+use core::pin::{pin, Pin};
+use core::task::Poll;
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
@@ -18,24 +19,32 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_comma
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
-use feagi_basis::parallelism::block_on_thread;
 
 //region Local Configs
 
-/// Connections served at the same time, each on a thread of its own, so that a request that
-/// waits long doesn't hold up the others. A further connection waits to be accepted
-pub const CONNECTION_THREADS: usize = 8;
-
-/// One request per TCP connection
-static CONFIG: picoserve::Config = picoserve::Config::const_default().close_connection_after_response();
+/// One request per TCP connection. The read deadline covers a whole request, body included, so it is
+/// long enough for a large upload over a slow network
+static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
+    read_request: picoserve::time::Duration::from_secs(30),
+    ..picoserve::Timeouts::const_default()
+})
+.close_connection_after_response();
 
 /// Requests queued for the server worker. Only `Stop` is ever sent so it doesn't need to be long here
 const REQUEST_QUEUE_CAPACITY: usize = 1;
+
+/// Connections served at the same time. Each takes one slot of the worker's future until it is
+/// answered. A further one waits in the operating system's queue
+pub const CONNECTION_SLOTS: usize = 4;
 
 /// Default for `RestServerBuilderStd::accept_poll_interval`. Sets how often the server checks for
 /// requests. Lowering this number decreases latency and potentially increases throughput but at the
 /// cost of higher base CPU usage
 const DEFAULT_ACCEPT_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(10);
+
+/// How long the server sleeps while a connection is open and none of them can go on. Sockets don't wake the
+/// worker, so this bounds how late bytes of a client are seen. It is that of the genome manager's idle poll
+const OPEN_CONNECTION_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(1);
 
 //endregion
 
@@ -47,14 +56,11 @@ const DEFAULT_ACCEPT_POLL_INTERVAL: core::time::Duration = core::time::Duration:
 /// Serves an endpoint for every message of every category in `Group`. The group's requesters
 /// and its categories' configurables are passed by value to `build_worker`, and are held by the
 /// server for as long as it runs. `Forms` is how requests are read and replies are written
-///
-/// `Files` is the context of the file routes, `()` without any
-pub struct StdRestServerBuilder<Group, Forms = AsMessages, Files = ()> {
+pub struct StdRestServerBuilder<Group, Forms = AsMessages> {
     /// The endpoint to bind to
     socket_address: core::net::SocketAddr,
-    /// How long the idle listener sleeps between checks for a connection or a request. Bounds
-    /// how late a new connection is accepted and how long a `stop` waits while no connection is
-    /// open. Shorter intervals wake the thread more often while idle
+    /// How long the server sleeps between checks while no connection is open. Bounds how late a
+    /// new connection is accepted. Shorter intervals wake the thread more often while idle
     pub accept_poll_interval: core::time::Duration,
     /// Which web pages may use the server; others get 403 before anything is acted on. Requests without `Origin` are unaffected.
     /// Defaults to this computer only.
@@ -66,8 +72,6 @@ pub struct StdRestServerBuilder<Group, Forms = AsMessages, Files = ()> {
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
     pub open_api_json: Option<&'static str>,
-    /// File routes and the gate, added with `with_files`
-    files: RestFiles<Files>,
     _group: PhantomData<fn() -> (Group, Forms)>,
 }
 
@@ -80,33 +84,15 @@ impl<Group, Forms> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBack
             max_body_len: None,
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
-            files: RestFiles::none(),
             _group: PhantomData,
         }
     }
 }
 
-impl<Group, Forms> StdRestServerBuilder<Group, Forms> {
-    /// Adds routes written by hand and the gate in front of all routes
-    pub fn with_files<Files>(self, files: RestFiles<Files>) -> StdRestServerBuilder<Group, Forms, Files> {
-        StdRestServerBuilder {
-            socket_address: self.socket_address,
-            accept_poll_interval: self.accept_poll_interval,
-            web_page_access: self.web_page_access,
-            max_body_len: self.max_body_len,
-            #[cfg(feature = "open_api_endpoint")]
-            open_api_json: self.open_api_json,
-            files,
-            _group: PhantomData,
-        }
-    }
-}
-
-impl<Group, Forms: 'static, Files> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Forms, Files>
+impl<Group, Forms: 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Forms>
 where
     Group: FeagiRequestCategoryGroup<FeagiRequestResponseChannelsAllocBackend>,
     GroupRestRoutes<Group, FeagiRequestResponseChannelsAllocBackend>: RestCategoryRoutes<Forms> + Send + 'static,
-    Files: Clone + Send + 'static,
 {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
     /// The group whose categories are served, and the configurables of those categories
@@ -135,37 +121,22 @@ where
         let max_body_len = self.max_body_len;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
-        // Each thread has its own copy of the routes
-        let (free, free_threads) = mpsc::channel();
-        let mut threads = Vec::with_capacity(CONNECTION_THREADS);
-        for index in 0..CONNECTION_THREADS {
-            let (connections, received) = mpsc::sync_channel(1);
-            let routes = routes.copy_routes();
-            let files = self.files.clone();
-            let web_page_access = web_page_access.clone();
-            let free = free.clone();
-            let thread = std::thread::Builder::new()
-                .name(format!("feagi-rest-{index}"))
-                .spawn(move || {
-                    let service = FileRouter { files, inner: FeagiRestGroupRouter::<_, Forms>::new(routes, max_body_len), most_elsewhere: u32::try_from(max_body_len.unwrap_or(HTTP_BUFFER_LEN)).unwrap_or(u32::MAX) };
-                    let router = build_router(
-                        service,
-                        #[cfg(feature = "open_api_endpoint")]
-                        open_api_json,
-                    );
+        let handle = spawner.spawn_worker(move || {
+            let router = build_router_with_routes::<Forms, _>(
+                routes,
+                max_body_len,
+                #[cfg(feature = "open_api_endpoint")]
+                open_api_json,
+            );
 
-                    // TODO delete me
-                    let router = route_brain_visualizer_startup(router);
+            // TODO delete me
+            let router = route_brain_visualizer_startup(router);
 
-                    // Last, so it covers every route, including the ones added just above
-                    let router = router.layer(WebPageAccessLayer::new(web_page_access));
+            // Last, so it covers every route, including the ones added just above
+            let router = router.layer(WebPageAccessLayer::new(web_page_access));
 
-                    serve_connections(index, received, free, &router);
-                })
-                .map_err(|_| WorkerStartError::WorkerError(FeagiRestServerError::FailedToStartThread))?;
-            threads.push((connections, thread));
-        }
-        let handle = spawner.spawn_worker(move || run_rest_server(listener, requests, accept_poll_interval, threads, free_threads))?;
+            run_rest_server(listener, requests, accept_poll_interval, router)
+        })?;
         Ok((FeagiWorker::new(requester, handle), ()))
     }
 
@@ -191,76 +162,81 @@ impl FeagiWorkerCommandProcessor for RestServerCommandHandler {
     async fn on_custom(&mut self, _request: ()) {}
 }
 
-/// A thread that serves connections, and the way to hand it one
-type ConnectionThread = (mpsc::SyncSender<std::net::TcpStream>, std::thread::JoinHandle<()>);
-
-/// Accepts connections and hands each to a free thread, looking for requests before each accept.
-/// Returns after acknowledging `Stop` or once the worker handle is dropped.
-async fn run_rest_server(
+/// Serves up to `CONNECTION_SLOTS` connections at once, all in this one future. Each slot accepts a connection
+/// and serves it to its end. Sleeps when nothing could go on; a command or a reply of a category ends the sleep
+/// early. Exits after acknowledging `Stop` or once the worker handle is dropped, closing the open connections
+async fn run_rest_server<Router: picoserve::routing::PathRouter>(
     listener: std::net::TcpListener,
     requests: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     accept_poll_interval: core::time::Duration,
-    threads: Vec<ConnectionThread>,
-    free_threads: mpsc::Receiver<usize>,
+    router: picoserve::Router<Router>,
 ) {
-    let mut commands = FeagiWorkerCommandRouter::new(RestServerCommandHandler, requests);
-    let mut free = Vec::with_capacity(threads.len());
+    //let router = route_brain_visualizer_startup(router);
+    let activity = Activity::default();
+    let mut commands = pin!(FeagiWorkerCommandRouter::new(RestServerCommandHandler, requests).run_until_stopped());
+    // Why slots, and not one connection after the other: a request waits for the reply of its worker, and a body
+    // for the bytes of its client. One at a time, a slow or silent client holds up every other request, the
+    // health check included, for up to the read deadline. The slots are futures that this one worker polls, so
+    // it needs no thread and no lock of its own
+    let slot = || serve_slot(&router, &CONFIG, StdThreadTimer, async || accept(&listener, &activity).await);
+    let mut slots: [Pin<&mut _>; CONNECTION_SLOTS] = [pin!(slot()), pin!(slot()), pin!(slot()), pin!(slot())];
 
-    loop {
-        if commands.try_handle_next().await.is_break() {
-            break;
+    poll_fn(|context| {
+        activity.moved.set(false);
+        if commands.as_mut().poll(context).is_ready() {
+            return Poll::Ready(());
         }
-
-        free.extend(free_threads.try_iter());
-        let Some(&next) = free.last() else {
-            std::thread::sleep(accept_poll_interval);
-            continue;
-        };
-
-        let stream = match listener.accept() {
-            Ok((stream, _peer)) => stream,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(accept_poll_interval);
-                continue;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue, // try again
-            Err(_error) => break,
-        };
-
-        free.pop();
-        // Fails only for a thread that is gone, which then is never free again
-        let _ = threads[next].0.send(stream);
-    }
-
-    // A thread ends once nothing can reach it any more
-    let threads: Vec<_> = threads.into_iter().map(|(connections, thread)| {
-        drop(connections);
-        thread
-    }).collect();
-    for thread in threads {
-        let _ = thread.join();
-    }
+        // A slot only ends when the listener is broken
+        if slots.iter_mut().any(|slot| slot.as_mut().poll(context).is_ready()) {
+            return Poll::Ready(());
+        }
+        if !activity.moved.get() {
+            std::thread::park_timeout(if activity.open.get() == 0 {
+                accept_poll_interval
+            } else {
+                accept_poll_interval.min(OPEN_CONNECTION_POLL_INTERVAL)
+            });
+        }
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await
 }
 
-/// Serves one connection after the other, and says when it is free for the next
-fn serve_connections<Router: picoserve::routing::PathRouter>(
-    index: usize,
-    connections: mpsc::Receiver<std::net::TcpStream>,
-    free: mpsc::Sender<usize>,
-    router: &picoserve::Router<Router>,
-) {
-    while free.send(index).is_ok() {
-        let Ok(stream) = connections.recv() else {
-            break;
-        };
-        CLOSE_CONNECTION.set(false);
-        let Some(socket) = StdThreadSocket::from_accepted(stream) else {
-            continue;
-        };
-        let mut http_buffer = [0u8; HTTP_BUFFER_LEN];
-        let serve = picoserve::Server::custom(router, StdThreadTimer, &CONFIG, &mut http_buffer).serve(socket);
-        // One failed request does not stop the thread
-        let _serve_result = block_on_thread(serve);
+/// What the sockets of the slots tell the worker's loop
+#[derive(Default)]
+struct Activity {
+    /// Some socket went on since the slots were last polled
+    moved: Cell<bool>,
+    /// Connections being served
+    open: Cell<usize>,
+}
+
+/// Does `operation` on a non-blocking socket, pending while it would block. Nothing wakes the task:
+/// only for futures of `run_rest_server`, which polls again
+async fn when_ready<T>(activity: &Activity, mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    poll_fn(|_| loop {
+        match operation() {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Poll::Pending,
+            result => {
+                activity.moved.set(true);
+                return Poll::Ready(result);
+            }
+        }
+    })
+    .await
+}
+
+/// The next connection. `None` when the listener is broken
+async fn accept<'a>(listener: &std::net::TcpListener, activity: &'a Activity) -> Option<StdThreadSocket<'a>> {
+    loop {
+        let (stream, _peer) = when_ready(activity, || listener.accept()).await.ok()?;
+        // Accepted streams don't inherit non-blocking mode on every platform. One that can't be set is dropped
+        if stream.set_nonblocking(true).is_ok() {
+            activity.open.set(activity.open.get() + 1);
+            return Some(StdThreadSocket { stream, activity });
+        }
     }
 }
 //endregion
@@ -349,15 +325,15 @@ fn route_brain_visualizer_startup<R: picoserve::routing::PathRouter>(
 /// Marker paired with [`StdThreadTimer`] and [`StdThreadSocket`].
 struct StdThreadRuntime;
 
-/// Timer whose delay never sleeps.
-///
-/// picoserve polls this before the socket read. Sleeping here would stall every request for
-/// the full timeout. Deadlines are the socket's read and write timeouts instead.
+/// Ready once the duration has passed. Nothing wakes the task: only for futures of `run_rest_server`, which
+/// polls again within its sleep
+#[derive(Clone, Copy)]
 struct StdThreadTimer;
 
 impl picoserve::time::Timer<StdThreadRuntime> for StdThreadTimer {
-    fn delay(&self, _duration: picoserve::time::Duration) -> impl Future<Output = ()> {
-        core::future::pending()
+    fn delay(&self, duration: picoserve::time::Duration) -> impl Future<Output = ()> {
+        let end = std::time::Instant::now() + core::time::Duration::from_millis(duration.as_millis());
+        poll_fn(move |_| if std::time::Instant::now() >= end { Poll::Ready(()) } else { Poll::Pending })
     }
 }
 //endregion
@@ -391,51 +367,34 @@ impl picoserve::io::Error for StdThreadIoError {
     }
 }
 
-/// Repeats `operation` when the OS reports that it was interrupted.
-fn retry_interrupted<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-    loop {
-        match operation() {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => return result,
-        }
-    }
-}
-
 //region Socket
 
-/// Blocking `std::net` socket split into a read handle and a write handle.
-struct StdThreadSocket {
-    read: std::net::TcpStream,
-    write: std::net::TcpStream,
+/// Non-blocking `std::net` socket. Its deadlines are those of [`StdThreadTimer`]
+struct StdThreadSocket<'a> {
+    stream: std::net::TcpStream,
+    activity: &'a Activity,
 }
 
-impl StdThreadSocket {
-    /// Makes `stream` blocking, clones it so the two halves can block independently, and arms
-    /// its deadlines. Accepted streams can inherit non-blocking mode from the listener on some
-    /// platforms, so blocking mode is set explicitly
-    ///
-    /// Returns `None` when the socket cannot be configured. The caller drops that connection.
-    fn from_accepted(stream: std::net::TcpStream) -> Option<Self> {
-        stream.set_nonblocking(false).ok()?;
-        let read_timeout = core::time::Duration::from_millis(CONFIG.timeouts.read_request.as_millis());
-        let write_timeout = core::time::Duration::from_millis(CONFIG.timeouts.write.as_millis());
-        stream.set_read_timeout(Some(read_timeout)).ok()?;
-        stream.set_write_timeout(Some(write_timeout)).ok()?;
-        let write = stream.try_clone().ok()?;
-        Some(Self { read: stream, write })
+impl Drop for StdThreadSocket<'_> {
+    fn drop(&mut self) {
+        self.activity.open.set(self.activity.open.get() - 1);
     }
 }
 
-impl picoserve::io::Socket<StdThreadRuntime> for StdThreadSocket {
+impl picoserve::io::Socket<StdThreadRuntime> for StdThreadSocket<'_> {
     type Error = StdThreadIoError;
-    type ReadHalf<'a> = StdThreadReadHalf<'a>;
-    type WriteHalf<'a> = StdThreadWriteHalf<'a>;
+    type ReadHalf<'a>
+        = StdThreadHalf<'a>
+    where
+        Self: 'a;
+    type WriteHalf<'a>
+        = StdThreadHalf<'a>
+    where
+        Self: 'a;
 
     fn split(&mut self) -> (Self::ReadHalf<'_>, Self::WriteHalf<'_>) {
-        (
-            StdThreadReadHalf { stream: &mut self.read },
-            StdThreadWriteHalf { stream: &mut self.write },
-        )
+        let half = || StdThreadHalf { stream: &self.stream, activity: self.activity };
+        (half(), half())
     }
 
     async fn abort<T: picoserve::Timer<StdThreadRuntime>>(
@@ -443,76 +402,83 @@ impl picoserve::io::Socket<StdThreadRuntime> for StdThreadSocket {
         _timeouts: &picoserve::Timeouts,
         _timer: &T,
     ) -> Result<(), picoserve::Error<Self::Error>> {
-        retry_interrupted(|| self.read.shutdown(std::net::Shutdown::Both)).map_err(|error| picoserve::Error::Write(StdThreadIoError(error)))
+        self.stream.shutdown(std::net::Shutdown::Both).map_err(|error| picoserve::Error::Write(StdThreadIoError(error)))
     }
 
     async fn shutdown<T: picoserve::Timer<StdThreadRuntime>>(
-        mut self,
-        _timeouts: &picoserve::Timeouts,
-        _timer: &T,
+        self,
+        timeouts: &picoserve::Timeouts,
+        timer: &T,
     ) -> Result<(), picoserve::Error<Self::Error>> {
-        retry_interrupted(|| std::io::Write::flush(&mut self.write)).map_err(|error| picoserve::Error::Write(StdThreadIoError(error)))?;
-        retry_interrupted(|| self.write.shutdown(std::net::Shutdown::Write)).map_err(|error| picoserve::Error::Write(StdThreadIoError(error)))?;
+        self.stream.shutdown(std::net::Shutdown::Write).map_err(|error| picoserve::Error::Write(StdThreadIoError(error)))?;
 
+        // The response is written. What the client still sends is read away until it closes, but not for long
         let mut buffer = [0u8; 128];
-        loop {
-            match retry_interrupted(|| std::io::Read::read(&mut self.read, &mut buffer)) {
-                Ok(0) => break,
-                Ok(_) => continue,
-                // The response is already written. The read deadline ends the drain.
-                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => break,
-                Err(error) => return Err(picoserve::Error::Read(StdThreadIoError(error))),
+        let drain = async {
+            while when_ready(self.activity, || std::io::Read::read(&mut &self.stream, &mut buffer)).await.map_err(StdThreadIoError)? > 0 {}
+            Ok(())
+        };
+        match timer.run_with_timeout(timeouts.write, drain).await {
+            Ok(result) => result.map_err(picoserve::Error::Read),
+            Err(_deadline) => Ok(()),
+        }
+    }
+}
+
+/// The read or the write side of a [`StdThreadSocket`]
+struct StdThreadHalf<'a> {
+    stream: &'a std::net::TcpStream,
+    activity: &'a Activity,
+}
+
+impl StdThreadHalf<'_> {
+    async fn write_all(&mut self, mut bytes: &[u8]) -> Result<(), StdThreadIoError> {
+        use picoserve::io::BaseWrite;
+        while !bytes.is_empty() {
+            let written = self.write(bytes).await?;
+            if written == 0 {
+                return Err(StdThreadIoError(std::io::ErrorKind::WriteZero.into()));
             }
+            bytes = &bytes[written..];
         }
         Ok(())
     }
 }
 
-struct StdThreadReadHalf<'a> {
-    stream: &'a mut std::net::TcpStream,
-}
-
-impl picoserve::io::ErrorType for StdThreadReadHalf<'_> {
+impl picoserve::io::ErrorType for StdThreadHalf<'_> {
     type Error = StdThreadIoError;
 }
 
-impl picoserve::io::Read for StdThreadReadHalf<'_> {
+impl picoserve::io::Read for StdThreadHalf<'_> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        if CLOSE_CONNECTION.get() {
-            return Err(StdThreadIoError(std::io::ErrorKind::ConnectionAborted.into()));
-        }
-        retry_interrupted(|| std::io::Read::read(self.stream, buf)).map_err(StdThreadIoError)
+        let mut stream = self.stream;
+        when_ready(self.activity, || std::io::Read::read(&mut stream, buf)).await.map_err(StdThreadIoError)
     }
 }
 
-struct StdThreadWriteHalf<'a> {
-    stream: &'a mut std::net::TcpStream,
-}
-
-impl picoserve::io::ErrorType for StdThreadWriteHalf<'_> {
-    type Error = StdThreadIoError;
-}
-
-impl picoserve::io::BaseWrite for StdThreadWriteHalf<'_> {
+impl picoserve::io::BaseWrite for StdThreadHalf<'_> {
     async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        retry_interrupted(|| std::io::Write::write(self.stream, buf)).map_err(StdThreadIoError)
+        let mut stream = self.stream;
+        when_ready(self.activity, || std::io::Write::write(&mut stream, buf)).await.map_err(StdThreadIoError)
     }
 
     async fn flush(&mut self) -> Result<(), Self::Error> {
-        retry_interrupted(|| std::io::Write::flush(self.stream)).map_err(StdThreadIoError)
+        // A `TcpStream` holds nothing back
+        Ok(())
     }
 }
 
-impl picoserve::io::Write for StdThreadWriteHalf<'_> {
+impl picoserve::io::Write for StdThreadHalf<'_> {
     async fn write_with<F: FnOnce(picoserve::mem::BorrowedCursor<'_>) -> R, R>(&mut self, f: F) -> Result<R, Self::Error> {
         let mut buffer = [0u8; 1024];
         let mut buffer = picoserve::mem::BorrowedBuffer::new(&mut buffer);
         let output = f(buffer.unfilled());
-        retry_interrupted(|| std::io::Write::write_all(self.stream, buffer.filled()))
-            .map(|()| output)
-            .map_err(StdThreadIoError)
+        self.write_all(buffer.filled()).await?;
+        Ok(output)
     }
 }
+
+//endregion
 
 //endregion
 

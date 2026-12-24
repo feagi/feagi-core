@@ -2,7 +2,6 @@
 
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
-#[cfg(not(feature = "std"))]
 use routing::{FeagiRestGroupRouter, RestCategoryRoutes};
 use feagi_basis::feagi_message::request::feagi_request_descriptor::{FeagiMessageEnum, FeagiRequestMessageDescriptor};
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};
@@ -25,6 +24,26 @@ pub trait RestServerWorkerBuilder<Channels: FeagiRequestResponseChannelBackend>:
     /// Creates a builder that will serve on `socket_address`, with backend defaults for
     /// everything else
     fn new(socket_address: core::net::SocketAddr) -> Self;
+}
+
+/// One slot of a server: waits for `accept`, serves the connection it gives to its end, and waits again.
+/// Returns when `accept` gives none. A server polls a fixed number of these together, each on its own socket
+/// and with the timer of its platform
+pub(crate) async fn serve_slot<Runtime, Router, Socket, Timer>(
+    router: &picoserve::Router<Router>,
+    config: &picoserve::Config,
+    timer: Timer,
+    mut accept: impl AsyncFnMut() -> Option<Socket>,
+) where
+    Router: picoserve::routing::PathRouter,
+    Socket: picoserve::io::Socket<Runtime>,
+    Timer: picoserve::time::Timer<Runtime> + Clone,
+{
+    while let Some(socket) = accept().await {
+        let mut http_buffer = [0u8; HTTP_BUFFER_LEN];
+        // One failed request does not stop the server
+        let _ = picoserve::Server::custom(router, timer.clone(), config, &mut http_buffer).serve(socket).await;
+    }
 }
 
 //region Forms of requests and replies
@@ -173,11 +192,12 @@ where
 /// `routes`, plus the predefined routes enabled by crate features. `open_api_json` is the
 /// document served at `OPEN_API_JSON_PATH`, built with `feagi_open_api_json!`. Without one, that
 /// path is answered with 404
-pub(crate) fn build_router<Service: picoserve::routing::PathRouterService>(
-    service: Service,
+pub(crate) fn build_router_with_routes<Forms, Routes: RestCategoryRoutes<Forms>>(
+    routes: Routes,
+    max_body_len: Option<usize>,
     #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
-    let router = picoserve::Router::from_service(service);
+    let router = picoserve::Router::from_service(FeagiRestGroupRouter::<Routes, Forms>::new(routes, max_body_len));
 
     // OpenAPI / Swagger
     #[cfg(feature = "open_api_endpoint")]
@@ -369,10 +389,6 @@ pub mod routing {
 
         /// Whether any message, of any method, is at `segments`
         fn any_path_matches(&self, segments: &[&str]) -> bool;
-
-        /// The same routes once more, for another thread
-        #[cfg(feature = "std")]
-        fn copy_routes(&self) -> Self;
     }
 
     impl<Forms> RestCategoryRoutes<Forms> for NNull {
@@ -389,11 +405,6 @@ pub mod routing {
 
         fn any_path_matches(&self, _segments: &[&str]) -> bool {
             false
-        }
-
-        #[cfg(feature = "std")]
-        fn copy_routes(&self) -> Self {
-            NNull
         }
     }
 
@@ -426,12 +437,6 @@ pub mod routing {
 
         fn any_path_matches(&self, segments: &[&str]) -> bool {
             Category::message_path_exists(self.head.configurables, segments) || self.tail.any_path_matches(segments)
-        }
-
-        #[cfg(feature = "std")]
-        fn copy_routes(&self) -> Self {
-            let head = FeagiConfiguredCategoryRequester { requester: self.head.requester.clone(), configurables: self.head.configurables };
-            NCat { head, tail: self.tail.copy_routes() }
         }
     }
 
@@ -498,8 +503,10 @@ pub mod routing {
         match response {
             Ok(response) if Category::response_is_error(&response) => {
                 match <Category::NestedMessageDescriptors as MessageRefusals<Category, Forms>>::refusal(response) {
+                    // By reference: picoserve's writer holds its value several times over, and a
+                    // response is large. By value each connection needed this much more stack
                     (Refusal::AsMessage { status }, response) => {
-                        Json(response)
+                        Json(&response)
                             .into_response()
                             .with_status_code(StatusCode::new(status))
                             .write_to(connection, response_writer)
@@ -515,7 +522,7 @@ pub mod routing {
                 }
             }
             Ok(response) => match Forms::write(response) {
-                RestReply::AsMessage(response) => Json(response).write_to(connection, response_writer).await,
+                RestReply::AsMessage(response) => Json(&response).write_to(connection, response_writer).await,
                 #[cfg(feature = "alloc")]
                 RestReply::Body(body) => picoserve::response::Response::ok(body.as_str()).with_content_type("application/json").write_to(connection, response_writer).await,
             },
