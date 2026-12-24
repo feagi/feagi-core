@@ -1,3 +1,5 @@
+use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
+use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
@@ -154,8 +156,13 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (unit_areas_requester, unit_areas_responder) = create_unit_areas_channels();
         let (brain_summary_requester, brain_summary_responder) = create_brain_summary_channels();
         let (genome_copy_requester, genome_copy_responder) = create_genome_copy_channels::<FIQ>();
+        // The genome manager says when there is no brain to work on, and the genome file worker when it writes a file
+        let (state_notifier, state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let (saving_notifier, saving_listener) = FeagiSignalStdBackend::create_signal_pair::<bool>();
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
             .with_genome_copies(genome_copy_responder)
+            .with_state_signal(state_notifier)
+            .with_saving_signal(saving_listener)
             .with_unit_areas(unit_areas_responder)
             .with_brain_summary(brain_summary_responder);
         let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
@@ -165,7 +172,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // Genome files have a worker of their own, as writing one takes too long for the genome manager. It asks the
         // manager for a copy of the genome
-        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ>::new(self.data_folder);
+        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ>::new(self.data_folder).with_saving_signal(saving_notifier);
         let (genome_file_requester, genome_file_responder) = genome_file_builder.spawn_related_channel_pairs();
         let (genome_files, ()) = genome_file_builder
             .build_worker(spawner, (genome_file_responder, genome_copy_requester))
@@ -196,7 +203,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .with_refusals(BrainRefusals)
+            .with_refusals(BrainRefusals::new(state_listener))
             .build_worker(spawner, ((genome_file_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 

@@ -2,6 +2,7 @@
 //! struct itself, which depends on the quantization and only goes between parts of this program
 
 use crate::data::genomes::designer::GenomeDesigner;
+use crate::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::data::genomes::storage::GenomeStorageLite;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
@@ -22,18 +23,18 @@ impl Recyclable for GenomeCopyQuestion {
 }
 
 pub struct GenomeCopy<FIQ: FeagiIndexQuantization> {
-    /// None only in an unused slot
-    pub genome: Option<GenomeStorageLite<FIQ>>,
+    /// The genome, or why there is none to copy
+    pub genome: Result<GenomeStorageLite<FIQ>, BrainAccess>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Recyclable for GenomeCopy<FIQ> {
     fn new_for_recycler() -> Self {
-        Self { genome: None }
+        Self { genome: Err(BrainAccess::Replacing) }
     }
 
     /// A brain is large, so none is left lying in a slot
     fn recycle_self(&mut self) {
-        self.genome = None;
+        self.genome = Err(BrainAccess::Replacing);
     }
 }
 
@@ -50,10 +51,10 @@ pub fn create_genome_copy_channels<FIQ: FeagiIndexQuantization>() -> (GenomeCopy
 /// Answers a waiting question, if any, without waiting. The copy is made here, between two edits
 pub(crate) async fn answer_genome_copy<FIQ: FeagiIndexQuantization>(
     responder: &GenomeCopyResponder<FIQ>,
-    designer: &GenomeDesigner<FIQ>,
+    designer: Result<&GenomeDesigner<FIQ>, BrainAccess>,
 ) -> bool {
     responder
-        .try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Some(designer.to_storage()) })
+        .try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: designer.map(GenomeDesigner::to_storage) })
         .await
         .is_ok()
 }

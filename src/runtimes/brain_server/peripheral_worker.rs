@@ -826,6 +826,7 @@ fn reply(query: &ZenohIncomingQuery, reply: &AgentRegistrationReply) {
 
 fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> RegistrationRefusal {
     match error {
+        UnitAreasError::NoBrain => RegistrationRefusal::BrainNotReady,
         UnitAreasError::UnitRefused { unit } => RegistrationRefusal::UnitRefused { unit },
         UnitAreasError::AreaMissing { unit, area } => RegistrationRefusal::AreaMissing { unit, area },
         // A registration that was read has no more areas than the list holds

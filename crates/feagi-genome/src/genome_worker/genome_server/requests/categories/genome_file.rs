@@ -9,6 +9,10 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 pub enum GenomeFileError {
     #[error("The engine doesn't answer any more, so there is no brain. Restart FEAGI")]
     EngineGone,
+    #[error("There is no brain, as the last load failed. Load a brain")]
+    NoGenome,
+    #[error("A brain is being loaded. Try again when it is done")]
+    GenomeLoading,
     #[error("A connection of the brain can't be written to a file. The brain keeps running. Please report this")]
     CannotSave,
     #[error("The file can't be written. Choose another folder. The brain is unchanged")]

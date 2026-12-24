@@ -171,6 +171,9 @@ pub fn load(migrated: Migrated) -> Result<Brain, String> {
                         _ => None,
                     };
                     let result = engine.run_connectome_edit(edit).await;
+                    if matches!(&result, Ok(done) if done.is_clear()) {
+                        added.clear();
+                    }
                     match (&result, layout) {
                         (Err(error), _) => refused = Some(format!("the engine refused an edit: {error:?}")),
                         (

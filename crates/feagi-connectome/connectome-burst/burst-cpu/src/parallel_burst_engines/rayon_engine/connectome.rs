@@ -1033,6 +1033,11 @@ impl<FIQ: FeagiIndexQuantization> RayonPhase3Visualization<FIQ> {
         total_bytes.checked_mul(VoxelBitPacked::BITS as usize).is_some_and(|bits| bits <= NeuronVisualizationVoxelBitIndex::<FIQ::NeuronIndexCountQuant>::QUANT_MAX_USIZE)
     }
 
+    /// Counts on from the structure number of a connectome that was dropped
+    pub(super) fn follow(&mut self, dropped: VisualizationStructureChangeCounter) {
+        self.change_counter.0 = dropped.0.wrapping_add(1);
+    }
+
     pub fn change_counter(&self) -> VisualizationStructureChangeCounter {
         self.change_counter
     }

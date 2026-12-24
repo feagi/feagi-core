@@ -410,6 +410,16 @@ pub mod reshape {
 
 //endregion
 
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditResultantEnum<FIQ> {
+    /// Whether the whole connectome was dropped
+    pub fn is_clear(&self) -> bool {
+        #[cfg(feature = "allow-reshape-edits")]
+        return matches!(self, Self::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::Clear(_)));
+        #[cfg(not(feature = "allow-reshape-edits"))]
+        false
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     #[error("Burst Engine has failed! {0}")]

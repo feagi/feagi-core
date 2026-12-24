@@ -282,7 +282,7 @@ async fn burst_loop<FIQ, VIS, Engine>(
         tell_time_budget(&mut command_router.processor_mut().burst_engine, burst_frequency, &mut told_rate, false).await;
 
         loop {
-            match try_handle_next(&mut command_router, &connectome_responder).await {
+            match try_handle_next(&mut command_router, &connectome_responder, &mut neuron_io).await {
                 ControlFlow::Continue(true) => continue, // may be more in queue, process immediately
                 ControlFlow::Continue(false) => break,   // nothing in queue
                 ControlFlow::Break(_) => return,         // stopped or command channel killed
@@ -295,7 +295,7 @@ async fn burst_loop<FIQ, VIS, Engine>(
             while command_router.processor_mut().paused {
                 let processor = command_router.processor_mut();
                 neuron_io.while_paused(&mut processor.burst_engine, processor.burst_frequency);
-                match try_handle_next(&mut command_router, &connectome_responder).await {
+                match try_handle_next(&mut command_router, &connectome_responder, &mut neuron_io).await {
                     ControlFlow::Continue(true) => {}
                     ControlFlow::Continue(false) => std::thread::sleep(PAUSED_POLL_INTERVAL),
                     ControlFlow::Break(_) => return,
@@ -340,6 +340,7 @@ where
 async fn try_handle_next<FIQ, VIS, Engine>(
     command_router: &mut FeagiWorkerCommandRouter<FeagiRequestResponseChannelsAllocBackend, SingleEngineWorkerProcessor<FIQ, VIS, Engine>>,
     connectome_responder: &ConnectomeResponder<FIQ, SingleEngineIndexing>,
+    neuron_io: &mut NeuronIoStage<FIQ>,
 ) -> ControlFlow<FeagiWorkerExit, bool>
 where
     FIQ: FeagiIndexQuantization,
@@ -352,9 +353,15 @@ where
     // channel decides when the worker exits
     let processor = command_router.processor_mut();
     let handled_request = connectome_responder
-        .try_process_next(async |request| processor.handle_connectome_request(request).await)
+        .try_process_next(async |request| {
+            let result = processor.handle_connectome_request(request).await;
+            // Areas are named by their place in the engine, so what names one of a dropped connectome goes before anyone hears of it
+            if matches!(&result, NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(edit)) if edit.is_clear()) {
+                neuron_io.forget();
+            }
+            result
+        })
         .await
         .is_ok();
-
     ControlFlow::Continue(handled_command || handled_request)
 }

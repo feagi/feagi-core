@@ -3,7 +3,10 @@
 use crate::runtimes::brain_server::request_system::ReadHealthCheckFeagiRequestMessageResponse;
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_genome::genome_worker::genome_server::brain_summary::{BrainSummary, BrainSummaryQuestion, BrainSummaryRequester};
+use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use feagi_genome::genome_worker::genome_server::brain_summary::{
+    BrainSummary, BrainSummaryQuestion, BrainSummaryRequester, DesignerGenomeState,
+};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// How long a health check waits for the genome manager, which may be busy with an edit. After that it answers with the
@@ -13,27 +16,51 @@ const MAX_WAIT_FOR_SUMMARY: Duration = Duration::from_millis(100);
 /// How long to sleep between two looks for the answer of the genome manager
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
-/// How many genomes were loaded since the start. Programs load everything again when it changes
-// TODO count them once a request can replace the genome
-const GENOMES_LOADED: i32 = 1;
-
-/// Where the genome is, by the names of the old interface
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The word of the old interface for where the genome is
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum GenomeState {
     Loading,
     Loaded,
-    /// The genome manager is gone
+    /// A file is being written from a copy
+    Saving,
+    /// A load failed after the old brain was stopped, and there is no brain
     Error,
 }
 
-impl GenomeState {
-    fn name(self) -> &'static str {
-        match self {
-            GenomeState::Loading => "loading",
-            GenomeState::Loaded => "loaded",
-            GenomeState::Error => "error",
-        }
+fn genome_state(summary: &BrainSummary) -> GenomeState {
+    match summary.access {
+        BrainAccess::Checking | BrainAccess::Replacing => GenomeState::Loading,
+        BrainAccess::NoBrain => GenomeState::Error,
+        BrainAccess::Running if summary.is_saving => GenomeState::Saving,
+        BrainAccess::Running => GenomeState::Loaded,
     }
+}
+
+fn state_name(state: GenomeState) -> &'static str {
+    match state {
+        GenomeState::Loading => "loading",
+        GenomeState::Loaded => "loaded",
+        GenomeState::Saving => "saving",
+        GenomeState::Error => "error",
+    }
+}
+
+fn engine_state_name(summary: &BrainSummary) -> &'static str {
+    match summary.engine {
+        Some(DesignerGenomeState::Running) => "running",
+        Some(DesignerGenomeState::Paused) => "paused",
+        Some(DesignerGenomeState::WaitingOnNPU) => "waiting",
+        // Before the first brain there is nothing to pause
+        None if summary.brains_run == 0 && summary.access == BrainAccess::Replacing => "waiting",
+        None => "paused",
+    }
+}
+
+/// How many brains have run, not told while one replaces another, nor before the first
+fn genome_num(summary: &BrainSummary) -> Option<i32> {
+    let told = summary.access != BrainAccess::Replacing && (summary.brains_run > 0 || summary.access == BrainAccess::NoBrain);
+    // The old reply has it as i32
+    told.then_some(i32::try_from(summary.brains_run).unwrap_or(i32::MAX))
 }
 
 /// Asks the genome manager for the numbers of the health check, and keeps the last ones
@@ -57,16 +84,18 @@ impl HealthReporter {
 
     pub(crate) fn report(&mut self) -> ReadHealthCheckFeagiRequestMessageResponse {
         self.refresh();
-        let state = match (self.genome_manager_is_gone, &self.newest) {
-            (true, _) => GenomeState::Error,
-            (false, None) => GenomeState::Loading,
-            (false, Some(_)) => GenomeState::Loaded,
+        // A genome manager that is gone, or one that never answered
+        let summary = self.newest.filter(|_| !self.genome_manager_is_gone);
+        let state = match summary {
+            _ if self.genome_manager_is_gone => GenomeState::Error,
+            None => GenomeState::Loading,
+            Some(summary) => genome_state(&summary),
         };
-        let is_loaded = state == GenomeState::Loaded;
-        let summary = self.newest.filter(|_| is_loaded);
+        let brain = summary.and_then(|summary| summary.brain);
+        let is_loaded = brain.is_some();
         ReadHealthCheckFeagiRequestMessageResponse {
             protocol: "zenoh".to_string(),
-            burst_engine: summary.is_some_and(|summary| summary.burst_engine_answers),
+            burst_engine: brain.is_some_and(|brain| brain.burst_engine_answers),
             connected_agents: None,
             influxdb_availability: false,
             neuron_count_max: 0,
@@ -76,27 +105,28 @@ impl HealthReporter {
             genome_validity: is_loaded.then_some(true),
             brain_readiness: is_loaded,
             genome_loading: state == GenomeState::Loading,
-            genome_state: state.name().to_string(),
+            genome_state: state_name(state).to_string(),
+            engine_state: summary.map(|summary| engine_state_name(&summary).to_string()),
             feagi_session: Some(since_epoch(self.started_at).as_millis() as i64),
             fitness: None,
-            cortical_area_count: summary.map(|summary| i32::try_from(summary.cortical_areas).unwrap_or(i32::MAX)),
-            neuron_count: summary.map(|summary| to_i64(summary.neurons)),
+            cortical_area_count: brain.map(|brain| i32::try_from(brain.cortical_areas).unwrap_or(i32::MAX)),
+            neuron_count: brain.map(|brain| to_i64(brain.neurons)),
             memory_neuron_count: None,
             regular_neuron_count: None,
-            synapse_count: summary.map(|summary| to_i64(summary.synapses)),
+            synapse_count: brain.map(|brain| to_i64(brain.synapses)),
             estimated_brain_size_in_MB: None,
-            genome_num: is_loaded.then_some(GENOMES_LOADED),
-            genome_timestamp: summary.map(|summary| to_i64(since_epoch(summary.genome_loaded_at).as_secs())),
-            simulation_timestep: summary.map(|summary| summary.simulation_timestep.as_secs_f64()),
+            genome_num: summary.and_then(|summary| genome_num(&summary)),
+            genome_timestamp: brain.map(|brain| to_i64(since_epoch(brain.genome_loaded_at).as_secs())),
+            simulation_timestep: brain.map(|brain| brain.simulation_timestep.as_secs_f64()),
             memory_area_stats: None,
             amalgamation_pending: None,
-            brain_regions_hash: summary.map(|summary| summary.change_hashes.brain_regions),
-            cortical_areas_hash: summary.map(|summary| summary.change_hashes.cortical_areas),
-            brain_geometry_hash: summary.map(|summary| summary.change_hashes.brain_geometry),
-            morphologies_hash: summary.map(|summary| summary.change_hashes.morphologies),
-            cortical_mappings_hash: summary.map(|summary| summary.change_hashes.cortical_mappings),
+            brain_regions_hash: brain.map(|brain| brain.change_hashes.brain_regions),
+            cortical_areas_hash: brain.map(|brain| brain.change_hashes.cortical_areas),
+            brain_geometry_hash: brain.map(|brain| brain.change_hashes.brain_geometry),
+            morphologies_hash: brain.map(|brain| brain.change_hashes.morphologies),
+            cortical_mappings_hash: brain.map(|brain| brain.change_hashes.cortical_mappings),
             agent_data_hash: None,
-            brain_regions_root: summary.and_then(|summary| summary.root_region).map(|region| region.to_uuid_string()),
+            brain_regions_root: brain.map(|brain| brain.root_region.to_uuid_string()),
             fatigue: None,
         }
     }
@@ -148,19 +178,27 @@ fn to_i64(number: u64) -> i64 {
 mod tests {
     use super::*;
     use feagi_basis::parallelism::block_on_thread;
-    use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
+    use feagi_genome::basis::brain_region::BrainRegionID;
+    use feagi_genome::genome_worker::genome_server::brain_summary::{create_brain_summary_channels, BrainNumbers};
     use feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
 
     fn summary_with(cortical_areas: u64) -> BrainSummary {
-        BrainSummary {
+        let brain = BrainNumbers {
             cortical_areas,
             neurons: 12,
             synapses: 34,
             simulation_timestep: Duration::from_millis(20),
             burst_engine_answers: true,
             genome_loaded_at: UNIX_EPOCH + Duration::from_secs(56),
-            root_region: None,
+            root_region: BrainRegionID::new_now(),
             change_hashes: ChangeHashes::default(),
+        };
+        BrainSummary {
+            access: BrainAccess::Running,
+            is_saving: false,
+            engine: Some(DesignerGenomeState::Running),
+            brains_run: 1,
+            brain: Some(brain),
         }
     }
 
@@ -200,6 +238,25 @@ mod tests {
 
         block_on_thread(responder.try_process_next(async |_| summary_with(4))).unwrap();
         assert_eq!(health.report().cortical_area_count, Some(4));
+    }
+
+    #[test]
+    fn says_the_words_of_the_old_interface() {
+        use BrainAccess::{Checking, NoBrain, Replacing, Running};
+        use DesignerGenomeState::{Paused, WaitingOnNPU};
+        for (access, is_saving, engine, brains_run, words) in [
+            (Replacing, false, None, 0, ("loading", "waiting", None)),
+            (Replacing, false, None, 1, ("loading", "paused", None)),
+            (Checking, false, Some(Paused), 1, ("loading", "paused", Some(1))),
+            (Running, false, Some(WaitingOnNPU), 1, ("loaded", "waiting", Some(1))),
+            (Running, true, Some(Paused), 2, ("saving", "paused", Some(2))),
+            (NoBrain, false, None, 0, ("error", "paused", Some(0))),
+            (NoBrain, false, None, 3, ("error", "paused", Some(3))),
+        ] {
+            let summary = BrainSummary { access, is_saving, engine, brains_run, brain: None };
+            let said = (state_name(genome_state(&summary)), engine_state_name(&summary), genome_num(&summary));
+            assert_eq!(said, words, "{access:?} {is_saving} {brains_run}");
+        }
     }
 
     #[test]

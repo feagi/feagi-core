@@ -76,6 +76,7 @@ define_request_message_category! {
                 brain_readiness: bool, "Whether the brain is ready",
                 genome_loading: bool, "True while a genome load/upload is in progress",
                 genome_state: String, "Genome lifecycle: missing, loading, loaded, saving or error",
+                engine_state: Option<String>, "What the engine does: waiting, running or paused",
                 feagi_session: Option<i64>, "When this FEAGI instance was started, in milliseconds since 1970. Another one means it was started again",
                 fitness: Option<f64>, "Fitness score",
                 cortical_area_count: Option<i32>, "Number of cortical areas",

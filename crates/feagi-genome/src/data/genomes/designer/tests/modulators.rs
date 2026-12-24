@@ -94,7 +94,8 @@ impl Rig {
             .is_ok()
             {}
         });
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        block_on_thread(designer.resume_connectome()).unwrap();
         Self {
             designer,
             frames,
