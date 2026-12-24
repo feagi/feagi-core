@@ -179,8 +179,8 @@ impl FeagiAgent {
         self.gate.set_start_position(slot, position)
     }
 
-    /// The servo's top speed as a fraction of its range per second, which sets how far one read may move it
-    pub fn set_top_speed(&mut self, unit: usize, channel: u16, per_second: f32) -> Result<f32, MotorGateError> {
+    /// The servo's top speed as a fraction of its range per second, which sets how far one read may move it. None takes it back
+    pub fn set_top_speed(&mut self, unit: usize, channel: u16, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
         self.gate.set_top_speed(slot, per_second)
     }
