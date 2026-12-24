@@ -8,15 +8,15 @@ use crate::genome_worker::genome_server::requests::categories::genome::{
 };
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
-use crate::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
+use crate::genome_worker::genome_server::response_processing::amalgamation::{place_waiting, Amalgamations};
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    designer: &GenomeDesigner<FIQ>,
-    amalgamations: &mut Amalgamations,
+    designer: &mut GenomeDesigner<FIQ>,
+    amalgamations: &mut Amalgamations<FIQ>,
 ) -> bool {
     responder
         .try_process_next(async |request: GenomeRequests| match &request {
@@ -55,6 +55,9 @@ pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
                 GenomeResponses::ReadAmalgamationHistory(Ok(ReadAmalgamationHistoryFeagiRequestMessageResponse {
                     history: amalgamations.history().to_vec(),
                 }))
+            }
+            GenomeRequests::CreateAmalgamationDestination(to) => {
+                GenomeResponses::CreateAmalgamationDestination(place_waiting(designer, amalgamations, to).await)
             }
             GenomeRequests::DeleteAmalgamationCancellation(_) => {
                 amalgamations.cancel();

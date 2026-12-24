@@ -183,7 +183,9 @@ without_data! {
         EditResetMappingWeightsFeagiRequestMessageError::EngineDamaged => 500,
     }
     // Genome
-    CreateAmalgamationDestinationFeagiRequestMessageError {}
+    CreateAmalgamationDestinationFeagiRequestMessageError {
+        CreateAmalgamationDestinationFeagiRequestMessageError::Failed(_) => 500,
+    }
     CreateResetFeagiRequestMessageError {
         CreateResetFeagiRequestMessageError::EngineGone => 500,
     }

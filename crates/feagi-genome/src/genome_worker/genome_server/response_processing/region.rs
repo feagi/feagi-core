@@ -17,7 +17,7 @@ use crate::data::genomes::designer::{DeleteBrainRegionAndMembersError, DeleteCor
 pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<RegionRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph:  &mut GenomeDesigner<FIQ>,
-    amalgamations: &mut Amalgamations,
+    amalgamations: &mut Amalgamations<FIQ>,
 ) -> bool {
 
     responder.try_process_next(

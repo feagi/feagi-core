@@ -43,6 +43,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
+mod add_block;
 mod board;
 mod clone;
 mod delete;
@@ -63,10 +64,11 @@ mod resize;
 mod tests;
 mod units;
 
+pub(crate) use add_block::{remake_synapses, AddBlockError};
 pub(crate) use board::{BoardRuleError, NamedViolation};
 pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
-use insert_parts::InsertParts;
+pub(crate) use insert_parts::InsertParts;
 pub(crate) use learned_mapping_edit::SetLearnedMappingError;
 pub(crate) use learning_edit::LearningEditError;
 pub(crate) use memory_edit::CreateMemoryInputError;
@@ -317,7 +319,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// If the connectome can't be edited any more, as an edit failed in a way that leaves it unknown. Reading still works
-    #[cfg(test)]
     pub fn is_engine_damaged(&self) -> bool {
         self.is_engine_damaged
     }

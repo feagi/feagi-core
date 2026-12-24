@@ -131,7 +131,7 @@ POST /v1/cortical_mapping/batch_update [{"a":"b"}]
 POST /v1/genome/append-file "not a form"
   200 application/json {"message":"Not yet implemented"}
 POST /v1/genome/amalgamation_destination?amalgamation_id=none {"circuit_origin_x":1,"circuit_origin_y":2,"circuit_origin_z":3,"brain_region_id":"none"}
-  400 application/json {"code":400,"message":"This function is not implemented!"}
+  400 application/json {"code":400,"message":"No amalgamation is pending"}
 POST /v1/modulator/modulator?modulator_id=Gate {"type":"synaptic.gate","magnitude_percent":100.0,"effect_duration_bursts":3,"rest_bursts":0,"graded":false,"driver_cortical_id":"X19fcG93ZXI="}
   200 application/json {"driver_cortical_id":"X19fcG93ZXI=","effect_duration_bursts":3,"graded":false,"magnitude_percent":100.0,"rest_bursts":0,"type":"synaptic.gate"}
 PUT /v1/modulator/modulator?modulator_id=Gate {"type":"synaptic.gate","magnitude_percent":50.0,"effect_duration_bursts":3,"rest_bursts":0,"graded":false,"driver_cortical_id":"X19fcG93ZXI="}

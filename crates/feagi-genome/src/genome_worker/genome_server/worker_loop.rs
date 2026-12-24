@@ -73,6 +73,8 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     file_state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
     /// Whether a genome file is being written, as last told
     is_saving: bool,
+    /// The block that waits to be placed, and the history of those before it
+    amalgamations: Amalgamations<FIQ>,
     /// How many brains have run
     genome_num: u32,
     /// Pauses the engine before a brain is replaced, and is cloned for what looks at a new brain
@@ -80,7 +82,6 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     /// The old brain waits to be dropped, until whoever connects bodies heard that its areas are gone
     replacing: Option<Replacing>,
     /// The block that waits to be added, and the history of those before it
-    amalgamations: Amalgamations,
     /// There is no brain because it was reset, and not because of a failure
     was_reset: bool,
 }
@@ -106,10 +107,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
     async fn load_step(&mut self, step: &mut LoadStep<FIQ>) -> Result<(), GenomeLoadError> {
         match core::mem::replace(step, LoadStep::Nothing) {
             LoadStep::Nothing => {}
-            LoadStep::Queue(_) if self.state == BrainAccess::NoBrain => return Err(GenomeLoadError::NoGenome),
-            LoadStep::Queue(_) if self.state != BrainAccess::Running => return Err(GenomeLoadError::GenomeLoading),
-            LoadStep::Queue(_) if self.amalgamations.waiting().is_some() => return Err(GenomeLoadError::AmalgamationAlreadyPending),
-            LoadStep::Queue(summary) => self.amalgamations.queue(summary),
+            LoadStep::Queue(..) if self.state == BrainAccess::NoBrain => return Err(GenomeLoadError::NoGenome),
+            LoadStep::Queue(..) if self.state != BrainAccess::Running => return Err(GenomeLoadError::GenomeLoading),
+            LoadStep::Queue(..) if self.amalgamations.waiting().is_some() => return Err(GenomeLoadError::AmalgamationAlreadyPending),
+            LoadStep::Queue(summary, region, block) => self.amalgamations.queue(summary, region, block, false),
             LoadStep::Start => {
                 if self.state == BrainAccess::Running {
                     self.set_state(BrainAccess::Checking);

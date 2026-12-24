@@ -220,6 +220,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &self,
         replaced: Option<(CorticalMappingVoxelToVoxelIdentifier, &[&[ModulatorID]])>,
     ) -> Option<CorticalIdentifier> {
+        reward_driver_among(&self.learners(replaced), |id| self.modulators.get(id))
+    }
+
+    /// Everything that learns: the area it ends in, and its list. `replaced` is as for [`Self::learning_into_reward_driver`]
+    pub(super) fn learners<'a>(
+        &'a self,
+        replaced: Option<(CorticalMappingVoxelToVoxelIdentifier, &[&'a [ModulatorID]])>,
+    ) -> Vec<(CorticalIdentifier, &'a [ModulatorID])> {
         let is_replaced = |source: CorticalIdentifier, destination: CorticalIdentifier| {
             replaced.is_some_and(|(mapping, _)| mapping.source == source && mapping.destination == destination)
         };
@@ -239,11 +247,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if let Some((id, lists)) = replaced {
             learners.extend(lists.iter().map(|list| (id.destination, *list)));
         }
-        let listed = learners.iter().flat_map(|(_, list)| list.iter()).filter_map(|id| self.modulators.get(id));
-        let mut drivers = listed
-            .filter(|modulator| modulator.settings.kind() == ModulatorKind::Reward)
-            .filter_map(|modulator| modulator.driver);
-        drivers.find(|driver| learners.iter().any(|(destination, _)| destination == driver))
+        learners
     }
 
     /// Whether the connectome can number the lists there are with this many more. Asked before an edit that ends with sending them
@@ -432,7 +436,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Whether a modulator can be given this area to watch
-    fn check_new_driver(&self, area: &CorticalIdentifier) -> Result<(), EditModulatorError<FIQ>> {
+    pub(super) fn check_new_driver(&self, area: &CorticalIdentifier) -> Result<(), EditModulatorError<FIQ>> {
         if !self.cortical_areas.contains_key(area) {
             return Err(EditModulatorError::CorticalAreaNotFound(*area));
         }
@@ -537,7 +541,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.send_modulators_without(LeftOut::Nothing).await
     }
 
-    async fn send_modulators_without(&mut self, left_out: LeftOut<'_>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    pub(super) async fn send_modulators_without(&mut self, left_out: LeftOut<'_>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         // The order does not matter for what they do, so any that is the same at every start will do
         let mut ids: Vec<ModulatorID> = self.modulators.keys().copied().collect();
         ids.sort_by_key(|id| id.into_id_bytes());
@@ -637,6 +641,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 }
 
 /// How many lists, or modulators, there can be, as each must have an index
-fn most_lists<FIQ: FeagiIndexQuantization>() -> usize {
+pub(super) fn most_lists<FIQ: FeagiIndexQuantization>() -> usize {
     ModulatorListIndex::<FIQ::CorticalAreaIndexCountQuant>::QUANT_MAX_USIZE.min(ModulatorListIndex::<FIQ::AxonBundleIndexCountQuant>::QUANT_MAX_USIZE)
+}
+
+/// The area, if any, among those learned into that also gives a reward to something that learns
+pub(super) fn reward_driver_among<'a>(
+    learners: &[(CorticalIdentifier, &[ModulatorID])],
+    modulator: impl Fn(&ModulatorID) -> Option<&'a ModulatorContainer>,
+) -> Option<CorticalIdentifier> {
+    let listed = learners.iter().flat_map(|(_, list)| list.iter()).filter_map(modulator);
+    let mut drivers = listed
+        .filter(|modulator| modulator.settings.kind() == ModulatorKind::Reward)
+        .filter_map(|modulator| modulator.driver);
+    drivers.find(|driver| learners.iter().any(|(destination, _)| destination == driver))
 }
