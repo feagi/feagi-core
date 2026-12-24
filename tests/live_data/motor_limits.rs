@@ -113,17 +113,21 @@ fn a_stuck_joint_is_held_until_its_position_is_reported_again() {
 
     // The joint says that it stays where it was
     let start = Instant::now();
-    while body.agent.servo_speed(SERVO_UNIT, 0).is_some() {
+    let mut has_moved = false;
+    loop {
         send(&mut body.agent, TARGET, 0, 1.0);
         next_burst(&mut body.agent);
-        // Only a read moves the value on, away from where the joint says it is
-        body.position();
+        // Only a read moves the value on, away from where the joint says it is. Held, it is where the joint is again
+        let given = body.position();
+        if has_moved && given == Some(0.5) {
+            break;
+        }
+        has_moved |= given != Some(0.5);
         body.agent.report_position(SERVO_UNIT, 0, 0.5).unwrap();
         assert!(start.elapsed() < LIMIT, "never held");
     }
     // The servo is given where the joint is, and a target does not end the hold
     assert_eq!(drive(&mut body.agent, TARGET, 0, 3).last(), Some(&Some(0.5)));
-    assert_eq!(body.agent.servo_speed(SERVO_UNIT, 0), None);
 
     std::thread::sleep(Duration::from_millis(300));
     body.agent.report_position(SERVO_UNIT, 0, 0.2).unwrap();

@@ -2,8 +2,8 @@
 
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
-use crate::motor_gate::{Command, MotorGateError, Slot, SlotKind};
-use feagi_io_units::{CorticalUnitSpawnRequest, Frames, GridLayout, PercentageLayout, ServoState, Voxel};
+use crate::motor_gate::{Command, MotorGateError, Slot};
+use feagi_io_units::{GridLayout, PercentageLayout, ServoState, Voxel};
 
 pub(super) struct MotorArea {
     pub(super) size: [u32; 3],
@@ -60,6 +60,7 @@ impl UnitState {
                 motors,
                 changed,
                 scratch,
+                ..
             } => {
                 read_voxels(areas);
                 changed.fill(false);
@@ -122,11 +123,11 @@ impl FeagiAgent {
     }
 
     /// The values of all channels of an area, if the unit is a motor other than a servo and doesn't move in steps.
+    /// An agent can't read a motor that moves in steps yet
     /// While the link is down they stay those of the last burst, until a new connection
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
         match self.units.get(unit)? {
-            // Steps only pass the speed limit: see `read_step`
-            UnitState::Percentages { motors, .. } if self.motor_slots.get(unit)?.is_empty() => Some(&motors.get(area)?.values),
+            UnitState::Percentages { motors, in_steps: false, .. } => Some(&motors.get(area)?.values),
             UnitState::Grids { motors, .. } => Some(&motors.get(area)?.values),
             _ => None,
         }
@@ -140,31 +141,6 @@ impl FeagiAgent {
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         let slot = self.servo_slot(unit, channel)?;
         self.gate.read(slot, self.started.elapsed())
-    }
-
-    /// One value of a motor that moves in steps: the sum since the last read, as far as the speed limit allows.
-    /// `value` counts through the channels of the area. 0 while the link is down
-    pub fn read_step(&mut self, unit: usize, area: usize, value: usize) -> Option<f32> {
-        let UnitState::Percentages { motors, .. } = self.units.get(unit)? else {
-            return None;
-        };
-        if value >= motors.get(area)?.values.len() {
-            return None;
-        }
-        let slot = self.motor_slots.get(unit)?.get(area)? + value;
-        self.gate.read(slot, self.started.elapsed())
-    }
-
-    /// The speed of a servo channel as the brain last set it. None while the servo is held, as it is while the link
-    /// is down
-    pub fn servo_speed(&self, unit: usize, channel: u16) -> Option<f32> {
-        if self.gate.is_held(self.servo_slot(unit, channel)?) {
-            return None;
-        }
-        match self.units.get(unit)? {
-            UnitState::Servo { states, .. } => Some(states.get(usize::from(channel))?.speed()),
-            _ => None,
-        }
     }
 
     /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]
@@ -208,19 +184,7 @@ impl FeagiAgent {
                         }
                     }
                 }
-                // Only motors that move in steps have slots here
-                UnitState::Percentages { motors, changed, .. } => {
-                    for (motor, first) in motors.iter().zip(areas) {
-                        let per_channel = motor.values.len() / changed.len().max(1);
-                        for (value, number) in motor.values.iter().enumerate() {
-                            // A silent channel is no step, or the last one would be taken again
-                            if changed[value / per_channel.max(1)] {
-                                self.gate.add(first + value, Command::Step(*number));
-                            }
-                        }
-                    }
-                }
-                UnitState::Sensor { .. } | UnitState::Grids { .. } => {}
+                UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => {}
             }
         }
     }
@@ -237,25 +201,18 @@ impl FeagiAgent {
     //endregion
 }
 
-/// One slot per servo and per motor value that moves in steps, and where each unit's areas begin
-pub(super) fn gate_slots(units: &[UnitState], requests: &[CorticalUnitSpawnRequest]) -> (Vec<Slot>, Vec<Vec<usize>>) {
+/// One slot per servo, and where each servo unit's slots begin
+pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
     let mut slots = Vec::new();
     let mut starts = Vec::new();
-    for (unit, request) in units.iter().zip(requests) {
-        let mut add = |count: usize, kind: SlotKind| {
+    for unit in units {
+        let mut add = |count: usize| {
             let start = slots.len();
-            slots.extend((0..count).map(|_| Slot::new(kind)));
+            slots.extend((0..count).map(|_| Slot::new()));
             start
         };
         starts.push(match unit {
-            UnitState::Servo { states, .. } => vec![add(states.len(), SlotKind::Servo)],
-            UnitState::Percentages { motors, .. } if request.frames() == Frames::Incremental => motors
-                .iter()
-                .map(|motor| {
-                    let signed = motor.layout.signed();
-                    add(motor.values.len(), SlotKind::Step { signed })
-                })
-                .collect(),
+            UnitState::Servo { states, .. } => vec![add(states.len())],
             UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => Vec::new(),
         });
     }
