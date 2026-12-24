@@ -12,10 +12,76 @@
 #[cfg(feature = "runtime_feagi_design_server")]
 pub mod runtimes;
 pub extern crate feagi_basis;
-pub extern crate feagi_connectome;
-pub extern crate feagi_genome;
-pub extern crate feagi_interop;
-pub extern crate feagi_migrator;
+
+// What programs outside this repository use of the inner crates. A module has the name of its crate without
+// `feagi_`, keeps the paths of that crate, and holds only what a program uses today
+
+/// The number types a brain is indexed with
+#[cfg(feature = "alloc")]
+pub mod connectome {
+    pub use feagi_connectome::connectome_basis::quantization_levels;
+}
+
+/// Genome files, their storage and how to build one
+#[cfg(feature = "std")]
+pub mod genome {
+    pub mod data {
+        pub mod genomes {
+            pub use feagi_genome::data::genomes::{file, genome_builder, storage};
+        }
+    }
+}
+
+/// What a program needs to be a node on a FEAGI network and to reach the others
+#[cfg(feature = "alloc")]
+pub mod interop {
+    pub mod node {
+        pub use feagi_interop::node::{feagi_node_flags, feagi_node_id, feagi_role};
+    }
+
+    pub mod transport {
+        pub mod zenoh {
+            #[cfg(feature = "std")]
+            pub use feagi_interop::transport::zenoh::zenoh_worker_builder;
+            pub use feagi_interop::transport::zenoh::{zenoh_configuration, zenoh_liveliness_path, zenoh_visualization_key};
+        }
+
+        #[cfg(feature = "rest_server")]
+        pub mod rest {
+            pub mod server {
+                pub use feagi_interop::transport::rest::server::{error, web_page_access};
+            }
+        }
+    }
+}
+
+/// What a sensor or motor unit is, to ask for one
+#[cfg(feature = "std")]
+pub mod io_units {
+    pub use feagi_io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+}
+
+/// Converts genomes of the old FEAGI
+#[cfg(feature = "legacy-genomes")]
+pub mod migrator {
+    pub use feagi_migrator::{migrate_genome, MigrateError};
+}
+
+/// An agent: the program of a body, connected to a brain
+#[cfg(feature = "std")]
+pub mod pns {
+    pub mod agent {
+        pub use feagi_pns::agent::{AgentEvent, FeagiAgent};
+    }
+
+    pub mod registration {
+        pub use feagi_pns::registration::FeagiAgentIdentifier;
+    }
+
+    pub mod safe_stop {
+        pub use feagi_pns::safe_stop::SafeStop;
+    }
+}
 
 /*
 picoserve should be spawning the right request type
