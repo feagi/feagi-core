@@ -5,10 +5,10 @@
 use core::num::{NonZeroU16, NonZeroU32};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
-use feagi_pns::frames::*;
-use feagi_pns::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key};
-use feagi_pns::registration::*;
-use feagi_pns::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, MAX_AGENTS};
+use feagi_agent_loop::frames::*;
+use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key};
+use feagi_agent_loop::registration::*;
+use feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, MAX_AGENTS};
 
 const SESSION: u32 = 0x0403_0201;
 

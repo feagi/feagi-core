@@ -23,7 +23,7 @@ path = "src/main.rs"
 [features]
 # Runs against a live FEAGI over the network. Off by default, so that building datasets, encoders
 # and metrics needs no network code.
-remote-runtime = ["dep:feagi-pns", "dep:feagi-interop", "dep:heapless"]
+remote-runtime = ["dep:feagi-agent-loop", "dep:feagi-interop", "dep:heapless"]
 
 [dependencies]
 serde = { workspace = true, features = ["std", "derive"] }
@@ -48,7 +48,7 @@ base64 = { workspace = true, features = ["std"] }
 flate2 = "1.1.10"
 
 # The connection to a live FEAGI (only with `remote-runtime`)
-feagi-pns = { path = "../feagi-pns", default-features = false, features = ["std"], optional = true }
+feagi-agent-loop = { path = "../feagi-agent-loop", default-features = false, features = ["std"], optional = true }
 feagi-interop = { path = "../feagi-interop", default-features = false, features = ["std"], optional = true }
 heapless = { workspace = true, optional = true }
 

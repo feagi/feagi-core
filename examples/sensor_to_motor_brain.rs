@@ -1,4 +1,4 @@
-//! A brain server with one proximity sensor that moves one servo, for the example `simple_agent` of `feagi-pns`. With
+//! A brain server with one proximity sensor that moves one servo, for the example `simple_agent` of `feagi-agent-loop`. With
 //! a file name it writes that genome instead, for any other brain server.
 //!
 //! cargo run --example sensor_to_motor_brain -- [genome file]
@@ -50,7 +50,7 @@ fn main() -> Result<(), ExampleError> {
     };
     // Kept so that the brain server keeps running
     let (_brain_server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ())?;
-    println!("Running. Start the agent with: cargo run -p feagi-pns --features std --example simple_agent");
+    println!("Running. Start the agent with: cargo run -p feagi-agent-loop --features std --example simple_agent");
     loop {
         std::thread::park();
     }

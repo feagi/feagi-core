@@ -913,6 +913,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "feagi-agent-loop"
+version = "0.1.1"
+dependencies = [
+ "feagi-basis",
+ "feagi-interop",
+ "feagi-io-units",
+ "heapless 0.9.3",
+ "postcard",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "feagi-basis"
 version = "0.1.1"
 dependencies = [
@@ -962,13 +975,13 @@ dependencies = [
 name = "feagi-core"
 version = "0.1.1"
 dependencies = [
+ "feagi-agent-loop",
  "feagi-basis",
  "feagi-connectome",
  "feagi-genome",
  "feagi-interop",
  "feagi-io-units",
  "feagi-migrator",
- "feagi-pns",
  "flate2",
  "heapless 0.9.3",
  "postcard",
@@ -1116,12 +1129,13 @@ name = "feagi-pns"
 version = "0.1.1"
 dependencies = [
  "feagi-basis",
+ "feagi-genome",
  "feagi-interop",
- "feagi-io-units",
  "heapless 0.9.3",
- "postcard",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "zenoh",
 ]
 
 [[package]]
@@ -1145,6 +1159,7 @@ version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "distrs",
+ "feagi-agent-loop",
  "feagi-basis",
  "feagi-connectome",
  "feagi-core",
@@ -1152,7 +1167,6 @@ dependencies = [
  "feagi-genome",
  "feagi-interop",
  "feagi-io-units",
- "feagi-pns",
  "flate2",
  "heapless 0.9.3",
  "image",

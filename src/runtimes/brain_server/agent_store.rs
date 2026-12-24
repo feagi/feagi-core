@@ -4,7 +4,7 @@ use super::designer_brain_server::REST_MAX_BODY_LEN;
 use feagi_basis::feagi_id::base_64::FeagiIDBase64;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
-use feagi_pns::registration::FeagiAgentIdentifier;
+use feagi_agent_loop::registration::FeagiAgentIdentifier;
 
 /// More than can be registered at once, so there is always one that left to give up
 const MAX_STORED_AGENTS: usize = 256;
