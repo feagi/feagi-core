@@ -56,7 +56,7 @@ pub struct AmalgamationBrainRegion {
 pub enum CreateAmalgamationDestinationFeagiRequestMessageError {
     #[error("This isn't available yet")]
     NotImplemented,
-    #[error("No amalgamation is pending")]
+    #[error("No circuit is waiting to be added. The brain is unchanged")]
     NoAmalgamationPending,
     #[error("{0}")]
     AmalgamationIdMismatch(ErrorWords),

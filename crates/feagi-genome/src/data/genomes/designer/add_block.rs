@@ -44,6 +44,9 @@ pub(crate) enum AddBlockError<FIQ: FeagiIndexQuantization> {
     },
     #[error(transparent)]
     Connectome(#[from] GenomeConnectomeEditError<FIQ>),
+    /// The block is in the brain, but the engine did not go on with its bursts
+    #[error(transparent)]
+    NotResumed(GenomeConnectomeEditError<FIQ>),
 }
 
 /// What an addition puts into the brain, to take it out again
@@ -107,7 +110,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let modulators = parts.modulators.clone();
         let edit_paused = self.edit_will_pause();
         let result = match self.insert_parts(parts).await {
-            Ok(()) => self.resume_after_edit(edit_paused).await.map_err(AddBlockError::from),
+            Ok(()) => self.resume_after_edit(edit_paused).await.map_err(AddBlockError::NotResumed),
             Err(error) => {
                 let is_undone = if self.is_engine_damaged {
                     self.keep_modulators_of_partial_addition(modulators);

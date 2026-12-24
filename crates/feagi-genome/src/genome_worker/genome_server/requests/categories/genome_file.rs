@@ -23,9 +23,9 @@ pub enum GenomeFileError {
     WouldOverwriteAnotherFile,
     #[error("FEAGI doesn't know where to save. Choose a folder. The brain is unchanged")]
     NoDataFolder,
-    #[error("Choose a brain region to download. The brain is unchanged")]
+    #[error("Choose a circuit to download. The brain is unchanged")]
     RegionIdMissing,
-    #[error("This brain region doesn't exist. Choose another one. The brain is unchanged")]
+    #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     UnknownRegion,
     #[error("This isn't available yet")]
     NotImplemented,

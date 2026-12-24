@@ -5,8 +5,8 @@ use crate::basis::brain_region::BrainRegionID;
 use crate::basis::error_words::{error_words, ErrorWords};
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::containers::GenomeObjectCoordinate3D;
-use crate::data::genomes::addition::{AdditionReport, AdditionRequest};
-use crate::data::genomes::designer::{AddBlockError, GenomeDesigner};
+use crate::data::genomes::addition::{AdditionError, AdditionReport, AdditionRequest};
+use crate::data::genomes::designer::{AddBlockError, GenomeConnectomeEditError, GenomeDesigner};
 use crate::data::genomes::storage::GenomeStorageLite;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 // Named, as cortical areas have a clone call of their own
@@ -19,6 +19,16 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 
 type PlaceError = CreateAmalgamationDestinationFeagiRequestMessageError;
 type CloneError = CreateCloneFeagiRequestMessageError;
+
+const OTHER_WAITS: &str = "A different circuit is waiting now. Try again. The brain is unchanged";
+const NO_PARENT: &str = "The circuit you want to add this to doesn't exist. Choose another one. The brain is unchanged";
+const ALREADY_THERE: &str = "This circuit is already in the brain. The brain is unchanged";
+const OUT_OF_RANGE: &str = "The circuit doesn't fit at this position. Choose another one. The brain is unchanged";
+const TOO_LARGE: &str = "The brain would be too large with this circuit. The brain is unchanged";
+const REWARD: &str = "This circuit would change how the brain is rewarded, so it can't be added. The brain is unchanged";
+const UNFIT: &str = "This circuit can't be added to this brain. The brain is unchanged";
+const TAKEN_OUT: &str = "The circuit could not be added. The brain is unchanged. The log has the reason";
+const PARTLY: &str = "The circuit was only partly added. Remove the new circuit, or load your brain again. The log has the reason";
 
 /// The history keeps the newest entries, as each holds the sizes of all ports of its block
 const MAX_HISTORY_ENTRIES: usize = 100;
@@ -129,10 +139,8 @@ pub(crate) async fn place_waiting<FIQ: FeagiIndexQuantization>(
 ) -> Result<CreateAmalgamationDestinationFeagiRequestMessageResponse, PlaceError> {
     let expected = &amalgamations.waiting().ok_or(PlaceError::NoAmalgamationPending)?.amalgamation_id;
     if *expected != to.amalgamation_id {
-        return Err(PlaceError::AmalgamationIdMismatch(error_words(format_args!(
-            "Pending amalgamation_id mismatch: expected {expected}, got {}",
-            to.amalgamation_id
-        ))));
+        feagi_warn!(component::GENOME, "The waiting block is {expected}, and {} was asked for", to.amalgamation_id);
+        return Err(PlaceError::AmalgamationIdMismatch(words(OTHER_WAITS)));
     }
     let waiting = amalgamations.waiting.take().ok_or(PlaceError::NoAmalgamationPending)?;
     let summary = waiting.summary.clone();
@@ -157,10 +165,8 @@ async fn add<FIQ: FeagiIndexQuantization>(
     to: &CreateAmalgamationDestinationFeagiRequestMessage,
 ) -> Result<AdditionReport, (bool, ErrorWords)> {
     let parent_region = BrainRegionID::try_from_uuid_str(&to.brain_region_id).map_err(|_| {
-        (
-            false,
-            error_words(format_args!("Brain region {} is not in this genome", to.brain_region_id)),
-        )
+        feagi_warn!(component::GENOME, "The block was not added: {} is no brain region ID", to.brain_region_id);
+        (false, words(NO_PARENT))
     })?;
     let request = AdditionRequest {
         title: waiting.summary.genome_title,
@@ -171,9 +177,34 @@ async fn add<FIQ: FeagiIndexQuantization>(
     };
     let added = designer.add_block(waiting.block, &request).await;
     added.map_err(|error| {
-        let has_failed = matches!(error, AddBlockError::Partly { .. } | AddBlockError::Undone(_)) || designer.is_engine_damaged();
-        (has_failed, error_words(error))
+        feagi_warn!(component::GENOME, "The block was not added as asked. {error}");
+        let has_failed = matches!(error, AddBlockError::Partly { .. } | AddBlockError::Undone(_) | AddBlockError::NotResumed(_))
+            || designer.is_engine_damaged();
+        (has_failed, refusal_words(&error))
     })
+}
+
+/// What a user is told. What was refused, with its IDs, is in the log
+fn refusal_words<FIQ: FeagiIndexQuantization>(error: &AddBlockError<FIQ>) -> ErrorWords {
+    words(match error {
+        AddBlockError::Block(AdditionError::UnknownParent(_)) => NO_PARENT,
+        AddBlockError::Block(AdditionError::RegionIdTaken(_)) => ALREADY_THERE,
+        AddBlockError::Block(AdditionError::PositionOutOfRange(_)) => OUT_OF_RANGE,
+        AddBlockError::Block(AdditionError::TooManyAreas | AdditionError::TooManyNeurons) => TOO_LARGE,
+        AddBlockError::Block(_) | AddBlockError::Driver(_) => UNFIT,
+        AddBlockError::LearningIntoRewardDriver(_) => REWARD,
+        AddBlockError::Undone(_) => TAKEN_OUT,
+        AddBlockError::Partly { .. } => PARTLY,
+        // Found before anything changed: a damaged engine, or more modulators or lists than the engine holds
+        AddBlockError::Connectome(GenomeConnectomeEditError::EngineDamaged) => TAKEN_OUT,
+        AddBlockError::Connectome(_) => UNFIT,
+        // The block is in the brain, so none of the texts above is true
+        AddBlockError::NotResumed(error) => return error_words(error),
+    })
+}
+
+fn words(text: &str) -> ErrorWords {
+    error_words(format_args!("{text}"))
 }
 
 /// What was added, and every region as it is now

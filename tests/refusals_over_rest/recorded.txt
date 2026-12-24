@@ -217,7 +217,7 @@ prelude::EditPlasticityFrozenFeagiRequestMessageError::NotImplemented 400 {"code
 prelude::DeleteMappingFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"A cortical area does not exist"}
 prelude::DeleteMappingFeagiRequestMessageError::MappingConflict 400 {"code":400,"message":"The deletion conflicts with the current connectome"}
 prelude::DeleteMappingFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending 400 {"code":400,"message":"No amalgamation is pending"}
+genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending 400 {"code":400,"message":"No circuit is waiting to be added. The brain is unchanged"}
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch 400 {"code":400,"message":"Pending amalgamation_id mismatch: expected a, got b"}
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::Refused 400 {"code":400,"message":"words"}
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::Failed 500 {"code":500,"message":"words"}

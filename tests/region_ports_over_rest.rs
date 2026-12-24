@@ -799,7 +799,7 @@ fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
     let brain = Brain::start();
     let source = brain.make_source();
     let (status, reply) = brain.confirm("none", &brain.root);
-    assert_eq!((status, &reply["message"]), (400, &json!("No amalgamation is pending")));
+    assert_eq!((status, &reply["message"]), (400, &json!("No circuit is waiting to be added. The brain is unchanged")));
 
     let (status, queued) = brain.clone_region(&source, "Copy");
     assert_eq!(status, 200, "{queued}");
@@ -808,7 +808,7 @@ fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
     let pending_text = "An amalgamation is already pending; cancel it first";
     assert_eq!((status, &reply["message"]), (400, &json!(pending_text)));
     let (status, reply) = brain.confirm("other", &brain.root);
-    let mismatch = format!("Pending amalgamation_id mismatch: expected {id}, got other");
+    let mismatch = "A different circuit is waiting now. Try again. The brain is unchanged";
     assert_eq!((status, &reply["message"]), (400, &json!(mismatch)));
     assert_eq!(brain.waiting()["amalgamation_id"], id);
 
@@ -827,7 +827,7 @@ fn a_block_that_cannot_be_placed_stops_waiting_and_changes_nothing() {
     let before = (brain.members(), brain.area_count());
     let (status, reply) = brain.confirm(queued["amalgamation_id"].as_str().unwrap(), "00000000-0000-0000-0000-000000000000");
     assert_eq!(status, 400, "{reply}");
-    assert!(reply["message"].as_str().unwrap().contains("is not in this genome"), "{reply}");
+    assert_eq!(reply["message"], "The circuit you want to add this to doesn't exist. Choose another one. The brain is unchanged");
     assert_eq!((brain.members(), brain.area_count()), before);
     assert_eq!(brain.waiting(), Value::Null);
     assert_eq!(brain.history(), ["pending", "cancelled"]);
