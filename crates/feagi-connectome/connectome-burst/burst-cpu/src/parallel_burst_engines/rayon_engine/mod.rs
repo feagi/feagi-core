@@ -128,14 +128,6 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         (&mut self.connectome_allocator, &mut self.rayon_data)
     }
 
-    fn clear(&mut self) -> bool {
-        let change_counter = self.rayon_data.phase_3_visualization.change_counter();
-        self.rayon_data = Default::default();
-        self.rayon_data.phase_3_visualization.follow(change_counter);
-        self.connectome_allocator = RayonConnectomeAllocator::with_most_bytes(self.connectome_allocator.most_bytes());
-        true
-    }
-
     async fn run_burst(&mut self, send_visualization: bool) {
         let started = std::time::Instant::now();
 

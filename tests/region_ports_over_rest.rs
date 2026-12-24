@@ -60,9 +60,7 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
-        data_folder: None,
-        built_in_genomes: Default::default(),
-        genome_gate: &vec![feagi_genome::genome_worker::genome_server::genome_load::GenomeGate::new()].leak()[0],
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     (brain, address)

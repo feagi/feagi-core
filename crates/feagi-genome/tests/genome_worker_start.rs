@@ -12,7 +12,11 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_adva
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMKind;
-use feagi_genome::genome_worker::genome_server::genome_load::{GateState, GenomeGate};
+use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalStdBackend};
+use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
+use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use feagi_genome::genome_worker::genome_server::genome_copy::create_genome_copy_channels;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::CorticalSubType;
@@ -21,11 +25,6 @@ use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBu
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
-
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
 
 /// A genome with nothing but the root region
 fn void_builder(root_name: &str) -> GenomeBuilder<FIQ> {
@@ -99,9 +98,9 @@ fn worker_starts_with_a_genome_holding_mappings() {
 }
 
 /// A stop during the load ends the genome manager at once, so a test of what was loaded waits for its end
-fn wait_until_loaded(gate: &GenomeGate) {
+fn wait_until_loaded(mut changes: FeagiSignalListenerStd<BrainAccess>) {
     let start = std::time::Instant::now();
-    while gate.look() != GateState::Running {
+    while changes.try_take().unwrap() != Some(BrainAccess::Running) {
         assert!(start.elapsed().as_secs() < 30, "the genome was never loaded");
         std::thread::yield_now();
     }
@@ -110,11 +109,11 @@ fn wait_until_loaded(gate: &GenomeGate) {
 /// What a connectome is asked to do when a worker starts with the given genome, apart from its rate
 fn edits_on_start(genome: GenomeStorageLite<FIQ>) -> Vec<ConnectomeAsked> {
     let (connectome_requester, connectome) = stand_in_connectome();
-    let gate = new_gate();
-    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome)).with_gate(gate);
+    let (state, changes) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome)).with_state_signal(state);
     let (_requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
-    wait_until_loaded(gate);
+    wait_until_loaded(changes);
     block_on_thread(worker.stop()).unwrap();
     worker.join().unwrap();
     connectome.join().unwrap().into_iter().filter(|asked| !matches!(asked, ConnectomeAsked::BurstRate(_))).collect()
@@ -195,4 +194,35 @@ fn worker_starts_20_times_with_regions_nested_5_deep_and_siblings() {
         titles.sort();
         assert_eq!(started, titles);
     }
+}
+
+/// The REST server refuses most of these, but a request can reach the manager just after a change. It has to answer
+#[test]
+fn requests_without_a_brain_are_answered() {
+    let mut builder = void_builder("Root");
+    add_power(&mut builder);
+    let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+    // A connectome that is gone, so the load fails
+    let (connectome_requester, connectome) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
+    drop(connectome);
+
+    let (state, mut changes) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+    let (mut copies, copy_responder) = create_genome_copy_channels::<FIQ>();
+    let builder = GenomeManagerWorkerBuilder::with_genome(genome).with_state_signal(state).with_genome_copies(copy_responder);
+    let (mut requesters, responders) = builder.spawn_related_channel_pairs();
+    let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
+    let start = std::time::Instant::now();
+    while changes.try_take().unwrap() != Some(BrainAccess::NoBrain) {
+        assert!(start.elapsed().as_secs() < 30, "the load was never given up");
+        std::thread::yield_now();
+    }
+
+    let name = block_on_thread(requesters.genome.make_request(GenomeRequests::ReadName(ReadNameFeagiRequestMessage {}))).unwrap();
+    assert!(matches!(name, GenomeResponses::ReadName(Err(_))), "expected a refusal");
+    let mut has_no_brain = false;
+    block_on_thread(copies.make_request_in_place(|_| {}, |copy| has_no_brain = matches!(copy.genome, Err(BrainAccess::NoBrain)))).unwrap();
+    assert!(has_no_brain);
+
+    block_on_thread(worker.stop()).unwrap();
+    worker.join().unwrap();
 }

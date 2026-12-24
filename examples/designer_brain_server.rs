@@ -16,9 +16,6 @@ use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
-
-static GENOME_GATE: GenomeGate = GenomeGate::new();
 
 /// HTTP address Brain Visualizer connects to on launch
 const REST_SERVER_ADDRESS: &str = "127.0.0.1:8000";
@@ -43,7 +40,7 @@ fn main() {
     let genome_frequency = TargetFrequency::new_from_frequency(GENOME_BURST_FREQUENCY_HZ).expect("genome burst frequency is valid");
     let initial_genome = GenomeStorageLiteOrFull::Lite(GenomeBuilder::init_essentials_genome(genome_frequency).export_as_storage_genome_lite());
 
-    let builder = DesignerBrainServerWorkerBuilder { rest_server_socket: address, rest_web_page_access: WebPageAccess::default(), zenoh_configuration, initial_genome, run_seed: RUN_SEED, data_folder: None, built_in_genomes: Default::default(), genome_gate: &GENOME_GATE };
+    let builder = DesignerBrainServerWorkerBuilder { rest_server_socket: address, rest_web_page_access: WebPageAccess::default(), zenoh_configuration, initial_genome, run_seed: RUN_SEED, data_folder: None, built_in_genomes: Default::default() };
     // Kept so the brain server keeps running. It is never stopped, Ctrl+C ends the process
     let (_brain_server, ()) = builder
         .build_worker(&FeagiStdThreadSpawner, ())

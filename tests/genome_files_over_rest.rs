@@ -3,23 +3,14 @@
 #![cfg(all(feature = "runtime_feagi_design_server", feature = "legacy-genomes"))]
 
 use core::time::Duration;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
-use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_migrator::migrate_genome;
@@ -29,11 +20,6 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
-
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Genome = GenomeStorageLiteOrFull<FIQ>;
@@ -105,9 +91,7 @@ impl Brain {
             zenoh_configuration: zenoh.build().unwrap(),
             initial_genome: genome,
             run_seed: 0,
-            data_folder,
-            built_in_genomes: Default::default(),
-            genome_gate: new_gate(),
+            data_folder, built_in_genomes: Default::default(),
         };
         let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
         let start = Instant::now();
@@ -367,6 +351,55 @@ fn edit_everything(address: SocketAddr) -> usize {
     edits
 }
 
+/// Two categories have `genome/download`: genome files, whose reply is the file, and the genome category, which declares
+/// a JSON value and does not answer it yet. The order of the REST group picks genome files, and this fails if it is changed
+#[test]
+fn a_download_gives_the_binary_file() {
+    let brain = Brain::start(essentials(), None);
+    // Checks the content type too
+    let bytes = brain.download();
+    brain.stop();
+    assert!(serde_json::from_slice::<Value>(&bytes).is_err(), "the download is JSON");
+    read_genome(&bytes);
+}
+
+/// A save onto a pipe that nobody writes to never ends, as one onto a disk that stalls
+#[cfg(unix)]
+#[test]
+fn file_requests_leave_connections_free_while_a_save_stalls() {
+    let folder = std::env::temp_dir().join(format!("feagi-stalled-save-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let pipe = folder.join("stalled.genome");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+
+    let save = json!({ "file_path": pipe.to_str().unwrap() });
+    let saving = std::thread::spawn(move || call(address, "POST", "/v1/genome/save", Some(&save)));
+    std::thread::sleep(Duration::from_millis(200));
+    let waiting = std::thread::spawn(move || call(address, "GET", "/v1/genome/download", None));
+    std::thread::sleep(Duration::from_millis(200));
+
+    // More than there are connections
+    let more: Vec<_> = (0..8).map(|_| std::thread::spawn(move || call(address, "GET", "/v1/genome/download", None))).collect();
+    let start = Instant::now();
+    ok(address, "GET", "/v1/system/health_check", None);
+    assert!(start.elapsed() < Duration::from_secs(1), "health waited {:?}", start.elapsed());
+    for refused in more {
+        let (status, reply) = refused.join().unwrap();
+        assert_eq!((status, &reply["error"]), (503, &json!("FilesBusy")), "{reply}");
+    }
+    assert!(!saving.is_finished() && !waiting.is_finished());
+
+    // Lets the save go on. The pipe holds no genome file, so it is left as it is
+    drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap());
+    let (status, reply) = saving.join().unwrap();
+    assert_eq!((status, &reply["error"]), (400, &json!("WouldOverwriteAnotherFile")), "{reply}");
+    assert_eq!(waiting.join().unwrap().0, 200);
+    brain.stop();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn a_downloaded_genome_holds_every_edit() {
     let brain = Brain::start(essentials(), None);
@@ -395,69 +428,6 @@ fn a_downloaded_genome_holds_every_edit() {
     );
     assert!(different.is_empty() && before.len() == after.len(), "{}", different.join("\n"));
     assert_eq!(bytes, again);
-}
-
-/// The essentials with one area of 200 million neurons, which the engine can't hold
-fn essentials_with_200_million_neurons() -> Genome {
-    let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(100.0).unwrap());
-    let root = *builder.get_root_region_id();
-    let region = builder
-        .add_brain_region(
-            GenomeObjectMetadata::new("Inner".to_string(), String::new()),
-            Default::default(),
-            root,
-            BrainRegionIDBuilder::default(),
-        )
-        .unwrap();
-    let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
-        FIQ,
-        <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
-    >();
-    generator.neuron_layout =
-        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
-            2000, 1000, 100, 1,
-        ]));
-    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<
-        NMNeurogenesisGeneratorTag<FIQ>,
-    >(generator);
-    let request = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
-    builder
-        .add_cortical_area_with_spawning_request(
-            GenomeObjectMetadata::new("Too large".to_string(), String::new()),
-            Default::default(),
-            region,
-            request,
-        )
-        .unwrap();
-    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
-}
-
-#[test]
-fn a_brain_too_large_is_named_and_the_one_before_loads_again() {
-    let brain = Brain::start(essentials(), None);
-    let before = brain.download();
-    // Listed in no particular order
-    let ids = || {
-        let mut ids: Vec<String> =
-            serde_json::from_value(ok(brain.address, "GET", "/v1/cortical_area/cortical_area_id_list", None)["cortical_ids"].clone()).unwrap();
-        ids.sort();
-        ids
-    };
-    let areas = ids();
-
-    let file = essentials_with_200_million_neurons().to_file_bytes().unwrap();
-    let (status, _, reply) = raw(brain.address, "POST", "/v1/genome/upload", &file);
-    let reply = String::from_utf8_lossy(&reply);
-    assert_eq!(status, 400, "{reply}");
-    assert!(
-        reply.contains("BrainTooLarge") && reply.contains("too big") && reply.contains("No brain is running now"),
-        "{reply}"
-    );
-
-    let (status, _, reply) = raw(brain.address, "POST", "/v1/genome/upload", &before);
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
-    assert_eq!(ids(), areas);
-    brain.stop();
 }
 
 #[test]

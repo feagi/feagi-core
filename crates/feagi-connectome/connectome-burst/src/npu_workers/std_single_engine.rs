@@ -156,8 +156,6 @@ where
     visualization_frequency: TargetFrequency,
     /// While paused, no bursts run and the worker only waits for commands and connectome requests
     paused: bool,
-    /// The connectome was just dropped, and the loop has to forget what it holds about it
-    has_cleared: bool,
     burst_engine: Engine,
     _types: PhantomData<fn() -> (FIQ, VIS)>,
 }
@@ -173,7 +171,6 @@ where
             burst_frequency,
             visualization_frequency,
             paused,
-            has_cleared: false,
             burst_engine,
             _types: PhantomData,
         }
@@ -211,14 +208,6 @@ where
 
                 // index is irrelevant, just return it
                 NeuralProcessingUnitResultant::ConnectomeEdit(i, self.burst_engine.run_connectome_edit(edit).await)
-            }
-            NeuralProcessingUnitRequest::Clear => {
-                if !self.burst_engine.clear() {
-                    return NeuralProcessingUnitResultant::CannotClear;
-                }
-                self.paused = true;
-                self.has_cleared = true;
-                NeuralProcessingUnitResultant::Cleared
             }
             // TODO Vectorization
             /*
@@ -364,13 +353,15 @@ where
     // channel decides when the worker exits
     let processor = command_router.processor_mut();
     let handled_request = connectome_responder
-        .try_process_next(async |request| processor.handle_connectome_request(request).await)
+        .try_process_next(async |request| {
+            let result = processor.handle_connectome_request(request).await;
+            // Areas are named by their place in the engine, so what names one of a dropped connectome goes before anyone hears of it
+            if matches!(&result, NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(edit)) if edit.is_clear()) {
+                neuron_io.forget();
+            }
+            result
+        })
         .await
         .is_ok();
-    // Right after the request that dropped the connectome, as areas are named by their place in the engine
-    if core::mem::take(&mut processor.has_cleared) {
-        neuron_io.forget();
-    }
-
     ControlFlow::Continue(handled_command || handled_request)
 }

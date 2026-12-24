@@ -19,8 +19,7 @@ use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::genome_load::BuiltInGenomes;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
+use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_migrator::migrate_genome;
@@ -31,11 +30,6 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Instant;
-
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Genome = GenomeStorageLiteOrFull<FIQ>;
@@ -124,7 +118,6 @@ impl Brain {
             run_seed: 0,
             data_folder: None,
             built_in_genomes,
-            genome_gate: new_gate(),
         };
         let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
         Brain { worker, address }
@@ -227,8 +220,27 @@ fn a_bad_file_changes_nothing() {
         assert_eq!(health(address)["genome_num"], json!(1), "{name}");
     }
     let (status, text) = raw(address, "POST", "/v1/genome/upload/file", "multipart/form-data; boundary=x", b"--x--");
-    assert_eq!(status, 415, "{text}");
+    assert_eq!(status, 400, "{text}");
     assert_eq!(areas_of_the_running_brain(address), areas);
+    brain.stop();
+}
+
+/// An upload whose sender goes away is not loaded, and gives its place back
+#[test]
+fn a_cut_off_upload_changes_nothing() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let file = essentials().to_file_bytes().unwrap();
+    // More than the requests that may hold a connection
+    for _ in 0..4 {
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(stream, "POST /v1/genome/upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", file.len()).unwrap();
+        stream.write_all(&file[..file.len() / 2]).unwrap();
+    }
+    assert_eq!(health(address)["genome_num"], json!(1));
+    let (status, reply) = upload(address, &file);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(health(address)["genome_num"], json!(2));
     brain.stop();
 }
 
@@ -309,7 +321,8 @@ fn an_upload_brings_a_brain_after_a_failed_start() {
     brain.stop();
 }
 
-/// Requests while a load runs are refused or pass as the state says, and stopping ends it
+/// While uploads run and wait, health answers, an edit is refused, and more uploads than one running and one waiting are
+/// refused at once. Stopping ends a load
 #[test]
 #[ignore = "needs the reference set, a folder outside the repository: set FEAGI_REFERENCE_SET to it"]
 fn requests_during_a_load() {
@@ -317,35 +330,37 @@ fn requests_during_a_load() {
     let large = genomes.iter().max_by_key(|(_, bytes)| bytes.len()).unwrap().1.clone();
     let brain = Brain::started();
     let address = brain.address;
-    let (mut refused, mut second) = (0, 0);
+    let (mut refused_edits, mut busy, mut loaded) = (0, 0, 0);
     for _ in 0..5 {
-        let done = AtomicBool::new(false);
         std::thread::scope(|scope| {
-            let loading = scope.spawn(|| {
-                let reply = upload(address, &large);
-                done.store(true, Ordering::SeqCst);
-                reply
-            });
-            while !done.load(Ordering::SeqCst) {
+            let uploads: Vec<_> = (0..8).map(|_| scope.spawn(|| upload(address, &large))).collect();
+            while uploads.iter().any(|upload| !upload.is_finished()) {
+                let start = Instant::now();
                 let state = health(address)["genome_state"].clone();
-                let (status, system) = call(address, "GET", "/v1/system/health_check", &[]);
-                assert_eq!(status, 200, "{system}");
+                assert!(start.elapsed() < Duration::from_secs(1), "health waited {:?}", start.elapsed());
                 if state == json!("loading") {
-                    let (status, reply) = call(address, "PUT", "/v1/cortical_area/cortical_area", b"{}");
+                    let (status, reply) = call(address, "POST", "/v1/agent/manual_stimulation", br#"{"stimulation_payload":{}}"#);
                     if reply["error"] == json!("GenomeLoading") {
                         assert_eq!(status, 409);
-                        refused += 1;
+                        refused_edits += 1;
                     }
-                    let (_, reply) = upload(address, &large);
-                    second += usize::from(reply["error"] == json!("TransitionInProgress"));
                 }
             }
-            let (status, reply) = loading.join().unwrap();
-            assert!(status == 200 || reply["error"] == json!("TransitionInProgress"), "{reply}");
+            for upload in uploads {
+                let (status, reply) = upload.join().unwrap();
+                if reply["error"] == json!("FilesBusy") {
+                    assert_eq!(status, 503);
+                    busy += 1;
+                } else {
+                    assert_eq!(status, 200, "{reply}");
+                    loaded += 1;
+                }
+            }
         });
         wait_until(address, "loaded");
     }
-    assert!(refused > 0 && second > 0, "nothing was seen during a load: {refused} {second}");
+    assert!(refused_edits > 0 && busy > 0 && loaded > 0, "nothing was seen during a load: {refused_edits} {busy} {loaded}");
+    println!("loads: {loaded} done, {busy} refused as busy, {refused_edits} edits refused");
     // A stop while one loads
     let request = std::thread::spawn(move || {
         let Ok(mut stream) = TcpStream::connect(address) else { return };

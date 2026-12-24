@@ -2,6 +2,7 @@
 //! depends on it: the REST server reads and answers as the messages say if it is not given [`OldFormats`]
 
 mod body_and_query;
+mod genome_file;
 mod refusals;
 mod replies;
 mod requests;
@@ -24,6 +25,10 @@ pub trait OldCalls: FeagiRequestCategory {
     fn write(response: Self::ResponseEnum) -> RestReply<Self::ResponseEnum> {
         RestReply::AsMessage(response)
     }
+
+    fn body_limit(_call: &Self::PathMatch) -> Option<(usize, &'static str)> {
+        None
+    }
 }
 
 impl<Category: OldCalls> RestForm<Category> for OldFormats {
@@ -33,6 +38,10 @@ impl<Category: OldCalls> RestForm<Category> for OldFormats {
 
     fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum> {
         <Category as OldCalls>::write(response)
+    }
+
+    fn body_limit(call: &Category::PathMatch) -> Option<(usize, &'static str)> {
+        <Category as OldCalls>::body_limit(call)
     }
 }
 

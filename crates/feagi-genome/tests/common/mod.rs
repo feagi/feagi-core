@@ -151,8 +151,6 @@ pub fn stand_in_connectome_with(controls: StandInControls) -> (ConnectomeRequest
                 }
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(ConnectomeEditResultantQueryMetrics(*controls.metrics.lock().unwrap()).into()))
             }
-            // Asked before every build. It is not recorded, as there is nothing to drop
-            NeuralProcessingUnitRequest::Clear => NeuralProcessingUnitResultant::Cleared,
             _ => panic!("the stand in connectome can't do this"),
         }))
         .is_ok()

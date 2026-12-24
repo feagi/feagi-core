@@ -5,6 +5,9 @@
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_burst::burst_basis::burst_engine::BurstEngine;
+use connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+#[cfg(feature = "allow-reshape-edits")]
+use connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepClear;
 use connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use connectome_burst::burst_basis::neuron_io::{
     create_neuron_io_channels, BurstEngineNeuronIo, BurstInputArea, BurstLoopState, BurstOutputChoice, NeuronIoError, NeuronSignal,
@@ -63,10 +66,13 @@ impl BurstEngine<Fiq, Visualization> for Mirror {
         self.real.get_connectome_allocator_and_connectome_data()
     }
 
-    fn clear(&mut self) -> bool {
-        self.input.clear();
-        self.last_burst.clear();
-        self.real.clear()
+    async fn run_connectome_edit(&mut self, edit: ConnectomeEditEnum<Fiq>) -> Result<ConnectomeEditResultantEnum<Fiq>, ConnectomeEditError<Fiq>> {
+        let result = self.real.run_connectome_edit(edit).await;
+        if matches!(&result, Ok(done) if done.is_clear()) {
+            self.input.clear();
+            self.last_burst.clear();
+        }
+        result
     }
 
     async fn run_burst(&mut self, _send_visualization: bool) {
@@ -349,6 +355,7 @@ fn a_pause_is_reported_and_input_from_it_is_never_used() {
 }
 
 /// The areas of input and of what is watched are named by their place in the engine, which belongs to another area afterwards
+#[cfg(feature = "allow-reshape-edits")]
 #[test]
 fn a_clear_forgets_the_input_that_waits_and_the_watched_areas() {
     let mut rig = Rig::start(50.0);
@@ -359,7 +366,7 @@ fn a_clear_forgets_the_input_that_waits_and_the_watched_areas() {
         rig.send(&[0], 5, true);
         rig.force(0, 4);
     }
-    rig.request(NeuralProcessingUnitRequest::Clear);
+    rig.request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, ConnectomeReshapeStepClear.into()));
     while rig.next_within(Duration::from_millis(50)).is_some() {}
     rig.request(NeuralProcessingUnitRequest::Resume);
     assert!(rig.next_within(Duration::from_millis(200)).is_none(), "an area is still watched");
