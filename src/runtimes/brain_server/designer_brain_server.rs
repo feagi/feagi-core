@@ -81,9 +81,8 @@ type UploadCategory = <Uploads as UploadCalls>::Category;
 /// itself, those about agents, which the worker for connected bodies answers, and network, which the brain server worker answers itself.
 /// The first are the old edits of areas and all calls about mappings and rules, and none without the old formats.
 ///
-/// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, so both have to
-/// stay before those: every path of [`OldCallRequesters`], and others such as `v1/genome/download` and `v1/genome/upload/barebones`. The
-/// genome manager's own reply to a download is declared as the genome in a JSON value, not the file, and is not answered yet
+/// Order matters: the first category that has a path answers it. The first shares paths with the genome manager's, so it has to stay
+/// before it
 type RestGroup = (
     OldCallRequesters,
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
@@ -95,7 +94,7 @@ type RestGroup = (
 );
 
 /// [`RestGroup`] without [`OldCallRequesters`], as the genome manager's own categories describe the same paths
-#[cfg(feature = "rest_open_api")]
+#[cfg(any(test, feature = "rest_open_api"))]
 type DocumentedGroup = (
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
     GenomeManagerRequesters<ChannelBackend>,
@@ -744,5 +743,35 @@ mod tests {
             },
             slow_calls.as_mut(),
         ));
+    }
+}
+
+#[cfg(test)]
+mod one_declaration_per_path {
+    use super::{ChannelBackend, DocumentedGroup};
+    use feagi_basis::feagi_message::feagi_message_description::FeagiMessagePathElementDescription as Element;
+    use feagi_interop::transport::rest::server::open_api_builder::OpenApiCategories;
+    use feagi_interop::transport::rest::server::server_basis::GroupRestRoutes;
+
+    /// The first of the group would answer, and the list of calls would show its words only. The old calls are left out, as they
+    /// stand before the genome manager's on the same paths
+    #[test]
+    fn no_path_is_declared_twice_with_one_method() {
+        let mut seen = Vec::new();
+        let mut category = <GroupRestRoutes<DocumentedGroup, ChannelBackend> as OpenApiCategories>::CATEGORIES;
+        while let Some(current) = category {
+            let mut route = current.routes;
+            while let Some(node) = route {
+                let path = node.route.path_elements.iter().map(|element| match element {
+                    Element::Static(text) => text.to_string(),
+                    Element::Configurable { name } | Element::Parameter { name, .. } => format!("{{{name}}}"),
+                });
+                let call = (node.route.method as u8, path.collect::<Vec<_>>().join("/"));
+                assert!(!seen.contains(&call), "{} declares {} again", current.name, call.1);
+                seen.push(call);
+                route = node.next;
+            }
+            category = current.next;
+        }
     }
 }

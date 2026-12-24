@@ -175,14 +175,6 @@ define_request_message_category! {
                 InvalidLimit: "Ask for between 1 and 10000 entries of the change history at a time",
             },
         },
-        "FileName": {
-            path: "file_name",
-            description: "Get the current genome file name",
-            alloc_only: true,
-            response: {
-                genome_file_name: String,
-            },
-        },
         "Circuits": {
             path: "circuits",
             description: "Get the list of available circuits from the circuit library",
@@ -197,14 +189,6 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 name: String, "Genome name",
-            },
-        },
-        "Download": {
-            path: "download",
-            description: "Download the current genome as a JSON document (with the current runtime simulation timestep injected)",
-            alloc_only: true,
-            response: {
-                genome: serde_json::Value, "Full genome JSON",
             },
         },
         "Metadata": {
@@ -246,17 +230,6 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 files: Vec<String>,
-            },
-        },
-        "DownloadRegion": {
-            path: "download_region",
-            description: "Download a specific brain region of the genome as a genome JSON document",
-            alloc_only: true,
-            payload: {
-                region_id: String, "ID of the brain region to export",
-            },
-            response: {
-                genome: serde_json::Value, "Region genome JSON",
             },
         },
     },
@@ -308,46 +281,6 @@ define_request_message_category! {
             },
             error: CreateAmalgamationDestinationFeagiRequestMessageError,
         },
-        "UploadBarebones": {
-            path: "upload/barebones",
-            description: "Load the minimal barebones genome",
-            alloc_only: true,
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
-                genome_id: String,
-                genome_title: String,
-            },
-        },
-        "UploadEssential": {
-            path: "upload/essential",
-            description: "Load the essential genome with core sensory and motor areas",
-            alloc_only: true,
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
-                genome_id: String,
-                genome_title: String,
-            },
-        },
-        "Save": {
-            path: "save",
-            description: "Save the current genome to a file",
-            alloc_only: true,
-            payload: {
-                genome_id: Option<String>, "ID to assign to the saved genome",
-                genome_title: Option<String>, "Title to assign to the saved genome",
-                file_path: Option<String>, "Defaults to <data root>/cache/.genome/saved_genome_<timestamp>.json",
-            },
-            response: {
-                message: String,
-                file_path: String, "Where the genome was written",
-            },
-        },
     },
     delete: {
         "AmalgamationCancellation": {
@@ -363,7 +296,6 @@ define_request_message_category! {
 
 // NOTES:
 // - Wrapped bare responses: Circuits (Vec), Name (String), Timestamp (i64), GenomeNumber (i32), DefaultsFiles (Vec), AmalgamationHistory (Vec), CorticalTemplate (map).
-// - Download / DownloadRegion returned the genome JSON directly; wrapped as `genome: serde_json::Value`.
 // - Validate took the whole genome JSON as body; wrapped as `genome: serde_json::Value`.
 // - UploadString took a bare JSON string body; wrapped as `genome_json`.
 // - Properties / Metadata were stubs returning an empty untyped map; wrapped as `properties: HashMap<String, Value>`.
