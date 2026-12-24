@@ -257,8 +257,7 @@ fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
     // A connection lost in between would show here
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(1) {
-        let event = first.next_event(LIMIT);
-        assert!(matches!(event, AgentEvent::Burst(_)), "{event:?}");
+        next_burst(&mut first);
     }
     check_values(&mut first, &round_values(0));
 

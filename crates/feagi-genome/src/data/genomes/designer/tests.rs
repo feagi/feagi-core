@@ -421,10 +421,12 @@ impl TestBrain {
         assert!(self.is_bursting());
     }
 
+    /// Waits for three more bursts. Returns as soon as they ran: a busy computer can take seconds for them, as every
+    /// test runs a brain of its own. The limit is only reached by a brain that does not burst
     fn is_bursting(&mut self) -> bool {
         let before = self.bursts();
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(2) {
+        while start.elapsed() < Duration::from_secs(60) {
             if self.bursts() > before + 2 {
                 return true;
             }
