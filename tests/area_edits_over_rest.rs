@@ -1317,6 +1317,8 @@ fn learned_synapse_counts_go_past_one_reply() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
+        data_folder: None,
+        built_in_genomes: Default::default(),
     };
     let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let health = || call(address, "GET", "/v1/system/health_check", None).1;

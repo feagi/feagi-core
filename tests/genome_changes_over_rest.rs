@@ -77,6 +77,7 @@ fn start_server(genome: StorageGenome) -> (DesignerBrainServerWorker, SocketAddr
         run_seed: 0,
         data_folder: None,
         built_in_genomes: Default::default(),
+        auto_create_missing_cortical_areas: true,
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     // Until the first brain is in place
