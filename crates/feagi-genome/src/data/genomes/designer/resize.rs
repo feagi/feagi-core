@@ -70,7 +70,7 @@ pub(crate) fn voxel_dimensions<FIQ: FeagiIndexQuantization>([x, y, z]: [u32; 3])
     NeuronLayoutVoxel::<FIQ>::checked_dimensions([x, y, z, 1]).ok()
 }
 
-/// Why a cortical area could not be resized. Each, except `Connectome` and `TakenBack`, is found before anything is changed
+/// Why a cortical area could not be resized. Each, except `Connectome`, `TakenBack` and `NotTakenBack`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
@@ -114,6 +114,9 @@ pub(crate) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantization> {
     /// The connectome refused the new size after the connections were taken off
     #[error("{0}. The brain has its old size and connections again, but what the mappings of the resized areas had learned starts over")]
     TakenBack(GenomeConnectomeEditError<FIQ>),
+    /// The connectome refused the new size, and then the way back too. The brain is damaged
+    #[error("{0}. The brain could not get its old size and connections back")]
+    NotTakenBack(GenomeConnectomeEditError<FIQ>),
 }
 
 impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for ResizeCorticalAreaError<FIQ> {
@@ -481,7 +484,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             feagi_warn!(component::GENOME, "A resize was refused, so the brain goes back to the old size: {}", error);
             if self.go_back(resize, resized, added, attached).await.is_err() {
                 self.is_engine_damaged = true;
-                return Err(error.into());
+                return Err(ResizeCorticalAreaError::NotTakenBack(error));
             }
             self.note_bundles(attached);
             return Err(ResizeCorticalAreaError::TakenBack(error));

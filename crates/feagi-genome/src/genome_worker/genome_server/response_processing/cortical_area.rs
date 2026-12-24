@@ -1220,6 +1220,8 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::EngineDamaged => Error::EngineDamaged,
         // Whatever refused it, as learned weights may be gone, which the caller has to be told. The log says what refused it
         ResizeCorticalAreaError::TakenBack(_) => Error::ResizeTakenBack,
+        // Also when the limit refused it: the brain was changed and no longer runs, which "too big" does not say
+        ResizeCorticalAreaError::NotTakenBack(_) => Error::ConnectomeEditFailed,
         ResizeCorticalAreaError::Connectome(error) => match too_large(&error) {
             Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
             None if matches!(&error, GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(ConnectomeReshapeError::TooManySynapses))) => Error::TooManySynapses,

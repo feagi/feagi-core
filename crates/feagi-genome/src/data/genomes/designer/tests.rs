@@ -1197,7 +1197,7 @@ fn a_resize_that_can_not_go_back_damages_the_connectome() {
     // One for the resize, and one for the way back
     brain.fates.send(Fate::RefuseAddAfter(0)).unwrap();
     brain.fates.send(Fate::RefuseAddAfter(0)).unwrap();
-    assert!(matches!(brain.resize(&ids.c, [3, 3, 3]), Err(ResizeCorticalAreaError::Connectome(_))));
+    assert!(matches!(brain.resize(&ids.c, [3, 3, 3]), Err(ResizeCorticalAreaError::NotTakenBack(_))));
     assert!(brain.designer.is_engine_damaged());
     brain.stop();
 }
