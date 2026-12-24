@@ -676,7 +676,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             .collect();
         let kept = StoredAgent {
             key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
-            name: request.agent_id.as_ref().map_or("", |name| name.as_str()).to_owned(),
+            name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
             units: request.units.to_vec(),
             as_sent: None,
         };
@@ -705,7 +705,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 let id_text = id.to_base_64();
                 let id_text = id_text.as_str();
                 let name = &kept_name;
-                feagi_info!(component::GENOME, "Made area {area} of unit {unit} with {size:?} voxels for agent \"{name}\": {id_text}");
+                feagi_info!(component::GENOME, "Made area {area} of unit {unit} with {size:?} voxels for agent {name:?}: {id_text}");
                 // As long as the list of areas
                 let _ = created.push((place, id.to_bytes()));
             }
@@ -1056,7 +1056,7 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
 
 fn frame_stats<Link>(agent: &RegisteredAgent<Link>) -> AgentFrameStats {
     AgentFrameStats {
-        source_id: agent.id().map_or("", |name| name.as_str()).to_owned(),
+        source_id: agent.id().map(|name| name.as_str().to_owned()),
         frames_received: agent.frames_received(),
         sequential_frames_received: 0,
     }
