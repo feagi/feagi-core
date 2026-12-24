@@ -172,7 +172,8 @@ pub(super) fn bytes_per_spike_train(bursts: usize) -> usize {
 }
 
 pub(super) fn bytes_of_cortical_table_element<FIQ: FeagiIndexQuantization>() -> usize {
-    core::mem::size_of::<RayonTableCorticalElement<FIQ>>()
+    // And its count of neurons that fired (`firing.rs`)
+    core::mem::size_of::<RayonTableCorticalElement<FIQ>>() + core::mem::size_of::<FIQ::NeuronIndexCountQuant>()
 }
 
 pub(super) fn bytes_of_bundle_table_element<FIQ: FeagiIndexQuantization>() -> usize {
