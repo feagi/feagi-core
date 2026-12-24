@@ -73,17 +73,17 @@ pub(crate) struct RunningGenome<'a, FIQ: FeagiIndexQuantization> {
 }
 
 /// What an addition brings. A connection is a pair of areas, counted once whatever connects them. Used areas are those the brain had,
-/// without drivers of modulators. The counts are only for the reply, which has them as `u64`
+/// without drivers of modulators
 #[derive(Debug, Default)]
 pub(crate) struct AdditionReport {
     pub added_areas: Vec<CorticalIdentifier>,
-    pub areas_of_block: u64,
+    pub areas_of_block: usize,
     pub new_area_ids: Vec<CorticalIdentifier>,
     pub used_areas: Vec<CorticalIdentifier>,
-    pub connections_added: u64,
-    pub connections_left_out: u64,
-    pub rules_added: u64,
-    pub rules_already_there: u64,
+    pub connections_added: usize,
+    pub connections_left_out: usize,
+    pub rules_added: usize,
+    pub rules_already_there: usize,
     pub sub_regions: u32,
     pub modulators_added: u32,
     pub notices: Vec<String>,
@@ -181,7 +181,7 @@ pub(crate) fn prepare_addition<FIQ: FeagiIndexQuantization>(
     }
 
     let mut report = AdditionReport {
-        areas_of_block: cortical_areas.len() as u64,
+        areas_of_block: cortical_areas.len(),
         ..Default::default()
     };
     let modulators = plan_modulators(modulators, &cortical_areas, block_root, running, request, &mut report.notices);
@@ -338,14 +338,14 @@ pub(crate) fn prepare_addition<FIQ: FeagiIndexQuantization>(
     }
 
     check_numbers(&areas, running)?;
-    report.connections_added = added_pairs.len() as u64;
-    report.connections_left_out = left_pairs.difference(&added_pairs).count() as u64;
+    report.connections_added = added_pairs.len();
+    report.connections_left_out = left_pairs.difference(&added_pairs).count();
     report.added_areas = areas.keys().copied().collect();
     let is_new_id =
         |id: &CorticalIdentifier| CSTProcessingInterconnect::owns_cortical_identifier(id) || CSTProcessingMemory::owns_cortical_identifier(id);
     report.new_area_ids = report.added_areas.iter().copied().filter(is_new_id).collect();
-    report.rules_added = rules.added.len() as u64;
-    report.rules_already_there = rules.already_there.len() as u64;
+    report.rules_added = rules.added.len();
+    report.rules_already_there = rules.already_there.len();
     report.modulators_added = u32::try_from(added_modulators.len()).unwrap_or(u32::MAX);
 
     Ok((
