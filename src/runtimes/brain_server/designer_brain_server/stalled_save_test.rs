@@ -2,6 +2,7 @@
 //! genome that the file worker asks for, until it lets it go
 
 use super::*;
+use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalNotifier;
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
 use std::io::{Read, Write};
@@ -48,6 +49,10 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (genome_file_requester, genome_file_responder) = file_builder.spawn_related_channel_pairs();
     let (mut genome_files, ()) = file_builder.build_worker(&spawner, (genome_file_responder, genome_copy_requester)).unwrap();
 
+    // The genome manager would say that the brain runs, without which nothing is saved
+    let (state_notifier, state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+    state_notifier.notify(BrainAccess::Running);
+
     let configurables = (
         GenomeFileRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         GenomeManagerConfigurables::without_configurables(),
@@ -55,7 +60,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
         (RegisteredAgentsRequestCategory::EMPTY_CONFIGURABLES.unwrap(), AgentInputRequestCategory::EMPTY_CONFIGURABLES.unwrap()),
     );
     let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, OldFormats>::new(address)
-        .with_refusals(BrainRefusals)
+        .with_refusals(BrainRefusals::new(state_listener))
         .build_worker(&spawner, ((genome_file_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
         .unwrap();
 
@@ -93,7 +98,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (mut saved, mut downloaded) = (None, None);
     while saved.is_none() || downloaded.is_none() {
         assert!(start.elapsed() < LIMIT, "saved {saved:?}, downloaded {}", downloaded.is_some());
-        let _ = block_on_thread(genome_copy_responder.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Some(essentials()) }));
+        let _ = block_on_thread(genome_copy_responder.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Ok(essentials()) }));
         saved = saved.or_else(|| saving.try_recv().ok());
         downloaded = downloaded.or_else(|| waiting.try_recv().ok().map(|(status, _)| status));
         std::thread::sleep(IDLE_POLL_INTERVAL);
