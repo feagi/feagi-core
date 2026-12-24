@@ -413,6 +413,7 @@ fn every_refused_field_has_its_own_error_and_changes_nothing() {
         (json!({"ltp_multiplier": 1.5}), "InvalidLtpLtdMultiplier"),
         (json!({"plasticity_window": 0}), "InvalidPlasticityWindow"),
         (json!({"plasticity_window": 32768}), "InvalidPlasticityWindow"),
+        (json!({"plasticity_window": 70000}), "InvalidPlasticityWindow"),
         (json!({"plasticity_window": -1}), "InvalidPlasticityWindow"),
         (json!({"plasticity_window": 2.5}), "InvalidPlasticityWindow"),
         (json!({"plasticity_eta": 0.0}), "InvalidPlasticityEta"),
