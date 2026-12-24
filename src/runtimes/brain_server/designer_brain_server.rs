@@ -299,10 +299,8 @@ async fn system_response(request: &SystemRequests, health: &mut HealthReporter) 
     }
 }
 
-/// Answers the calls that wait on another worker. It is polled beside the rest of this worker's work, so the health check and
-/// commands are answered while one waits. Each category with such calls has a loop of its own here, which owns the responder, takes
-/// one request after another with `async_process_next` and then pends. `polled_beside` joins several. None of them is dropped before
-/// the worker stops, so no request is received and then dropped
+/// Answers the calls that wait on another worker, polled beside the rest of this worker's work. Each category has a loop of
+/// its own, and none is dropped before the worker stops, so no request is received and then dropped
 async fn answer_slow_calls(
     mut registration: RestRegistration<FIQ>,
     system: FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>,

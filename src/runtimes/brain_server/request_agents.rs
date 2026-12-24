@@ -71,7 +71,7 @@ define_request_message_category! {
             description: "Get what an agent registered last, also after it left",
             alloc_only: true,
             response: {
-                units: Vec<CorticalUnitSpawnRequest>, "Empty for an unknown agent",
+                units: Option<Vec<CorticalUnitSpawnRequest>>, "None for an unknown agent",
                 agent_id: String, "The agent that was asked about",
                 as_sent: Option<String>, "The registration the program sent, if it is kept",
             },
@@ -131,9 +131,7 @@ define_request_message_category! {
                 as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
-                status: String,
-                message: String,
-                success: bool,
+                agent_id: String,
                 created: Vec<CreatedArea>,
             },
             error: RegisterAgentError,
@@ -150,8 +148,6 @@ define_request_message_category! {
                 as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
-                success: bool,
-                message: String,
                 agent_id: String,
                 created: Vec<CreatedArea>,
             },

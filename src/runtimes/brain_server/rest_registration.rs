@@ -1,4 +1,4 @@
-//! Registering over REST, as the old interface did: makes the areas the units lack and has the registration kept. No agent is
+//! Registering over REST: makes the areas the units lack and has the registration kept. No agent is
 //! connected by this. The brain server worker answers these calls, one at a time, beside its other work
 
 use super::agent_store::{AgentKey, StoredAgent};
@@ -43,9 +43,7 @@ impl<FIQ: FeagiIndexQuantization> RestRegistration<FIQ> {
                 AgentRegistrationRequests::CreateRegister(m) => {
                     let registered = registrar.register(&m.agent_id, &m.units, m.motor_rate_hz, &m.as_sent).await;
                     AgentRegistrationResponses::CreateRegister(registered.map(|created| CreateRegisterFeagiRequestMessageResponse {
-                        status: "success".to_string(),
-                        message: format!("Agent '{}' registered", m.agent_id),
-                        success: true,
+                        agent_id: m.agent_id.clone(),
                         created,
                     }))
                 }
@@ -53,8 +51,6 @@ impl<FIQ: FeagiIndexQuantization> RestRegistration<FIQ> {
                     let registered = registrar.register(&m.agent_id, &m.units, None, &m.as_sent).await;
                     AgentRegistrationResponses::CreateDeviceRegistrations(registered.map(|created| {
                         CreateDeviceRegistrationsFeagiRequestMessageResponse {
-                            success: true,
-                            message: format!("Device registrations imported successfully for agent '{}'", m.agent_id),
                             agent_id: m.agent_id.clone(),
                             created,
                         }
@@ -129,6 +125,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
             name: None,
             units: units.to_vec(),
             as_sent: as_sent.clone(),
+            hash: 0,
         };
         // Answered once it is kept, so that a read right after this call sees it
         match self.keeper.make_request(KeptRegistration(Some(agent))).await {

@@ -3,6 +3,7 @@
 use super::designer_brain_server::REST_MAX_BODY_LEN;
 use feagi_basis::feagi_id::base_64::FeagiIDBase64;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
 use feagi_pns::registration::FeagiAgentIdentifier;
 
@@ -41,6 +42,8 @@ pub(super) struct StoredAgent {
     pub(super) units: Vec<CorticalUnitSpawnRequest>,
     /// The registration a program sent over REST. The oldest are let go when they take too much room
     pub(super) as_sent: Option<String>,
+    /// Of the fields above, worked out once when it is kept: the health check only adds these up
+    pub(super) hash: u64,
 }
 
 /// Oldest first
@@ -51,7 +54,14 @@ pub(super) struct AgentStore {
 
 impl AgentStore {
     /// Takes the place of what was kept of this agent. If full, the oldest that isn't there any more is given up
-    pub(super) fn keep(&mut self, agent: StoredAgent, is_there: impl Fn(&AgentKey) -> bool) {
+    pub(super) fn keep(&mut self, mut agent: StoredAgent, is_there: impl Fn(&AgentKey) -> bool) {
+        // Saved without a name, an agent keeps the one it registered with
+        if agent.name.is_none() {
+            agent.name = self.find(agent.key.as_str()).and_then(|kept| kept.name.clone());
+        }
+        let mut hash = PartHash::default();
+        hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.as_sent));
+        agent.hash = hash.finish();
         self.agents.retain(|kept| kept.key != agent.key);
         if self.agents.len() >= MAX_STORED_AGENTS {
             if let Some(oldest) = self.agents.iter().position(|kept| !is_there(&kept.key)) {
@@ -93,7 +103,16 @@ mod tests {
             name: Some(key.to_string()),
             units: Vec::new(),
             as_sent: None,
+            hash: 0,
         }
+    }
+
+    #[test]
+    fn a_save_without_a_name_keeps_the_name() {
+        let mut store = AgentStore::default();
+        store.keep(agent(1), |_| true);
+        store.keep(StoredAgent { name: None, ..agent(1) }, |_| true);
+        assert_eq!(store.find("1").and_then(|kept| kept.name.as_deref()), Some("1"));
     }
 
     #[test]
