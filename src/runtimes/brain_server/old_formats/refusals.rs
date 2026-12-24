@@ -21,7 +21,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     ReadVoxelNeuronsFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError,
+    CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError, ReadChangesFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::CreateResetFeagiRequestMessageError;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
@@ -197,6 +197,7 @@ without_data! {
         EditResetMappingWeightsFeagiRequestMessageError::EngineDamaged => 500,
     }
     // Genome
+    ReadChangesFeagiRequestMessageError {}
     CreateAmalgamationDestinationFeagiRequestMessageError {
         CreateAmalgamationDestinationFeagiRequestMessageError::Failed(_) => 500,
     }

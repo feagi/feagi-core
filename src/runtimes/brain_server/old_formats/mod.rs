@@ -5,6 +5,7 @@
 mod area_edits;
 mod area_words;
 mod body_and_query;
+mod changes;
 mod circuit_size;
 mod form;
 mod genome_file;

@@ -5,6 +5,7 @@
 pub mod brain_summary;
 pub mod change_hashes;
 pub mod brain_access;
+pub mod change_log;
 pub mod genome_copy;
 pub(crate) mod burst_metrics;
 mod learned_synapse_counts;
