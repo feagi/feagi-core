@@ -17,7 +17,7 @@ use crate::data::genomes::designer::{
 use super::old_leak::changed_homeostat;
 use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 use crate::genome_worker::genome_server::requests::unit_codes;
-use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationSettings};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
@@ -1555,7 +1555,7 @@ fn requested_leak<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
-) -> Result<Option<Option<LeakRegulationSettings>>, EditCorticalAreaFeagiRequestMessageError> {
+) -> Result<Option<Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>>, EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
     if changes.neuron_constant_leak.is_none() && changes.rate_modulated_leak.is_none() {
         return Ok(None);
@@ -1571,11 +1571,7 @@ fn requested_leak<FIQ: FeagiIndexQuantization>(
         Some(None) => None,
         Some(Some(change)) => changed_homeostat(change, homeostat_now).ok_or(Error::InvalidInput)?,
     };
-    homeostat
-        .map(|homeostat| LeakHomeostat::new(&homeostat, leak_share))
-        .transpose()
-        .and_then(|homeostat| LeakRegulation::new(leak_share, constant_leak, homeostat))
-        .map_err(|_| Error::InvalidInput)?;
+    LeakRegulationSettings { constant_leak, homeostat }.check(leak_share).map_err(|_| Error::InvalidInput)?;
     let wanted = (homeostat.is_some() || constant_leak != 0.0).then_some(LeakRegulationSettings { constant_leak, homeostat });
     Ok((wanted != now).then_some(wanted))
 }

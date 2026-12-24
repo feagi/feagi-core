@@ -1,6 +1,11 @@
+// Only the rayon engine calls it
+#[cfg_attr(not(feature = "rayon"), allow(dead_code))]
+pub(crate) mod leak_regulation;
+
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::{ModulatorList, ModulatorSignal};
+use self::leak_regulation::leak_by_share;
 use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -244,7 +249,7 @@ fn keep_or_clear_charge<NM: NMFeagiLegacyTrait>(
     if !cortical_properties.is_accumulating_charge {
         *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
     } else if !cortical_scratch.leaks_with_inputs {
-        *processing_buffer *= CorticalAreaNeuronPotential::QUANT_ONE - cortical_properties.leak_coefficient;
+        leak_by_share(processing_buffer, CorticalAreaNeuronPotential::QUANT_ONE, cortical_properties.leak_coefficient);
     }
 }
 

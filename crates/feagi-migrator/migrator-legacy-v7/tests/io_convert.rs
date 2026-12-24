@@ -6,7 +6,8 @@ mod genome_file_support;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount};
 use migrator_legacy_v7::constants::*;
@@ -277,7 +278,7 @@ fn a_sensor_and_a_motor_carry_their_leak() {
         .get_cortical_areas()
         .values()
         .filter_map(|area| area.get_leak())
-        .map(|leak: LeakRegulationSettings| leak.constant_leak)
+        .map(|leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>| leak.constant_leak)
         .collect();
     leaks.sort_by(f32::total_cmp);
     assert_eq!(leaks, vec![0.25, 0.5]);

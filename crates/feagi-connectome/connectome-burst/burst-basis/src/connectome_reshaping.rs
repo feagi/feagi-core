@@ -4,7 +4,8 @@
 #![cfg(feature = "allow-reshape-edits")]
 
 use crate::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
-use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings};
 use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -383,7 +384,7 @@ pub struct ConnectomeReshapeResultantModulationReplace;
 /// neuron model. Everything is checked first, so an error means nothing was changed
 pub struct ConnectomeReshapeStepLeakRegulationSet<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub settings: Option<LeakRegulationSettings>,
+    pub settings: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
 }
 
 #[derive(Debug)]

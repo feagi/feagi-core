@@ -461,7 +461,7 @@ mod reshaping {
         with_neurogenesis, RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
     use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
-    use connectome_basis::leak_regulation::LeakRegulationIndex;
+    use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
     use connectome_basis::modulation::ModulatorListIndex;
     use burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,

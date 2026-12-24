@@ -21,7 +21,8 @@ use crate::data::containers::cortical_area::CorticalAreaContainer;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTiming};
 use feagi_io_units::UnitArea;
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
@@ -200,7 +201,7 @@ struct SavedArea<FIQ: FeagiIndexQuantization> {
     parent: BrainRegionID,
     neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>,
     unit_area: Option<UnitArea>,
-    leak: Option<LeakRegulationSettings>,
+    leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     modulators: Vec<ModulatorID>,
     visible: bool,
     sub_group: Option<String>,

@@ -9,7 +9,9 @@ use crate::basis::brain_region_ports::RegionPorts;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, V2VMultiplier};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
-use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
@@ -1942,7 +1944,7 @@ const LEAK_BURSTS: usize = 80;
 const DRIVEN_FIRES: [usize; 5] = [9, 26, 43, 60, 77];
 const DELAYS: [(&str, u8); 3] = [("After 1", 1), ("After 3", 3), ("After 15", 15)];
 
-fn homeostat_current() -> LeakHomeostatSettings {
+fn homeostat_current() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {
         rule: LeakRule::Proportional,
         target: LeakTarget::Current,
@@ -1981,7 +1983,7 @@ fn one_neuron(threshold: f32) -> CorticalTypedStorageOrGenerator<F> {
 }
 
 /// A genome with `leak` on Driven and mappings from Driven per delay, saved and reloaded. `power_multiplier` is Power's mapping strength.
-fn leak_genome(leak: LeakRegulationSettings, delays: [u8; 3], power_multiplier: f32) -> (GenomeStorageLite<F>, CorticalIdentifier, [CorticalIdentifier; 3]) {
+fn leak_genome(leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>, delays: [u8; 3], power_multiplier: f32) -> (GenomeStorageLite<F>, CorticalIdentifier, [CorticalIdentifier; 3]) {
     let mut builder = GenomeBuilder::<F>::init_void(
         GenomeObjectMetadata::new("Leak and delay".to_string(), String::new()),
         TargetFrequency::new_from_frequency(1000.0).unwrap(),
@@ -2031,7 +2033,7 @@ fn leak_genome(leak: LeakRegulationSettings, delays: [u8; 3], power_multiplier: 
     (loaded, driven, targets)
 }
 
-fn both_leaks() -> LeakRegulationSettings {
+fn both_leaks() -> LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakRegulationSettings { constant_leak: BOTH_LEAKS, homeostat: Some(homeostat_current()) }
 }
 
@@ -2053,7 +2055,7 @@ fn check_targets(fires: &BTreeSet<(usize, String, usize)>, driven: &[usize], del
     }
 }
 
-fn run_leak_genome(leak: LeakRegulationSettings, delays: [u8; 3]) -> BTreeSet<(usize, String, usize)> {
+fn run_leak_genome(leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>, delays: [u8; 3]) -> BTreeSet<(usize, String, usize)> {
     OwnedEngine::new(leak_genome(leak, delays, 1.0).0).fires(LEAK_BURSTS)
 }
 

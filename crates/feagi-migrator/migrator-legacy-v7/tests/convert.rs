@@ -3,9 +3,10 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::leak_regulation::{
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use migrator_legacy_v7::constants::*;
@@ -1577,7 +1578,7 @@ fn memory_areas_inputs_and_twins_give_the_same_report_digest_and_file_twice() {
 //region Leak
 
 /// The one area of a genome with these settings added: what the built genome holds, and the report's notes
-fn leak_of(settings: &[(&str, Value)]) -> (Option<LeakRegulationSettings>, Vec<String>) {
+fn leak_of(settings: &[(&str, Value)]) -> (Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>, Vec<String>) {
     let mut one = area("A", [1, 1, 1], 1);
     for (key, value) in settings {
         one[*key] = value.clone();
@@ -1589,7 +1590,7 @@ fn leak_of(settings: &[(&str, Value)]) -> (Option<LeakRegulationSettings>, Vec<S
     (leak, migrated.report.areas[0].notes.iter().filter(|note| note.contains("leak")).cloned().collect())
 }
 
-fn homeostat_of(block: Value) -> (Option<LeakHomeostatSettings>, Vec<String>) {
+fn homeostat_of(block: Value) -> (Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>, Vec<String>) {
     let (leak, notes) = leak_of(&[("rate_modulated_leak", block)]);
     (leak.and_then(|leak| leak.homeostat), notes)
 }

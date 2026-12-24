@@ -45,7 +45,8 @@ use crate::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, proper
 use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
@@ -1045,7 +1046,7 @@ fn rule_book_len(book: &RuleBook) -> usize {
     book.len()
 }
 
-fn digest_leak(digest: &mut ResultDigest, leak: &LeakRegulationSettings) {
+fn digest_leak(digest: &mut ResultDigest, leak: &LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>) {
     digest.float(leak.constant_leak);
     digest.flag(leak.homeostat.is_some());
     let Some(homeostat) = &leak.homeostat else {

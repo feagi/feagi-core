@@ -21,7 +21,11 @@ use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepLeakRegulationSet, ModulatorPlacement};
-use connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationIndex, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -121,7 +125,7 @@ impl Rng {
     }
 }
 
-pub(super) fn homeostat_settings() -> LeakHomeostatSettings {
+pub(super) fn homeostat_settings() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {
         rule: LeakRule::Proportional,
         target: LeakTarget::Coefficient,

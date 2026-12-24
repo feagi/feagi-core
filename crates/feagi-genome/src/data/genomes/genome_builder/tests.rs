@@ -3,7 +3,7 @@
 
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use super::*;
-use feagi_connectome::connectome_basis::leak_regulation::{
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
@@ -768,7 +768,7 @@ fn leak_refusals() -> [GenomeBuilderError; 2] {
     [builder.set_area_leak(a, constant_leak(-1.0)).unwrap_err(), builder.set_area_leak(m1, constant_leak(0.5)).unwrap_err()]
 }
 
-fn constant_leak(constant_leak: f32) -> LeakRegulationSettings {
+fn constant_leak(constant_leak: f32) -> LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakRegulationSettings { constant_leak, homeostat: None }
 }
 
@@ -810,7 +810,7 @@ fn a_leak_the_engine_would_refuse_is_refused_and_changes_nothing() {
         counter_timeout_bursts: 1,
     };
     let error = builder.set_area_leak(area, LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(settings) }).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::LeakRefused(_, LeakRegulationError::LevelsBelowTwo)), "{error}");
+    assert!(matches!(error, GenomeBuilderError::LeakRefused(_, LeakRegulationError::LevelsNotWhole)), "{error}");
     assert_eq!(builder.cortical_areas[&area].get_leak(), Some(constant_leak(0.5)));
 
     let missing = id_of::<CSTProcessingInterconnect>(77);
