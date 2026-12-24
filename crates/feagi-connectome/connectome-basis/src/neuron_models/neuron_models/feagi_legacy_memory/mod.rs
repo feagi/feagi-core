@@ -7,7 +7,6 @@ pub mod neurogenesis;
 pub mod quantizations;
 pub mod pattern;
 pub mod lifecycle;
-pub mod learned_link;
 pub mod replay;
 
 
@@ -29,7 +28,7 @@ pub trait NMFeagiLegacyMemoryTrait:
     QuantKind = NMFeagiLegacyMemoryQuantKind,
 >
 {
-    #[doc = " For handling timing, lifespans included, which are whole numbers no higher than its `MOST_WHOLE`"]
+    #[doc = " For handling timing, lifespans included, which are whole numbers no higher than its `MAX_CONSECUTIVE_INTEGER`"]
     type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 
     #[doc = " For how many times in a row a neuron fired when recalled"]

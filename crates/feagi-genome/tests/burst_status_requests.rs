@@ -177,7 +177,7 @@ fn a_paused_engine_is_active_and_paused_and_measures_no_rate() {
         let CorticalAreaResponses::ReadCorticalIdNameMapping(Ok(names)) = names else { panic!("names could not be read") };
         let marco = names.mapping.iter().find(|(_, name)| *name == "Marco").unwrap().0.clone();
         let changes = serde_json::from_value(serde_json::json!({"neuron_fire_threshold": 2.5})).unwrap();
-        let edit = CorticalAreaEdit { cortical_id: marco, changes, read_only: Default::default(), unknown: Default::default() };
+        let edit = CorticalAreaEdit { cortical_id: marco, changes, others: Default::default() };
         let edited = block_on_thread(requesters.cortical_area.make_request(CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit }))).unwrap();
         assert!(matches!(edited, CorticalAreaResponses::EditCorticalArea(Err(_))));
 
