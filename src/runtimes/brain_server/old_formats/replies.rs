@@ -20,10 +20,10 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::RestReply;
+use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-impl OldCalls for AgentRequestCategory {}
 impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
@@ -193,6 +193,12 @@ struct OldSummary<'a> {
     device_registrations: Option<LegacyRegistration>,
 }
 
+/// The registration as the program sent it, or if that isn't kept, as its units say
+fn registration(units: &[CorticalUnitSpawnRequest], as_sent: Option<&str>) -> LegacyRegistration {
+    let sent = as_sent.and_then(|text| serde_json::from_str(text).ok());
+    sent.unwrap_or_else(|| LegacyRegistration::from_requests(units).registration)
+}
+
 impl<'a> OldSummary<'a> {
     fn of(agent: &'a AgentSummary) -> Self {
         let sends = agent.has_sensors.then_some(["send_sensor_data", "sensory"]);
@@ -200,7 +206,7 @@ impl<'a> OldSummary<'a> {
         Self {
             agent_name: &agent.agent_name,
             capabilities: sends.into_iter().chain(receives).flatten().map(|word| (word, true)).collect(),
-            device_registrations: agent.units.as_ref().map(|units| LegacyRegistration::from_requests(units).registration),
+            device_registrations: agent.units.as_ref().map(|units| registration(units, agent.as_sent.as_deref())),
         }
     }
 }
@@ -222,7 +228,7 @@ pub(super) fn registered_agents(response: RegisteredAgentsResponses) -> RestRepl
                 .collect::<BTreeMap<_, _>>(),
         ),
         RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
-            device_registrations: LegacyRegistration::from_requests(&reply.units).registration,
+            device_registrations: registration(&reply.units, reply.as_sent.as_deref()),
             agent_id: &reply.agent_id,
         }),
         _ => None,

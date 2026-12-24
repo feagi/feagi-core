@@ -1,5 +1,5 @@
-//! What programs ask about the agents that are registered, under the paths the old core had for it. Agents themselves
-//! register and send over the network, not here
+//! What programs ask about agents, and registering over REST, under the paths the old core had for it. Agents that send and
+//! receive register over the network, not here
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
@@ -16,6 +16,8 @@ pub struct AgentSummary {
     pub has_motors: bool,
     /// What it registered, if that was asked for
     pub units: Option<Vec<CorticalUnitSpawnRequest>>,
+    /// The registration the program sent, if that was asked for and is kept
+    pub as_sent: Option<String>,
 }
 
 /// Which agents are asked about. With both false, none
@@ -71,7 +73,88 @@ define_request_message_category! {
             response: {
                 units: Vec<CorticalUnitSpawnRequest>, "Empty for an unknown agent",
                 agent_id: String, "The agent that was asked about",
+                as_sent: Option<String>, "The registration the program sent, if it is kept",
             },
+        },
+    },
+}
+
+/// An area with another size or number of channels than asked for
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RegistrationSizeConflict {
+    pub cortical_id: String,
+    pub name: String,
+    pub asked: [u32; 3],
+    pub found: [u32; 3],
+}
+
+/// An area made for a registration
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CreatedArea {
+    pub cortical_id: String,
+    pub name: String,
+}
+
+/// Why a registration over REST was refused. Nothing was made or kept, unless the message says otherwise
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum RegisterAgentError {
+    #[error("Registration declares different dimensions than {} existing area(s); registration does not resize areas", .0.len())]
+    SizeDiffers(Vec<RegistrationSizeConflict>),
+    #[error("motor rate_hz {rate_hz} exceeds burst frequency {bursts_per_second}")]
+    MotorRateRefused { rate_hz: f32, bursts_per_second: f64 },
+    #[error("{0}")]
+    Refused(String),
+    #[error("The brain is too busy to keep the registration. Try again")]
+    Busy,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for RegisterAgentError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
+define_request_message_category! {
+    category_name: "AgentRegistration",
+    base_path: "v1/agent",
+    category_description: "Registering agents over REST",
+    create: {
+        "Register": {
+            path: "register",
+            description: "Make the areas of an agent's units and keep what it registered. No agent is connected by this",
+            alloc_only: true,
+            payload: {
+                agent_id: String,
+                units: Vec<CorticalUnitSpawnRequest>,
+                motor_rate_hz: Option<f32>, "At most the burst rate",
+                as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
+            },
+            response: {
+                status: String,
+                message: String,
+                success: bool,
+                created: Vec<CreatedArea>,
+            },
+            error: RegisterAgentError,
+        },
+        "DeviceRegistrations": {
+            path: ":agent_id<String>/device_registrations",
+            path_item_descriptions: {
+                agent_id: "Agent ID",
+            },
+            description: "Replace what an agent registered, and make the areas its units lack",
+            alloc_only: true,
+            payload: {
+                units: Vec<CorticalUnitSpawnRequest>,
+                as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
+            },
+            response: {
+                success: bool,
+                message: String,
+                agent_id: String,
+                created: Vec<CreatedArea>,
+            },
+            error: RegisterAgentError,
         },
     },
 }

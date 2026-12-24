@@ -35,11 +35,25 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
 use feagi_genome::genome_worker::genome_server::requests::categories::region::{
     CreateCloneFeagiRequestMessageError as CreateRegionCloneError, EditRegionError, ReadRegionFeagiRequestMessageError,
 };
+use crate::runtimes::brain_server::request_agents::RegisterAgentError;
 use feagi_genome::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
 use feagi_interop::transport::rest::server::server_basis::{Refusal, WriteRefusal};
 use feagi_io_units::request::{Axis, RequestError};
 use serde::Serialize;
+
+//region Registration
+
+impl WriteRefusal<RegisterAgentError> for OldFormats {
+    fn write(error: &RegisterAgentError) -> Refusal {
+        match error {
+            RegisterAgentError::SizeDiffers(conflicts) => refusal(409, error, Some(conflicts)),
+            _ => refusal(400, error, None::<()>),
+        }
+    }
+}
+
+//endregion
 
 //region Body
 
