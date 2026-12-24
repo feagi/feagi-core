@@ -529,6 +529,32 @@ fn the_link_can_break_and_come_back_without_blocking() {
     stop_brain(brain);
 }
 
+/// The same value again is confirmed as well, although nothing changed in it
+#[test]
+fn a_value_is_confirmed_without_blocking() {
+    let address = free_address();
+    let brain = start_brain(address);
+    let mut agent = new_agent(address, "careful");
+    agent.open_network().expect("the network");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        while !matches!(agent.next_event_async(LIMIT, tokio::time::sleep).await, AgentEvent::Burst(_)) {}
+        for round in 0..ROUNDS {
+            agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).expect("a value");
+            let report = agent.send_confirmed_async(LIMIT, tokio::time::sleep).await;
+            assert!(
+                report.is_ok_and(|report| report.newest_sensor_frame.is_some()),
+                "round {round}: {report:?}"
+            );
+        }
+    });
+    agent.disconnect();
+    stop_brain(brain);
+}
+
 //endregion
 
 //region Wrong messages
