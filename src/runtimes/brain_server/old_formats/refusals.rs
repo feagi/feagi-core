@@ -21,7 +21,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     ReadVoxelNeuronsFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError,
+    CreateAmalgamationDestinationFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::CreateResetFeagiRequestMessageError;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
@@ -189,7 +189,6 @@ without_data! {
     CreateResetFeagiRequestMessageError {
         CreateResetFeagiRequestMessageError::EngineGone => 500,
     }
-    CreateAmalgamationByFilenameFeagiRequestMessageError {}
     // Modulators
     ReadModulatorFeagiRequestMessageError {
         ReadModulatorFeagiRequestMessageError::ModulatorNotFound => 404,

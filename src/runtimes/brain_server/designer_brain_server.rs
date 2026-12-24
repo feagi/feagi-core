@@ -77,7 +77,7 @@ type UploadCategory = <Uploads as UploadCalls>::Category;
 /// those about agents, which the worker for connected bodies answers.
 ///
 /// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, such as
-/// `v1/genome/download` and `v1/genome/upload`, so both have to stay before those. Its own reply to a download is declared as the genome
+/// `v1/genome/download` and `v1/genome/upload/barebones`, so both have to stay before those. Its own reply to a download is declared as the genome
 /// in a JSON value, not the file, and is not answered yet
 type RestGroup = (
     OldCallRequesters,

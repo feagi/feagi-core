@@ -78,7 +78,6 @@ define_request_message_category! {
         "T32": { path: "t32", description: "Refused", response: { ok: bool, }, error: prelude::DeleteMappingFeagiRequestMessageError, },
         "T33": { path: "t33", description: "Refused", response: { ok: bool, }, error: genome::CreateAmalgamationDestinationFeagiRequestMessageError, },
         "T34": { path: "t34", description: "Refused", response: { ok: bool, }, error: genome_file::CreateResetFeagiRequestMessageError, },
-        "T35": { path: "t35", description: "Refused", response: { ok: bool, }, error: genome::CreateAmalgamationByFilenameFeagiRequestMessageError, },
         "T36": { path: "t36", description: "Refused", response: { ok: bool, }, error: prelude::WriteModulatorError, },
         "T37": { path: "t37", description: "Refused", response: { ok: bool, }, error: prelude::DeleteModulatorError, },
         "T38": { path: "t38", description: "Refused", response: { ok: bool, }, error: prelude::ReadModulatorFeagiRequestMessageError, },
@@ -375,8 +374,6 @@ fn every_refusal() -> Vec<Refused> {
     add("t34", "genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress)));
     add("t34", "genome_file::CreateResetFeagiRequestMessageError::EngineGone", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::EngineGone)));
     add("t34", "genome_file::CreateResetFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::NotImplemented)));
-    add("t35", "genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName", RefusalsResponses::ReadT35(Err(genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName)));
-    add("t35", "genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT35(Err(genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented)));
     add("t36", "prelude::WriteModulatorError::ModulatorNotFound", RefusalsResponses::ReadT36(Err(prelude::WriteModulatorError::ModulatorNotFound)));
     add("t36", "prelude::WriteModulatorError::BlankName", RefusalsResponses::ReadT36(Err(prelude::WriteModulatorError::BlankName)));
     add("t36", "prelude::WriteModulatorError::ModulatorNameTaken", RefusalsResponses::ReadT36(Err(prelude::WriteModulatorError::ModulatorNameTaken)));
