@@ -1447,6 +1447,30 @@ fn the_old_names_of_settings_are_taken() {
     brain.join().expect("the brain server did not panic");
 }
 
+// The number of the coding is read with the area to make it again, and an edit holds settings only
+#[test]
+fn the_coding_number_of_a_sensor_area_is_refused_in_an_edit_and_the_area_stays_as_it_was() {
+    let (mut brain, address) = start_server();
+    let unit = json!({
+        "cortical_id": "isvi", "cortical_type": "IPU", "group_id": 0, "device_count": 1, "coordinates_3d": [0, 0, 0],
+        "per_device_dimensions": [8, 8, 1], "data_type_configs_by_subunit": {"0": 265},
+    });
+    let (status, made) = call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit));
+    assert_eq!(status, 200, "{made}");
+    let area = made["cortical_id"].as_str().unwrap();
+    let read = properties(address, area);
+    assert_eq!(read["data_type_config"], 265, "{read}");
+
+    for number in [&read["data_type_config"], &json!(9)] {
+        let body = json!({"cortical_id": area, "cortical_name": "Renamed", "data_type_config": number});
+        assert_eq!(edit_area(address, &body), (400, not_supported("data_type_config")), "{number}");
+        assert_eq!(properties(address, area), read);
+    }
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
 #[test]
 fn what_an_area_holds_already_is_taken_back_and_anything_else_that_cannot_be_set_is_refused_by_name() {
     let (mut brain, address) = start_server();
