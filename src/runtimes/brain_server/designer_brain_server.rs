@@ -163,6 +163,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (genome_copy_requester, genome_copy_responder) = create_genome_copy_channels::<FIQ>();
         // The genome manager says when there is no brain to work on, and the genome file worker when it writes a file
         let (state_notifier, state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let (file_state_notifier, file_state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
         let (saving_notifier, saving_listener) = FeagiSignalStdBackend::create_signal_pair::<bool>();
         // Loading a genome is the file worker's too. The manager only swaps the brains for it
         let (load_step_requester, load_step_responder) = create_load_step_channels::<FIQ>();
@@ -170,12 +171,14 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let loading = GenomeLoading {
             steps: load_step_requester,
             old_brain_gone: old_brain_gone_listener,
+            brain_access: file_state_listener,
             connectome: connectome_requester.clone(),
             built_in_genomes: self.built_in_genomes,
         };
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
             .with_genome_copies(genome_copy_responder)
             .with_state_signal(state_notifier)
+            .with_file_state_signal(file_state_notifier)
             .with_saving_signal(saving_listener)
             .with_unit_areas(unit_areas_responder)
             .with_load_steps(load_step_responder, old_brain_gone_notifier)
@@ -432,7 +435,8 @@ mod file_worker_stop_tests {
             let (steps, _step_responder) = create_load_step_channels::<FIQ>();
             let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
             let (genome, _copies) = create_genome_copy_channels::<FIQ>();
-            let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+            let (_state_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+            let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
             let builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
             let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
             let (mut worker, ()) = builder
@@ -463,7 +467,8 @@ mod file_worker_stop_tests {
         let (steps, step_responder) = create_load_step_channels::<FIQ>();
         let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
         let (genome, copies) = create_genome_copy_channels::<FIQ>();
-        let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+        let (_access_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
         let builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
         let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
         let (mut worker, ()) = builder

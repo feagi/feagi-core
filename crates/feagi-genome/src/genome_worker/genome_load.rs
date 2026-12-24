@@ -46,6 +46,8 @@ pub enum LoadStep<FIQ: FeagiIndexQuantization> {
     Replace,
     /// The new brain, or none as the build failed
     Built(Option<GenomeDesigner<FIQ>>),
+    /// A reset: the engine holds nothing any more, and no brain follows
+    Reset,
 }
 
 impl<FIQ: FeagiIndexQuantization> Recyclable for LoadStep<FIQ> {
@@ -139,7 +141,7 @@ fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageL
 //region Build
 
 /// Drops whatever the engine holds. False if it doesn't answer or refuses
-async fn clear<FIQ: FeagiIndexQuantization>(connectome: &mut ConnectomeRequester<FIQ, SingleEngineIndexing>) -> bool {
+pub(crate) async fn clear<FIQ: FeagiIndexQuantization>(connectome: &mut ConnectomeRequester<FIQ, SingleEngineIndexing>) -> bool {
     let request = NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, ConnectomeReshapeStepClear.into());
     matches!(connectome.make_request(request).await, Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(_))))
 }

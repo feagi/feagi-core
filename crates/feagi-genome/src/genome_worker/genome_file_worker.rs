@@ -11,9 +11,10 @@
 
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::genome_worker::genome_load::{build, check, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
+use crate::genome_worker::genome_load::{build, check, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
 use crate::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
 use crate::genome_worker::genome_server::requests::categories::genome_file::{
+    CreateResetFeagiRequestMessageError, CreateResetFeagiRequestMessageResponse,
     CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, CreateUploadBarebonesFeagiRequestMessageResponse,
     CreateUploadEssentialFeagiRequestMessageResponse,
     GenomeFileError, GenomeLoadError, GenomeFileRequestCategory, GenomeFileRequests,
@@ -61,6 +62,8 @@ pub struct GenomeLoading<FIQ: FeagiIndexQuantization> {
     pub steps: LoadStepRequester<FIQ>,
     /// The manager signals that the old brain is gone
     pub old_brain_gone: FeagiSignalListenerStd<()>,
+    /// Whether there is a brain, as the genome manager says it
+    pub brain_access: FeagiSignalListenerStd<BrainAccess>,
     pub connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     pub built_in_genomes: BuiltInGenomes,
 }
@@ -181,8 +184,10 @@ struct GenomeFiles<FIQ: FeagiIndexQuantization> {
     loading: GenomeLoading<FIQ>,
     data_folder: Option<PathBuf>,
     saving_signal: Option<FeagiSignalNotifierStd<bool>>,
-    /// Of the last upload or save
-    file_name: String,
+    /// Of the last upload or save, none before one
+    file_name: Option<String>,
+    /// What the genome manager said last
+    access: BrainAccess,
 }
 
 async fn run_genome_file_worker<FIQ: FeagiIndexQuantization, Uploads: UploadCalls>(
@@ -197,7 +202,7 @@ async fn run_genome_file_worker<FIQ: FeagiIndexQuantization, Uploads: UploadCall
     let mut commands = pin!(FeagiWorkerCommandRouter::new(GenomeFileCommandHandler, commands).run_until_stopped());
     // One request at a time, from either category: whichever takes one takes the files with it, and puts them back when it has
     // answered. Only that one is polled meanwhile, so the other doesn't take a request, and `Stop` waits for a running load
-    let files = Cell::new(Some(GenomeFiles::<FIQ> { genome, loading, data_folder, saving_signal, file_name: String::new() }));
+    let files = Cell::new(Some(GenomeFiles::<FIQ> { genome, loading, data_folder, saving_signal, file_name: None, access: BrainAccess::Replacing }));
     let at_work = Cell::new(None::<Category>);
     // Only `Stop`, or the end of the command channel, ends the worker. A worker that ends because nobody can send requests
     // any more can miss a `Stop` published while its command responder is dropped, and the sender then waits forever
@@ -281,14 +286,27 @@ async fn yield_once() {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
+    /// None without a brain
+    fn brain_file_name(&mut self) -> Option<String> {
+        // A closed signal means the genome manager is gone. What it said last stays
+        if let Ok(Some(access)) = self.loading.brain_access.try_take() {
+            self.access = access;
+        }
+        match self.access {
+            BrainAccess::NoBrain => None,
+            BrainAccess::Running | BrainAccess::Checking | BrainAccess::Replacing => self.file_name.clone(),
+        }
+    }
+
     async fn answer(&mut self, request: GenomeFileRequests) -> GenomeFileResponses {
         match request {
             GenomeFileRequests::ReadDownload(_) => GenomeFileResponses::ReadDownload(
                 self.running_genome().await.and_then(file_bytes).map(|bytes| ReadDownloadFeagiRequestMessageResponse { bytes }),
             ),
             GenomeFileRequests::ReadFileName(_) => {
-                GenomeFileResponses::ReadFileName(Ok(ReadFileNameFeagiRequestMessageResponse { genome_file_name: self.file_name.clone() }))
+                GenomeFileResponses::ReadFileName(Ok(ReadFileNameFeagiRequestMessageResponse { genome_file_name: self.brain_file_name() }))
             }
+            GenomeFileRequests::CreateReset(_) => GenomeFileResponses::CreateReset(self.reset().await),
             GenomeFileRequests::CreateSave(request) => GenomeFileResponses::CreateSave(self.save(request).await),
             GenomeFileRequests::CreateUploadBarebones(_) => GenomeFileResponses::CreateUploadBarebones(
                 self.load_built_in(GenomeSource::Barebones).await.map(|loaded| CreateUploadBarebonesFeagiRequestMessageResponse {
@@ -357,13 +375,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         };
         let loaded = Loaded { cortical_area_count: checked.cortical_areas, brain_region_count: checked.brain_regions };
         self.replace_brain(checked.genome).await.map_err(NotLoaded::Load)?;
-        self.file_name = file_name.unwrap_or_default();
+        self.file_name = file_name;
         Ok((loaded, report))
     }
 
     async fn replace_brain(&mut self, genome: GenomeStorageLiteOrFull<FIQ>) -> Result<(), GenomeLoadError> {
-        self.step(LoadStep::Replace).await?;
-        self.loading.old_brain_gone.wait().await.map_err(|_| GenomeLoadError::EngineGone)?;
+        self.drop_brain().await?;
         match build(genome, self.loading.connectome.clone()).await {
             Ok(designer) => self.step(LoadStep::Built(Some(designer))).await,
             Err(error) => {
@@ -371,6 +388,27 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
                 Err(error)
             }
         }
+    }
+
+    /// Has the genome manager drop the brain, and waits until it is gone
+    async fn drop_brain(&mut self) -> Result<(), GenomeLoadError> {
+        self.step(LoadStep::Replace).await?;
+        self.loading.old_brain_gone.wait().await.map_err(|_| GenomeLoadError::EngineGone)
+    }
+
+    /// The first half of a load: the old brain is dropped and the engine cleared, and nothing is built
+    async fn reset(&mut self) -> Result<CreateResetFeagiRequestMessageResponse, CreateResetFeagiRequestMessageError> {
+        // The one thing that can go wrong here is that the engine or the genome manager doesn't answer
+        let gone = |_: GenomeLoadError| CreateResetFeagiRequestMessageError::EngineGone;
+        self.step(LoadStep::Start).await.map_err(gone)?;
+        self.drop_brain().await.map_err(gone)?;
+        if !clear(&mut self.loading.connectome).await {
+            feagi_error!(component::GENOME, "The engine did not drop its connectome for a reset");
+            self.step(LoadStep::Built(None)).await.map_err(gone)?;
+            return Err(CreateResetFeagiRequestMessageError::EngineGone);
+        }
+        self.step(LoadStep::Reset).await.map_err(gone)?;
+        Ok(CreateResetFeagiRequestMessageResponse { message: "The brain was reset. There is no brain now. Load a brain".to_string() })
     }
 
     async fn step(&mut self, step: LoadStep<FIQ>) -> Result<(), GenomeLoadError> {
@@ -397,7 +435,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         let written = file_bytes(genome).and_then(|bytes| write_genome_file(&target, &bytes));
         self.tell_saving(false);
         written?;
-        self.file_name = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.file_name = target.file_name().map(|name| name.to_string_lossy().into_owned());
         Ok(CreateSaveFeagiRequestMessageResponse { message: "Genome saved".to_string(), file_path: target.display().to_string() })
     }
 }

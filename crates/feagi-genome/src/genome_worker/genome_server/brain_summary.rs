@@ -34,6 +34,8 @@ pub struct BrainSummary {
     pub engine: Option<DesignerGenomeState>,
     /// How many brains have run since the start
     pub brains_run: u32,
+    /// Without a brain: whether it was reset, and not lost to a load that failed
+    pub was_reset: bool,
     /// None without a brain
     pub brain: Option<BrainNumbers>,
 }
@@ -68,6 +70,7 @@ impl Recyclable for BrainSummary {
             is_saving: false,
             engine: None,
             brains_run: 0,
+            was_reset: false,
             brain: None,
         }
     }

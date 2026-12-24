@@ -55,7 +55,8 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (_, (connectome, _connectome_responder)) = neural_processor.spawn_related_channel_pairs();
     let (steps, _step_responder) = create_load_step_channels::<FIQ>();
     let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
-    let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+    let (_access_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+    let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
 
     let file_builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
     let ((genome_file_requester, genome_file_responder), (upload_requester, upload_responder)) = file_builder.spawn_related_channel_pairs();
