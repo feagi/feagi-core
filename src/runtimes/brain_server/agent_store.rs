@@ -18,10 +18,10 @@ const MAX_STORED_TEXT_BYTES: usize = 8 * REST_MAX_BODY_LEN;
 pub(super) struct AgentKey(String);
 
 impl AgentKey {
-    pub(super) fn new(name: &FeagiAgentIdentifier, node_id: FeagiNodeID) -> Self {
-        match name.as_str() {
-            "" => Self(Base64EncodedFeagiNodeID::from(node_id).as_str().to_owned()),
-            name => Self(name.to_owned()),
+    pub(super) fn new(name: Option<&FeagiAgentIdentifier>, node_id: FeagiNodeID) -> Self {
+        match name {
+            None => Self(Base64EncodedFeagiNodeID::from(node_id).as_str().to_owned()),
+            Some(name) => Self(name.as_str().to_owned()),
         }
     }
 

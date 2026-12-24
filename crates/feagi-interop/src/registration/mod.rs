@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub mod request;
 
 /// A human-readable identifier that identifies a specific controller / agent instance
-/// Up to 32 characters, none of `/ * $ ? #`. Empty means no name
+/// 1 to 32 characters, none of `/ * $ ? #`. An agent without a name has `None` instead
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "heapless::String<128>")]
 pub struct FeagiAgentIdentifier(heapless::String<128>);
@@ -24,17 +24,15 @@ impl FeagiAgentIdentifier {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
-
-    /// If both have a name and it is the same one. Two agents without a name are two different agents
-    pub fn is_same_name(&self, other: &Self) -> bool {
-        !self.0.is_empty() && self == other
-    }
 }
 
 impl TryFrom<heapless::String<128>> for FeagiAgentIdentifier {
     type Error = FeagiAgentIdentifierError;
 
     fn try_from(identifier: heapless::String<128>) -> Result<Self, Self::Error> {
+        if identifier.is_empty() {
+            return Err(FeagiAgentIdentifierError::Empty);
+        }
         if identifier.chars().count() > Self::MAX_LENGTH {
             return Err(FeagiAgentIdentifierError::TooLong);
         }
@@ -47,6 +45,8 @@ impl TryFrom<heapless::String<128>> for FeagiAgentIdentifier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FeagiAgentIdentifierError {
+    #[error("Agent identifier must not be empty")]
+    Empty,
     #[error("Agent identifier must be at most 32 characters")]
     TooLong,
     #[error("Agent identifier must not contain '/', '*', '$', '?', or '#'")]

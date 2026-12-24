@@ -382,7 +382,7 @@ impl RemoteFeagiRuntime {
                     sleep(REGISTRATION_RETRY_PAUSE);
                 }
                 Err(ConnectionError::Refused(RegistrationRefusal::SensorInUse { unit, used_by, .. })) => {
-                    return Err(TrainerError::Runtime(input_in_use(&config.units, unit, used_by.as_str())));
+                    return Err(TrainerError::Runtime(input_in_use(&config.units, unit, used_by.as_ref().map_or("", |name| name.as_str()))));
                 }
                 Err(error) => {
                     return Err(TrainerError::Runtime(format!(
