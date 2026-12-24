@@ -1,13 +1,8 @@
 //! The old interface had other words than the core for the kind of an area, in `area_type` and `cortical_type`. Replies
-//! get the old words, and an area sent back gets those of the core again
+//! get the old words, and what an area sent back is compared with gets them too
 
-use feagi_basis::feagi_message::request::feagi_request_message::FeagiRequestMessage;
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::ConnectomeResponses;
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
-    CorticalAreaInfo, CorticalAreaRequests, CorticalAreaResponses, EditCorticalAreaFeagiRequestMessage, EditMultiCorticalAreaFeagiRequestMessage,
-    ReadOnlyKeys,
-};
-use feagi_genome::genome_worker::genome_server::requests::unread::SentBack;
+use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses};
 
 /// Each word of the core in `area_type`, with the old one
 const AREA_TYPES: [(&str, &str); 6] = [
@@ -22,24 +17,17 @@ const AREA_TYPES: [(&str, &str); 6] = [
 /// As [`AREA_TYPES`], for `cortical_type`. Its other words are the same in both
 const CORTICAL_TYPES: [(&str, &str); 2] = [("ipu", "sensory"), ("opu", "motor")];
 
-/// Exchanges a word of the core with its old one, and leaves any other. So a word of the core that was sent becomes one
-/// that no area has, and is refused as the old interface refused it
-fn exchange(word: &mut String, words: &[(&str, &str)]) {
-    for &(core, old) in words {
-        if word == core {
-            *word = old.to_string();
-            return;
-        }
-        if word == old {
-            *word = core.to_string();
-            return;
-        }
+/// Turns a word of the core into its old one, and leaves any other
+fn old_word(word: &mut String, words: &[(&str, &str)]) {
+    if let Some((_, old)) = words.iter().find(|(core, _)| word == core) {
+        *word = old.to_string();
     }
 }
 
-fn of_area(area: &mut CorticalAreaInfo) {
-    exchange(&mut area.area_type, &AREA_TYPES);
-    exchange(&mut area.cortical_type, &CORTICAL_TYPES);
+/// An area as old programs read it
+pub(super) fn of_area(area: &mut CorticalAreaInfo) {
+    old_word(&mut area.area_type, &AREA_TYPES);
+    old_word(&mut area.cortical_type, &CORTICAL_TYPES);
 }
 
 pub(super) fn in_reply(response: &mut CorticalAreaResponses) {
@@ -51,7 +39,7 @@ pub(super) fn in_reply(response: &mut CorticalAreaResponses) {
         ReadCorticalAreaGeometry(Ok(reply)) => reply
             .areas
             .values_mut()
-            .for_each(|area| exchange(&mut area.cortical_type, &CORTICAL_TYPES)),
+            .for_each(|area| old_word(&mut area.cortical_type, &CORTICAL_TYPES)),
         _ => {}
     }
 }
@@ -59,34 +47,5 @@ pub(super) fn in_reply(response: &mut CorticalAreaResponses) {
 pub(super) fn in_connectome_reply(response: &mut ConnectomeResponses) {
     if let ConnectomeResponses::ReadCorticalAreasListDetailed(Ok(reply)) = response {
         reply.areas.values_mut().for_each(of_area);
-    }
-}
-
-fn sent_back(area_type: &mut Option<SentBack<String>>, cortical_type: &mut Option<SentBack<String>>) {
-    if let Some(SentBack::Readable(word)) = area_type {
-        exchange(word, &AREA_TYPES);
-    }
-    if let Some(SentBack::Readable(word)) = cortical_type {
-        exchange(word, &CORTICAL_TYPES);
-    }
-}
-
-fn of_keys(keys: &mut ReadOnlyKeys) {
-    sent_back(&mut keys.area_type, &mut keys.cortical_type);
-}
-
-pub(super) fn in_request(request: CorticalAreaRequests) -> CorticalAreaRequests {
-    match request {
-        CorticalAreaRequests::EditCorticalArea(message) => {
-            let (parameters, mut payload) = message.decompose();
-            of_keys(&mut payload.edit.read_only);
-            EditCorticalAreaFeagiRequestMessage::compose(parameters, payload).into()
-        }
-        CorticalAreaRequests::EditMultiCorticalArea(message) => {
-            let (parameters, mut payload) = message.decompose();
-            of_keys(&mut payload.edit.read_only);
-            EditMultiCorticalAreaFeagiRequestMessage::compose(parameters, payload).into()
-        }
-        other => other,
     }
 }

@@ -888,7 +888,7 @@ pub mod memory {
         if potentials.iter().any(|potential| !potential.quant_to_f64().is_finite()) {
             return Err(MemoryAreaProblem::PotentialNotFinite);
         }
-        let most_bursts = <NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE.quant_to_f64();
+        let most_bursts = <NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64();
         let [initial, growth, threshold] = [properties.initial_lifespan, properties.lifespan_growth, properties.longterm_threshold]
             .map(|lifespan| lifespan.quant_to_f64());
         // NaN is in no range

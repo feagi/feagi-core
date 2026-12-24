@@ -62,10 +62,6 @@ fn a_memory_area_is_created_while_the_brain_runs_and_gets_the_settings_of_the_wi
     assert_eq!(info["cortical_dimensions"], json!([1, 1, 1]));
     assert_has(&info, &settings_of_the_create_window());
 
-    // The window sends every setting, also those that ask for nothing
-    brain.edit(&id, settings_of_the_create_window()).unwrap();
-    assert_eq!(brain.area_properties(&id), info);
-
     // Every setting there is. The area holds no memories yet, so also the temporal depth
     let changes = json!({
         "neuron_init_lifespan": 20,
@@ -98,13 +94,7 @@ fn a_memory_area_is_created_while_the_brain_runs_and_gets_the_settings_of_the_wi
         assert_eq!(edited[key].to_string(), written, "{key}");
     }
 
-    // What was read can be sent back, and one setting leaves the others alone
-    let mut all = edited.clone();
-    for key in ["coordinates_3d", "coordinates_2d"] {
-        all.as_object_mut().unwrap().remove(key);
-    }
-    brain.edit(&id, all).unwrap();
-    assert_eq!(brain.area_properties(&id), edited);
+    // One setting leaves the others alone
     brain.edit(&id, json!({"memory_neuron_cap": 0.0})).unwrap();
     assert_eq!(brain.area_properties(&id)["memory_neuron_cap"], 0);
     assert_eq!(brain.area_properties(&id)["neuron_init_lifespan"], 20);
