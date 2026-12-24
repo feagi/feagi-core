@@ -1,5 +1,4 @@
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use super::legacy_rule_names::built_in_of;
 use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation, RecordedRule};
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -339,10 +338,9 @@ fn delete_morphology<FIQ: FeagiIndexQuantization>(
     Ok(DeleteMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
 }
 
-/// The rule of that name, or else the built in one that the old core had under it
+/// The rule of that name
 fn find_rule<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, name: &str) -> Option<ConnectivityRuleIdentifier> {
-    let named = graph.connectivity_rules.iter().find(|(_, (rule, _))| rule.get_name() == name).map(|(id, _)| *id);
-    named.or_else(|| built_in_of(name).filter(|id| graph.connectivity_rules.contains_key(id)))
+    graph.connectivity_rules.iter().find(|(_, (rule, _))| rule.get_name() == name).map(|(id, _)| *id)
 }
 
 /// Which error a name that is no rule of the genome gets: those of memory inputs and learned mappings are known, but built in
@@ -469,11 +467,7 @@ fn new_unused_identifier<FIQ: FeagiIndexQuantization>(
 
 /// The definition of the morphology of the given name, if there is one
 fn find_morphology_definition<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, morphology_name: &str) -> Option<MorphologyDefinition> {
-    morphology_definitions(graph).find(|definition| definition.name == morphology_name).or_else(|| {
-        // Asked for by the old name, it is answered under it
-        let (rule, _) = graph.connectivity_rules.get(&built_in_of(morphology_name)?)?;
-        Some(MorphologyDefinition { name: morphology_name.to_string(), ..morphology_definition(rule) })
-    })
+    morphology_definitions(graph).find(|definition| definition.name == morphology_name)
 }
 
 /// Every connectivity rule of the genome as a morphology, and the rules of memory inputs and learned mappings unless the genome has one of that name

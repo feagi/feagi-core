@@ -62,7 +62,7 @@ const FEAGI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The quantization of the brain server's connectome. Genome files and the migrator use the same one, so that the
 /// server can start from them
-type FIQ = FeagiIndexQuantizationLegacy;
+pub(super) type FIQ = FeagiIndexQuantizationLegacy;
 
 /// How the burst engine publishes visualization
 type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;
@@ -75,13 +75,14 @@ type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, 
 
 type UploadCategory = <Uploads as UploadCalls>::Category;
 
-/// The request categories the REST server serves: the calls only the old interface had, which the brain server worker answers, genome
-/// files and uploads, which the file worker answers, the genome manager's, system, which the brain server worker answers itself,
-/// those about agents, which the worker for connected bodies answers, and network, which the brain server worker answers itself.
+/// The request categories the REST server serves: [`OldCallRequesters`], which the brain server worker answers or sends on to the genome
+/// manager, genome files and uploads, which the file worker answers, the genome manager's, system, which the brain server worker answers
+/// itself, those about agents, which the worker for connected bodies answers, and network, which the brain server worker answers itself.
+/// The first are the old edits of areas and all calls about mappings and rules, and none without the old formats.
 ///
-/// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, such as
-/// `v1/genome/download` and `v1/genome/upload/barebones`, so both have to stay before those. Its own reply to a download is declared as the genome
-/// in a JSON value, not the file, and is not answered yet
+/// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, so both have to
+/// stay before those: every path of [`OldCallRequesters`], and others such as `v1/genome/download` and `v1/genome/upload/barebones`. The
+/// genome manager's own reply to a download is declared as the genome in a JSON value, not the file, and is not answered yet
 type RestGroup = (
     OldCallRequesters,
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
@@ -92,7 +93,7 @@ type RestGroup = (
     FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
 );
 
-/// [`RestGroup`] without the calls only the old interface had, whose paths are those of the genome manager's edit, which describes them
+/// [`RestGroup`] without [`OldCallRequesters`], as the genome manager's own categories describe the same paths
 #[cfg(feature = "rest_open_api")]
 type DocumentedGroup = (
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
@@ -625,9 +626,24 @@ mod stalled_save_test;
 #[cfg(all(test, feature = "old-formats"))]
 mod tests {
     use super::*;
-    use crate::runtimes::brain_server::old_formats::{OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses};
+    use crate::runtimes::brain_server::old_formats::{
+        create_old_calls_to, OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses,
+    };
     use core::task::Poll;
-    use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaRequestCategory;
+    use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+        CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory, ReadInfoFeagiRequestMessage,
+        ReadMappingListFeagiRequestMessage,
+    };
+
+    /// The old calls that are sent on to these areas. Nothing answers about mappings and rules
+    fn old_calls_to(
+        cortical_areas: FeagiCategoryRequester<CorticalAreaRequestCategory, ChannelBackend>,
+    ) -> (FeagiCategoryRequester<OldAreaEditRequestCategory, ChannelBackend>, OldCallsWork) {
+        let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((old_edits, _, _), work) = create_old_calls_to(cortical_areas, mappings, rules);
+        (old_edits, work)
+    }
 
     fn old_edit(name: &str) -> OldAreaEditRequests {
         let body = format!(r#"{{"cortical_id": "X19fcG93ZXI=", "cortical_name": "{name}"}}"#);
@@ -652,8 +668,8 @@ mod tests {
     /// Two edits are answered in the order they came
     #[test]
     fn old_edits_wait_for_the_genome_beside_the_rest_of_the_work() {
-        let (old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(2);
         let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(2);
+        let (old_requester, work) = old_calls_to(cortical_areas);
         let (sent, answered) = std::sync::mpsc::channel();
         let asking = std::thread::spawn(move || {
             let mut old_requester = old_requester;
@@ -662,7 +678,7 @@ mod tests {
                 sent.send(response).expect("the test waits for it");
             }
         });
-        let mut slow_calls = pin!(OldCallsWork { old_edits, cortical_areas }.answer());
+        let mut slow_calls = pin!(work.answer());
         block_on_thread(polled_beside(
             async {
                 for _ in 0..1000 {
@@ -691,14 +707,35 @@ mod tests {
     /// The genome answers from another thread, so this ends only if every wake-up arrives through its channel
     #[test]
     fn an_old_edit_is_answered_to_work_that_only_waits_for_it() {
-        let (mut old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (mut old_requester, work) = old_calls_to(cortical_areas);
         let genome_side = std::thread::spawn(move || {
             block_on_thread(genome.async_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request))).expect("asked");
         });
-        let mut slow_calls = pin!(OldCallsWork { old_edits, cortical_areas }.answer());
+        let mut slow_calls = pin!(work.answer());
         let response = block_on_thread(polled_beside(old_requester.make_request(old_edit("First")), slow_calls.as_mut())).expect("answered");
         assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
         genome_side.join().expect("the genome thread did not panic");
+    }
+
+    /// A call about mappings or rules fails on its channel once the genome manager is gone, which the REST server answers with 503, as it
+    /// does for the calls it sends to the genome manager itself
+    #[test]
+    fn mapping_and_rule_calls_fail_once_the_genome_manager_is_gone() {
+        let (cortical_areas, _) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((_, mut mapping_calls, mut rule_calls), work) = create_old_calls_to(cortical_areas, mappings, rules);
+        let mut slow_calls = pin!(work.answer());
+        block_on_thread(polled_beside(
+            async {
+                // The first is taken, and the second finds nobody
+                for _ in 0..2 {
+                    assert!(mapping_calls.request(ReadMappingListFeagiRequestMessage {}).await.is_err());
+                    assert!(rule_calls.request(ReadInfoFeagiRequestMessage::new("projector".to_string())).await.is_err());
+                }
+            },
+            slow_calls.as_mut(),
+        ));
     }
 }

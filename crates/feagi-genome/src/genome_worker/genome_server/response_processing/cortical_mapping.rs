@@ -21,9 +21,6 @@ use crate::basis::cortical_area::CorticalSubType;
 use super::cortical_area::modulators_without_driver;
 use super::recording::{record_mapping, rules_now};
 use crate::genome_worker::genome_server::change_log::ChangeLog;
-use super::legacy_rule_names;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use super::learning::{mapping_frozen, reset_mapping_weights, set_mapping_frozen};
 use super::learned_rule::{edit_learned_mapping, is_learned_edit, learned_pairs, learned_rule, settings_error};
 use super::memory_rule::{create_memory_input, memory_input_pairs, memory_input_rule, MEMORY_INPUT_RULE};
@@ -293,7 +290,7 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     let modulators = asked_modulators(graph, rule)?;
     // The inverse of what the read does: the name of the rule is the morphology_id
     let named = graph.get_connectivity_rules().iter().find(|(_, (container, _))| container.get_name() == rule.morphology_id).map(|(id, _)| *id);
-    let identifier: ConnectivityRuleIdentifier = named.or_else(|| rule_of_old_name(graph, source, destination, &rule.morphology_id)).ok_or(Error::InvalidMapping)?;
+    let identifier: ConnectivityRuleIdentifier = named.ok_or(Error::InvalidMapping)?;
     if !rule.plasticity_flag {
         // The numbers beside a false flag have no effect and are ignored
         return Ok(NewMappingRule { modulators, ..NewMappingRule::fixed(identifier, rule.post_synaptic_current_multiplier, delay) });
@@ -301,21 +298,6 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     let stored = graph.stored_plasticity_of_rule(source, destination, identifier);
     let properties = asked_properties(rule, mode, stored.as_ref())?;
     Ok(NewMappingRule { rule: identifier, kind: NewMappingKind::Learning(properties), delay, modulators })
-}
-
-/// The built in rule the old core had under this name, if it connects these two areas as the old one did
-fn rule_of_old_name<FIQ: FeagiIndexQuantization>(
-    graph: &GenomeDesigner<FIQ>,
-    source: CorticalIdentifier,
-    destination: CorticalIdentifier,
-    old_name: &str,
-) -> Option<ConnectivityRuleIdentifier> {
-    let rule = legacy_rule_names::built_in_of(old_name)?;
-    let size = |area: CorticalIdentifier| match graph.cortical_areas.get(&area)?.0.neurogenesis.get_layout_cortical_context::<FIQ>() {
-        CorticalLayoutContextEnum::Voxel(size) => Some(core::array::from_fn(|axis| size.as_slice()[axis].quant_to_u32_unchecked())),
-        CorticalLayoutContextEnum::Linear(_) => None,
-    };
-    legacy_rule_names::connects_as_before::<FIQ>(rule, size(source)?, size(destination)?).then_some(rule)
 }
 
 /// The modulators a rule names. If it names none, it asks for none
