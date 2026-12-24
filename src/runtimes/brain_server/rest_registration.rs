@@ -17,7 +17,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
-use feagi_pns::registration::{check_units, UnitsError};
+use feagi_pns::registration::{check_units, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
 
 /// The longest ID of an agent that registers over REST
 const MAX_AGENT_ID_BYTES: usize = 128;
@@ -91,7 +91,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
                 other_agents: Vec::new(),
             }),
         };
-        let answer = self.unit_areas.make_request(question).await.map_err(|_| RegisterAgentError::Busy)?;
+        let answer = self.unit_areas.make_request(question).await.map_err(|_| RegisterAgentError::Stopped)?;
         let registered = self.keep(&answer, agent_id, units, motor_rate_hz, as_sent).await;
         // No agent is connected, so nothing goes on using the areas
         let release = UnitAreasQuestion { number, kind: UnitAreasQuestionKind::Release, ..UnitAreasQuestion::default() };
@@ -130,8 +130,8 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         // Answered once it is kept, so that a read right after this call sees it
         match self.keeper.make_request(KeptRegistration(Some(agent))).await {
             Ok(_) => Ok(created),
-            Err(_) if created.is_empty() => Err(RegisterAgentError::Busy),
-            Err(_) => Err(RegisterAgentError::Refused("The areas were made, but the registration could not be kept".to_string())),
+            Err(_) if created.is_empty() => Err(RegisterAgentError::Stopped),
+            Err(_) => Err(RegisterAgentError::NotKept),
         }
     }
 
@@ -155,18 +155,27 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
     }
 }
 
+/// With a comma after every three digits
+fn grouped(number: u64) -> String {
+    if number < 1000 {
+        return number.to_string();
+    }
+    format!("{},{:03}", grouped(number / 1000), number % 1000)
+}
+
 /// What one agent may ask for, checked before anything is made
 fn check_size(agent_id: &str, units: &[CorticalUnitSpawnRequest]) -> Result<(), RegisterAgentError> {
     if agent_id.is_empty() || agent_id.len() > MAX_AGENT_ID_BYTES {
-        return Err(RegisterAgentError::Refused("The agent ID must have 1 to 128 bytes".to_string()));
+        return Err(RegisterAgentError::Refused("The agent ID is empty or too long. Use 1 to 128 plain letters or digits. Accented letters and other alphabets take more room, so fewer of them fit".to_string()));
     }
     match check_units(units) {
         // Over REST an agent may register nothing
         Ok(_) | Err(UnitsError::NoUnits) => Ok(()),
         Err(UnitsError::Unit { unit, .. }) => Err(RegisterAgentError::Refused(UnitAreasError::UnitRefused { unit }.to_string())),
-        Err(UnitsError::TooManyAreas | UnitsError::TooManyVoxels) => Err(RegisterAgentError::Refused(
-            "The units have more areas or voxels than one agent may have".to_string(),
-        )),
+        Err(UnitsError::TooManyAreas | UnitsError::TooManyVoxels) => Err(RegisterAgentError::Refused(format!(
+            "The agent asks for too much. One agent can have at most {MAX_AREAS_OF_AGENT} areas and {} voxels. Ask for fewer or smaller areas",
+            grouped(MAX_VOXELS_OF_AGENT)
+        ))),
     }
 }
 
