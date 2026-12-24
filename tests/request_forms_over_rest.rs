@@ -80,10 +80,6 @@ fn bodies_in_the_old_forms_are_taken() {
         let (status, body) = call(address, "POST", path, Some(&json!({})));
         assert_eq!(status, 200, "{path}: {body}");
     }
-    assert_eq!(
-        call(address, "POST", "/v1/cortical_mapping/batch_update", Some(&json!([{"a": "b"}]))),
-        (200, json!({"message": "Batch update not yet implemented", "updated_count": 0}))
-    );
     // A bare value and the object are both read, and answered as not implemented
     for body in [json!(4), json!({"depth": 5})] {
         let (status, reply) = call(address, "PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(&body));

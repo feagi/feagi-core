@@ -73,14 +73,6 @@ fn calls_that_did_nothing_answer_as_before() {
     let (_brain, address) = start_server();
     let done = |message: &str| json!({"message": message});
     let calls: Vec<(&str, &str, Option<Value>, Value)> = vec![
-        (
-            "POST",
-            "/v1/cortical_mapping/batch_update",
-            None,
-            json!({"message": "Batch update not yet implemented", "updated_count": 0}),
-        ),
-        ("POST", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
-        ("PUT", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
         ("GET", "/v1/agent/shared_mem", None, json!({})),
     ];
     for (method, path, body, reply) in calls {
@@ -136,6 +128,10 @@ fn calls_that_did_nothing_answer_as_before() {
         ("GET", "/v1/neuroplasticity/plasticity_queue_depth"),
         ("PUT", "/v1/neuroplasticity/plasticity_queue_depth"),
         ("GET", "/v1/connectome/properties/dimensions"),
+        ("POST", "/v1/cortical_mapping/batch_update"),
+        ("POST", "/v1/cortical_mapping/mapping"),
+        ("PUT", "/v1/cortical_mapping/mapping"),
+        ("GET", "/v1/genome/circuits"),
     ] {
         let body = (method == "PUT").then(|| json!({"depth": 3}));
         assert_eq!(call(address, method, path, body.as_ref()), (501, refusal(501, "This request is not implemented")), "{method} {path}");

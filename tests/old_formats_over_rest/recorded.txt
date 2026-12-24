@@ -23,7 +23,7 @@ GET /v1/region/regions
 GET /v1/region/region_titles 
   200 application/json {"<region>":"Ported","<uuid>":"Essentials Brain Region","<uuid>":"The Essentials Genome 2"}
 GET /v1/genome/circuits 
-  200 application/json []
+  501 application/json {"code":501,"message":"This request is not implemented"}
 GET /v1/cortical_mapping/mapping_list 
   200 application/json [["<area>","<area>"],["<area>","X19fcG93ZXI="],["<fed>","<feeding>"]]
 GET /v1/morphology/morphology_types 
@@ -127,7 +127,7 @@ POST /v1/burst_engine/resume?nothing=1 junk
 POST /v1/connectome/neurons/batch [{"a":1}]
   404 text/plain; charset=utf-8 Not Found
 POST /v1/cortical_mapping/batch_update [{"a":"b"}]
-  200 application/json {"message":"Batch update not yet implemented","updated_count":0}
+  501 application/json {"code":501,"message":"This request is not implemented"}
 POST /v1/genome/append-file "not a form"
   404 text/plain; charset=utf-8 Not Found
 POST /v1/genome/amalgamation_destination?amalgamation_id=none {"circuit_origin_x":1,"circuit_origin_y":2,"circuit_origin_z":3,"brain_region_id":"none"}

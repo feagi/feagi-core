@@ -17,7 +17,6 @@ pub(crate) async fn genome_response(responder: &FeagiCategoryResponder<GenomeReq
                     .collect();
                 GenomeResponses::ReadCorticalTemplate(Ok(ReadCorticalTemplateFeagiRequestMessageResponse { templates }))
             }
-            GenomeRequests::ReadCircuits(_) => GenomeResponses::ReadCircuits(Ok(ReadCircuitsFeagiRequestMessageResponse { circuits: Vec::new() })),
             _ => GenomeRequestCategory::not_implemented_response(&request),
         })
         .await

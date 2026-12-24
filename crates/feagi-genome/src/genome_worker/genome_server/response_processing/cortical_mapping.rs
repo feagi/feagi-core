@@ -99,18 +99,12 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                         cortical_areas: sorted_base_64(&context.outgoing_mappings),
                     }))
                 }
-                CorticalMappingRequests::CreateBatchUpdate(_) => {
-                    CorticalMappingResponses::CreateBatchUpdate(Ok(CreateBatchUpdateFeagiRequestMessageResponse { message: "Batch update not yet implemented".to_string(), updated_count: 0 }))
-                }
-                CorticalMappingRequests::CreateMapping(_) => {
-                    CorticalMappingResponses::CreateMapping(Ok(CreateMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
-                }
+                CorticalMappingRequests::CreateBatchUpdate(_) => CorticalMappingRequestCategory::not_implemented_response(&request),
+                CorticalMappingRequests::CreateMapping(_) => CorticalMappingRequestCategory::not_implemented_response(&request),
                 CorticalMappingRequests::EditMappingProperties(m) => {
                     CorticalMappingResponses::EditMappingProperties(edit_mapping_properties(graph, m).await)
                 }
-                CorticalMappingRequests::EditMapping(_) => {
-                    CorticalMappingResponses::EditMapping(Ok(EditMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
-                }
+                CorticalMappingRequests::EditMapping(_) => CorticalMappingRequestCategory::not_implemented_response(&request),
                 CorticalMappingRequests::ReadPlasticityFrozen(m) => CorticalMappingResponses::ReadPlasticityFrozen(mapping_frozen(graph, m).await),
                 CorticalMappingRequests::EditPlasticityFrozen(m) => CorticalMappingResponses::EditPlasticityFrozen(set_mapping_frozen(graph, m).await),
                 CorticalMappingRequests::EditResetMappingWeights(m) => CorticalMappingResponses::EditResetMappingWeights(reset_mapping_weights(graph, m).await),
