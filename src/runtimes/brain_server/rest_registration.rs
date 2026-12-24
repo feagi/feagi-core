@@ -126,7 +126,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         let agent = StoredAgent {
             key: AgentKey::of(agent_id.to_owned()),
             // It gave no name
-            name: String::new(),
+            name: None,
             units: units.to_vec(),
             as_sent: as_sent.clone(),
         };
@@ -150,7 +150,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         let created = answer.created.iter().map(|(_, id)| {
             let id = id.to_base_64();
             CreatedArea {
-                name: names.as_ref().and_then(|names| names.get(&id)).cloned().unwrap_or_default(),
+                name: names.as_ref().and_then(|names| names.get(&id)).cloned(),
                 cortical_id: id.as_str().to_owned(),
             }
         });

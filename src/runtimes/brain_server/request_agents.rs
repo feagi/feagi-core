@@ -92,7 +92,8 @@ pub struct RegistrationSizeConflict {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CreatedArea {
     pub cortical_id: String,
-    pub name: String,
+    /// None if it could not be read
+    pub name: Option<String>,
 }
 
 /// Why a registration over REST was refused. Nothing was made or kept, unless the message says otherwise
