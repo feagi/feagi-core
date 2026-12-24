@@ -210,12 +210,10 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
         metadata("cortical_sub_group", "Sub group", String, "Free text kept with the area. Empty for none."),
         AreaParameter { fields: items("Position", Integer, None), ..metadata("coordinates_3d", "3D position", Array, "Position in 3D, [x, y, z].") },
         AreaParameter {
-            aliases: texts(&["coordinate_2d"]),
             fields: items("Position", Integer, None),
             ..metadata("coordinates_2d", "2D position", Array, "Position in the circuit builder, [x, y].")
         },
         AreaParameter {
-            aliases: texts(&["dimensions"]),
             fields: items("Voxels", Integer, Some(1.0)),
             ..structural("cortical_dimensions", "Dimensions", Array, Summary, RESIZABLE_GROUPS, "Size of the area, [x, y, z]. The width of a sensor or motor area is shared evenly by its channels. Memory areas that learned from it have to forget, which the edit must allow. What the synapses learned is lost.")
         },
@@ -229,7 +227,6 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
             ..structural("dev_count", "Channels", Integer, NeuralCoding, UNIT_GROUPS, "Number of channels. Each keeps its size if no other is given. What the synapses learned is lost.")
         },
         AreaParameter {
-            aliases: texts(&["cortical_neuron_per_vox_count"]),
             min: Some(1.0),
             max: Some(1.0),
             ..structural("neurons_per_voxel", "Neurons per voxel", Integer, Summary, EVERY_GROUP, "Only 1 is supported.")

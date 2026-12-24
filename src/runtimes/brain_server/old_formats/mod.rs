@@ -1,14 +1,23 @@
-//! What the brain server reads and writes as the old interface did, so that its programs go on working. Nothing else
-//! depends on it: the REST server reads and answers as the messages say if it is not given [`OldFormats`]
+//! What the brain server reads and writes as the old interface did, so that its programs go on working: how the REST server reads and
+//! answers, as [`OldFormats`] says, and the two old edit calls of cortical areas, which the brain server worker turns into the genome's
+//! edit. Nothing else depends on it
 
+mod area_edits;
+mod area_words;
 mod body_and_query;
 mod form;
 mod genome_file;
 mod genome_upload;
 mod old_genomes;
+mod own_calls;
 mod refusals;
 mod replies;
 mod requests;
+
+pub use area_edits::OldAreaEditRequestCategory;
+pub(crate) use own_calls::{create_old_calls, old_call_configurables, OldCallRequesters, OldCallsWork};
+#[cfg(test)]
+pub use area_edits::{EditCorticalAreaFeagiRequestMessage as OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
 
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};

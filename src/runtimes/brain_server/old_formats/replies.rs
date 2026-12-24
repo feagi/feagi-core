@@ -2,7 +2,7 @@
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
 use crate::runtimes::brain_server::circuit_size::circuit_size;
-use super::OldCalls;
+use super::{area_words, OldAreaEditRequestCategory, OldCalls};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     AmalgamationHistoryEntry, AmalgamationPendingSummary, CreateAmalgamationDestinationFeagiRequestMessageResponse,
 };
@@ -24,6 +24,7 @@ use feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
 
 impl OldCalls for AgentRequestCategory {}
+impl OldCalls for OldAreaEditRequestCategory {}
 impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
@@ -113,8 +114,19 @@ struct CreatedUnit<'a> {
     unit_count: u32,
 }
 
-pub(super) fn cortical_area(response: CorticalAreaResponses) -> RestReply<CorticalAreaResponses> {
+/// The old names the list of an area's settings has always given with a setting. The genome takes none of them
+const LISTED_OLD_NAMES: [(&str, &str); 3] =
+    [("cortical_dimensions", "dimensions"), ("coordinates_2d", "coordinate_2d"), ("neurons_per_voxel", "cortical_neuron_per_vox_count")];
+
+pub(super) fn cortical_area(mut response: CorticalAreaResponses) -> RestReply<CorticalAreaResponses> {
     use CorticalAreaResponses::*;
+    area_words::in_reply(&mut response);
+    if let ReadParameterSchema(Ok(reply)) = &mut response {
+        for parameter in &mut reply.parameters {
+            let old_names = LISTED_OLD_NAMES.iter().filter(|(key, _)| *key == parameter.key).map(|(_, old)| old.to_string());
+            parameter.aliases.extend(old_names);
+        }
+    }
     let body = match &response {
         ReadIpu(Ok(reply)) => bare(&reply.cortical_ids),
         ReadOpu(Ok(reply)) => bare(&reply.cortical_ids),
@@ -169,8 +181,9 @@ impl OldCalls for BurstEngineRequestCategory {
 }
 
 impl OldCalls for ConnectomeRequestCategory {
-    fn write(response: ConnectomeResponses) -> RestReply<ConnectomeResponses> {
+    fn write(mut response: ConnectomeResponses) -> RestReply<ConnectomeResponses> {
         use ConnectomeResponses::*;
+        area_words::in_connectome_reply(&mut response);
         let body = match &response {
             ReadPropertiesMappings(Ok(reply)) => bare(&reply.mappings),
             ReadPropertiesDimensions(Ok(reply)) => bare(&reply.dimensions),

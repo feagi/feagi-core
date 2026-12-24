@@ -1,9 +1,12 @@
 //! How the brain server reads and writes REST without the old interface: every call as its message says, except that the
 //! body of an upload is the file itself
 
+use core::convert::Infallible;
+use core::future::pending;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::SystemRequestCategory;
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use feagi_basis::feagi_message::request::feagi_request_message_grouping::NNull;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use feagi_genome::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
 use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
@@ -16,9 +19,28 @@ use feagi_genome::genome_worker::genome_server::requests::categories::genome_upl
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
+use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestForm, RestReply, SentRequest, WriteRefusal};
 
 const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger than the limit of 16 MB. The brain is unchanged"}"#;
+
+/// There are no calls that only the old interface had
+pub(crate) type OldCallRequesters = NNull;
+
+pub(crate) struct OldCallsWork;
+
+pub(crate) fn create_old_calls(_genome: &GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>) -> (OldCallRequesters, OldCallsWork) {
+    (NNull, OldCallsWork)
+}
+
+pub(crate) fn old_call_configurables() {}
+
+impl OldCallsWork {
+    pub(crate) async fn answer(self) -> Infallible {
+        pending().await
+    }
+}
 
 /// The current forms of the brain server
 pub struct CurrentForms;

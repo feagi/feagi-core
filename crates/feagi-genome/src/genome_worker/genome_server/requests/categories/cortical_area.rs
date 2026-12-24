@@ -17,7 +17,7 @@ use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys}
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalXyzI32 {
+pub struct CorticalXyzI32 {
     pub x: i32,
     pub y: i32,
     pub z: i32,
@@ -25,7 +25,7 @@ pub(crate) struct CorticalXyzI32 {
 
 /// An x/y/z triple keyed by axis name (unsigned, used for dimensions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalXyzU32 {
+pub struct CorticalXyzU32 {
     pub x: u32,
     pub y: u32,
     pub z: u32,
@@ -58,7 +58,7 @@ impl CorticalXyzU32 {
 
 /// Allowed IO coding options for an IPU/OPU cortical unit
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalIOCodingOptions {
+pub struct CorticalIOCodingOptions {
     pub signage_options: Vec<String>,
     pub behavior_options: Vec<String>,
     pub coding_type_options: Vec<String>,
@@ -66,7 +66,7 @@ pub(crate) struct CorticalIOCodingOptions {
 
 /// The settings of a cortical area that are held elsewhere in the genome
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaExtraProperties {
+pub struct CorticalAreaExtraProperties {
     /// ID of each area this one maps to, voxel to voxel, to the rules of the mapping. The rules are those `cortical_mapping/mapping_properties`
     /// gives, and can be sent back to it. The inputs of memory areas are not in it, as they have no such rules
     pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<MappingRule>>,
@@ -88,7 +88,7 @@ pub enum LongTermEviction {
 
 /// If a memory area learns from changes of the membrane potential. This core knows of no other value, so a request with one is refused
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum MembraneChangeMode {
+pub enum MembraneChangeMode {
     #[serde(rename = "none")]
     Never,
 }
@@ -106,11 +106,11 @@ pub struct CorticalAreaInfo {
     pub cortical_dimensions: [u32; 3],
     pub coordinates_3d: [i32; 3],
     pub coordinates_2d: [i32; 2],
-    /// "Sensory", "Motor", "Memory", "Custom", or "Modulator" for the area a modulator made to be its driver
+    /// "Sensory", "Motor", "Core", "Memory", "Custom", or "Modulator" for the area a modulator made to be its driver
     pub area_type: String,
     /// "IPU", "OPU", "CORE", "CUSTOM", "MEMORY", "MODULATOR"
     pub cortical_group: String,
-    /// "sensory", "motor", "memory", "custom", "core"
+    /// "ipu", "opu", "memory", "custom", "core"
     pub cortical_type: String,
     pub neuron_count: u64,
     pub synapse_count: u64,
@@ -182,7 +182,7 @@ pub struct CorticalAreaInfo {
 
 /// Geometry and neural parameters of one cortical area, in the shape the Brain Visualizer expects
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaGeometry {
+pub struct CorticalAreaGeometry {
     pub classifier_role: Option<()>, // TODO
     pub scan_twin: bool, // TODO
     pub sensory_hold_last_frame: Option<()>, // TODO
@@ -411,7 +411,7 @@ pub struct AreaParameterItem {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AreaParameter {
     pub key: String,
-    /// Other names an edit takes for the key
+    /// Other names an edit takes for the key. The genome takes none: whoever serves the list to old programs adds theirs
     pub aliases: Vec<String>,
     pub label: String,
     pub description: String,
@@ -544,17 +544,34 @@ pub struct RateLeakChange {
     pub others: UnknownKeys,
 }
 
+/// The keys of [`CorticalAreaChanges`] that only a memory area has
+pub const MEMORY_AREA_KEYS: [&str; 6] =
+    ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold", "temporal_depth", "memory_neuron_cap", "ltm_eviction"];
+
+/// The neural parameters of [`CorticalAreaChanges`] that a memory area doesn't have
+pub const KEYS_NOT_OF_MEMORY_AREAS: [&str; 12] = [
+    "firing_threshold_increment_x",
+    "firing_threshold_increment_y",
+    "firing_threshold_increment_z",
+    "neuron_constant_leak",
+    "rate_modulated_leak",
+    "neuron_fire_threshold_increment",
+    "neuron_leak_coefficient",
+    "neuron_leak_variability",
+    "neuron_mp_charge_accumulation",
+    "neuron_excitability",
+    "neuron_post_synaptic_potential_max",
+    "neuron_degeneracy_coefficient",
+];
+
 /// What to change of a cortical area. Only what is given changes. `area_parameters` describes every key
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaChanges {
-    #[serde(alias = "name")]
     pub cortical_name: Option<String>,
     /// Position [x, y, z] or {"x", "y", "z"}
-    #[serde(alias = "coordinate_3d", alias = "coordinates", alias = "position")]
     pub coordinates_3d: Option<CorticalPosition3d>,
     /// New [x, y, z] or {"x","y","z"}; not for core, memory or twin areas; feeding a memory area needs `forget_memories`; channels share width.
-    /// Must agree with `cortical_dimensions_per_device` if both given. Neurorobotics Studio calls it `dimensions`.
-    #[serde(alias = "dimensions")]
+    /// Must agree with `cortical_dimensions_per_device` if both given.
     pub cortical_dimensions: Option<CorticalDimensions>,
     /// Lets memory areas forget for a new size (those that learned from the area) or `temporal_depth` (it and those learners).
     /// Otherwise refused with `ResizeForgetsMemories` or `TemporalDepthForgetsMemories`.
@@ -565,20 +582,17 @@ pub struct CorticalAreaChanges {
     /// Sensor and motor areas only: new number of channels. Each keeps its dimensions if no others are given
     #[serde(default, deserialize_with = "read_whole_number")]
     pub dev_count: Option<u32>,
-    /// Only 1 is supported. The Brain Visualizer calls it `cortical_neuron_per_vox_count`
-    #[serde(default, deserialize_with = "read_whole_number", alias = "cortical_neuron_per_vox_count", alias = "per_voxel_neuron_cnt", alias = "neuron_density")]
+    /// Only 1 is supported.
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neurons_per_voxel: Option<u32>,
-    /// Position [x, y] in the circuit builder. Ignored if either is null. The Brain Visualizer calls
-    /// it `coordinate_2d` when moving areas there
-    #[serde(alias = "coordinate_2d")]
+    /// Position [x, y] in the circuit builder. Ignored if either is null
     #[serde(default, deserialize_with = "read_position_2d")]
     pub coordinates_2d: Option<[Option<i32>; 2]>,
-    #[serde(alias = "firing_threshold")]
     pub neuron_fire_threshold: Option<f64>,
     /// Added to the threshold per voxel along [x, y, z]
-    #[serde(default, deserialize_with = "read_increment", alias = "firing_threshold_increment")]
+    #[serde(default, deserialize_with = "read_increment")]
     pub neuron_fire_threshold_increment: Option<[f64; 3]>,
-    /// The old interface's keys for one axis of the increment
+    /// One axis of the increment each. Setting one leaves the others, as the neuron model has a field for each
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firing_threshold_increment_x: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -586,46 +600,36 @@ pub struct CorticalAreaChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firing_threshold_increment_z: Option<f64>,
     /// 0 for no limit
-    #[serde(alias = "firing_threshold_limit")]
     pub neuron_firing_threshold_limit: Option<f64>,
     /// In bursts
-    #[serde(default, deserialize_with = "read_whole_number", alias = "refractory_period", alias = "refrac")]
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_refractory_period: Option<u32>,
     /// 0 to 1
-    #[serde(alias = "leak_coefficient", alias = "leak")]
     pub neuron_leak_coefficient: Option<f64>,
     /// 0 to 1
-    #[serde(alias = "leak_variability")]
     pub neuron_leak_variability: Option<f64>,
     /// 0 for no limit
-    #[serde(default, deserialize_with = "read_whole_number", alias = "consecutive_fire_cnt_max", alias = "consecutive_fire_count")]
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_consecutive_fire_count: Option<u32>,
     /// In bursts
-    #[serde(default, deserialize_with = "read_whole_number", alias = "snooze_length", alias = "snooze_period")]
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_snooze_period: Option<u32>,
-    #[serde(alias = "mp_charge_accumulation")]
     pub neuron_mp_charge_accumulation: Option<bool>,
     /// 0 to 1
-    #[serde(alias = "excitability")]
     pub neuron_excitability: Option<f64>,
-    #[serde(alias = "postsynaptic_current")]
     pub neuron_post_synaptic_potential: Option<f64>,
-    #[serde(alias = "postsynaptic_current_max")]
     pub neuron_post_synaptic_potential_max: Option<f64>,
-    #[serde(alias = "degeneration")]
     pub neuron_degeneracy_coefficient: Option<f64>,
-    #[serde(alias = "psp_uniform_distribution")]
     pub neuron_psp_uniform_distribution: Option<bool>,
-    #[serde(alias = "mp_driven_psp")]
     pub neuron_mp_driven_psp: Option<bool>,
     /// Memory areas only: the lifespan of a new memory, in bursts. At least 1
-    #[serde(default, deserialize_with = "read_whole_number", alias = "init_lifespan")]
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_init_lifespan: Option<u32>,
     /// Memory areas only: what the lifespan of a new memory grows by each time its pattern is seen again
-    #[serde(default, deserialize_with = "read_whole_number", alias = "lifespan_growth_rate")]
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_lifespan_growth_rate: Option<u32>,
     /// Memory areas only: the lifespan at which a memory becomes long-term. At least 1
-    #[serde(default, deserialize_with = "read_whole_number", alias = "longterm_mem_threshold")]
+    #[serde(default, deserialize_with = "read_whole_number")]
     pub neuron_longterm_mem_threshold: Option<u32>,
     /// Memory areas only: how many bursts a pattern lasts, 1 to 65535. Another one needs `forget_memories` if the area holds memories
     #[serde(default, deserialize_with = "read_whole_number")]
@@ -663,10 +667,10 @@ pub struct CorticalAreaEdit {
     pub cortical_id: CorticalIdentifierBase64,
     #[serde(flatten)]
     pub changes: CorticalAreaChanges,
-    /// Every other key. None of them can be changed, so the edit is refused unless each is null or what the area has already. Must be the
+    /// Every other key. None of them can be changed, so the edit is refused unless each is null. Must be the
     /// last field, as it takes whatever keys are left
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
 }
 
 /// The changes to only one area of a [`MultiCorticalAreaEdit`]
@@ -676,7 +680,7 @@ pub struct OwnCorticalAreaChanges {
     pub changes: CorticalAreaChanges,
     /// As in [`CorticalAreaEdit`]
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
 }
 
 /// The outcome of a `CorticalAreaEdit`
@@ -720,7 +724,18 @@ pub struct MultiCorticalAreaEdit {
     /// which override the shared ones. The rest are as the other keys of a [`CorticalAreaEdit`], for
     /// every listed area. Must be the last field, as it takes whatever keys are left
     #[serde(flatten)]
-    pub per_area_changes: HashMap<String, serde_json::Value>,
+    pub per_area_changes: HashMap<String, PerAreaEntry>,
+}
+
+/// What a key of a [`MultiCorticalAreaEdit`] holds that is not a shared change
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+#[allow(clippy::large_enum_variant)] // Nearly all of them are of the first kind
+pub enum PerAreaEntry {
+    /// The changes to only the area the key is the ID of
+    Own(OwnCorticalAreaChanges),
+    /// Anything else, which is refused unless null
+    Other(Unread),
 }
 
 /// The outcome of a `MultiCorticalAreaEdit`
