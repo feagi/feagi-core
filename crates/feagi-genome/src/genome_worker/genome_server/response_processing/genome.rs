@@ -3,7 +3,9 @@
 use crate::basis::cortical_unit::{AreaCoding, Frames, Unit};
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::requests::categories::genome::CreateCloneFeagiRequestMessageResponse;
+use crate::genome_worker::genome_server::requests::categories::genome::{
+    CreateCloneFeagiRequestMessageResponse, ReadNameFeagiRequestMessageResponse,
+};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
@@ -13,8 +15,6 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     designer: &GenomeDesigner<FIQ>,
-    // Of the last upload or save, empty before one
-    file_name: &str,
 ) -> bool {
     responder
         .try_process_next(async |request: GenomeRequests| match &request {
@@ -42,9 +42,6 @@ pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
             })),
             GenomeRequests::CreateAppendFile(_) => GenomeResponses::CreateAppendFile(Ok(CreateAppendFileFeagiRequestMessageResponse {
                 message: "Not yet implemented".to_string(),
-            })),
-            GenomeRequests::ReadFileName(_) => GenomeResponses::ReadFileName(Ok(ReadFileNameFeagiRequestMessageResponse {
-                genome_file_name: file_name.to_string(),
             })),
             GenomeRequests::ReadName(_) => GenomeResponses::ReadName(Ok(ReadNameFeagiRequestMessageResponse {
                 name: designer.get_root_brain_region().0.get_metadata().name.clone(),

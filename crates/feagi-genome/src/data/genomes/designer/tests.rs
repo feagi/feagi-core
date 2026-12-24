@@ -1248,8 +1248,6 @@ impl OwnedEngine {
                 NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
                 NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,
                 NeuralProcessingUnitRequest::Resume => NeuralProcessingUnitResultant::Resumed,
-                // This stand in never loads another genome
-                NeuralProcessingUnitRequest::Clear => NeuralProcessingUnitResultant::CannotClear,
                 NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
                     let result = engine.run_connectome_edit(edit).await;
                     NeuralProcessingUnitResultant::ConnectomeEdit(index, result)

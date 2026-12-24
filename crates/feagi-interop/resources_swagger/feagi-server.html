@@ -1134,12 +1134,11 @@
             headers: { 'Content-Type': 'application/json' }
           });
 
-          // A refusal says why in its message
-          const result = await response.json().catch(() => ({}));
           if (!response.ok) {
-            throw new Error(result.message || 'HTTP ' + response.status);
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
           }
 
+          const result = await response.json();
           alert('Essential genome loaded successfully!\n\n' + 
                 'Cortical areas: ' + (result.cortical_area_count ?? 'N/A') + '\n' +
                 'Brain regions: ' + (result.brain_region_count ?? 'N/A'));
@@ -1162,12 +1161,11 @@
             headers: { 'Content-Type': 'application/json' }
           });
 
-          // A refusal says why in its message
-          const result = await response.json().catch(() => ({}));
           if (!response.ok) {
-            throw new Error(result.message || 'HTTP ' + response.status);
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
           }
 
+          const result = await response.json();
           alert('Barebones genome loaded successfully!\n\n' + 
                 'Cortical areas: ' + (result.cortical_area_count ?? 'N/A') + '\n' +
                 'Brain regions: ' + (result.brain_region_count ?? 'N/A'));
@@ -1249,11 +1247,11 @@
         e.target.value = '';
         try {
           const baseUrl = window.location.origin + window.location.pathname.split('/swagger-ui')[0];
-          // The file as it is, not as a form
+          const formData = new FormData();
+          formData.append('file', file);
           const response = await fetch(baseUrl + '/v1/genome/upload/file', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: file
+            body: formData
           });
           const text = await response.text();
           let result;

@@ -11,21 +11,18 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_inde
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepResultantEnum;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepClear, ConnectomeReshapeStepResultantEnum};
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::genome_load::{GateState, GenomeGate};
+use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalStdBackend};
+use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
+use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 use std::path::PathBuf;
 use std::time::Instant;
-
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<FIQ, ()>;
@@ -51,6 +48,7 @@ fn new_engine(most_bytes: u64) -> Engine {
 
 /// Loads a genome into the engine as the loader does. Returns the engine also when the load failed
 fn load(mut engine: Engine, genome: GenomeStorageLiteOrFull<FIQ>) -> (Brain, Result<(), String>) {
+    block_on_thread(engine.run_connectome_edit(ConnectomeReshapeStepClear.into())).unwrap();
     let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
     let connectome = std::thread::spawn(move || {
         let mut areas = Vec::new();
@@ -60,11 +58,6 @@ fn load(mut engine: Engine, genome: GenomeStorageLiteOrFull<FIQ>) -> (Brain, Res
             NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
             NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,
             NeuralProcessingUnitRequest::Resume => NeuralProcessingUnitResultant::Resumed,
-            NeuralProcessingUnitRequest::Clear => {
-                assert!(BurstEngine::<FIQ, ()>::clear(&mut engine));
-                areas.clear();
-                NeuralProcessingUnitResultant::Cleared
-            }
             NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
                 let result = engine.run_connectome_edit(edit).await;
                 if let Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(done))) = &result {
@@ -77,19 +70,19 @@ fn load(mut engine: Engine, genome: GenomeStorageLiteOrFull<FIQ>) -> (Brain, Res
         {}
         (engine, areas)
     });
-    let gate = new_gate();
-    let builder = GenomeManagerWorkerBuilder::with_genome(genome).with_gate(gate);
+    let (state, mut changes) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+    let builder = GenomeManagerWorkerBuilder::with_genome(genome).with_state_signal(state);
     let (_requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut manager, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, requester)).unwrap();
     let start = Instant::now();
-    while gate.look() == GateState::Replacing {
+    let loaded = loop {
+        match changes.try_take().unwrap() {
+            Some(BrainAccess::Running) => break Ok(()),
+            Some(BrainAccess::NoBrain) => break Err("the load failed".to_string()),
+            _ => {}
+        }
         assert!(start.elapsed().as_secs() < 120, "the genome was neither loaded nor refused");
         std::thread::sleep(core::time::Duration::from_millis(1));
-    }
-    let loaded = if gate.look() == GateState::Running {
-        Ok(())
-    } else {
-        Err("the load failed".to_string())
     };
     // The manager is gone, and with it the channel, so the thread ends
     block_on_thread(manager.stop()).unwrap();

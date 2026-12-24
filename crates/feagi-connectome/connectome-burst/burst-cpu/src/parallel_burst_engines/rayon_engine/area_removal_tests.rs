@@ -1645,7 +1645,8 @@ fn a_clear_leaves_the_engine_holding_nothing() {
     let held = brain.engine.rayon_data.estimate_held().needed();
     let structure = brain.engine.rayon_data.phase_3_visualization.change_counter().0;
     assert!(held > 0);
-    assert!(BurstEngine::<Fiq, ()>::clear(&mut brain.engine));
+    let clear = burst_basis::connectome_reshaping::ConnectomeReshapeStepClear;
+    feagi_basis::parallelism::block_on_thread(BurstEngine::<Fiq, ()>::run_connectome_edit(&mut brain.engine, clear.into())).unwrap();
     assert_eq!(brain.engine.rayon_data.estimate_held().needed(), 0);
     assert_eq!(brain.engine.rayon_data.phase_3_visualization.change_counter().0, structure.wrapping_add(1));
 }

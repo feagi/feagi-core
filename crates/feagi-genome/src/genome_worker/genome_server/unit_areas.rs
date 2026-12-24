@@ -10,7 +10,6 @@ use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::genomes::designer::GenomeDesigner;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -43,8 +42,6 @@ pub enum UnitAreasQuestionKind {
     /// Says the areas found under the number are not used any more. Only the number counts, nothing is answered, and an
     /// unknown number is ignored
     Release,
-    /// Says that `AreasChanged` was read, and nothing for the old brain will be sent any more. Nothing is answered
-    AreasChangedSeen,
 }
 
 /// Asks for the areas of these units, or says they are not used any more
@@ -233,9 +230,6 @@ pub struct UnitAreasRequester<FIQ: FeagiIndexQuantization> {
 pub(crate) enum LookWithoutBrain {
     Nothing,
     Answered,
-    AreasChangedSeen,
-    /// Whoever asked is gone
-    Gone,
 }
 
 /// Held by the genome manager
@@ -263,13 +257,9 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     /// Answers the next question, if there is one. Returns whether one was answered
     pub(crate) fn answer_next(&self, genome: &mut GenomeDesigner<FIQ>) -> bool {
         let Ok(question) = self.questions.try_recv_ref() else { return false };
-        match question.kind {
-            UnitAreasQuestionKind::Find => {}
-            UnitAreasQuestionKind::Release => {
-                genome.release_areas_used_by_agent(question.number);
-                return true;
-            }
-            UnitAreasQuestionKind::AreasChangedSeen => return true,
+        if question.kind == UnitAreasQuestionKind::Release {
+            genome.release_areas_used_by_agent(question.number);
+            return true;
         }
         let mut answer = UnitAreasAnswer::new_for_recycler();
         let found = find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
@@ -300,15 +290,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
 
     /// Answers the next question while there is no brain
     pub(crate) fn answer_next_without_brain(&self) -> LookWithoutBrain {
-        let question = match self.questions.try_recv_ref() {
-            Ok(question) => question,
-            Err(error) => {
-                return match FeagiChannelReceiveError::from(error) {
-                    FeagiChannelReceiveError::ChannelClosed => LookWithoutBrain::Gone,
-                    _ => LookWithoutBrain::Nothing,
-                }
-            }
-        };
+        let Ok(question) = self.questions.try_recv_ref() else { return LookWithoutBrain::Nothing };
         match question.kind {
             UnitAreasQuestionKind::Find => {
                 let mut answer = UnitAreasAnswer::new_for_recycler();
@@ -318,12 +300,12 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
                 LookWithoutBrain::Answered
             }
             UnitAreasQuestionKind::Release => LookWithoutBrain::Answered,
-            UnitAreasQuestionKind::AreasChangedSeen => LookWithoutBrain::AreasChangedSeen,
         }
     }
 
     /// Says that all areas found so far can't be used any more. To be called when the whole genome was replaced, before the next
     /// question is answered. False if there is no room, and it has to be called again
+    // TODO nothing calls it yet, as no request can replace the genome
     #[must_use]
     pub fn tell_areas_changed(&self) -> bool {
         let mut answer = UnitAreasAnswer::new_for_recycler();
