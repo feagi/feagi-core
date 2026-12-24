@@ -296,7 +296,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let agents = self.agents.agents();
         let list = self.questions.registered_agents.try_process_next(async |request| match request {
             RegisteredAgentsRequests::ReadList(_) => RegisteredAgentsResponses::ReadList(Ok(ReadListFeagiRequestMessageResponse {
-                agent_ids: agents.iter().map(|agent| agent.id().as_str().to_owned()).collect(),
+                agent_ids: agents.iter().map(|agent| agent.id().map_or("", |name| name.as_str()).to_owned()).collect(),
             })),
             RegisteredAgentsRequests::Nothing => RegisteredAgentsRequestCategory::not_implemented_response(&request),
         });
@@ -551,7 +551,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     /// The first sensor that another agent gives values to. One this registration replaces is not another
     fn find_sensor_in_use(&self, request: &AgentRegistrationRequest, found: &[FoundUnitArea<FIQ>]) -> Option<RegistrationRefusal> {
-        let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| !agent.id().is_same_name(&request.agent_id) && agent.node_id() != request.agent_node_id;
+        let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_none() || agent.id() != request.agent_id.as_ref()) && agent.node_id() != request.agent_node_id;
         found
             .iter()
             .filter(|area| matches!(area.unit_area.role(), UnitAreaRole::Sensor { .. }))
@@ -564,7 +564,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 Some(RegistrationRefusal::SensorInUse {
                     unit: area.unit,
                     area: area.unit_area.area(),
-                    used_by: used_by.id().clone(),
+                    used_by: used_by.id().cloned(),
                 })
             })
     }
@@ -849,7 +849,7 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
 
 fn frame_stats<Link>(agent: &RegisteredAgent<Link>) -> AgentFrameStats {
     AgentFrameStats {
-        source_id: agent.id().as_str().to_owned(),
+        source_id: agent.id().map_or("", |name| name.as_str()).to_owned(),
         frames_received: agent.frames_received(),
         sequential_frames_received: 0,
     }
