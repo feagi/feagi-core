@@ -1146,13 +1146,12 @@ fn connection_records(designer: &GenomeDesigner<F>) -> String {
     dump(designer).lines().filter(|line| line.starts_with("mapping ") || line.starts_with("memory inputs ")).collect::<Vec<_>>().join("\n")
 }
 
-#[test]
-fn at_the_memory_limit_an_area_can_still_shrink() {
-    // The smallest limit the brain loads with, so nothing can be added to it
+/// The smallest limit the brain loads with, so that next to nothing can be added to it
+fn smallest_limit(stored: impl Fn() -> GenomeStorageLite<F>) -> u64 {
     let (mut refused, mut loaded) = (0u64, CPURayonBurstEngineInitParameters::default().most_bytes);
     while loaded - refused > 1 {
         let limit = refused + (loaded - refused) / 2;
-        match TestBrain::load_limited(genome().0, None, limit) {
+        match TestBrain::load_limited(stored(), None, limit) {
             Ok(brain) => {
                 brain.stop();
                 loaded = limit;
@@ -1160,11 +1159,81 @@ fn at_the_memory_limit_an_area_can_still_shrink() {
             Err(_) => refused = limit,
         }
     }
-    let (stored, ids) = genome();
-    let mut brain = TestBrain::load_limited(stored, None, loaded).unwrap();
-    assert!(matches!(brain.resize(&ids.c, [3, 2, 1]), Err(ResizeCorticalAreaError::Connectome(_))), "larger does not fit");
-    brain.resize(&ids.c, [1, 1, 1]).unwrap();
+    loaded
+}
+
+/// Interconnect areas of these sizes, and all to all mappings between them by their place in the list, made in the order given
+fn chain_genome(sizes: &[usize], mappings: &[(usize, usize)], delay: SynapticDelay) -> (GenomeStorageLite<F>, Vec<CorticalIdentifier>) {
+    let mut builder = GenomeBuilder::<F>::init_void(
+        GenomeObjectMetadata::new("Test genome".to_string(), String::new()),
+        TargetFrequency::new_from_frequency(1000.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let areas: Vec<CorticalIdentifier> = sizes
+        .iter()
+        .zip(1u8..)
+        .map(|(size, number)| {
+            builder
+                .add_cortical_area_with_neurogenesis_and_specific_id(GenomeObjectMetadata::new(format!("Area {number}"), String::new()), Default::default(), region, id::<CSTProcessingInterconnect>(number), interconnect([1, 1, *size]))
+                .unwrap()
+        })
+        .collect();
+    for (from, to) in mappings {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, sizes[*from]]), layout([1, 1, sizes[*to]]), ()).unwrap().into_enum();
+        let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(areas[*from], areas[*to], ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, delay)
+            .unwrap();
+    }
+    (builder.export_as_storage_genome_lite(), areas)
+}
+
+/// The resize is refused for memory, and neither the genome nor the engine has changed
+fn assert_refused_for_memory(brain: &mut TestBrain, area: &CorticalIdentifier, dimensions: [u32; 3]) {
+    let (genome_before, engine_before) = (dump(&brain.designer), brain.engine_shape());
+    let error = brain.resize(area, dimensions).unwrap_err();
+    assert!(
+        matches!(&error, ResizeCorticalAreaError::Connectome(GenomeConnectomeEditError::Edit(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { .. })))),
+        "{error:?}"
+    );
+    assert_eq!(dump(&brain.designer), genome_before);
+    assert_eq!(brain.engine_shape(), engine_before);
+    assert!(!brain.designer.is_engine_damaged());
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    assert!(brain.is_bursting());
     brain.check_counts();
+}
+
+#[test]
+fn at_the_memory_limit_a_resize_is_refused_also_a_smaller_one() {
+    let limit = smallest_limit(|| genome().0);
+    let (stored, ids) = genome();
+    let mut brain = TestBrain::load_limited(stored, None, limit).unwrap();
+    assert_refused_for_memory(&mut brain, &ids.c, [3, 2, 1]);
+    assert_refused_for_memory(&mut brain, &ids.c, [1, 1, 1]);
+    brain.stop();
+}
+
+#[test]
+fn at_the_memory_limit_a_shrink_next_to_a_delayed_mapping_leaves_the_brain_as_it_was() {
+    let stored = || chain_genome(&[20, 200], &[(0, 1)], SynapticDelay::new(3).unwrap());
+    let limit = smallest_limit(|| stored().0);
+    let (genome, areas) = stored();
+    let mut brain = TestBrain::load_limited(genome, None, limit).unwrap();
+    assert_refused_for_memory(&mut brain, &areas[0], [1, 1, 19]);
+    brain.stop();
+}
+
+#[test]
+fn at_the_memory_limit_a_shrink_that_leaves_holes_behind_leaves_the_brain_as_it_was() {
+    // The fourth area's input mapping and output mapping are taken off and added again, with one between them that stays
+    let stored = || chain_genome(&[30, 1, 10, 20, 10], &[(0, 3), (1, 4), (3, 2)], SynapticDelay::SHORTEST);
+    let limit = smallest_limit(|| stored().0);
+    let (genome, areas) = stored();
+    let mut brain = TestBrain::load_limited(genome, None, limit).unwrap();
+    assert_refused_for_memory(&mut brain, &areas[3], [1, 1, 19]);
     brain.stop();
 }
 

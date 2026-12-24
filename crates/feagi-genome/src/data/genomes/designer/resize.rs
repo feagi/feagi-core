@@ -427,21 +427,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     async fn resize_paused(
         &mut self,
         resize: &Resize<FIQ>,
-        room: Option<ConnectomeReshapeStepCheckRoom<FIQ>>,
+        room: ConnectomeReshapeStepCheckRoom<FIQ>,
         attached: &mut Attached<FIQ>,
     ) -> Result<Vec<(CorticalIdentifier, u32)>, ResizeCorticalAreaError<FIQ>> {
         // The settings first, as they say how long the spike trains are, which the room question counts
         if let Some((new, _)) = &resize.properties {
             self.send_properties(&resize.areas[0], new.clone()).await?;
         }
-        let mut ready = Ok(());
-        if let Some(room) = room {
-            ready = match self.request_edit(room.into()).await {
-                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CheckRoom(_))) => Ok(()),
-                Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-                Err(error) => Err(error),
-            };
-        }
+        let mut ready = match self.request_edit(room.into()).await {
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CheckRoom(_))) => Ok(()),
+            Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            Err(error) => Err(error),
+        };
         let has_modulators = self.has_modulators(LeftOut::Areas(&resize.areas));
         if ready.is_ok() {
             ready = self.leave_out_modulators(LeftOut::Areas(&resize.areas)).await;
@@ -729,24 +726,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// The question whether the connectome has room for all of it at the new size, so that a brain that would not fit is left alone.
-    /// None if no area gets more neurons and no mapping more synapses: the question counts all that is added again on top of what is held,
-    /// so near the limit it would refuse a smaller size
+    /// It is asked for every resize, a smaller one too: all that is added again counts on top of what is held, and no add after the first
+    /// change may be refused. So near the limit a smaller size that would fit can be refused
     fn room_needed(
         &self,
         resized: &[CorticalIdentifier],
         new_layout: &NeuronLayoutVoxel<FIQ>,
         attached: &Attached<FIQ>,
-    ) -> Result<Option<ConnectomeReshapeStepCheckRoom<FIQ>>, ResizeCorticalAreaError<FIQ>> {
+    ) -> Result<ConnectomeReshapeStepCheckRoom<FIQ>, ResizeCorticalAreaError<FIQ>> {
         let synapses = |count: usize| SynapseCount::<FIQ::SynapseIndexCountQuant>::quant_try_from_usize(count).map_err(|_| ResizeCorticalAreaError::TooManySynapses);
         let new_neurons = new_layout.get_number_neurons_to_allocate_for();
-        let has_more_neurons = resized.iter().any(|area| match self.cortical_areas[area].0.neurogenesis.get_layout_cortical_context::<FIQ>() {
-            CorticalLayoutContextEnum::Voxel(old) => old.as_slice()[..3].iter().map(|side| side.quant_to_usize()).product::<usize>() < new_neurons.quant_to_usize(),
-            CorticalLayoutContextEnum::Linear(_) => true,
-        });
-        let pairs_of = |synapse| mapper_of::<FIQ>(synapse).number_of_neuron_pairs().quant_to_usize();
-        if !has_more_neurons && !attached.entries.iter().any(|entry| pairs_of(&entry.new) > pairs_of(&entry.old)) {
-            return Ok(None);
-        }
         let mut affected = resized.to_vec();
         affected.extend(attached.entries.iter().map(|entry| entry.mapping.destination));
         let affected = self.in_connectome_order(affected);
@@ -772,14 +761,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             });
         }
 
-        let pairs = attached.entries.iter().map(|entry| pairs_of(&entry.new));
+        let pairs = attached.entries.iter().map(|entry| mapper_of::<FIQ>(&entry.new).number_of_neuron_pairs().quant_to_usize());
         let delays = attached.entries.iter().map(|entry| entry.delay);
         let learned_delays = attached.learned.iter().filter_map(|(pair, _)| Some(self.learned_mappings.get(pair)?.delay));
-        Ok(Some(ConnectomeReshapeStepCheckRoom {
+        Ok(ConnectomeReshapeStepCheckRoom {
             areas,
             new_synapses: synapses(pairs.fold(0, usize::saturating_add))?,
             longest_delay: delays.chain(learned_delays).max().unwrap_or(SynapticDelay::SHORTEST),
-        }))
+        })
     }
 }
 

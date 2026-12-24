@@ -9,7 +9,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantCheckRoom, ConnectomeReshapeStep, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepHandler,
+    ConnectomeReshapeError, ConnectomeReshapeResultantCheckRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepHandler,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -184,16 +184,15 @@ pub(super) fn bytes_of_bundle_table_element<FIQ: FeagiIndexQuantization>() -> us
     core::mem::size_of::<RayonTableAxonBundleElement<FIQ>>()
 }
 
-/// Answers if there is room for a resize. Changes nothing
+/// Answers if there is room for an edit. Changes nothing
 #[cfg(feature = "allow-reshape-edits")]
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCheckRoom<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
     async fn handle_reshape(
         &mut self,
         step: ConnectomeReshapeStepCheckRoom<FIQ>,
         data: &mut RayonConnectome<FIQ>,
-    ) -> Result<<ConnectomeReshapeStepCheckRoom<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-        self.check_room(&step, data)?;
-        Ok(ConnectomeReshapeResultantCheckRoom)
+    ) -> Result<ConnectomeReshapeResultantCheckRoom, ConnectomeReshapeError<FIQ>> {
+        self.check_room(&step, data).map(|()| ConnectomeReshapeResultantCheckRoom)
     }
 }
 
@@ -201,14 +200,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Bounds every add: all held plus all added, nothing taken off. Holds if only what was taken out comes back: first the learned
     /// mappings, area by area, into areas with no entries at that time, then all mapping entries in one step
-    fn check_room(&self, step: &ConnectomeReshapeStepCheckRoom<FIQ>, data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
+    fn check_room(&self, edit: &ConnectomeReshapeStepCheckRoom<FIQ>, data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
         use crate::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, with_synapse_model, RayonPhase3Visualization};
         use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
         use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
         use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, fits, number_neurons};
         use connectome_basis::quantization_levels::MembranePotentialQuantization;
 
-        let new_synapses = step.new_synapses.quant_to_usize();
+        let new_synapses = edit.new_synapses.quant_to_usize();
         if !fits::<FIQ::SynapseIndexCountQuant>(data.phase_5_synapse_dynamics.synapses.len(), new_synapses) {
             return Err(ConnectomeReshapeError::TooManySynapses);
         }
@@ -216,7 +215,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let mut new_slots = 0usize;
         // The largest of the synapse models that enter the named areas, so of those that come back
         let mut synapse_bytes = 0;
-        for room in &step.areas {
+        for room in &edit.areas {
             let details = self.area_details(&room.area)?;
             let (level, neuron_bytes) = with_neuron_model!(
                 details.neuron_model,
@@ -257,7 +256,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             let old_ring = data
                 .delayed_inputs
                 .ring_length_of(data.table_cortical.cortical_lookups.get(room.area).and_then(|area| area.delayed_inputs));
-            let rings = bytes_of_new_rings(level, neurons, input_slots, step.longest_delay, old_ring);
+            let rings = bytes_of_new_rings(level, neurons, input_slots, edit.longest_delay, old_ring);
             needed = needed.items(grows, bytes_per_input_slot(level)).bytes(rings).bytes(rings);
 
             for bundle in &details.incoming_axon_bundles {
@@ -326,6 +325,7 @@ mod tests {
     fn ask(brain: &mut Brain, question: &ConnectomeReshapeStepCheckRoom<FeagiIndexQuantizationLegacy>, most_bytes: u64) -> Result<(), Error> {
         brain.engine.connectome_allocator.set_most_bytes(most_bytes);
         let edit: ConnectomeEditEnum<FeagiIndexQuantizationLegacy> = question.clone().into();
+        assert!(!edit.pauses_bursting());
         match block_on_thread(brain.engine.run_connectome_edit(edit)) {
             Ok(_) => Ok(()),
             Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
