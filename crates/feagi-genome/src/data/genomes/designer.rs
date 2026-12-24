@@ -381,8 +381,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Another one after areas were added, deleted or resized
-    pub(crate) fn structure_version(&self) -> u64 {
-        u64::from(self.visualization_change_counter.0)
+    pub(crate) fn structure_version(&self) -> VisualizationStructureChangeCounter {
+        self.visualization_change_counter
     }
 
     /// Notes the areas found for the question of this number, for as long as they are used

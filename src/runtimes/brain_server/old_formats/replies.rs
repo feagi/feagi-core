@@ -4,7 +4,7 @@
 use super::registration::LegacyRegistration;
 use super::OldCalls;
 use crate::runtimes::brain_server::request_agents::{
-    AgentInputRequestCategory, AgentSummary, RegisteredAgentsRequestCategory, RegisteredAgentsResponses,
+    AgentInputRequestCategory, AgentSummary, RegisteredAgentsResponses,
 };
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
@@ -188,16 +188,18 @@ impl OldCalls for SystemRequestCategory {
 #[derive(Serialize)]
 struct OldSummary<'a> {
     agent_name: &'a str,
-    capabilities: &'a BTreeMap<String, bool>,
+    capabilities: BTreeMap<&'static str, bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     device_registrations: Option<LegacyRegistration>,
 }
 
 impl<'a> OldSummary<'a> {
     fn of(agent: &'a AgentSummary) -> Self {
+        let sends = agent.has_sensors.then_some(["send_sensor_data", "sensory"]);
+        let receives = agent.has_motors.then_some(["receive_motor_data", "motor"]);
         Self {
             agent_name: &agent.agent_name,
-            capabilities: &agent.capabilities,
+            capabilities: sends.into_iter().chain(receives).flatten().map(|word| (word, true)).collect(),
             device_registrations: agent.units.as_ref().map(|units| LegacyRegistration::from_requests(units).registration),
         }
     }
@@ -209,23 +211,21 @@ struct OldRegistrations<'a> {
     agent_id: &'a str,
 }
 
-impl OldCalls for RegisteredAgentsRequestCategory {
-    fn write(response: RegisteredAgentsResponses) -> RestReply<RegisteredAgentsResponses> {
-        let body = match &response {
-            RegisteredAgentsResponses::ReadList(Ok(reply)) => bare(&reply.agent_ids),
-            RegisteredAgentsResponses::ReadAllCapabilities(Ok(reply)) => bare(
-                &reply
-                    .agents
-                    .iter()
-                    .map(|(id, agent)| (id, OldSummary::of(agent)))
-                    .collect::<BTreeMap<_, _>>(),
-            ),
-            RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
-                device_registrations: LegacyRegistration::from_requests(&reply.units).registration,
-                agent_id: &reply.agent_id,
-            }),
-            _ => None,
-        };
-        written(body, response)
-    }
+pub(super) fn registered_agents(response: RegisteredAgentsResponses) -> RestReply<RegisteredAgentsResponses> {
+    let body = match &response {
+        RegisteredAgentsResponses::ReadList(Ok(reply)) => bare(&reply.agent_ids),
+        RegisteredAgentsResponses::ReadAllCapabilities(Ok(reply)) => bare(
+            &reply
+                .agents
+                .iter()
+                .map(|(id, agent)| (id, OldSummary::of(agent)))
+                .collect::<BTreeMap<_, _>>(),
+        ),
+        RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
+            device_registrations: LegacyRegistration::from_requests(&reply.units).registration,
+            agent_id: &reply.agent_id,
+        }),
+        _ => None,
+    };
+    written(body, response)
 }

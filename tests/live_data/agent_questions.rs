@@ -102,6 +102,9 @@ fn programs_read_what_an_agent_registered_also_after_it_left() {
         json!({ "sends": { "agent_name": "sends", "capabilities": { "send_sensor_data": true, "sensory": true } } })
     );
     assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=motor"), json!({}));
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=motor,sensory&agent_type=unknown"), all);
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=camera"), json!({}));
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all?agent_type=camera"), json!({}));
     let with_units = ask(&brain, "/v1/agent/capabilities/all?include_device_registrations=true");
     let registered = &with_units["sends"]["device_registrations"];
     assert!(registered["input_units_and_encoder_properties"]["Proximity"].is_array(), "{with_units}");

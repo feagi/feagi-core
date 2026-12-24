@@ -414,16 +414,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::TooManyAgents));
                 continue;
             }
-            let unit_voxels: u64 = request
+            let unit_voxels: u32 = request
                 .units
                 .iter()
                 .filter_map(|unit| unit.check().ok())
                 .flat_map(|unit| unit.areas(0))
-                .map(|area| area.size().iter().map(|side| u64::from(*side)).product::<u64>())
-                .sum();
+                .map(|area| area.size().iter().fold(1u32, |voxels, side| voxels.saturating_mul(*side)))
+                .fold(0, u32::saturating_add);
             let creation = self.creates_missing_areas.then(|| CreationLimits {
                 motor_rate_hz: request.motor_rate_hz.map(f32::from),
-                max_stimulated_voxels: MAX_VOXELS_OF_AGENT.saturating_sub(unit_voxels),
+                max_stimulated_voxels: u32::try_from(MAX_VOXELS_OF_AGENT).unwrap_or(u32::MAX).saturating_sub(unit_voxels),
                 other_agents,
             });
             let session = new_session();
@@ -843,31 +843,16 @@ fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
 
 /// None if the question leaves this agent out
 fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessage) -> Option<AgentSummary> {
-    let mut capabilities = BTreeMap::new();
-    for unit in &agent.units {
-        let done = match unit.unit() {
-            Unit::Sensor(_) => ["send_sensor_data", "sensory"],
-            Unit::Motor(_) => ["receive_motor_data", "motor"],
-        };
-        capabilities.extend(done.map(|name| (name.to_owned(), true)));
-    }
-    if asked.agent_type.as_deref().is_some_and(|kind| kind != "unknown") {
-        return None;
-    }
-    let mut wanted = asked
-        .capability
-        .iter()
-        .flat_map(|names| names.split(','))
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .peekable();
-    if wanted.peek().is_some() && !wanted.any(|name| capabilities.contains_key(name)) {
+    let has_sensors = agent.units.iter().any(|unit| matches!(unit.unit(), Unit::Sensor(_)));
+    let has_motors = agent.units.iter().any(|unit| matches!(unit.unit(), Unit::Motor(_)));
+    if asked.only.is_some_and(|only| !(only.sensors && has_sensors || only.motors && has_motors)) {
         return None;
     }
     Some(AgentSummary {
         agent_name: agent.name.clone(),
-        capabilities,
-        units: (asked.include_device_registrations == Some(true)).then(|| agent.units.clone()),
+        has_sensors,
+        has_motors,
+        units: (asked.include_units == Some(true)).then(|| agent.units.clone()),
     })
 }
 

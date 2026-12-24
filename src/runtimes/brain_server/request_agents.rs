@@ -10,10 +10,19 @@ use std::collections::BTreeMap;
 pub struct AgentSummary {
     /// Empty if the agent has none
     pub agent_name: String,
-    /// The names of what it does, each true
-    pub capabilities: BTreeMap<String, bool>,
+    /// Whether it registered a sensor
+    pub has_sensors: bool,
+    /// Whether it registered a motor
+    pub has_motors: bool,
     /// What it registered, if that was asked for
     pub units: Option<Vec<CorticalUnitSpawnRequest>>,
+}
+
+/// Which agents are asked about. With both false, none
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentsWith {
+    pub sensors: bool,
+    pub motors: bool,
 }
 
 /// What one agent has sent since it registered
@@ -45,9 +54,8 @@ define_request_message_category! {
             description: "Get what every registered agent does",
             alloc_only: true,
             payload: {
-                agent_type: Option<String>, "Only agents of this type. Every agent's type is unknown",
-                capability: Option<String>, "Only agents that do one of these, separated by commas",
-                include_device_registrations: Option<bool>, "Say what each agent registered",
+                only: Option<AgentsWith>, "Only agents with one of these",
+                include_units: Option<bool>, "Say what each agent registered",
             },
             response: {
                 agents: BTreeMap<String, AgentSummary>, "By the name in the list of agents",
