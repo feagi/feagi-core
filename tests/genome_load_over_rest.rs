@@ -220,7 +220,7 @@ fn a_bad_file_changes_nothing() {
         assert_eq!(health(address)["genome_num"], json!(1), "{name}");
     }
     let (status, text) = raw(address, "POST", "/v1/genome/upload/file", "multipart/form-data; boundary=x", b"--x--");
-    assert_eq!(status, 400, "{text}");
+    assert_eq!(status, 415, "{text}");
     assert_eq!(areas_of_the_running_brain(address), areas);
     brain.stop();
 }
@@ -318,6 +318,73 @@ fn an_upload_brings_a_brain_after_a_failed_start() {
     assert_eq!(status, 200, "{reply}");
     areas_of_the_running_brain(brain.address);
     assert_eq!(health(brain.address)["genome_state"], json!("loaded"));
+    brain.stop();
+}
+
+/// A form with one part, as Studio (reqwest) and the Brain Visualizer write it
+fn form(boundary: &str, field: &str, media_type: &str, file: &[u8]) -> Vec<u8> {
+    let head =
+        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"brain.genome\"\r\nContent-Type: {media_type}\r\n\r\n");
+    [head.as_bytes(), file, format!("\r\n--{boundary}--\r\n").as_bytes()].concat()
+}
+
+#[test]
+fn a_form_of_studio_or_the_visualizer_is_loaded() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let file = essentials().to_file_bytes().unwrap();
+    let senders = [
+        (
+            "Studio",
+            "3f9a1c0de5b74e21-8a44c0b1f2d35e67-0c1d2e3f40516273-8495a6b7c8d9eafb",
+            "application/vnd.feagi.genome+json",
+        ),
+        (
+            "Visualizer at start",
+            "----FeagiGenomeBoundary1766440000.123",
+            "application/vnd.feagi.genome+json",
+        ),
+        (
+            "Visualizer request",
+            "----FeagiBoundary1766440000.1232851379",
+            "application/vnd.feagi.genome+json",
+        ),
+    ];
+    let send = |boundary: &str, body: &[u8]| {
+        let (status, text) = raw(
+            address,
+            "POST",
+            "/v1/genome/upload/file",
+            &format!("multipart/form-data; boundary={boundary}"),
+            body,
+        );
+        (status, serde_json::from_str::<Value>(text.trim()).unwrap_or(Value::String(text)))
+    };
+    for (number, (sender, boundary, media_type)) in senders.into_iter().enumerate() {
+        let (status, reply) = send(boundary, &form(boundary, "file", media_type, &file));
+        assert_eq!(status, 200, "{sender}: {reply}");
+        assert_eq!(health(address)["genome_num"], json!(number + 2), "{sender}");
+    }
+    let good = form("b", "file", "application/octet-stream", &file);
+    let cases = [
+        ("cut off", good[..good.len() - 8].to_vec(), 400, "FormBroken"),
+        ("not a form", b"abc".to_vec(), 400, "FormBroken"),
+        (
+            "another field",
+            form("b", "genome", "application/octet-stream", &file),
+            415,
+            "FormNotSupported",
+        ),
+        ("no part", b"--b--\r\n".to_vec(), 415, "FormNotSupported"),
+    ];
+    for (name, body, expected, error) in cases {
+        let (status, reply) = send("b", &body);
+        assert_eq!((status, reply["error"].as_str()), (expected, Some(error)), "{name}: {reply}");
+    }
+    // Only where the old FEAGI takes a form
+    let (status, text) = raw(address, "POST", "/v1/genome/upload", "multipart/form-data; boundary=b", &good);
+    assert_eq!(status, 415, "{text}");
+    assert_eq!(health(address)["genome_num"], json!(4));
     brain.stop();
 }
 

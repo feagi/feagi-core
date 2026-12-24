@@ -60,6 +60,8 @@ pub struct SentRequest<'a> {
     pub query: UrlEncodedString<'a>,
     /// None if no body was sent. The body of a Read message is not taken
     pub body: Option<&'a [u8]>,
+    /// What the sender says the body is. None without a body, and without an allocator
+    pub content_type: Option<&'a str>,
 }
 
 impl SentRequest<'_> {
@@ -570,11 +572,19 @@ pub mod routing {
             },
         };
         let read = if method == FeagiMessageEnum::Read || request.body_connection.content_length() == 0 {
-            Some(Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None }))
+            Some(Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None, content_type: None }))
         } else {
             // A body too long for the request buffer is read into this. It is freed once the message is made from it
             #[cfg(feature = "alloc")]
             let mut long_body = alloc::vec::Vec::new();
+            // Kept, as the headers are gone once the body is read
+            #[cfg(feature = "alloc")]
+            let content_type =
+                request.parts.headers().get("content-type").and_then(|value| value.as_str().ok()).map(alloc::string::String::from);
+            #[cfg(feature = "alloc")]
+            let content_type = content_type.as_deref();
+            #[cfg(not(feature = "alloc"))]
+            let content_type = None;
             let body = request.body_connection.body();
             #[cfg(feature = "alloc")]
             let body = if max_body_len.is_some() && !body.entire_body_fits_into_buffer() {
@@ -585,7 +595,7 @@ pub mod routing {
             };
             #[cfg(not(feature = "alloc"))]
             let body = body.read_all().await.ok().map(|body| &*body);
-            let read = body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body) }));
+            let read = body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body), content_type }));
             read
         };
         // Asked here, after a body that may have taken long, so that what refuses is what holds now
