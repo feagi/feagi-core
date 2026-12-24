@@ -436,7 +436,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Whether a modulator can be given this area to watch
-    fn check_new_driver(&self, area: &CorticalIdentifier) -> Result<(), EditModulatorError<FIQ>> {
+    pub(super) fn check_new_driver(&self, area: &CorticalIdentifier) -> Result<(), EditModulatorError<FIQ>> {
         if !self.cortical_areas.contains_key(area) {
             return Err(EditModulatorError::CorticalAreaNotFound(*area));
         }
@@ -541,7 +541,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.send_modulators_without(LeftOut::Nothing).await
     }
 
-    async fn send_modulators_without(&mut self, left_out: LeftOut<'_>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    pub(super) async fn send_modulators_without(&mut self, left_out: LeftOut<'_>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         // The order does not matter for what they do, so any that is the same at every start will do
         let mut ids: Vec<ModulatorID> = self.modulators.keys().copied().collect();
         ids.sort_by_key(|id| id.into_id_bytes());
@@ -641,7 +641,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 }
 
 /// How many lists, or modulators, there can be, as each must have an index
-fn most_lists<FIQ: FeagiIndexQuantization>() -> usize {
+pub(super) fn most_lists<FIQ: FeagiIndexQuantization>() -> usize {
     ModulatorListIndex::<FIQ::CorticalAreaIndexCountQuant>::QUANT_MAX_USIZE.min(ModulatorListIndex::<FIQ::AxonBundleIndexCountQuant>::QUANT_MAX_USIZE)
 }
 

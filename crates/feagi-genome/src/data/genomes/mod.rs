@@ -1,7 +1,7 @@
 
 pub(crate) mod designer;
 mod port_refresh;
-mod addition;
+pub(crate) mod addition;
 pub mod storage;
 pub mod region_export;
 pub mod io_plates;

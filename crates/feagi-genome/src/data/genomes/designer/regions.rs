@@ -386,7 +386,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Removes an empty region
-    fn forget_brain_region(&mut self, id: &BrainRegionID) {
+    pub(super) fn forget_brain_region(&mut self, id: &BrainRegionID) {
         let Some((region, _)) = self.inner_brain_regions.remove(id) else {
             return;
         };

@@ -7,7 +7,8 @@
 use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
 use crate::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LoadGenomeError};
 use crate::data::genomes::file::GenomeFileLoadError;
-use crate::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::basis::brain_region::BrainRegionID;
+use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
 use feagi_basis::feagi_error;
 use feagi_basis::observability::component;
@@ -50,7 +51,7 @@ pub enum LoadStep<FIQ: FeagiIndexQuantization> {
     /// A reset: the engine holds nothing any more, and no brain follows
     Reset,
     /// A block that passed the checks waits to be added to the running brain. This isn't a step of a load
-    Queue(AmalgamationPendingSummary),
+    Queue(AmalgamationPendingSummary, BrainRegionID, GenomeStorageLite<FIQ>),
 }
 
 impl<FIQ: FeagiIndexQuantization> Recyclable for LoadStep<FIQ> {

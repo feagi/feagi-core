@@ -235,7 +235,7 @@ define_request_message_category! {
                 post_merge_cortical_area_total: u64,
             },
             error: {
-                NoAmalgamationPending: "No amalgamation is pending",
+                NoAmalgamationPending: "No circuit is waiting to be added. The brain is unchanged",
                 AmalgamationIdMismatch: "The amalgamation ID does not match the pending amalgamation",
             },
         },
