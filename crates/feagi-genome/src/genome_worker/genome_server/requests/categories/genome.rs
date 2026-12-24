@@ -135,7 +135,7 @@ define_request_message_category! {
             },
             response: {
                 changes: Vec<GenomeChange>,
-                latest_sequence: u32, "The number of the newest change history entry, or 0 if there is none",
+                latest_sequence: Option<u32>, "The number of the newest change history entry, or 0 if there is none",
                 oldest_available_sequence: Option<u32>, "The number of the oldest change history entry FEAGI still has",
                 gap: bool, "True if part of the change history after `since` is no longer there. Then get the whole brain from FEAGI again",
                 has_more: bool, "True if the change history has more entries after these",
