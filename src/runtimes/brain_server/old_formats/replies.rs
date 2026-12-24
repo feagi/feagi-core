@@ -1,6 +1,8 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
+use super::connection_info::OldConnectionInfo;
+use crate::runtimes::brain_server::request_network::{NetworkRequestCategory, NetworkResponses};
 use super::OldCalls;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
@@ -24,6 +26,15 @@ impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
 impl OldCalls for TrainingRequestCategory {}
+impl OldCalls for NetworkRequestCategory {
+    fn write(response: NetworkResponses) -> RestReply<NetworkResponses> {
+        let body = match &response {
+            NetworkResponses::ReadConnectionInfo(Ok(reply)) => bare(&OldConnectionInfo::from(reply)),
+            _ => None,
+        };
+        written(body, response)
+    }
+}
 
 /// The json of a value that the old interface sent alone
 fn bare(value: &impl Serialize) -> Option<String> {

@@ -6,6 +6,8 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
+use feagi_core::interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
+use feagi_core::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
@@ -47,6 +49,10 @@ fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> 
 }
 
 fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
+    start_server_told(AdvertisedAddresses::default())
+}
+
+fn start_server_told(advertised_addresses: AdvertisedAddresses) -> (DesignerBrainServerWorker, SocketAddr) {
     let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
     let address = free_address();
@@ -56,6 +62,7 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses,
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
     };
@@ -93,4 +100,58 @@ fn lists_and_counts_are_read_as_before() {
     for path in ["/v1/cortical_area/ipu/list", "/v1/morphology/list", "/v1/genome/timestamp"] {
         assert_eq!(call(address, "GET", path, None).0, 404, "{path}");
     }
+}
+
+/// The sections of the ways to connect that this FEAGI does not have
+fn without_addresses(mut reply: Value) -> Value {
+    for section in ["zmq", "websocket", "shm", "udp", "bluetooth"] {
+        assert_eq!(reply[section], json!({"enabled": false}), "{section}");
+    }
+    assert_eq!(
+        reply["stream_status"],
+        json!({"zmq_control_started": false, "zmq_data_streams_started": false, "websocket_started": false})
+    );
+    json!({"api": reply["api"].take(), "zenoh": reply["zenoh"].take()})
+}
+
+fn connection_info(address: SocketAddr) -> Value {
+    let (status, body) = call(address, "GET", "/v1/network/connection_info", None);
+    assert_eq!(status, 200, "{body}");
+    // A program reads the zenoh section as the type the core offers
+    let zenoh: ZenohReachedAt = serde_json::from_value(body["zenoh"].clone()).expect("the section is read");
+    assert_eq!(serde_json::to_value(zenoh).unwrap(), body["zenoh"]);
+    without_addresses(body)
+}
+
+#[test]
+fn connection_info_says_the_addresses_the_program_gave() {
+    let at = |host: &str, port| Some(AdvertisedAddress { host: host.to_string(), port });
+    let (_brain, address) = start_server_told(AdvertisedAddresses { rest_api: at("brain.local", 8000), zenoh: at("fd00::1", 7446) });
+    let mut told = connection_info(address);
+    // Only a server built with the API documentation pages has an address for them
+    let swagger_url = told["api"].as_object_mut().unwrap().remove("swagger_url");
+    assert_eq!(
+        swagger_url,
+        cfg!(feature = "rest_swagger_ui").then(|| json!("http://brain.local:8000/swagger-ui/feagi-server.html"))
+    );
+    assert_eq!(
+        told,
+        json!({
+            "api": {"enabled": true, "base_url": "http://brain.local:8000", "host": "brain.local", "port": 8000},
+            "zenoh": {"enabled": true, "host": "fd00::1", "port": 7446, "endpoint": "ws/[fd00::1]:7446"},
+        })
+    );
+}
+
+#[test]
+fn connection_info_names_no_address_it_was_not_given() {
+    let (_brain, address) = start_server();
+    assert_eq!(
+        connection_info(address),
+        json!({
+            "api": {"enabled": true, "base_url": null, "host": null, "port": null},
+            "zenoh": {"enabled": true, "host": null, "port": null, "endpoint": null,
+                "note": "Programs can't find FEAGI's live data. Its address wasn't set when FEAGI started"},
+        })
+    );
 }

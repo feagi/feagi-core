@@ -1,5 +1,6 @@
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
+use crate::runtimes::brain_server::request_network::{connection_info, AdvertisedAddresses, ReadConnectionInfoFeagiRequestMessageResponse, NetworkRequestCategory, NetworkRequests, NetworkResponses};
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
     ReadBeaconSubscribersFeagiRequestMessageResponse, ReadCorticalAreaTypesFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
@@ -59,12 +60,13 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
-/// The request categories the REST server serves: the genome manager's, system, which the brain server worker answers
-/// itself, and those about agents, which the worker for connected bodies answers
+/// The request categories the REST server serves: the genome manager's, system and network, which the brain server
+/// worker answers itself, and those about agents, which the worker for connected bodies answers
 type RestGroup = (
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
+    FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
 );
 
 /// OpenAPI document of `RestGroup`, written at compile time
@@ -103,6 +105,10 @@ pub struct DesignerBrainServerWorkerBuilder {
     /// Which web pages may use the REST server. Pages that are not allowed are refused
     pub rest_web_page_access: WebPageAccess,
     pub zenoh_configuration: ZenohConfiguration,
+    /// Where others reach the REST server and Zenoh, told to the programs that ask
+    ///
+    /// Set `zenoh` to the address and port where other programs reach FEAGI's live data. Without it, they can't find it.
+    pub advertised_addresses: AdvertisedAddresses,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
     /// Decides everything left to chance while the genome runs. The same one at every start makes runs
@@ -154,6 +160,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         // System requests are answered by the brain server worker itself, which keeps the responder
         let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
         let (agent_question_requesters, agent_questions) = create_agent_question_channels();
+        let (network_requester, network_responder) = NetworkRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
+        let connection_info = connection_info(&self.advertised_addresses, self.zenoh_configuration.ws_server_bind().is_some());
 
         // The REST server gets the requesters, as a group. None of the categories have
         // configurables yet. If it fails to start, the genome manager is dropped here, which
@@ -165,6 +173,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
                 RegisteredAgentsRequestCategory::EMPTY_CONFIGURABLES.expect("the category of registered agents declares no configurables"),
                 AgentInputRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent input declares no configurables"),
             ),
+            NetworkRequestCategory::EMPTY_CONFIGURABLES.expect("the network category declares no configurables"),
         );
         #[allow(unused_mut)]
         let mut rest_server_builder = StdRestServerBuilder::<RestGroup, OldFormats>::new(self.rest_server_socket);
@@ -175,7 +184,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters), configurables))
+            .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters, network_requester), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -202,6 +211,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (command_requester, command_responder) = ChannelBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let handler = DesignerBrainServerCommandHandler {
             system: Some(system_responder),
+            network: Some(network_responder),
+            connection_info,
             health: HealthReporter::new(brain_summary_requester, started_at),
             genome_manager,
             neural_processor,
@@ -225,6 +236,9 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 pub struct DesignerBrainServerCommandHandler {
     /// Taken when stopping, so system requests are no longer answered
     system: Option<FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>>,
+    network: Option<FeagiCategoryResponder<NetworkRequestCategory, ChannelBackend>>,
+    /// The addresses don't change while the brain server runs
+    connection_info: ReadConnectionInfoFeagiRequestMessageResponse,
     health: HealthReporter,
     genome_manager: FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>,
     neural_processor: NeuralProcessorWorker,
@@ -247,6 +261,7 @@ impl FeagiWorkerCommandProcessor for DesignerBrainServerCommandHandler {
         // System requests are answered on this worker, which is busy stopping. Dropping the
         // responder fails any the REST server is waiting on, so it is free to stop
         self.system = None;
+        self.network = None;
         let _ = self.rest_server.stop().await;
         let _ = self.genome_manager.stop().await;
         let _ = self.neural_processor.stop().await;
@@ -263,6 +278,20 @@ impl DesignerBrainServerCommandHandler {
         };
         // An empty or closed channel just has nothing to answer
         system.try_process_next(async |request| system_response(&request, &mut self.health)).await.is_ok()
+    }
+
+    /// Answers the next queued network request, if there is one. Returns whether one was answered
+    async fn answer_network_request(&mut self) -> bool {
+        let Some(network) = &self.network else {
+            return false;
+        };
+        network
+            .try_process_next(async |request| match request {
+                NetworkRequests::ReadConnectionInfo(_) => NetworkResponses::ReadConnectionInfo(Ok(self.connection_info.clone())),
+                _ => NetworkRequestCategory::not_implemented_response(&request),
+            })
+            .await
+            .is_ok()
     }
 }
 
@@ -308,6 +337,7 @@ async fn server_runtime(
         };
 
         busy |= commands.processor_mut().answer_system_request().await;
+        busy |= commands.processor_mut().answer_network_request().await;
 
         if !busy {
             std::thread::sleep(IDLE_POLL_INTERVAL);
@@ -317,9 +347,10 @@ async fn server_runtime(
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder goes first, so a REST request
     // waiting on it fails rather than holding the REST server up
-    let DesignerBrainServerCommandHandler { system, health: _, genome_manager, neural_processor, rest_server, peripherals, zenoh } =
+    let DesignerBrainServerCommandHandler { system, network, connection_info: _, health: _, genome_manager, neural_processor, rest_server, peripherals, zenoh } =
         commands.into_processor();
     drop(system);
+    drop(network);
     let _ = peripherals.join();
     let _ = zenoh.join();
     let _ = rest_server.join();

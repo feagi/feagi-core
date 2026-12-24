@@ -58,6 +58,7 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
     };
