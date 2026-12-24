@@ -50,7 +50,7 @@ struct Watcher {
 
 impl Watcher {
     fn start(address: SocketAddr) -> Self {
-        let connection = connection(address, "watches", &[servo()]).unwrap();
+        let connection = connection(address, "watches", &[count_motor()]).unwrap();
         let (sender, seen) = channel();
         std::thread::spawn(move || loop {
             let frame = connection.read_next(|header, mut areas| {
@@ -244,7 +244,7 @@ fn many_clicks_in_a_row_all_succeed_beside_an_agent_that_registers() {
     let address = brain.address;
     let registering = std::thread::spawn(move || {
         for _ in 0..5 {
-            connection(address, "comes and goes", &[servo()]).unwrap().close();
+            connection(address, "comes and goes", &[count_motor()]).unwrap().close();
         }
     });
     let start = Instant::now();

@@ -7,6 +7,7 @@ pub use sensors::ValueShape;
 
 use crate::connection::{Connection, ConnectionError};
 use crate::frames::{BrainHeader, BrainState, FrameError, SENSOR_HEADER_BYTES};
+use crate::motor_gate::{MotorGate, Slot};
 use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::safe_stop::SafeStop;
 use core::time::Duration;
@@ -248,6 +249,11 @@ pub struct FeagiAgent {
     motor_rate_hz: Option<f32>,
     /// The number of the Death area in the frames of this registration
     death_number: Option<u16>,
+    /// Servos and step motors pass it. Temporary, see [`crate::motor_gate`]
+    gate: MotorGate<Vec<Slot>>,
+    /// Where each unit's areas begin in the gate
+    motor_slots: Vec<Vec<usize>>,
+    started: Instant,
 }
 
 #[allow(clippy::large_enum_variant)] // There is one per agent
@@ -288,7 +294,11 @@ impl FeagiAgent {
             .enumerate()
             .map(|(unit, request)| UnitState::new(unit as u8, request))
             .collect::<Result<Vec<_>, _>>()?;
+        let (slots, motor_slots) = motors::gate_slots(&units, &requests);
         Ok(Self {
+            gate: MotorGate::new(slots),
+            motor_slots,
+            started: Instant::now(),
             zenoh_config,
             agent_id,
             requests,
@@ -375,6 +385,7 @@ impl FeagiAgent {
                 match header.state {
                     BrainState::Running => {
                         *told = Told::Running;
+                        self.pass_gate();
                         Some(AgentEvent::Burst(BurstReport {
                             burst: header.burst,
                             newest_sensor_frame: header.newest_sensor_frame,
@@ -387,6 +398,7 @@ impl FeagiAgent {
                     BrainState::Stopping => Some(self.lose(LostReason::BrainStopping)),
                     BrainState::AreasChanged => Some(self.lose(LostReason::AreasChanged)),
                     BrainState::Paused | BrainState::Unknown => {
+                        self.gate.end_moves();
                         (core::mem::replace(told, Told::Paused) != Told::Paused).then_some(AgentEvent::Paused)
                     }
                 }
@@ -395,6 +407,7 @@ impl FeagiAgent {
                 let silence = now.saturating_duration_since(*last_frame);
                 if *told != Told::Silent && silence >= *silent_after {
                     *told = Told::Silent;
+                    self.gate.clear();
                     return Some(AgentEvent::Lost(LostReason::Silence));
                 }
                 if *told == Told::Silent && silence >= *silent_after + KEPT_WHILE_SILENT {
@@ -423,6 +436,7 @@ impl FeagiAgent {
         ) {
             Ok(connection) => {
                 self.take_over(connection.registration().clone());
+                self.gate.clear();
                 self.link = Link::Up {
                     connection,
                     last_frame: Instant::now(),
@@ -442,6 +456,7 @@ impl FeagiAgent {
 
     fn take_over(&mut self, registration: AcceptedRegistration) {
         self.death_number = registration.number_of_death_signal();
+        self.units.iter_mut().for_each(UnitState::forget_values);
         for (number, area) in registration.areas.iter().enumerate() {
             if let Some(unit) = self.units.get_mut(usize::from(area.unit)) {
                 unit.set_area_number(area.area, number as u16);
@@ -455,6 +470,7 @@ impl FeagiAgent {
     }
 
     fn disconnect(&mut self, next_attempt: Option<Instant>) {
+        self.gate.clear();
         if let Link::Up { connection, .. } = core::mem::replace(&mut self.link, Link::Down { next_attempt }) {
             connection.close();
         }
@@ -498,5 +514,19 @@ mod tests {
         assert!(matches!(agent.motor_shape(1, 0), Some(ValueShape::Servo { channels: 1 })));
         assert_eq!(agent.motor_shape(1, agent.area_count(1).unwrap()), None);
         assert_eq!(agent.sensor_shape(1, 0), None);
+    }
+
+    /// The areas of a unit share one list of the channels that fired. With a second area, the silent one would pass
+    /// for new, so a unit like that needs a list per area first
+    #[test]
+    fn no_motor_the_agent_takes_has_a_second_area_besides_the_servo() {
+        for unit in MotorUnit::ALL {
+            let request = CorticalUnitSpawnRequest::new(Unit::Motor(*unit));
+            match UnitState::new(0, &request) {
+                Ok(UnitState::Percentages { motors, .. }) => assert_eq!(motors.len(), 1, "{unit:?}"),
+                Ok(UnitState::Grids { motors, .. }) => assert_eq!(motors.len(), 1, "{unit:?}"),
+                _ => {}
+            }
+        }
     }
 }

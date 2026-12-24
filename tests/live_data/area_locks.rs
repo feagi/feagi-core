@@ -137,7 +137,7 @@ fn an_area_stays_locked_until_the_last_agent_left() {
     let brain = Brain::start();
     let (sensor, motor) = (brain.sensor(), brain.motor());
     let mut both = new_agent(brain.zenoh, "both");
-    let mut watching = FeagiAgent::new(network(brain.zenoh), id("watching"), &[servo()], SafeStop::LeftToController).unwrap();
+    let mut watching = FeagiAgent::new(network(brain.zenoh), id("watching"), &[count_motor()], SafeStop::LeftToController).unwrap();
     next_burst(&mut both);
     next_burst(&mut watching);
     both.stop();
@@ -156,7 +156,7 @@ fn a_replaced_agent_only_leaves_what_the_new_one_does_not_use() {
     let (sensor, motor) = (brain.sensor(), brain.motor());
     let mut first = new_agent(brain.zenoh, "same");
     next_burst(&mut first);
-    let mut second = FeagiAgent::new(network(brain.zenoh), id("same"), &[servo()], SafeStop::LeftToController).unwrap();
+    let mut second = FeagiAgent::new(network(brain.zenoh), id("same"), &[count_motor()], SafeStop::LeftToController).unwrap();
     next_burst(&mut second);
     brain.assert_gets_free(&sensor);
     brain.assert_stays_locked(&motor);
@@ -201,7 +201,7 @@ fn an_agent_too_many_locks_nothing() {
         panic!("no reply to registration {number}");
     };
     for number in 0..MAX_AGENTS {
-        assert!(matches!(register(number, servo()), AgentRegistrationReply::Accepted(_)));
+        assert!(matches!(register(number, count_motor()), AgentRegistrationReply::Accepted(_)));
     }
     assert_eq!(
         register(MAX_AGENTS, proximity()),
@@ -248,7 +248,7 @@ fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
     };
     assert_eq!(refused(&[proximity()]), sensor_in_use(0));
     // The motor alone would be fine, but nothing is registered by half
-    assert_eq!(refused(&[servo(), proximity()]), sensor_in_use(1));
+    assert_eq!(refused(&[count_motor(), proximity()]), sensor_in_use(1));
     assert_eq!(
         sensor_in_use(1).to_string(),
         "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\""
@@ -322,7 +322,7 @@ fn the_second_program_gets_the_sensor_once_the_first_was_replaced_without_it() {
     next_burst(&mut first);
     let mut second = new_agent(brain.zenoh, "second");
     wait_until_refused(&mut second);
-    let mut without_sensor = FeagiAgent::new(network(brain.zenoh), id("first"), &[servo()], SafeStop::LeftToController).unwrap();
+    let mut without_sensor = FeagiAgent::new(network(brain.zenoh), id("first"), &[count_motor()], SafeStop::LeftToController).unwrap();
     next_burst(&mut without_sensor);
     wait_until_connected(&mut second);
     next_burst(&mut without_sensor);
