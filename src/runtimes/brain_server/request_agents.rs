@@ -71,7 +71,7 @@ define_request_message_category! {
             description: "Get what an agent registered last, also after it left",
             alloc_only: true,
             response: {
-                units: Vec<CorticalUnitSpawnRequest>, "Empty for an unknown agent",
+                units: Option<Vec<CorticalUnitSpawnRequest>>, "None for an unknown agent",
                 agent_id: String, "The agent that was asked about",
                 as_sent: Option<String>, "The registration the program sent, if it is kept",
             },

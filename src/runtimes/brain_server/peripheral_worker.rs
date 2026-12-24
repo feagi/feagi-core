@@ -388,7 +388,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
             RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
                 RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
-                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()).unwrap_or_default(),
+                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()),
                     as_sent: stored.find(&asked.agent_id).and_then(|agent| agent.as_sent.clone()),
                     agent_id: asked.agent_id.clone(),
                 }))
@@ -892,7 +892,7 @@ fn has_strengths(unit_area: &UnitArea) -> bool {
     }
 }
 
-/// Collects the motor areas of all agents, each once
+/// The key an agent is listed and stored under
 fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
     AgentKey::new(agent.id(), agent.node_id())
 }
@@ -913,6 +913,7 @@ fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessag
     })
 }
 
+/// Collects the motor areas of all agents, each once
 fn watch_motors<FIQ: FeagiIndexQuantization>(agents: &[RegisteredAgent<AreaLink<FIQ>>], watched: &mut Vec<WatchedArea<FIQ>>) {
     let areas = agents.iter().flat_map(|agent| agent.areas());
     for area in areas.filter(|area| area.direction == AreaDirection::Motor) {
