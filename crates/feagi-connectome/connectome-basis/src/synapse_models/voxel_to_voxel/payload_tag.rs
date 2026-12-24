@@ -1,5 +1,5 @@
 use core::marker::PhantomData;
-use std::fmt::Debug;
+use core::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use crate::quantization_levels::FeagiIndexQuantization;

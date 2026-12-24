@@ -1,3 +1,5 @@
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "alloc")]
 use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;

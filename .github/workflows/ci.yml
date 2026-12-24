@@ -106,9 +106,7 @@ jobs:
 
       # Every set listed here builds today. Add a set once it builds, and it stays that way.
       # Not listed because they fail today:
-      # - anything above feagi-basis and feagi-interop without `alloc`, except feagi-pns and feagi-genome
-      # - feagi-migrator alone
-      # - for the small chip, everything but feagi-basis and feagi-io-units. The other crates lack `#![no_std]`
+      # - for the small chip, what needs burst-cpu, feagi-genome, feagi-interop, feagi-migrator or the Trainer, as they lack `#![no_std]`
       # - for the web, anything with the feature `std`, as its random numbers need to be told where to come from
       - name: Check each feature set
         shell: bash
@@ -133,6 +131,8 @@ jobs:
           -p connectome-basis --no-default-features --features alloc
           -p burst-basis --no-default-features --features alloc
           -p burst-esp32 --no-default-features --features alloc
+          -p feagi-core --no-default-features --features std
+          -p feagi-core --no-default-features --features burst-esp32
           -p feagi-connectome --features burst-cpu
           -p feagi-connectome --features burst-cpu,allow-reshape-edits
           -p feagi-genome

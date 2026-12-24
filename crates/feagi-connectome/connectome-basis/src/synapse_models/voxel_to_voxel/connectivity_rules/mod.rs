@@ -2,8 +2,11 @@ pub mod single_voxel_map;
 pub mod all_to_voxel;
 pub mod voxel_to_all;
 pub mod all_to_all;
+#[cfg(feature = "alloc")]
 pub mod vector;
+#[cfg(feature = "alloc")]
 pub mod pattern;
+#[cfg(feature = "alloc")]
 pub mod known_list;
 pub mod projector;
 pub mod transpose_xy;
@@ -33,7 +36,9 @@ use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleMapperAllToVoxel;
+#[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
+#[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xy::ConnectivityRuleMapperTransposeXY;
@@ -46,6 +51,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::tile::Connectivit
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::rotator_z::ConnectivityRuleMapperRotatorZ;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleMapperRandomizer;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
+#[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
@@ -117,12 +123,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperInitParameters<FIQ> for 
 
 #[derive(Clone, Debug)]
 pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
+    #[cfg(feature = "alloc")]
     KnownList(ConnectivityRuleMapperKnownList<FIQ>),
     AllToAll(ConnectivityRuleMapperAllToAll<FIQ>),
     AllToVoxel(ConnectivityRuleMapperAllToVoxel<FIQ>),
+    #[cfg(feature = "alloc")]
     Pattern(ConnectivityRuleMapperPattern<FIQ>),
     SingleVoxelMap(ConnectivityRuleMapperSingleVoxelMap<FIQ>),
     VoxelToAll(ConnectivityRuleMapperVoxelToAll<FIQ>),
+    #[cfg(feature = "alloc")]
     Vector(ConnectivityRuleMapperVector<FIQ>),
     Projector(ConnectivityRuleMapperProjector<FIQ>),
     TransposeXY(ConnectivityRuleMapperTransposeXY<FIQ>),
@@ -139,12 +148,15 @@ pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
     pub fn source_layout(&self) -> &NeuronLayoutVoxel<FIQ>  {
         match &self {
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::KnownList(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::AllToAll(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.source_layout()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Pattern(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.source_layout()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Vector(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::TransposeXY(a) => {a.source_layout()}
@@ -161,12 +173,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
 
     pub fn destination_layout(&self) -> &NeuronLayoutVoxel<FIQ> {
         match &self {
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::KnownList(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::AllToAll(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.destination_layout()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Pattern(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.destination_layout()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Vector(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::TransposeXY(a) => {a.destination_layout()}
@@ -183,12 +198,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
 
     pub fn number_of_neuron_pairs(&self) -> AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant> {
         match &self {
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::KnownList(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::AllToAll(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.number_of_neuron_pairs()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Pattern(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.number_of_neuron_pairs()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Vector(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::TransposeXY(a) => {a.number_of_neuron_pairs()}
@@ -207,12 +225,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
     /// Takes a closure instead of returning an iterator, as each mapper has its own iterator type
     pub fn for_each_synapse(&self, f: impl FnMut(VoxelToVoxelGeneratedSynapseMapping<FIQ>)) {
         match &self {
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::KnownList(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::AllToAll(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.iter().for_each(f)}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Pattern(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.iter().for_each(f)}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Vector(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::Projector(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::TransposeXY(a) => {a.iter().for_each(f)}
@@ -229,12 +250,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
 
     pub fn number_skipped_neuron_pairs(&self) -> SynapseCount<FIQ::SynapseIndexCountQuant> {
         match &self {
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::KnownList(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::AllToAll(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::AllToVoxel(a) => {a.number_skipped_synapses()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Pattern(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.number_skipped_synapses()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Vector(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::Projector(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::TransposeXY(a) => {a.number_skipped_synapses()}
@@ -259,12 +283,15 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
 
     pub fn is_innate(&self) -> bool {
         match &self {
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::KnownList(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::AllToAll(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::AllToVoxel(r) => {r.is_innate()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Pattern(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::SingleVoxelMap(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::VoxelToAll(r) => {r.is_innate()}
+            #[cfg(feature = "alloc")]
             ConnectivityRuleMapperEnum::Vector(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::Projector(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::TransposeXY(r) => {r.is_innate()}

@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
