@@ -50,7 +50,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationError, LeakRegulationSettings};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use feagi_basis::prelude::QuantizedDecimalTrait;
@@ -424,18 +424,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     /// Adds a leak besides the model's leak share, refusing what the engine would; no constant leak or homeostat is stored as none.
     /// Nothing changes on an error.
-    pub fn set_area_leak(&mut self, id: CorticalIdentifier, settings: LeakRegulationSettings) -> Result<(), GenomeBuilderError> {
+    pub fn set_area_leak(&mut self, id: CorticalIdentifier, settings: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>) -> Result<(), GenomeBuilderError> {
         let area = self.cortical_areas.get_mut(&id).ok_or(GenomeBuilderError::MissingCorticalID(id))?;
         let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties() else {
             return Err(GenomeBuilderError::LeakNotOfThisNeuronModel(id));
         };
         let leak_share = properties.cortical_properties.leak_coefficient.quant_to_f32();
-        settings
-            .homeostat
-            .map(|homeostat| LeakHomeostat::new(&homeostat, leak_share))
-            .transpose()
-            .and_then(|homeostat| LeakRegulation::new(leak_share, settings.constant_leak, homeostat))
-            .map_err(|error| GenomeBuilderError::LeakRefused(id, error))?;
+        settings.check(leak_share).map_err(|error| GenomeBuilderError::LeakRefused(id, error))?;
         let is_nothing = settings.homeostat.is_none() && settings.constant_leak == 0.0;
         area.leak = (!is_nothing).then_some(settings);
         Ok(())

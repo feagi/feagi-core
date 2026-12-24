@@ -7,7 +7,8 @@ use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use feagi_io_units::{UnitArea, UnitAreaRole};
 use crate::leak::{ConvertedLeak, convert_leak};
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use core::num::{NonZeroU16, NonZeroU32};
 use feagi_basis::neurons::CorticalAreaNeuronCount;
 use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
@@ -150,7 +151,7 @@ pub struct AreaSettings {
     pub unit_area: Option<UnitArea>,
     /// The leak besides the leak share of the model
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub leak: Option<LeakRegulationSettings>,
+    pub leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     /// The rest is the legacy neuron model, which Power does not have
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelSettings>,

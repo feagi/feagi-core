@@ -3,11 +3,14 @@
 
 use crate::basis::old_leak::*;
 use crate::genome_worker::genome_server::requests::categories::cortical_area::RateLeakChange;
-use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 
 /// The homeostat of an area once `change` is applied to the one it has. None for one that is switched off. Fails on a word that is
 /// not known, or a setting that has to be given. The limits are checked by the homeostat itself
-pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeostatSettings>) -> Option<Option<LeakHomeostatSettings>> {
+pub(super) fn changed_homeostat(change: &RateLeakChange, now: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>) -> Option<Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>> {
     /// Kept if missing, the default if null
     fn pick<T: Clone>(given: &Option<Option<T>>, now: Option<T>, default: T) -> T {
         match given {

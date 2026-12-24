@@ -1,9 +1,10 @@
 //! Bridge for the old core's constant and self regulating leak; blocks it refuses are refused here and the area leaks without.
 
 use crate::constants::*;
-use feagi_connectome::connectome_basis::leak_regulation::{
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
 
@@ -107,7 +108,7 @@ fn default_min_target() -> f32 {
 #[derive(Debug, Default)]
 pub struct ConvertedLeak {
     /// None for an area that has only its leak share
-    pub settings: Option<LeakRegulationSettings>,
+    pub settings: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     pub notes: Vec<String>,
 }
 
@@ -146,7 +147,7 @@ pub fn convert_leak(constant_leak: Option<f64>, block: Option<&RateLeakBlock>) -
 
 impl RateModulatedLeakV7 {
     /// The settings of a block that is switched on, or None if the old core refuses it
-    fn checked(&self) -> Option<LeakHomeostatSettings> {
+    fn checked(&self) -> Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>> {
         let silent_neurons = match self.silent_neurons.as_deref() {
             None | Some(OLD_LEAK_ONE_SIDED) => SilentNeurons::OneSided,
             Some(OLD_LEAK_UNREGULATED) => SilentNeurons::Unregulated,
@@ -225,7 +226,7 @@ impl RateModulatedLeakV7 {
         })
     }
 
-    fn note_what_is_left_out(&self, homeostat: &LeakHomeostatSettings, notes: &mut Vec<String>) {
+    fn note_what_is_left_out(&self, homeostat: &LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>, notes: &mut Vec<String>) {
         let unused_pair = match homeostat.target {
             LeakTarget::Current => self.leak_min.is_some() || self.leak_max.is_some(),
             LeakTarget::Coefficient => self.leak_current_min.is_some() || self.leak_current_max.is_some(),

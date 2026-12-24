@@ -3,6 +3,7 @@
 use crate::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 
 pub mod data;
+pub mod leak_regulation;
 pub mod neurogenesis;
 pub mod quantizations;
 pub use data::*;

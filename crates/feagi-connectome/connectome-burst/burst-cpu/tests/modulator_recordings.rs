@@ -11,7 +11,9 @@ use burst_basis::connectome_reshaping::{
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
@@ -118,7 +120,7 @@ pub struct HomeostatSpec {
 }
 
 impl HomeostatSpec {
-    fn settings(&self) -> LeakHomeostatSettings {
+    fn settings(&self) -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
         LeakHomeostatSettings {
             rule: if self.counter { LeakRule::Counter } else { LeakRule::Proportional },
             target: if self.current { LeakTarget::Current } else { LeakTarget::Coefficient },

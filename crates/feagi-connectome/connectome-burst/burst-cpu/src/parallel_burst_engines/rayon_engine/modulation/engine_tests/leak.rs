@@ -3,13 +3,16 @@
 use super::*;
 use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
 use burst_basis::connectome_reshaping::ConnectomeReshapeStepLeakRegulationSet;
-use connectome_basis::leak_regulation::{
-    leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulationIndex,
-    LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{
+    homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat, LeakRegulationIndex,
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 
-fn defaults() -> LeakHomeostatSettings {
+fn defaults() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {
         rule: LeakRule::Proportional,
         target: LeakTarget::Coefficient,
@@ -29,7 +32,7 @@ fn defaults() -> LeakHomeostatSettings {
     }
 }
 
-fn set_leak(rig: &mut Rig, area: Area, constant_leak: f32, homeostat: Option<LeakHomeostatSettings>) -> Result<(), ConnectomeReshapeError<Fiq>> {
+fn set_leak(rig: &mut Rig, area: Area, constant_leak: f32, homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>) -> Result<(), ConnectomeReshapeError<Fiq>> {
     let step = ConnectomeReshapeStepLeakRegulationSet {
         area,
         settings: Some(LeakRegulationSettings { constant_leak, homeostat }),
@@ -126,7 +129,7 @@ fn load(name: &str) -> Golden {
 }
 
 /// Runs one trace's settings through the engine; it must fire as recorded and match the pure code bit for bit.
-fn run_trace(settings: &LeakHomeostatSettings, base: f32, drive: f32, trace: &Trace) {
+fn run_trace(settings: &LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>, base: f32, drive: f32, trace: &Trace) {
     let (mut rig, target) = driven_neuron(drive, base, 1.0);
     // Burst 0 puts the input of the first row into the neuron, with no leak settings yet, as the first row does
     rig.run_burst();
@@ -252,15 +255,15 @@ fn a_leak_modulator_on_a_homeostat_multiplies_the_leak_of_the_burst_after_its_dr
 /// The pure code next to the engine: what the neuron holds after each burst from the second on, with the factors of the share
 /// and of the constant leak that each burst has
 fn reference_with_two_factors(
-    settings: &LeakHomeostatSettings,
+    settings: &LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>,
     base: f32,
     constant: f32,
     drive: f32,
     factors_at: impl Fn(usize) -> (f32, f32),
     bursts: usize,
 ) -> Vec<(bool, f32, f32, f32)> {
-    let area = LeakHomeostat::new(settings, base).unwrap();
-    let mut neuron = LeakHomeostatNeuron::new(&area);
+    let area = leak_homeostat(settings, base).unwrap();
+    let mut neuron = new_leak_state::<NMFeagiLegacyQuantStandard32Bit>(&area);
     let mut charge = drive;
     let mut rows = Vec::new();
     for burst in 1..=bursts {
@@ -268,12 +271,12 @@ fn reference_with_two_factors(
         if fired {
             charge = 0.0;
         }
-        step_leak_homeostat(&area, &area.burst(burst as u64), &mut neuron, fired);
+        let leak = step_leak_homeostat(&area, &homeostat_burst(&area, burst as u64), &mut neuron, fired);
         let (share_factor, constant_factor) = factors_at(burst);
-        let share = (neuron.leak() * share_factor).clamp(0.0, 1.0);
+        let share = (leak * share_factor).clamp(0.0, 1.0);
         let constant = (constant * constant_factor).max(0.0);
         charge = leak_charge(charge, share, constant, 1) + drive;
-        rows.push((fired, charge, neuron.average(), neuron.leak()));
+        rows.push((fired, charge, neuron.average, leak));
     }
     rows
 }

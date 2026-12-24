@@ -46,7 +46,7 @@ use crate::data::genomes::genome_builder::tests::{
 };
 use core::num::NonZeroU32;
 use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMapping;
-use feagi_connectome::connectome_basis::leak_regulation::{
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -204,7 +204,7 @@ fn delay_of(entry_number: u8) -> SynapticDelay {
 }
 
 /// Settings of a homeostat with a different number in every field
-fn homeostat(rule: LeakRule, target: LeakTarget, set_point: LeakSetPoint, silent_neurons: SilentNeurons) -> LeakHomeostatSettings {
+fn homeostat(rule: LeakRule, target: LeakTarget, set_point: LeakSetPoint, silent_neurons: SilentNeurons) -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {
         rule,
         target,
@@ -225,7 +225,7 @@ fn homeostat(rule: LeakRule, target: LeakTarget, set_point: LeakSetPoint, silent
 }
 
 /// The leaks of the made up genome, one of each form, by the area that has it: a constant leak only, a homeostat only, and both
-fn made_up_leaks() -> [(CorticalIdentifier, LeakRegulationSettings); 3] {
+fn made_up_leaks() -> [(CorticalIdentifier, LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>); 3] {
     [
         (area_id::<CSTProcessingInterconnect>(4), LeakRegulationSettings { constant_leak: 0.5, homeostat: None }),
         (
@@ -1582,7 +1582,7 @@ fn the_leak_settings_are_these_bytes_in_a_file() {
         wanted.extend_from_slice(&0.0625f32.to_le_bytes());
         wanted.extend_from_slice(&[5, 7]);
         assert_eq!(postcard::to_allocvec(&leak).unwrap(), wanted, "{choices:?}");
-        assert_eq!(postcard::from_bytes::<LeakRegulationSettings>(&wanted).unwrap(), leak, "{choices:?}");
+        assert_eq!(postcard::from_bytes::<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>(&wanted).unwrap(), leak, "{choices:?}");
     }
 }
 
@@ -1619,7 +1619,7 @@ fn a_delay_of_0_in_a_file_is_an_error() {
 
 #[test]
 fn a_leak_the_engine_would_refuse_is_an_error() {
-    let refused = |leak: LeakRegulationSettings| builder_error(damaged_by(|saved| {
+    let refused = |leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>| builder_error(damaged_by(|saved| {
         let area = leaking_area(saved);
         saved.areas[area].leak = Some(leak);
     })

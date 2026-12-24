@@ -12,7 +12,7 @@ use burst_basis::connectome_editing::EngineConnectomeData;
 use super::leak_regulation::RayonLeakRegulation;
 use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
-use connectome_basis::leak_regulation::LeakRegulationIndex;
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::ModulatorListIndex;
 use crate::modulator_dynamics::{ModulatedStrength, ModulatorList};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
