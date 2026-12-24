@@ -4,6 +4,7 @@
 use super::registration::LegacyRegistration;
 use super::OldCalls;
 use crate::runtimes::brain_server::request_agents::{
+    AgentRegistrationResponses, CreatedArea,
     AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, AgentSummary, RegisteredAgentsResponses,
 };
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
@@ -208,6 +209,56 @@ impl<'a> OldSummary<'a> {
             device_registrations: agent.units.as_ref().map(|units| registration(units, agent.as_sent.as_deref())),
         }
     }
+}
+
+#[derive(Serialize)]
+struct OldArea<'a> {
+    cortical_id: &'a str,
+    name: &'a str,
+}
+
+/// The old interface wrote an empty name for one that could not be read
+fn old_areas(created: &[CreatedArea]) -> Vec<OldArea<'_>> {
+    let old = created.iter().map(|area| OldArea {
+        cortical_id: &area.cortical_id,
+        name: area.name.as_deref().unwrap_or(""),
+    });
+    old.collect()
+}
+
+#[derive(Serialize)]
+struct OldRegister<'a> {
+    status: &'a str,
+    message: String,
+    success: bool,
+    created: Vec<OldArea<'a>>,
+}
+
+#[derive(Serialize)]
+struct OldImport<'a> {
+    success: bool,
+    message: String,
+    agent_id: &'a str,
+    created: Vec<OldArea<'a>>,
+}
+
+pub(super) fn agent_registration(response: AgentRegistrationResponses) -> RestReply<AgentRegistrationResponses> {
+    let body = match &response {
+        AgentRegistrationResponses::CreateRegister(Ok(reply)) => bare(&OldRegister {
+            status: "success",
+            message: format!("Agent '{}' registered", reply.agent_id),
+            success: true,
+            created: old_areas(&reply.created),
+        }),
+        AgentRegistrationResponses::CreateDeviceRegistrations(Ok(reply)) => bare(&OldImport {
+            success: true,
+            message: format!("Device registrations imported successfully for agent '{}'", reply.agent_id),
+            agent_id: &reply.agent_id,
+            created: old_areas(&reply.created),
+        }),
+        _ => None,
+    };
+    written(body, response)
 }
 
 #[derive(Serialize)]

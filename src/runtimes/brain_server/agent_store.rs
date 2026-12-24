@@ -51,7 +51,11 @@ pub(super) struct AgentStore {
 
 impl AgentStore {
     /// Takes the place of what was kept of this agent. If full, the oldest that isn't there any more is given up
-    pub(super) fn keep(&mut self, agent: StoredAgent, is_there: impl Fn(&AgentKey) -> bool) {
+    pub(super) fn keep(&mut self, mut agent: StoredAgent, is_there: impl Fn(&AgentKey) -> bool) {
+        // Saved without a name, an agent keeps the one it registered with
+        if agent.name.is_none() {
+            agent.name = self.find(agent.key.as_str()).and_then(|kept| kept.name.clone());
+        }
         self.agents.retain(|kept| kept.key != agent.key);
         if self.agents.len() >= MAX_STORED_AGENTS {
             if let Some(oldest) = self.agents.iter().position(|kept| !is_there(&kept.key)) {
@@ -90,6 +94,14 @@ mod tests {
             units: Vec::new(),
             as_sent: None,
         }
+    }
+
+    #[test]
+    fn a_save_without_a_name_keeps_the_name() {
+        let mut store = AgentStore::default();
+        store.keep(agent(1), |_| true);
+        store.keep(StoredAgent { name: None, ..agent(1) }, |_| true);
+        assert_eq!(store.find("1").and_then(|kept| kept.name.as_deref()), Some("1"));
     }
 
     #[test]

@@ -43,9 +43,7 @@ impl<FIQ: FeagiIndexQuantization> RestRegistration<FIQ> {
                 AgentRegistrationRequests::CreateRegister(m) => {
                     let registered = registrar.register(&m.agent_id, &m.units, m.motor_rate_hz, &m.as_sent).await;
                     AgentRegistrationResponses::CreateRegister(registered.map(|created| CreateRegisterFeagiRequestMessageResponse {
-                        status: "success".to_string(),
-                        message: format!("Agent '{}' registered", m.agent_id),
-                        success: true,
+                        agent_id: m.agent_id.clone(),
                         created,
                     }))
                 }
@@ -53,8 +51,6 @@ impl<FIQ: FeagiIndexQuantization> RestRegistration<FIQ> {
                     let registered = registrar.register(&m.agent_id, &m.units, None, &m.as_sent).await;
                     AgentRegistrationResponses::CreateDeviceRegistrations(registered.map(|created| {
                         CreateDeviceRegistrationsFeagiRequestMessageResponse {
-                            success: true,
-                            message: format!("Device registrations imported successfully for agent '{}'", m.agent_id),
                             agent_id: m.agent_id.clone(),
                             created,
                         }

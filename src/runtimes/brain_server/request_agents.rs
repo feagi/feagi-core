@@ -131,9 +131,7 @@ define_request_message_category! {
                 as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
-                status: String,
-                message: String,
-                success: bool,
+                agent_id: String,
                 created: Vec<CreatedArea>,
             },
             error: RegisterAgentError,
@@ -150,8 +148,6 @@ define_request_message_category! {
                 as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
-                success: bool,
-                message: String,
                 agent_id: String,
                 created: Vec<CreatedArea>,
             },
