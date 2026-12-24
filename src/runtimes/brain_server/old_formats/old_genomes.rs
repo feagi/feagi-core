@@ -7,6 +7,10 @@ pub(super) use converting::convert;
 
 #[cfg(not(feature = "legacy-genomes"))]
 pub(super) fn convert(_bytes: &[u8]) -> Result<(Vec<u8>, ConversionSummary), UploadError> {
+    feagi_basis::feagi_error!(
+        feagi_basis::observability::component::GENOME,
+        "A file that is not a genome file was sent, and FEAGI is built without the converter of old genomes (feature legacy-genomes)"
+    );
     Err(UploadError::OldGenomesNotSupported)
 }
 
@@ -21,12 +25,13 @@ mod converting {
 
     pub(in super::super) fn convert(bytes: &[u8]) -> Result<(Vec<u8>, ConversionSummary), UploadError> {
         let migrated = feagi_migrator::migrate_genome(bytes).map_err(|error| {
-            feagi_error!(component::GENOME, "The old genome can't be converted. {error}");
-            step_of(&error)
+            let refused = step_of(&error);
+            feagi_error!(component::GENOME, "The file can't be converted. {refused:?}: {error}");
+            refused
         })?;
         // Also finds a connection that no file could hold
         let file = migrated.genome.to_file_bytes().map_err(|error| {
-            feagi_error!(component::GENOME, "The converted genome can't be written. {error}");
+            feagi_error!(component::GENOME, "The converted genome can't be written, at the step `{}`. {error}", ConversionStep::Write);
             UploadError::OldGenomeInvalid { step: ConversionStep::Write }
         })?;
         let counts = &migrated.report.counts;
@@ -43,7 +48,7 @@ mod converting {
 
     fn step_of(error: &MigrateError) -> UploadError {
         let step = match error {
-            MigrateError::NotJson(_) => return UploadError::Load(GenomeLoadError::NotAGenome),
+            MigrateError::NotJson(_) | MigrateError::NotAGenome => return UploadError::Load(GenomeLoadError::NotAGenome),
             MigrateError::Chain(_) | MigrateError::WrongSchema { .. } | MigrateError::NotVersion7(_) => ConversionStep::Upgrade,
             MigrateError::Builder { .. }
             | MigrateError::CorticalId(_)

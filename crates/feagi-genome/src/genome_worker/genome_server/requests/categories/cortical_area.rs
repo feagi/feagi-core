@@ -797,7 +797,7 @@ pub struct CorticalAreaIdList {
 /// Why a cortical area could not be created. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("A required field is missing or malformed, a dimension is zero, or there are too many neurons")]
     InvalidInput,
@@ -820,7 +820,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Why a cortical area could not be cloned. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum CreateCloneFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("No cortical area has the source ID")]
     CorticalAreaNotFound,
@@ -870,7 +870,7 @@ pub struct MemoryAreaToForget {
 /// Why a cortical area could not be changed. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditCorticalAreaFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("The cortical area does not exist")]
     CorticalAreaNotFound,
@@ -951,7 +951,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Why the areas of a unit could not be created. Written by hand, as it holds what the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum CreateCorticalAreaFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("cortical_type must be IPU or OPU")]
     InvalidCorticalType,
@@ -1027,7 +1027,7 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
     EngineDamaged,
     #[error("The connectome could not remove the area")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -1056,7 +1056,7 @@ pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
     EngineDamaged,
     #[error("The connectome could not remove an area")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -1079,7 +1079,7 @@ pub enum CreateMoveGroupsFeagiRequestMessageError {
     GroupTaken,
     #[error("Something connected to the brain uses one of the areas")]
     AreaUsedByAgent,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -1098,7 +1098,7 @@ pub enum EditResetWeightsFeagiRequestMessageError {
     ConnectomeEditFailed,
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

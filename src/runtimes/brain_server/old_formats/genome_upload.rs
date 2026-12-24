@@ -50,9 +50,9 @@ pub enum ConversionStep {
 pub enum UploadError {
     #[error(transparent)]
     Load(GenomeLoadError),
-    #[error("The old genome could not be converted, at the step `{step}`. Open it in the old FEAGI and save it again. The brain is unchanged")]
+    #[error("This file is from the old FEAGI and could not be converted. Open it in the old FEAGI and save it again. The brain is unchanged")]
     OldGenomeInvalid { step: ConversionStep },
-    #[error("This FEAGI was built without the converter of old genomes. The brain is unchanged")]
+    #[error("This FEAGI can't load files from the old FEAGI. The brain is unchanged")]
     OldGenomesNotSupported,
     #[error("An upload must hold one brain file and nothing else. The brain is unchanged")]
     FormNotSupported,

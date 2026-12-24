@@ -200,8 +200,10 @@ fn a_bad_file_changes_nothing() {
     let too_large = vec![b'F'; 1];
     let mut new_file_too_large = good.clone();
     new_file_too_large.resize(16 * 1024 * 1024 + 1, 0);
-    let cases: [(&str, &str, &[u8], u16, &str); 6] = [
+    let cases: [(&str, &str, &[u8], u16, &str); 8] = [
         ("text", "/v1/genome/upload", b"not a genome", 400, "NotAGenome"),
+        ("empty JSON object", "/v1/genome/upload", b"{}", 400, "NotAGenome"),
+        ("other JSON", "/v1/genome/upload", br#"{"name":"not a brain","values":[1,2]}"#, 400, "NotAGenome"),
         ("half a file", "/v1/genome/upload", &good[..good.len() / 2], 400, "FileDamaged"),
         ("other layout", "/v1/genome/upload", &other_version, 400, "UnsupportedVersion"),
         ("one byte", "/v1/genome/upload/file", &too_large, 400, "NotAGenome"),

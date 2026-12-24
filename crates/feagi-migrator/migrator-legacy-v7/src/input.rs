@@ -84,6 +84,10 @@ pub struct ClassBindingV7 {
 /// What the chain drops, read from the original document
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct OriginalHeader {
+    /// Old genomes name their schema here or under `genome_schema_version`
+    pub version: Option<IgnoredAny>,
+    pub genome_schema_version: Option<IgnoredAny>,
+    pub blueprint: Option<IgnoredAny>,
     pub genome_description: Option<String>,
     pub visualization_voxel_granularity_overrides: Option<IgnoredAny>,
     pub brain_regions: Option<Lenient<BTreeMap<String, Lenient<OriginalRegion>>>>,
