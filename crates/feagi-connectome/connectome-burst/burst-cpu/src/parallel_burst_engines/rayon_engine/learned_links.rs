@@ -26,7 +26,7 @@ use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::spike_train::SpikeTrain;
 use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::learned_link::LearnedLink;
+use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
 use connectome_basis::synapse_models::plasticity::{PlasticityWindow, SynapseLearning};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
