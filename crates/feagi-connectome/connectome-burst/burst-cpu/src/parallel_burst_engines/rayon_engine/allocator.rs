@@ -2,7 +2,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, R
 use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
 use burst_basis::connectome_editing::{
     ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
-    ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapses, ConnectomeEditResultantQueryLearnedSynapses, LearnedSynapses, LEARNED_SYNAPSES_REPLY_CAPACITY, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
+    ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapseCounts, ConnectomeEditResultantQueryLearnedSynapseCounts, LearnedSynapseCounts, LEARNED_SYNAPSES_REPLY_CAPACITY, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
@@ -265,26 +265,26 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
     }
 }
 
-/// Answers the synapses of every learned mapping. Changes nothing
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQueryLearnedSynapses, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+/// Answers the synapse counts of a range of the learned mappings. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQueryLearnedSynapseCounts, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
     async fn handle_edit(
         &mut self,
-        edit: ConnectomeEditQueryLearnedSynapses,
+        edit: ConnectomeEditQueryLearnedSynapseCounts,
         data: &mut RayonConnectome<FIQ>,
-    ) -> Result<<ConnectomeEditQueryLearnedSynapses as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        let page = data
-            .learned_mappings
-            .mappings
-            .iter()
-            .skip(edit.skip as usize)
-            .take(LEARNED_SYNAPSES_REPLY_CAPACITY);
-        let synapses = page.map(|mapping| {
+    ) -> Result<<ConnectomeEditQueryLearnedSynapseCounts as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        let core::ops::Range { start, end } = edit.mappings;
+        let asked = end.saturating_sub(start);
+        if asked as usize > LEARNED_SYNAPSES_REPLY_CAPACITY {
+            return Err(ConnectomeEditError::LearnedMappingRangeTooLong(asked));
+        }
+        let in_range = data.learned_mappings.mappings.iter().take(end as usize).skip(start as usize);
+        let counts = in_range.map(|mapping| {
             let report = mapping.report();
             // Neither is over what the type holds: a mapping's limit is held to it when the mapping is made
             let quant = |synapses: u32| FIQ::SynapseIndexCountQuant::quant_from_usize_unchecked(synapses as usize);
-            LearnedSynapses { source: mapping.source, destination: mapping.destination, count: quant(report.links), limit: quant(report.most_links) }
+            LearnedSynapseCounts { source: mapping.source, destination: mapping.destination, count: quant(report.links), limit: quant(report.most_links) }
         });
-        Ok(ConnectomeEditResultantQueryLearnedSynapses(synapses.collect()))
+        Ok(ConnectomeEditResultantQueryLearnedSynapseCounts(counts.collect()))
     }
 }
 
