@@ -272,6 +272,10 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     }))
                 }
                 CorticalAreaRequests::CreateCorticalAreaProperties(m) => {
+                    let learns = find_cortical_id(graph, &m.area.cortical_id).is_some_and(|id| graph.has_learned_synapses(id));
+                    if learns {
+                        graph.refresh_learned_synapse_counts().await;
+                    }
                     CorticalAreaResponses::CreateCorticalAreaProperties(
                         find_cortical_id(graph, &m.area.cortical_id)
                             .and_then(|id| cortical_area_info(graph, &id))
@@ -280,6 +284,10 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     )
                 }
                 CorticalAreaRequests::CreateMultiCorticalAreaProperties(m) => {
+                    let learns = m.selection.cortical_id_list.iter().any(|id| find_cortical_id(graph, id).is_some_and(|id| graph.has_learned_synapses(id)));
+                    if learns {
+                        graph.refresh_learned_synapse_counts().await;
+                    }
                     // Unknown IDs are skipped
                     let areas = m
                         .selection
@@ -1734,6 +1742,8 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         properties: CorticalAreaExtraProperties {
             cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings),
             modulators: Some(graph.modulator_names(area.get_modulators())).filter(|names| !names.is_empty()),
+            memory_twin_areas: memory_model.and_then(|_| memory_twin_areas(graph, *cortical_id)),
+            associative_mappings: memory_model.and_then(|_| associative_mappings(graph, *cortical_id)),
         },
         // Inputs / outputs only
         cortical_subtype: unit_area.map(|unit_area| unit_codes::unit_key(unit_area.unit()).to_string()),
@@ -1755,6 +1765,37 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
             UnitAreaRole::Motor { .. } => None,
         }),
     })
+}
+
+/// The twin of each source of a memory area, by the source. None if no source has one
+fn memory_twin_areas<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    memory: CorticalIdentifier,
+) -> Option<HashMap<CorticalIdentifierBase64, CorticalIdentifierBase64>> {
+    let twins: HashMap<_, _> = graph
+        .memory_inputs
+        .iter()
+        .filter(|(id, _)| id.memory == memory)
+        .filter_map(|(id, input)| Some((id.source.to_base_64(), input.twin?.to_base_64())))
+        .collect();
+    (!twins.is_empty()).then_some(twins)
+}
+
+/// What a memory area has learned, by destination. None if it has no learned mapping
+fn associative_mappings<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    memory: CorticalIdentifier,
+) -> Option<HashMap<CorticalIdentifierBase64, AssociativeMapping>> {
+    let learned: HashMap<_, _> = graph
+        .get_learned_mappings()
+        .keys()
+        .filter(|pair| pair.source == memory)
+        .filter_map(|pair| {
+            let (count, limit) = graph.learned_synapse_counts(pair.source, pair.destination)?;
+            Some((pair.destination.to_base_64(), AssociativeMapping { synapse_count: count.quant_to_u64_unchecked(), synapse_limit: limit.quant_to_u64_unchecked() }))
+        })
+        .collect();
+    (!learned.is_empty()).then_some(learned)
 }
 
 /// The texts an area of a unit can have for each part of its coding. Only the sign it has now is given, as a sign can't be chosen

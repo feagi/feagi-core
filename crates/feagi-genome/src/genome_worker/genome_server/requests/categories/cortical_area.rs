@@ -73,6 +73,20 @@ pub struct CorticalAreaExtraProperties {
     /// Names of the modulators that act on the area, in the order their effects are combined. Left out if there are none
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
+    /// Memory areas only: each source area that is played back, to the area that plays it. Left out if there are none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_twin_areas: Option<HashMap<CorticalIdentifierBase64, CorticalIdentifierBase64>>,
+    /// Memory areas only: the synapses learned toward each area. Left out if there are none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub associative_mappings: Option<HashMap<CorticalIdentifierBase64, AssociativeMapping>>,
+}
+
+/// What a memory area has learned toward one area
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AssociativeMapping {
+    /// Both as wide as every other synapse count of a reply, whatever the brain is quantized with
+    pub synapse_count: u64,
+    pub synapse_limit: u64,
 }
 
 /// What a full memory area does with a new pattern

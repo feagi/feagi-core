@@ -162,6 +162,7 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     if is_learned_edit(graph, source, destination, &request.mapping_string) {
         let applied = edit_learned_mapping(graph, source, destination, &request.mapping_string).await?;
+        graph.refresh_learned_synapse_counts().await;
         return Ok(edited_mapping(graph, request, source, destination, applied));
     }
     // A memory area takes no other rule here

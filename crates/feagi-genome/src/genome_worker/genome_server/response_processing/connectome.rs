@@ -22,6 +22,7 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
         .try_process_next(async |request: ConnectomeRequests| match &request {
             ConnectomeRequests::Nothing => ConnectomeResponses::Nothing,
             ConnectomeRequests::ReadCorticalAreasListDetailed(_) => {
+                graph.refresh_learned_synapse_counts().await;
                 let areas = graph
                     .cortical_areas
                     .keys()
@@ -55,9 +56,12 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             ConnectomeRequests::ReadNeuronCount(_) => ConnectomeResponses::ReadNeuronCount(Ok(ReadNeuronCountFeagiRequestMessageResponse {
                 count: i64::try_from(graph.cortical_areas.values().map(|(area, _)| neuron_count_of(area)).sum::<u64>()).unwrap_or(i64::MAX),
             })),
-            ConnectomeRequests::ReadSynapseCount(_) => ConnectomeResponses::ReadSynapseCount(Ok(ReadSynapseCountFeagiRequestMessageResponse {
-                count: i64::try_from(graph.total_synapse_count()).unwrap_or(i64::MAX),
-            })),
+            ConnectomeRequests::ReadSynapseCount(_) => {
+                graph.refresh_learned_synapse_counts().await;
+                ConnectomeResponses::ReadSynapseCount(Ok(ReadSynapseCountFeagiRequestMessageResponse {
+                    count: i64::try_from(graph.total_synapse_count()).unwrap_or(i64::MAX),
+                }))
+            }
             ConnectomeRequests::ReadLearningFrozen(_) => ConnectomeResponses::ReadLearningFrozen(learning_frozen(graph).await),
             ConnectomeRequests::ReadMemoryNeuron(request) => ConnectomeResponses::ReadMemoryNeuron(memory_neuron(graph, request).await),
             ConnectomeRequests::ReadPropertiesDimensions(_) => {
