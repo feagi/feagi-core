@@ -21,6 +21,7 @@ pub mod memory;
 pub mod modulators;
 mod old_projector;
 pub mod plastic;
+mod plastic_numbers;
 mod ports;
 pub mod regions;
 pub mod report;

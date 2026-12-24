@@ -3,6 +3,7 @@
 use crate::constants::*;
 use crate::input::{read_text, ConnectionV7, Lenient, RuleV7};
 use crate::memory::is_rule_of;
+use crate::plastic_numbers::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers};
 use feagi_connectome::connectome_basis::synapse_models::plasticity::OneSidedFiring;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
@@ -13,7 +14,6 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_genome::data::genomes::legacy_plastic_bridge::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers};
 
 /// The mode text of a rule, as the old core reads it (`connectome_manager.rs`, where `plasticity_mode` is matched
 /// without regard to case; a missing or not-text value means stdp)

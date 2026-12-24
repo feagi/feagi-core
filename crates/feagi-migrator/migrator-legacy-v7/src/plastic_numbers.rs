@@ -28,13 +28,13 @@ pub struct LegacyPlasticNumbers {
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq)]
 pub enum LegacyPlasticNumbersError {
     #[error("A multiplier of {0} is not possible, it must be a number!")]
-    InvalidMultiplier(f32),
+    Multiplier(f32),
     #[error("A plasticity window of {0} bursts is not possible, it must be from 1 to {max}!", max = PlasticityWindow::MAX_BURSTS)]
-    InvalidWindow(u32),
+    Window(u32),
     #[error("A learning rate (eta) of {0} is not possible, it must be above 0!")]
-    InvalidEta(f32),
+    Eta(f32),
     #[error("A maximum weight of {0} is not possible, it must be above 0!")]
-    InvalidMaxWeight(f32),
+    MaxWeight(f32),
 }
 
 /// Plastic bundle properties from old numbers: weights start at the multiplier size, negative inhibits, not associative.
@@ -42,19 +42,19 @@ pub fn plastic_properties_from_legacy_numbers(
     numbers: &LegacyPlasticNumbers,
 ) -> Result<SMV2VPlasticDataAxonBundleProperties, LegacyPlasticNumbersError> {
     if !numbers.multiplier.is_finite() {
-        return Err(LegacyPlasticNumbersError::InvalidMultiplier(numbers.multiplier));
+        return Err(LegacyPlasticNumbersError::Multiplier(numbers.multiplier));
     }
     let window = u16::try_from(numbers.window)
         .ok()
         .and_then(|bursts| PlasticityWindow::new(bursts).ok())
-        .ok_or(LegacyPlasticNumbersError::InvalidWindow(numbers.window))?;
+        .ok_or(LegacyPlasticNumbersError::Window(numbers.window))?;
     if !(numbers.eta.is_finite() && numbers.eta > 0.0) {
-        return Err(LegacyPlasticNumbersError::InvalidEta(numbers.eta));
+        return Err(LegacyPlasticNumbersError::Eta(numbers.eta));
     }
-    if let Some(max_weight) = numbers.max_weight {
-        if !(max_weight.is_finite() && max_weight > 0.0) {
-            return Err(LegacyPlasticNumbersError::InvalidMaxWeight(max_weight));
-        }
+    if let Some(max_weight) = numbers.max_weight
+        && !(max_weight.is_finite() && max_weight > 0.0)
+    {
+        return Err(LegacyPlasticNumbersError::MaxWeight(max_weight));
     }
     Ok(SMV2VPlasticDataAxonBundleProperties {
         start_weight: numbers.multiplier.abs(),
@@ -135,22 +135,22 @@ mod tests {
         let refused = |numbers: LegacyPlasticNumbers| plastic_properties_from_legacy_numbers(&numbers).unwrap_err();
         assert_eq!(
             refused(LegacyPlasticNumbers { window: 0, ..numbers() }),
-            LegacyPlasticNumbersError::InvalidWindow(0)
+            LegacyPlasticNumbersError::Window(0)
         );
         assert_eq!(
             refused(LegacyPlasticNumbers { window: 32_768, ..numbers() }),
-            LegacyPlasticNumbersError::InvalidWindow(32_768)
+            LegacyPlasticNumbersError::Window(32_768)
         );
         assert_eq!(
             refused(LegacyPlasticNumbers { window: 70_000, ..numbers() }),
-            LegacyPlasticNumbersError::InvalidWindow(70_000)
+            LegacyPlasticNumbersError::Window(70_000)
         );
         assert!(plastic_properties_from_legacy_numbers(&LegacyPlasticNumbers { window: 32_767, ..numbers() }).is_ok());
         for eta in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert!(
                 matches!(
                     refused(LegacyPlasticNumbers { eta, ..numbers() }),
-                    LegacyPlasticNumbersError::InvalidEta(_)
+                    LegacyPlasticNumbersError::Eta(_)
                 ),
                 "{eta}"
             );
@@ -162,7 +162,7 @@ mod tests {
                         max_weight: Some(max_weight),
                         ..numbers()
                     }),
-                    LegacyPlasticNumbersError::InvalidMaxWeight(_)
+                    LegacyPlasticNumbersError::MaxWeight(_)
                 ),
                 "{max_weight}"
             );
@@ -171,7 +171,7 @@ mod tests {
             assert!(
                 matches!(
                     refused(LegacyPlasticNumbers { multiplier, ..numbers() }),
-                    LegacyPlasticNumbersError::InvalidMultiplier(_)
+                    LegacyPlasticNumbersError::Multiplier(_)
                 ),
                 "{multiplier}"
             );
