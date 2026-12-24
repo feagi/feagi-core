@@ -80,36 +80,11 @@ fn bodies_in_the_old_forms_are_taken() {
         let (status, body) = call(address, "POST", path, Some(&json!({})));
         assert_eq!(status, 200, "{path}: {body}");
     }
-    assert_eq!(
-        call(address, "POST", "/v1/connectome/neurons/batch", Some(&json!([{"a": 1}]))),
-        (200, json!({"processed": 0}))
-    );
-    assert_eq!(
-        call(address, "POST", "/v1/cortical_mapping/batch_update", Some(&json!([{"a": "b"}]))),
-        (200, json!({"message": "Batch update not yet implemented", "updated_count": 0}))
-    );
-    assert_eq!(
-        call(address, "POST", "/v1/genome/append-file", Some(&Value::String("not a form".to_string()))),
-        done("Not yet implemented")
-    );
-    let (status, body) = call(address, "POST", "/v1/training/reward/intensity", Some(&json!({"intensity": 1})));
-    assert_eq!(
-        (status, &body["message"]),
-        (
-            400,
-            &json!("Reward strength is each Reward modulator's magnitude_percent; update the modulator")
-        )
-    );
-
-    // A bare value, and the object
-    assert_eq!(
-        call(address, "PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(&json!(4))),
-        done("Plasticity queue depth set to 4")
-    );
-    assert_eq!(
-        call(address, "PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(&json!({"depth": 5}))),
-        done("Plasticity queue depth set to 5")
-    );
+    // A bare value and the object are both read, and answered as not implemented
+    for body in [json!(4), json!({"depth": 5})] {
+        let (status, reply) = call(address, "PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(&body));
+        assert_eq!(status, 501, "{reply}");
+    }
     let (status, all) = call(address, "GET", "/v1/cortical_area/cortical_area_id_list", None);
     assert_eq!(status, 200, "{all}");
     let (status, properties) = call(

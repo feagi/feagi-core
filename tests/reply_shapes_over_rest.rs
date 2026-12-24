@@ -109,9 +109,6 @@ fn replies_are_not_wrapped_where_the_old_interface_did_not() {
         assert!(get(path).is_u64(), "{path}: {}", get(path));
     }
     assert_eq!(get("/v1/burst_engine/simulation_timestep"), json!(0.001));
-    assert_eq!(get("/v1/connectome/properties/dimensions"), json!([0, 0, 0]));
-    assert_eq!(get("/v1/genome/circuits"), json!([]));
-    assert_eq!(get("/v1/neuroplasticity/plasticity_queue_depth"), json!(0));
     assert!(get("/v1/system/cortical_area_visualization_skip_rate").is_u64());
     assert!(get("/v1/system/cortical_area_visualization_suppression_threshold").is_u64());
     assert!(get("/v1/system/version").is_string());

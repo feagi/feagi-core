@@ -14,7 +14,7 @@ use crate::genome_worker::genome_server::response_processing::genome::genome_res
 use crate::genome_worker::genome_server::response_processing::modulator::modulator_response;
 use crate::genome_worker::genome_server::response_processing::morphology::morphology_response;
 use crate::genome_worker::genome_server::response_processing::region::region_response;
-use crate::genome_worker::genome_server::response_processing::stubs::{evolution::evolution_response, feagi_genome::feagi_genome_response, neuroplasticity::neuroplasticity_response, training::training_response};
+use crate::genome_worker::genome_server::response_processing::stubs::{feagi_genome::feagi_genome_response, neuroplasticity::neuroplasticity_response};
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 use core::ops::ControlFlow;
 use feagi_basis::feagi_error;
@@ -69,7 +69,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     let mut learned_mapping_log = LearnedMappingLog::default();
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
-    let GenomeManagerResponders { agent, burst_engine, connectome, cortical_area, cortical_mapping, genome, modulator, morphology, region, evolution, feagi_genome, neuroplasticity, training } = genome_request_responders;
+    let GenomeManagerResponders { agent, burst_engine, connectome, cortical_area, cortical_mapping, genome, modulator, morphology, region, feagi_genome, neuroplasticity } = genome_request_responders;
 
     loop {
         let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
@@ -94,10 +94,8 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= modulator_response(&modulator, &mut designer_genome).await;
         busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
-        busy |= evolution_response(&evolution).await;
         busy |= feagi_genome_response(&feagi_genome).await;
         busy |= neuroplasticity_response(&neuroplasticity).await;
-        busy |= training_response(&training).await;
         busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&mut designer_genome));
         if let Some(brain_summary) = &brain_summary {
             busy |= answer_brain_summary(brain_summary, &designer_genome, &burst_metrics, genome_loaded_at).await;

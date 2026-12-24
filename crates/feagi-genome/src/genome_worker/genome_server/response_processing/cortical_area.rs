@@ -63,19 +63,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::Nothing => {
                     CorticalAreaResponses::Nothing
                 }
-                // Answered as the old interface did, which did nothing for them
-                CorticalAreaRequests::ReadVisualization(_) => {
-                    CorticalAreaResponses::ReadVisualization(Ok(ReadVisualizationFeagiRequestMessageResponse { enabled: true }))
-                }
-                CorticalAreaRequests::ReadMappingRestrictions(_) => {
-                    CorticalAreaResponses::ReadMappingRestrictions(Ok(ReadMappingRestrictionsFeagiRequestMessageResponse { restrictions: HashMap::new() }))
-                }
-                CorticalAreaRequests::CreateMappingRestrictions(_) => {
-                    CorticalAreaResponses::CreateMappingRestrictions(Ok(CreateMappingRestrictionsFeagiRequestMessageResponse { restrictions: HashMap::new() }))
-                }
-                CorticalAreaRequests::CreateMappingRestrictionsBetweenAreas(_) => CorticalAreaResponses::CreateMappingRestrictionsBetweenAreas(Ok(
-                    CreateMappingRestrictionsBetweenAreasFeagiRequestMessageResponse { restrictions: HashMap::new() },
-                )),
                 CorticalAreaRequests::ReadIpu(_) => {
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse { cortical_ids }))

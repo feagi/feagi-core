@@ -8,22 +8,18 @@ use feagi_genome::genome_worker::genome_server::requests::categories::burst_engi
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
-use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{FeagiGenomeRequestCategory, GenomeRequestCategory, GenomeResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityResponses;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     AgentRequestCategory, CorticalMappingRequestCategory, CorticalMappingResponses, ModulatorRequestCategory, ModulatorResponses,
     MorphologyResponses, RegionRequestCategory, RegionResponses,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
 
 impl OldCalls for AgentRequestCategory {}
 impl OldCalls for AgentInputRequestCategory {}
-impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
-impl OldCalls for TrainingRequestCategory {}
 
 /// The json of a value that the old interface sent alone
 fn bare(value: &impl Serialize) -> Option<String> {
