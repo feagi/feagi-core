@@ -51,5 +51,8 @@ half = {workspace = true, default-features = false, features = ["serde"]} # Requ
 thiserror = {workspace = true}
 
 [dev-dependencies]
-# The rules of each engine are compared with those of the CPU engine
-burst-cpu = { path = "../burst-cpu" }
+# This crate itself, with what prepares a brain on a computer
+burst-esp32 = { path = ".", features = ["alloc"] }
+# The rules and the bursts of each engine are compared with those of the CPU engine, which builds its brain by adding areas
+burst-cpu = { path = "../burst-cpu", features = ["rayon", "allow-reshape-edits"] }
+burst-basis = { path = "../burst-basis", features = ["allow-reshape-edits"] }

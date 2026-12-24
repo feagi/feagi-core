@@ -194,7 +194,7 @@ fn groups_worth_it(potentials: &[Potential], neurons: NeuronMask) -> usize {
 }
 
 // Each of the loops below is a function that is never inlined, as the chip has one hardware loop and the compiler may use it
-// in the code around
+// in the code around. The registers of the vector unit aren't named as changed: Rust has no name for them, and never uses them itself
 
 /// # Safety
 /// `potentials` is a multiple of 16 bytes, or `groups` is 0. That many groups of 4 can be read and written

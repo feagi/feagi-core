@@ -1,10 +1,16 @@
 //! The burst engine of the ESP32-S3. The program must switch on the units for decimals and vectors on its core (`CPENABLE`, bits
 //! 0 and 3). Nothing else there may use the vector unit, no interrupt either: its registers aren't saved, so numbers would go wrong
 
+pub mod burst;
 pub mod connectome;
+pub mod edits;
+pub mod engine;
 pub mod neuron_block;
 pub mod neuron_model_dynamics;
-#[cfg(feature = "alloc")]
+// Not on a chip, also if another crate of its program switches `alloc` on
+#[cfg(all(test, feature = "alloc"))]
+mod engine_matches_burst_cpu_tests;
+#[cfg(all(feature = "alloc", not(target_os = "none")))]
 pub mod on_computer;
 pub mod potential_loops;
 pub mod seeded_random;
