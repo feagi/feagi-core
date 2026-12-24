@@ -4,8 +4,7 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
-use crate::data::genomes::legacy_plastic_bridge::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers, LegacyPlasticNumbersError};
-use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityWindow};
+use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleProperties;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
@@ -373,7 +372,12 @@ pub(super) fn asked_properties(
     let (Some(ltp_multiplier), Some(ltd_multiplier)) = (ltp_multiplier, ltd_multiplier) else {
         return Err(Error::InvalidLtpLtdMultiplier);
     };
-    let window = numbers.window.whole().and_then(|whole| u32::try_from(whole).ok()).ok_or(Error::InvalidPlasticityWindow)?;
+    let window = numbers
+        .window
+        .whole()
+        .and_then(|whole| u16::try_from(whole).ok())
+        .and_then(|bursts| PlasticityWindow::new(bursts).ok())
+        .ok_or(Error::InvalidPlasticityWindow)?;
     // The mode of this request is stdp or off, neither of which has an eligibility trace
     if rule.eligibility_decay_bursts.is_some_and(|decay| decay != 0) {
         return Err(Error::InvalidEligibilityDecay);
@@ -384,23 +388,22 @@ pub(super) fn asked_properties(
         Some("ignore") => OneSidedFiring::IsIgnored,
         Some(_) => return Err(Error::InvalidOneSidedFiring),
     };
-    plastic_properties_from_legacy_numbers(&LegacyPlasticNumbers {
+    // The model checks the numbers before anything changes, see [`settings_error`]
+    Ok(SMV2VPlasticDataAxonBundleProperties {
+        start_weight: rule.post_synaptic_current_multiplier.abs(),
+        is_inhibitory: rule.post_synaptic_current_multiplier < 0.0,
         mode,
-        multiplier: rule.post_synaptic_current_multiplier,
-        window,
-        constant,
-        ltp_multiplier,
-        ltd_multiplier,
-        eligibility_decay_bursts: 0,
-        eta: rule.plasticity_eta.map_or(1.0, |eta| eta as f32),
-        max_weight: rule.max_weight.map(|limit| limit as f32),
-        one_sided_firing,
-    })
-    .map_err(|error| match error {
-        LegacyPlasticNumbersError::InvalidMultiplier(_) => Error::InvalidMapping,
-        LegacyPlasticNumbersError::InvalidWindow(_) => Error::InvalidPlasticityWindow,
-        LegacyPlasticNumbersError::InvalidEta(_) => Error::InvalidPlasticityEta,
-        LegacyPlasticNumbersError::InvalidMaxWeight(_) => Error::InvalidMaxWeight,
+        rule: PlasticityRuleSettings {
+            window,
+            constant,
+            ltp_multiplier,
+            ltd_multiplier,
+            learning_rate: rule.plasticity_eta.map_or(1.0, |eta| eta as f32),
+            trace_decay_bursts: 0,
+            max_weight: rule.max_weight.map(|limit| limit as f32),
+            one_sided_firing,
+            is_associative: false,
+        },
     })
 }
 
