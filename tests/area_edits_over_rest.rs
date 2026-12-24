@@ -1400,3 +1400,25 @@ fn each_setting_of_one_kind_of_area_is_refused_by_name_on_the_other() {
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }
+
+#[test]
+fn the_list_of_settings_gives_the_old_names_over_http() {
+    let (mut brain, address) = start_server();
+    let (status, body) = call(address, "GET", "/v1/cortical_area/parameter_schema", None);
+    assert_eq!(status, 200, "{body}");
+    let listed: Vec<(&str, &Value)> = body["parameters"]
+        .as_array()
+        .expect("the parameters")
+        .iter()
+        .filter(|parameter| parameter["aliases"] != json!([]))
+        .map(|parameter| (parameter["key"].as_str().unwrap(), &parameter["aliases"]))
+        .collect();
+    assert_eq!(
+        listed,
+        [("coordinates_2d", &json!(["coordinate_2d"])), ("cortical_dimensions", &json!(["dimensions"])), ("neurons_per_voxel", &json!(["cortical_neuron_per_vox_count"]))]
+    );
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+

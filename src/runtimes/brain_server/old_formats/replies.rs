@@ -54,8 +54,18 @@ struct CreatedUnit<'a> {
     unit_count: u32,
 }
 
-pub(super) fn cortical_area(response: CorticalAreaResponses) -> RestReply<CorticalAreaResponses> {
+/// The old names the list of an area's settings has always given with a setting. The genome takes none of them
+const LISTED_OLD_NAMES: [(&str, &str); 3] =
+    [("cortical_dimensions", "dimensions"), ("coordinates_2d", "coordinate_2d"), ("neurons_per_voxel", "cortical_neuron_per_vox_count")];
+
+pub(super) fn cortical_area(mut response: CorticalAreaResponses) -> RestReply<CorticalAreaResponses> {
     use CorticalAreaResponses::*;
+    if let ReadParameterSchema(Ok(reply)) = &mut response {
+        for parameter in &mut reply.parameters {
+            let old_names = LISTED_OLD_NAMES.iter().filter(|(key, _)| *key == parameter.key).map(|(_, old)| old.to_string());
+            parameter.aliases.extend(old_names);
+        }
+    }
     let body = match &response {
         ReadIpu(Ok(reply)) => bare(&reply.cortical_ids),
         ReadOpu(Ok(reply)) => bare(&reply.cortical_ids),

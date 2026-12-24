@@ -411,7 +411,7 @@ pub struct AreaParameterItem {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AreaParameter {
     pub key: String,
-    /// Other names an edit takes for the key
+    /// Other names an edit takes for the key. The genome takes none: whoever serves the list to old programs adds theirs
     pub aliases: Vec<String>,
     pub label: String,
     pub description: String,
