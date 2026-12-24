@@ -463,7 +463,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         u64::from(MEMORY_WHEN_ZERO.initial_lifespan),
     );
     // Lifespans above what memory neurons count are cut to it, not a reason to lose the area
-    let most_bursts = <MemoryNeuronModel as NMFeagiLegacyMemoryTrait>::Period::MOST_WHOLE.quant_to_f64() as u64;
+    let most_bursts = <MemoryNeuronModel as NMFeagiLegacyMemoryTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u64;
     let initial_lifespan = u32::try_from(lifespan.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
     let growth = match read(&raw.lifespan_growth_rate) {
         None => MEMORY_WHEN_MISSING.lifespan_growth,

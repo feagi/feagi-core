@@ -441,3 +441,6 @@ mod file_worker_stop_tests {
         assert_eq!(stopped, Ok(()));
     }
 }
+
+#[cfg(test)]
+mod stalled_save_test;
