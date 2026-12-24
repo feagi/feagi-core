@@ -1,5 +1,5 @@
-//! The size of a block as the old interface gave it: that of the input and output plates the Brain Visualizer draws for
-//! the block's ports, side by side
+//! The size of a waiting block: that of the input and output plates the Brain Visualizer draws for the block's ports,
+//! side by side
 
 use feagi_genome::basis::brain_region_ports::PortSizes;
 

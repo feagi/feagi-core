@@ -1,6 +1,8 @@
 //! The status and body of every refusal the REST server can give, for every variant of every error type of the brain server's
 //! messages, compared byte for byte with `refusals_over_rest/recorded.txt`. The errors are made here and answered by a
 //! responder, so no brain runs
+
+#![cfg(feature = "old-formats")]
 #![cfg(feature = "runtime_feagi_design_server")]
 // Building the list is one call per variant
 #![allow(clippy::vec_init_then_push)]

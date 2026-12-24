@@ -2,7 +2,6 @@
 //! depends on it: the REST server reads and answers as the messages say if it is not given [`OldFormats`]
 
 mod body_and_query;
-mod circuit_size;
 mod form;
 mod genome_file;
 mod genome_upload;
@@ -19,7 +18,6 @@ use serde::de::DeserializeOwned;
 /// The old forms of the REST server
 pub struct OldFormats;
 
-pub(crate) use circuit_size::circuit_size;
 pub(crate) use genome_upload::{GenomeUploadRequestCategory, GenomeUploadRequests, OldUploads};
 #[cfg(test)]
 pub(crate) use genome_upload::CreateUploadFeagiRequestMessage;

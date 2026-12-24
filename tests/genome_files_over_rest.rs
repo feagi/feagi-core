@@ -894,7 +894,7 @@ fn a_downloaded_region_waits_and_is_placed_in_another_brain() {
     let (head, body) = reply.split_once("\r\n\r\n").unwrap();
     assert!(head.starts_with("HTTP/1.1 200"), "{reply}");
     let queued: Value = serde_json::from_str(body).unwrap();
-    assert_eq!(queued["message"], "Amalgamation queued", "{queued}");
+    assert_eq!(queued["message"], "The circuit is waiting to be added", "{queued}");
     let pending = waiting(address);
     assert_eq!(
         (&pending["amalgamation_id"], &pending["genome_title"]),

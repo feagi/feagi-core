@@ -15,10 +15,10 @@ use feagi_genome::genome_worker::genome_server::requests::categories::genome_fil
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
-use crate::runtimes::brain_server::old_formats::{GenomeUploadRequestCategory, GenomeUploadRequests};
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{GenomeUploadRequestCategory, GenomeUploadRequests};
 use feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
-const FILES_BUSY: &str = r#"{"error":"FilesBusy","message":"FEAGI is busy with other files. Try again in a moment. The brain is unchanged"}"#;
+pub(crate) const FILES_BUSY: &str = r#"{"error":"FilesBusy","message":"FEAGI is busy with other files. Try again in a moment. The brain is unchanged"}"#;
 const LOADING: &str = r#"{"error":"GenomeLoading","message":"A brain is being loaded. Try again when it is done"}"#;
 const NO_BRAIN: &str = r#"{"error":"NoGenome","message":"There is no brain. Load a brain"}"#;
 
@@ -33,7 +33,7 @@ impl BrainRefusals {
     }
 
     /// What refuses a request that needs the brain
-    fn without_brain(&self, method: FeagiMessageEnum) -> Option<(u16, &'static str)> {
+    pub(crate) fn without_brain(&self, method: FeagiMessageEnum) -> Option<(u16, &'static str)> {
         // A closed signal means the genome manager is gone. What it said last stays
         if let Ok(Some(access)) = self.changes.borrow_mut().try_take() {
             self.access.set(access);

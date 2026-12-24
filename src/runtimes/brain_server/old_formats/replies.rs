@@ -1,7 +1,7 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
-use super::circuit_size::circuit_size;
+use crate::runtimes::brain_server::circuit_size::circuit_size;
 use super::OldCalls;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     AmalgamationHistoryEntry, AmalgamationPendingSummary, CreateAmalgamationDestinationFeagiRequestMessageResponse,

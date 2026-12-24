@@ -1,0 +1,101 @@
+//! How the brain server reads and writes REST without the old interface: every call as its message says, except that the
+//! body of an upload is the file itself
+
+use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
+use crate::runtimes::brain_server::request_system::SystemRequestCategory;
+use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use feagi_genome::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
+use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{
+    CreateAmalgamationByPayloadFeagiRequestMessage, CreateAmalgamationByUploadFeagiRequestMessage, CreateUploadFeagiRequestMessage,
+    CreateUploadFileFeagiRequestMessage, GenomeUploadPathMatch, GenomeUploadRequestCategory, GenomeUploadRequests, GenomeUploadResponses,
+};
+use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
+use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestForm, RestReply, SentRequest, WriteRefusal};
+
+const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger than the limit of 16 MB. The brain is unchanged"}"#;
+
+/// The current forms of the brain server
+pub struct CurrentForms;
+
+/// How the calls of a category are read
+pub trait CurrentCalls: FeagiRequestCategory {
+    fn read(call: Self::PathMatch, sent: SentRequest<'_>) -> Result<Self::RequestEnum, ReadError<Self::ResponseEnum>> {
+        Self::decode_request(call, sent).ok_or(ReadError::Unreadable)
+    }
+
+    fn body_limit(_call: &Self::PathMatch) -> Option<(usize, &'static str)> {
+        None
+    }
+}
+
+impl<Category: CurrentCalls> RestForm<Category> for CurrentForms {
+    fn read(call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
+        <Category as CurrentCalls>::read(call, sent)
+    }
+
+    fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum> {
+        RestReply::AsMessage(response)
+    }
+
+    fn body_limit(call: &Category::PathMatch) -> Option<(usize, &'static str)> {
+        <Category as CurrentCalls>::body_limit(call)
+    }
+}
+
+impl<Error: FeagiMessageError> WriteRefusal<Error> for CurrentForms {
+    fn write(_error: &Error) -> Refusal {
+        Refusal::AsMessage { status: 400 }
+    }
+}
+
+/// What the query of an upload may name
+#[derive(Default, serde::Deserialize)]
+struct UploadQuery {
+    file_name: Option<String>,
+}
+
+impl CurrentCalls for GenomeUploadRequestCategory {
+    fn read(call: GenomeUploadPathMatch, sent: SentRequest<'_>) -> Result<GenomeUploadRequests, ReadError<GenomeUploadResponses>> {
+        let file = || sent.body.unwrap_or_default().to_vec();
+        let file_name = || sent.query_as::<UploadQuery>().unwrap_or_default().file_name;
+        Ok(match call {
+            GenomeUploadPathMatch::CreateAmalgamationByPayload(_) => CreateAmalgamationByPayloadFeagiRequestMessage::new(file()).into(),
+            GenomeUploadPathMatch::CreateAmalgamationByUpload(_) => CreateAmalgamationByUploadFeagiRequestMessage::new(file()).into(),
+            call @ GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => {
+                return Self::decode_request(call, sent).ok_or(ReadError::Unreadable)
+            }
+            GenomeUploadPathMatch::CreateUpload(_) => CreateUploadFeagiRequestMessage::new(file(), file_name()).into(),
+            GenomeUploadPathMatch::CreateUploadFile(_) => CreateUploadFileFeagiRequestMessage::new(file(), file_name()).into(),
+        })
+    }
+
+    fn body_limit(call: &GenomeUploadPathMatch) -> Option<(usize, &'static str)> {
+        match call {
+            GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => None,
+            _ => Some((MAX_GENOME_FILE_BYTES, TOO_LARGE)),
+        }
+    }
+}
+impl CurrentCalls for AgentRequestCategory {}
+impl CurrentCalls for AgentInputRequestCategory {}
+impl CurrentCalls for EvolutionRequestCategory {}
+impl CurrentCalls for FeagiGenomeRequestCategory {}
+impl CurrentCalls for TrainingRequestCategory {}
+impl CurrentCalls for BurstEngineRequestCategory {}
+impl CurrentCalls for ConnectomeRequestCategory {}
+impl CurrentCalls for CorticalMappingRequestCategory {}
+impl CurrentCalls for GenomeRequestCategory {}
+impl CurrentCalls for ModulatorRequestCategory {}
+impl CurrentCalls for RegionRequestCategory {}
+impl CurrentCalls for SystemRequestCategory {}
+impl CurrentCalls for RegisteredAgentsRequestCategory {}
+impl CurrentCalls for GenomeFileRequestCategory {}
+impl CurrentCalls for CorticalAreaRequestCategory {}
+impl CurrentCalls for NeuroplasticityRequestCategory {}
+impl CurrentCalls for MorphologyRequestCategory {}
