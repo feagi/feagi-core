@@ -1,17 +1,17 @@
 use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryNeuronDynamics;
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::{ModulatedStrength, ModulatorList, ModulatorSignal};
 use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 
 pub(crate) mod learned_links;
 pub mod lifecycle;
@@ -54,10 +54,14 @@ impl MemoryModulation {
     }
 }
 
+impl NeuronCPUAreaState for NMFeagiLegacyMemoryQuantStandard32Bit {
+    type AreaState = ();
+}
+
 // Memory areas must run in EVERY burst, whatever input they get, like Power. A neuron whose pattern was seen fires without any input, its
 // pending fires move by one per burst, and its area ages its neurons and moves its window. So this model can't be lazy (skipped until
 // it gets input), once the engine can do that for others
-impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
+impl<FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFeagiLegacyMemoryTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
@@ -65,6 +69,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFea
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
+        _area_state: &mut NM::AreaState,
     ) -> () {
         // Unused. The work of a memory area is in the memory step of the engine (phase 1), which also needs the
         // neurons and the firing of other areas, none of which are given here
@@ -79,6 +84,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFea
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &NM::CorticalDataInternal,
         cortical_scratch: &NM::CorticalDataScratch,
+        _area_state: &NM::AreaState,
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,

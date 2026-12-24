@@ -13,7 +13,7 @@ use super::memory::{
 };
 use super::modulation::RayonModulation;
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::ModulatorListIndex;
@@ -38,6 +38,10 @@ use feagi_basis::BurstDelta;
 
 #[path = "../../../tests/memory_support/small.rs"]
 mod small;
+
+impl NeuronCPUAreaState for small::Small {
+    type AreaState = ();
+}
 
 type Fiq = FeagiIndexQuantizationMini;
 type Model = NMFeagiLegacyMemoryQuantStandard32Bit;
@@ -72,7 +76,7 @@ fn properties<NM: NMFeagiLegacyMemoryTrait>() -> NMFeagiLegacyMemoryDataCortical
 /// Which memory neurons fired, burst by burst. The area watches another area and itself
 fn memory_fires<NM>() -> Vec<Vec<bool>>
 where
-    NM: NMFeagiLegacyMemoryTrait,
+    NM: NMFeagiLegacyMemoryTrait + NeuronCPUAreaState,
     NM::MembranePotentialQuant: RayonInputSlotQuant,
     RayonDataNeuronModelElement<NM>: Send + Sync,
     RayonDataCorticalModelElement<NM>: Send + Sync,
@@ -95,6 +99,7 @@ where
         properties: properties::<NM>(),
         internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
         scratch: NMFeagiLegacyMemoryDataCorticalScratch::new(),
+        engine_state: Default::default(),
         variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
         cortical_level_psp: CorticalAreaNeuronPotential::new(QuantizedElementBase::QUANT_ZERO),
     }]);
@@ -194,6 +199,7 @@ where
                     &element.properties,
                     &element.internal,
                     &element.scratch,
+                    &element.engine_state,
                     &mut neuron.internal,
                     &mut neuron.scratch,
                     &mut neuron.variance,

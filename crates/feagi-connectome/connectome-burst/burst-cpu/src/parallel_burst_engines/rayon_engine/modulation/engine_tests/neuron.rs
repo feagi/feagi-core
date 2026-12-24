@@ -182,8 +182,8 @@ fn an_area_that_lost_its_list_uses_its_own_threshold() {
     let terms = |rig: &Rig| {
         let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap();
         let element = rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start);
-        let scratch = &element.unwrap().scratch;
-        (scratch.threshold_factor, scratch.threshold_floor.deref(), scratch.excitability)
+        let values = &element.unwrap().engine_state;
+        (values.threshold_factor, values.threshold_floor.deref(), values.excitability)
     };
     for _ in 0..6 {
         rig.run_burst();

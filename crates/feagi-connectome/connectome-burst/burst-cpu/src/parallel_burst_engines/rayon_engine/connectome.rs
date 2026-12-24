@@ -1,4 +1,4 @@
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring, write_fired_words, NEURONS_PER_GROUP};
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
@@ -277,6 +277,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             &data.properties,
             &mut data.internal,
             &mut data.scratch,
+            &mut data.engine_state,
         );
     }
 
@@ -347,6 +348,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.properties,
                             &cortical_quant_data.internal,
                             &cortical_quant_data.scratch,
+                            &cortical_quant_data.engine_state,
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
@@ -383,6 +385,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.properties,
                             &cortical_quant_data.internal,
                             &cortical_quant_data.scratch,
+                            &cortical_quant_data.engine_state,
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
@@ -419,6 +422,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.properties,
                             &cortical_quant_data.internal,
                             &cortical_quant_data.scratch,
+                            &cortical_quant_data.engine_state,
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
@@ -455,6 +459,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.properties,
                             &cortical_quant_data.internal,
                             &cortical_quant_data.scratch,
+                            &cortical_quant_data.engine_state,
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
@@ -497,6 +502,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                             &cortical_quant_data.properties,
                             &cortical_quant_data.internal,
                             &cortical_quant_data.scratch,
+                            &cortical_quant_data.engine_state,
                             neuron_internal,
                             neuron_scratch,
                             neuron_variance,
@@ -1484,11 +1490,14 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonDataCorticalModelCollection<F
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RayonDataCorticalModelElement<
-    NM: NeuronModel,
+    NM: NeuronCPUAreaState,
 > {
     pub properties: NM::CorticalDataProperties,
     pub internal: NM::CorticalDataInternal,
     pub scratch: NM::CorticalDataScratch,
+    /// What the CPU engine keeps of the area. Never saved. Starts from its default when the area is added or loaded, and a property
+    /// edit leaves it
+    pub engine_state: NM::AreaState,
     pub variance: NM::CorticalDataVariance,
     /// The psp to use on neuron fire if psp_using_neuron_potential is disabled
     pub cortical_level_psp: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
@@ -1539,14 +1548,14 @@ pub struct RayonDataNeuronMembranePotentialsCollection<FIQ: FeagiIndexQuantizati
 }
 
 /// Mutable access to every collection holding data of neuron model `NM`
-pub struct RayonNeuronModelCollectionsMut<'a, FIQ: FeagiIndexQuantization, NM: NeuronModel> {
+pub struct RayonNeuronModelCollectionsMut<'a, FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> {
     pub cortical: &'a mut QuantIndexedVector<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>, RayonDataCorticalModelElement<NM>>,
     pub neurons: &'a mut QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, RayonDataNeuronModelElement<NM>>,
     pub potentials: &'a mut QuantIndexedVector<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>, CorticalAreaNeuronPotential<NM::MembranePotentialQuant>>,
 }
 
 /// A neuron model and quantization the Rayon connectome has storage for
-pub trait RayonNeuronModel: NeuronModel {
+pub trait RayonNeuronModel: NeuronCPUAreaState {
     fn collections_mut<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>) -> RayonNeuronModelCollectionsMut<'_, FIQ, Self>;
 
     /// The potentials of every neuron of this model

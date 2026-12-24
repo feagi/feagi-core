@@ -97,6 +97,7 @@ impl Neuron {
             &self.properties,
             &Default::default(),
             &Default::default(),
+            &Default::default(),
             &mut self.internal,
             &mut Default::default(),
             &mut neuron_variance,
