@@ -2,7 +2,9 @@
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
 use super::OldCalls;
-use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
+use crate::runtimes::brain_server::request_agents::{
+    AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, RegisteredAgentsRequestCategory, RegisteredAgentsResponses,
+};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
@@ -20,7 +22,6 @@ use feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
 
 impl OldCalls for AgentRequestCategory {}
-impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
 impl OldCalls for TrainingRequestCategory {}
@@ -185,6 +186,41 @@ impl OldCalls for RegisteredAgentsRequestCategory {
     fn write(response: RegisteredAgentsResponses) -> RestReply<RegisteredAgentsResponses> {
         let body = match &response {
             RegisteredAgentsResponses::ReadList(Ok(reply)) => bare(&reply.agent_ids),
+            _ => None,
+        };
+        written(body, response)
+    }
+}
+
+/// The old interface named a source with a text, empty without a name
+#[derive(Serialize)]
+struct OldFrameStats<'a> {
+    source_id: &'a str,
+    frames_received: u64,
+    sequential_frames_received: u64,
+}
+
+impl<'a> OldFrameStats<'a> {
+    fn of(stats: &'a AgentFrameStats) -> Self {
+        Self {
+            source_id: stats.source_id.as_deref().unwrap_or(""),
+            frames_received: stats.frames_received,
+            sequential_frames_received: stats.sequential_frames_received,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OldSnapshot<'a> {
+    frame_stats: Vec<OldFrameStats<'a>>,
+}
+
+impl OldCalls for AgentInputRequestCategory {
+    fn write(response: AgentInputResponses) -> RestReply<AgentInputResponses> {
+        let body = match &response {
+            AgentInputResponses::ReadSensorSnapshotLast(Ok(reply)) => bare(&OldSnapshot {
+                frame_stats: reply.frame_stats.iter().map(OldFrameStats::of).collect(),
+            }),
             _ => None,
         };
         written(body, response)
