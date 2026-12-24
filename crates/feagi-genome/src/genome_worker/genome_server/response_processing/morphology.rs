@@ -138,7 +138,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
     ).await.is_ok()
 }
 
-fn create_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) fn create_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &CreateMorphologyFeagiRequestMessage,
@@ -156,7 +156,7 @@ fn create_and_record<FIQ: FeagiIndexQuantization>(
     Ok(CreateMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
 }
 
-fn rename_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) fn rename_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &EditRenameFeagiRequestMessage,
@@ -170,7 +170,7 @@ fn rename_and_record<FIQ: FeagiIndexQuantization>(
     Ok(renamed)
 }
 
-fn delete_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) fn delete_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &DeleteMorphologyFeagiRequestMessage,
@@ -261,7 +261,7 @@ fn sorted_pairs(pairs: impl Iterator<Item = (CorticalIdentifier, CorticalIdentif
 }
 
 /// Gives the rule of that name another definition, and makes the mappings that use it anew
-async fn edit_morphology<FIQ: FeagiIndexQuantization>(
+pub(super) async fn edit_morphology<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &EditMorphologyFeagiRequestMessage,

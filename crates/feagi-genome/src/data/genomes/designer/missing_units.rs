@@ -54,7 +54,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
                 };
                 let failed = |reason| NotMade::Failed { unit, area, reason };
-                let (id, container) = self.new_unit_area(&new, place, None, &mut taken).map_err(|error| {
+                let (id, container) = self.new_unit_area(&new, place, None, &mut taken, None).map_err(|error| {
                     failed(match error {
                         super::units::CreateCorticalUnitError::AreaTooLarge { .. } => CreationFailure::TooLarge,
                         super::units::CreateCorticalUnitError::Create(CreateCorticalAreaError::CollidingCorticalID(_)) => CreationFailure::IdTaken,

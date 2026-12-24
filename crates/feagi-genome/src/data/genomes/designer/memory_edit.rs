@@ -65,8 +65,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &mut self,
         source: CorticalIdentifier,
         memory: CorticalIdentifier,
+        twin_id: Option<CorticalIdentifier>,
     ) -> Result<bool, CreateMemoryInputError<FIQ>> {
-        let result = self.create_memory_input_edit(source, memory).await;
+        let result = self.create_memory_input_edit(source, memory, twin_id).await;
         self.refresh_ports();
         result
     }
@@ -75,6 +76,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &mut self,
         source: CorticalIdentifier,
         memory: CorticalIdentifier,
+        twin_id: Option<CorticalIdentifier>,
     ) -> Result<bool, CreateMemoryInputError<FIQ>> {
         use CreateMemoryInputError as Error;
         if self.is_engine_damaged {
@@ -108,7 +110,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let area = source_area
                     .new_replay_twin(self.root_brain_region.0.hierarchy.root_id, memory_area.parent_region)
                     .ok_or(Error::NoTwinPossible(source))?;
-                let id = CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?;
+                let id = match twin_id {
+                    Some(id) => id,
+                    None => CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
+                };
                 if self.contains_cortical_area_id(&id) {
                     return Err(Error::CollidingCorticalID(id));
                 }

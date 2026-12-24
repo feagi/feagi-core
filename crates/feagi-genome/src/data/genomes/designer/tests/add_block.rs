@@ -720,7 +720,7 @@ fn a_damaged_engine_leaves_a_genome_that_can_be_saved() {
         pause_bursts: 1,
     };
     let settings = ModulatorSettings::new(ModulatorKind::FiringThreshold, 50.0, ModulatorStrength::Fixed, timing).unwrap();
-    assert!(block_on_thread(brain.designer.create_modulator("Late".to_string(), settings, None)).is_err());
+    assert!(block_on_thread(brain.designer.create_modulator("Late".to_string(), settings, None, None)).is_err());
     let again = block_on_thread(brain.designer.add_block(read(&block), &request));
     assert!(matches!(again, Err(AddBlockError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
     brain.stop();

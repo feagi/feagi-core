@@ -10,7 +10,7 @@ use super::region::{
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::modulator::ModulatorID;
-use crate::data::genomes::designer::GenomeDesigner;
+use crate::data::genomes::designer::{GenomeDesigner, RegionPortsEdit};
 use crate::genome_worker::genome_server::change_log::{
     ChangeLog, ChangeSnapshot, CreatedRegionParams, GenomeChangeID, GenomeChangeOperation, RegionProperties,
 };
@@ -29,8 +29,9 @@ pub(super) fn create_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     new: &NewRegion,
+    ports: Option<RegionPortsEdit>,
 ) -> Result<CreatedRegion, EditRegionError> {
-    let created = create_region(graph, new)?;
+    let created = create_region(graph, new, ports)?;
     let Some((region_id, entry)) = region_entry(graph, &created.region_id) else {
         return Ok(created);
     };
@@ -59,9 +60,18 @@ pub(super) fn edit_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     edit: &RegionEdit,
+    ports: Option<RegionPortsEdit>,
 ) -> Result<RegionChanged, EditRegionError> {
     let before = region_entry(graph, &edit.region_id);
-    let changed = edit_region(graph, edit)?;
+    let asked = match &ports {
+        Some(ports) => (ports.inputs.is_some(), ports.outputs.is_some(), !ports.signals.is_empty()),
+        None => (
+            edit.designated_inputs.is_some(),
+            edit.designated_outputs.is_some(),
+            edit.port_encoding.is_some(),
+        ),
+    };
+    let changed = edit_region(graph, edit, ports)?;
     let Some((region_id, before)) = before else { return Ok(changed) };
     let Some((_, after)) = region_entry(graph, &region_id) else {
         return Ok(changed);
@@ -72,9 +82,9 @@ pub(super) fn edit_and_record<FIQ: FeagiIndexQuantization>(
         description: edit.description.clone(),
         coordinate_2d: edit.coordinate_2d,
         coordinate_3d: edit.coordinate_3d,
-        designated_inputs: edit.designated_inputs.is_some().then(|| after.designated_inputs.clone()),
-        designated_outputs: edit.designated_outputs.is_some().then(|| after.designated_outputs.clone()),
-        port_encoding: edit.port_encoding.is_some().then(|| after.port_encoding.clone()),
+        designated_inputs: asked.0.then(|| after.designated_inputs.clone()),
+        designated_outputs: asked.1.then(|| after.designated_outputs.clone()),
+        port_encoding: asked.2.then(|| after.port_encoding.clone()),
     };
     // An edit that asks for no change makes no entry
     let asks_nothing = properties.title.is_none()

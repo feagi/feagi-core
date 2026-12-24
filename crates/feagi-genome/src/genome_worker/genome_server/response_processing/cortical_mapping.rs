@@ -109,7 +109,7 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                     CorticalMappingResponses::CreateMapping(Ok(CreateMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
                 }
                 CorticalMappingRequests::EditMappingProperties(m) => {
-                    CorticalMappingResponses::EditMappingProperties(edit_and_record(graph, changes, m).await)
+                    CorticalMappingResponses::EditMappingProperties(edit_and_record(graph, changes, m, None).await)
                 }
                 CorticalMappingRequests::EditMapping(_) => {
                     CorticalMappingResponses::EditMapping(Ok(EditMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
@@ -125,21 +125,25 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
     ).await.is_ok()
 }
 
-async fn edit_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn edit_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &EditMappingPropertiesFeagiRequestMessage,
+    twin: Option<CorticalIdentifier>,
 ) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
     let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
     let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
-    let result = edit_mapping_properties(graph, request).await;
-    if let (true, Some((source, destination))) = (result.is_ok(), pair) {
-        record_mapping(graph, changes, None, source, destination, before);
+    let result = edit_mapping_properties(graph, request, twin).await;
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
     }
     result
 }
 
-async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn delete_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &DeleteMappingFeagiRequestMessage,
@@ -147,8 +151,11 @@ async fn delete_and_record<FIQ: FeagiIndexQuantization>(
     let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
     let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
     let result = delete_mapping(graph, request).await;
-    if let (true, Some((source, destination))) = (result.is_ok(), pair) {
-        record_mapping(graph, changes, None, source, destination, before);
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
     }
     result
 }
@@ -186,6 +193,7 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
 async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &EditMappingPropertiesFeagiRequestMessage,
+    twin: Option<CorticalIdentifier>,
 ) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
@@ -197,7 +205,7 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     }
     // A memory area takes no other rule here
     if CSTProcessingMemory::owns_cortical_identifier(&destination) && request.mapping_string.iter().any(|rule| rule.morphology_id == MEMORY_INPUT_RULE) {
-        let applied = create_memory_input(graph, source, destination, &request.mapping_string).await?;
+        let applied = create_memory_input(graph, source, destination, &request.mapping_string, twin).await?;
         return Ok(edited_mapping(graph, request, source, destination, applied));
     }
     let rules = request.mapping_string.iter().map(|rule| new_mapping_rule(graph, source, destination, rule)).collect::<Result<Vec<NewMappingRule>, Error>>()?;

@@ -453,3 +453,167 @@ fn moving_regions_and_setting_the_frequency_are_recorded() {
     assert_eq!(one_group(&changes), ["set_simulation_timestep"], "{changes:?}");
     assert_eq!(changes[0]["operation"]["timestep_s"], 0.005, "{changes:?}");
 }
+
+/// What two brains with the same edits read as. The order of lists is not the same from run to run, so it is fixed here
+fn brain_as_read(address: SocketAddr) -> (Vec<Value>, Vec<Value>, Value, Value) {
+    let get = |path: &str| {
+        let (status, reply) = call(address, "GET", path, None, None);
+        assert_eq!(status, 200, "{path} {reply}");
+        reply
+    };
+    let health = get("/v1/system/health_check");
+    let hashes = ["brain_regions", "cortical_areas", "brain_geometry", "morphologies", "cortical_mappings"];
+    let hashes = hashes.iter().map(|part| health[format!("{part}_hash")].clone()).collect();
+    let areas = get("/v1/cortical_area/cortical_area_id_list");
+    let mut ids: Vec<String> = areas["cortical_ids"].as_array().expect("IDs").iter().map(|id| id.as_str().expect("an ID").to_string()).collect();
+    ids.sort();
+    let properties = ids
+        .iter()
+        .map(|id| {
+            let body = json!({"cortical_id": id});
+            let (status, reply) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&body), None);
+            assert_eq!(status, 200, "{reply}");
+            reply
+        })
+        .collect();
+    (hashes, properties, get("/v1/modulator/modulators"), get("/v1/burst_engine/simulation_timestep"))
+}
+
+#[test]
+fn the_recorded_edits_repeat_on_a_copy_of_the_brain() {
+    let genome = start_genome().to_file_bytes().expect("a genome file");
+    let copy = || start_server(StorageGenome::from_file_bytes(&genome).expect("a genome"));
+    let (_server, address) = copy();
+    let root = loop {
+        let health = call(address, "GET", "/v1/system/health_check", None, None).1;
+        if !health["brain_regions_root"].is_null() {
+            break health["brain_regions_root"].clone();
+        }
+    };
+    let ok = |method: &str, path: &str, body: Value| -> Value {
+        let (status, reply) = call(address, method, path, Some(&body), None);
+        assert_eq!(status, 200, "{method} {path} {body} {reply}");
+        reply
+    };
+    let (area, custom, mapping) = (
+        "/v1/cortical_area/cortical_area",
+        "/v1/cortical_area/custom_cortical_area",
+        "/v1/cortical_mapping/mapping_properties",
+    );
+    let (region, rule_path) = ("/v1/region/region", "/v1/morphology/morphology");
+
+    let new_region = |title: &str, x: i32| json!({"title": title, "parent_region_id": root, "coordinate_2d": [x, 0], "coordinate_3d": [x, 0, 0]});
+    let holder = ok("POST", region, new_region("P", 50))["region_id"].clone();
+    let other = ok("POST", region, new_region("Q", 90))["region_id"].clone();
+    let new_area = |name: &str, x: i32, kind: Option<&str>| {
+        let mut body = json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [x, 0, 0], "brain_region_id": holder});
+        if let Some(kind) = kind {
+            body["sub_group_id"] = json!(kind);
+        }
+        ok("POST", custom, body)["cortical_id"].clone()
+    };
+    let (a, b, m) = (new_area("A", 0, None), new_area("B", 20, None), new_area("M", 40, Some("MEMORY")));
+    let rule =
+        |name: &str| json!({"morphology_id": name, "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false});
+    ok("PUT", mapping, json!({"src_cortical_area": a, "dst_cortical_area": m, "mapping_string": [rule("episodic_memory")]}));
+    ok("PUT", mapping, json!({"src_cortical_area": b, "dst_cortical_area": a, "mapping_string": [rule("All to All")]}));
+    ok("PUT", area, json!({"cortical_id": a, "neuron_fire_threshold": 3.0, "cortical_name": "A2"}));
+    let clone = json!({"source_area_id": a, "new_name": "C", "coordinates_3d": [70, 0, 0], "coordinates_2d": [0, 0], "clone_cortical_mapping": true});
+    let c = ok("POST", "/v1/cortical_area/clone", clone)["new_area_id"].clone();
+    ok("DELETE", "/v1/cortical_mapping/mapping", json!({"src_cortical_area": b, "dst_cortical_area": a}));
+
+    let shape = |offset: i32| json!({"morphology_name": "w", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[offset, 0, 0]]}});
+    ok("POST", rule_path, shape(1));
+    ok("PUT", rule_path, shape(2));
+    ok("PUT", "/v1/morphology/rename", json!({"old_morphology_id": "w", "new_morphology_id": "x"}));
+    ok("DELETE", rule_path, json!({"morphology_name": "x"}));
+    ok("POST", rule_path, json!({"morphology_name": "y", "morphology_type": "randomizer", "morphology_parameters": {}}));
+
+    ok("PUT", region, json!({"region_id": holder, "title": "P2", "designated_inputs": [b], "port_encoding": {b.as_str().expect("an ID"): {"kind": "Percentage"}}}));
+    ok("PUT", region, json!({"region_id": holder, "port_encoding": {b.as_str().expect("an ID"): null}}));
+    // An area with no connections, so that no connection crosses the edge of a region when it moves
+    let lone = new_area("D", 100, None);
+    ok("PUT", "/v1/region/relocate_members", json!({lone.as_str().expect("an ID"): {"parent_region_id": other}}));
+    ok("PUT", "/v1/region/change_region_parent", json!({"region_id": other, "parent_region_id": holder}));
+    let gate = json!({"type": "synaptic.gate", "magnitude_percent": 50.0, "effect_duration_bursts": 2, "rest_bursts": 1, "graded": false});
+    ok("POST", "/v1/modulator/modulator?modulator_id=Kept", gate.clone());
+    ok("PUT", "/v1/modulator/modulator?modulator_id=Kept", gate.clone());
+    ok("PUT", "/v1/modulator/rename", json!({"old_modulator_id": "Kept", "new_modulator_id": "Renamed"}));
+    ok("POST", "/v1/modulator/modulator?modulator_id=Gone", gate);
+    ok("DELETE", "/v1/modulator/modulator?modulator_id=Gone", json!({}));
+    ok("PUT", "/v1/burst_engine/config", json!({"burst_frequency_hz": 200.0}));
+
+    let unit = |devices: u32| {
+        json!({"cortical_id": "imis", "cortical_type": "IPU", "group_id": 0, "device_count": devices, "coordinates_3d": [0, 20, 0],
+            "per_device_dimensions": [4, 1, 10], "data_type_configs_by_subunit": {"0": 10}})
+    };
+    let sensor = ok("POST", area, unit(1))["cortical_id"].clone();
+    ok("POST", area, unit(2));
+    ok("POST", "/v1/cortical_area/move_groups", json!({"moves": [{"cortical_id": sensor, "group_id": 7}]}));
+    ok("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [b, m]}));
+    ok("DELETE", region, json!({"region_id": other}));
+
+    let (_, page) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
+    assert_eq!(page["has_more"], false, "{page}");
+    let recorded = page["changes"].as_array().expect("a page");
+    let (_other_server, there) = copy();
+    // A program of the old interface also says who made a change, which is read past
+    let apply = |change: &Value| {
+        let mut change = change.clone();
+        change["agent_id"] = json!("a program");
+        call(there, "POST", "/v1/genome/changes/apply", Some(&change), Some("a program"))
+    };
+    for change in recorded {
+        let (status, reply) = apply(change);
+        assert_eq!((status, &reply["status"]), (200, &json!("applied")), "{reply} {change}");
+    }
+    let start = std::time::Instant::now();
+    while brain_as_read(address) != brain_as_read(there) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}\n{:?}",
+            brain_as_read(address),
+            brain_as_read(there)
+        );
+    }
+    for change in recorded {
+        assert_eq!(apply(change).1, json!({"status": "already_applied", "sequence": null}), "{change}");
+    }
+    let (_, copied) = call(there, "GET", "/v1/genome/changes?since=0", None, None);
+    assert_eq!(copied["latest_sequence"], page["latest_sequence"], "{copied}");
+    for (here, repeated) in recorded.iter().zip(copied["changes"].as_array().expect("a page")) {
+        assert_eq!((&here["origin"], &repeated["origin"]), (&json!("local"), &json!("replayed")), "{repeated}");
+        for same in ["change_id", "group_id", "timestamp_ms"] {
+            assert_eq!(here[same], repeated[same], "{same}: {repeated}");
+        }
+        assert!(repeated.get("agent_id").is_none(), "{repeated}");
+    }
+
+    // The same create under another ID doesn't fit, and changes nothing
+    let mut again = recorded[0].clone();
+    again["change_id"] = json!("00000000-0000-7000-8000-000000000001");
+    let (status, reply) = apply(&again);
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["message"], "This change history entry can't be repeated in this brain. The brain is unchanged", "{reply}");
+    assert_eq!(call(there, "GET", "/v1/genome/changes?since=0", None, None).1["latest_sequence"], copied["latest_sequence"]);
+    // Each of the other reasons, under new IDs. The first area was made and is still there, B was deleted, and A has no
+    // connection to C
+    let of_kind = |kind: &str| recorded.iter().find(|change| change["operation"]["kind"] == kind).expect("recorded").clone();
+    let refused = |mut change: Value, id: u8, reason: &str| {
+        change["change_id"] = json!(format!("00000000-0000-7000-8000-00000000001{id}"));
+        let (status, reply) = apply(&change);
+        assert_eq!(status, 409, "{reply}");
+        assert_eq!(reply["message"], format!("This change history entry {reason}. The brain is unchanged"), "{reply}");
+    };
+    refused(of_kind("create_cortical_areas"), 0, "can't be repeated, because this brain already has something with the same name or ID");
+    let mut gone = of_kind("update_cortical_area");
+    gone["operation"]["cortical_id"] = b.clone();
+    refused(gone, 1, "can't be repeated, because something it needs is not in this brain");
+    let mut none = of_kind("update_cortical_mapping");
+    none["operation"] = json!({"kind": "update_cortical_mapping", "src_area_id": a, "dst_area_id": c, "mapping_data": []});
+    refused(none, 2, "changes nothing in this brain");
+    assert_eq!(call(there, "GET", "/v1/genome/changes?since=0", None, None).1["latest_sequence"], copied["latest_sequence"]);
+    // An ID that is not one of ours can't be read
+    again["change_id"] = json!("another");
+    assert_eq!(apply(&again).0, 400);
+}

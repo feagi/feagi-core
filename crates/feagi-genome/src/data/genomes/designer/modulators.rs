@@ -300,8 +300,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         name: String,
         settings: ModulatorSettings,
         driver: Option<CorticalIdentifier>,
+        driver_id: Option<CorticalIdentifier>,
     ) -> Result<ModulatorID, EditModulatorError<FIQ>> {
-        let result = self.create_modulator_edit(name, settings, driver).await;
+        let result = self.create_modulator_edit(name, settings, driver, driver_id).await;
         self.refresh_ports();
         result
     }
@@ -311,6 +312,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         name: String,
         settings: ModulatorSettings,
         driver: Option<CorticalIdentifier>,
+        driver_id: Option<CorticalIdentifier>,
     ) -> Result<ModulatorID, EditModulatorError<FIQ>> {
         use EditModulatorError as Error;
         self.check_name(&name)?;
@@ -326,7 +328,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let request = CSTProcessingModulatorDriver::new_default_spawning_request_for::<FIQ, NMFeagiLegacyQuantStandard32Bit>(());
         let own_driver = match driver {
             Some(_) => None,
-            None => Some(request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)?),
+            None => match driver_id {
+                Some(id) => Some(id),
+                None => Some(request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)?),
+            },
         };
         if let Some(area) = own_driver.filter(|area| self.contains_cortical_area_id(area)) {
             return Err(Error::CollidingCorticalID(area));

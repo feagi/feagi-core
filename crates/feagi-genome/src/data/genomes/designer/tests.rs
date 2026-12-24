@@ -921,7 +921,7 @@ fn a_pair_without_a_mapping_is_left_as_it_is_and_the_refusals_change_nothing() {
 
 impl TestBrain {
     fn create_memory_input(&mut self, source: CorticalIdentifier, memory: CorticalIdentifier) -> Result<bool, CreateMemoryInputError<F>> {
-        block_on_thread(self.designer.create_memory_input(source, memory))
+        block_on_thread(self.designer.create_memory_input(source, memory, None))
     }
 
     fn twin_of(&self, source: CorticalIdentifier, memory: CorticalIdentifier) -> Option<CorticalIdentifier> {
@@ -1259,7 +1259,7 @@ fn a_corrupted_connectome_refuses_every_edit_and_resume_from_then_on() {
     let properties = brain.designer.get_editable_cortical_properties(&ids.a).unwrap();
     assert!(matches!(block_on_thread(brain.designer.set_editable_cortical_properties(&ids.a, properties, ResizeMemories::Refuse)), Err(SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
     let request = CSTProcessingInterconnect::new_default_spawning_request_for::<F, NMFeagiLegacyQuantStandard32Bit>(());
-    let created = block_on_thread(brain.designer.create_cortical_area(GenomeObjectMetadata::new("New".to_string(), String::new()), Default::default(), ids.region, request));
+    let created = block_on_thread(brain.designer.create_cortical_area(GenomeObjectMetadata::new("New".to_string(), String::new()), Default::default(), ids.region, request, None));
     assert!(matches!(created, Err(CreateCorticalAreaError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
     assert_eq!(dump(&brain.designer), before);
     brain.stop();
@@ -1416,8 +1416,7 @@ fn a_brain_with_an_area_made_and_deleted_again_fires_as_before() {
                 generator
             }),
             (),
-        ),
-    ))
+        ), None))
     .unwrap();
     let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<F>::default_neuron_layout();
     let connect = |brain: &mut OwnedEngine, from: CorticalIdentifier, from_layout: NeuronLayoutVoxel<F>, to: CorticalIdentifier, to_layout: NeuronLayoutVoxel<F>| {
@@ -1472,7 +1471,7 @@ fn a_brain_with_mappings_deleted_fires_as_one_loaded_without_them() {
 impl TestBrain {
     fn clone_area(&mut self, area: CorticalIdentifier, with_mappings: bool) -> Result<CorticalIdentifier, CloneCorticalAreaError<F>> {
         let metadata = GenomeObjectMetadata::new("Clone".to_string(), String::new());
-        block_on_thread(self.designer.clone_cortical_area(area, metadata, Default::default(), with_mappings))
+        block_on_thread(self.designer.clone_cortical_area(area, metadata, Default::default(), with_mappings, None))
     }
 
     /// The mappings and memory inputs by name, and how often each rule is used
@@ -2596,7 +2595,7 @@ fn an_area_in_use_does_not_move_to_another_group_until_it_is_released() {
         position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
     };
     let request = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor));
-    let area = block_on_thread(brain.designer.create_cortical_unit(request, place, None, ResizeMemories::Refuse)).unwrap().created[0];
+    let area = block_on_thread(brain.designer.create_cortical_unit(request, place, None, ResizeMemories::Refuse, None)).unwrap().created[0];
     let group = |brain: &TestBrain| brain.designer.cortical_areas[&area].0.get_unit_area().unwrap().group();
     let before = group(&brain);
 
@@ -2628,7 +2627,7 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
         CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)),
         CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor)),
     ];
-    let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None, ResizeMemories::Refuse)).unwrap().created[0]);
+    let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None, ResizeMemories::Refuse, None)).unwrap().created[0]);
     let before = brain.designer.cortical_areas.len();
 
     let (requester, mut responder) = create_unit_areas_channels::<F>();
