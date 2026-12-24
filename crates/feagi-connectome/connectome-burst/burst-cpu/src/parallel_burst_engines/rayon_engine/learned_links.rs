@@ -841,12 +841,16 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         if let Some(kind) = memory_kind(destination) {
             return with_memory_model!(kind, NM => {
                 let to = self.memory_slots::<NM>(destination);
-                self.run_pieces_into::<SM, Src, _, <NM as MembranePotentialQuantization>::MembranePotentialQuant>(mapping, source, destination, burst, from, &to)
+                self.run_pieces_into::<SM, Src, _, <NM as MembranePotentialQuantization>::MembranePotentialQuant>(
+                    mapping, source, destination, burst, from, &to,
+                )
             });
         }
         with_neuron_model!(
             destination.neuron_model_quant_identifier,
-            NM => self.run_pieces_into::<SM, Src, _, <NM as MembranePotentialQuantization>::MembranePotentialQuant>(mapping, source, destination, burst, from, &OrdinaryNeurons),
+            NM => self.run_pieces_into::<SM, Src, _, <NM as MembranePotentialQuantization>::MembranePotentialQuant>(
+                mapping, source, destination, burst, from, &OrdinaryNeurons,
+            ),
             _ => panic!("Unsupported QuantKind")
         );
     }

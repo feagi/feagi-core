@@ -143,7 +143,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         self.remove_learned_mappings_where(|source, destination| source == area || destination == area, Some(area), data)
     }
 
-    /// Takes every learned mapping that is picked by its source and destination, as [`Self::remove_learned_mappings_of`] does. `gone_area` is not in the allocator any more
+    /// Takes every learned mapping that is picked by its source and destination, as [`Self::remove_learned_mappings_of`] does.
+    /// `gone_area` is not in the allocator any more
     pub(super) fn remove_learned_mappings_where(
         &mut self,
         is_picked: impl Fn(Area<FIQ>, Area<FIQ>) -> bool,

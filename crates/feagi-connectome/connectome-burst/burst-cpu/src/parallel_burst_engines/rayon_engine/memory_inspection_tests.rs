@@ -372,6 +372,17 @@ fn a_memory_tells_its_links_both_ways_and_none_to_a_memory_that_is_gone() {
                 .collect();
             assert_eq!(all_links(&mut brain, MEM, *birth, ORD, Way::Out, 1), wanted);
             assert!(all_links(&mut brain, MEM, *birth, MEM2, Way::In, 5).is_empty());
+            // There is no learned mapping that way, and the engine says so
+            let query = ConnectomeEditQueryMemoryLinks {
+                area: brain.area(MEM),
+                birth_number: *birth,
+                other: brain.area(MEM2),
+                links: MemoryLinkRange::Incoming(0..5),
+            };
+            match ask(&mut brain, query.into()) {
+                ConnectomeEditResultantEnum::QueryMemoryLinks(answer) => assert!(matches!(answer.0, MemoryAnswer::Found(None))),
+                _ => panic!("the engine answered with something else"),
+            }
         }
         for (_, birth, _) in &alive {
             let mut wanted: Vec<_> = rows.iter().filter(|row| row.3 == *birth).map(|row| (row.1, row.4)).collect();
