@@ -301,8 +301,8 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             }
             busy |= agent_response(&agent, designer, unit_areas.as_ref()).await;
             busy |= connectome_response(&connectome, designer).await;
-            busy |= cortical_area_response(&cortical_area, designer).await;
-            busy |= cortical_mapping_response(&cortical_mapping, designer).await;
+            busy |= cortical_area_response(&cortical_area, designer, changes).await;
+            busy |= cortical_mapping_response(&cortical_mapping, designer, changes).await;
             busy |= genome_response(&genome, designer, changes, amalgamations).await;
             busy |= modulator_response(&modulator, designer).await;
             busy |= morphology_response(&morphology, designer, changes).await;

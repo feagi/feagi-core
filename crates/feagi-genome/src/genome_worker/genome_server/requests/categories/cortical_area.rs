@@ -285,7 +285,7 @@ pub(crate) struct CorticalAreaResetWeightsItem {
 
 /// A position in 3D, as `[x, y, z]` or as `{"x", "y", "z"}`, which the Brain Visualizer sends from its properties window. Bridges the
 /// two forms of the old interface
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum CorticalPosition3d {
     Array([i32; 3]),
@@ -348,7 +348,7 @@ impl From<WrittenNumber> for u32 {
 
 /// Dimensions, as `[x, y, z]` or as `{"x", "y", "z"}`. Whatever else is given, such as a fraction or a negative number, is kept as
 /// `Invalid`, so that the request is refused as invalid input and not as unreadable. Bridges the two forms of the old interface
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum CorticalDimensions {
     Array([u32; 3]),
@@ -501,7 +501,7 @@ fn given<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deseriali
 }
 
 /// The old interface's `rate_modulated_leak` block. Each setting is missing (kept), null (its default) or a value
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct RateLeakChange {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     pub enabled: Option<Option<bool>>,
@@ -545,38 +545,47 @@ pub struct RateLeakChange {
 }
 
 /// What to change of a cortical area. Only what is given changes. `area_parameters` describes every key
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaChanges {
     #[serde(alias = "name")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_name: Option<String>,
     /// Position [x, y, z] or {"x", "y", "z"}
     #[serde(alias = "coordinate_3d", alias = "coordinates", alias = "position")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates_3d: Option<CorticalPosition3d>,
     /// New [x, y, z] or {"x","y","z"}; not for core, memory or twin areas; feeding a memory area needs `forget_memories`; channels share width.
     /// Must agree with `cortical_dimensions_per_device` if both given. Neurorobotics Studio calls it `dimensions`.
     #[serde(alias = "dimensions")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_dimensions: Option<CorticalDimensions>,
     /// Lets memory areas forget for a new size (those that learned from the area) or `temporal_depth` (it and those learners).
     /// Otherwise refused with `ResizeForgetsMemories` or `TemporalDepthForgetsMemories`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forget_memories: Option<bool>,
     /// Sensor and motor areas only: new dimensions of one channel, which times the number of channels in x are those of the area
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_dimensions_per_device: Option<CorticalDimensions>,
     /// Sensor and motor areas only: new number of channels. Each keeps its dimensions if no others are given
     #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dev_count: Option<u32>,
     /// Only 1 is supported. The Brain Visualizer calls it `cortical_neuron_per_vox_count`
     #[serde(default, deserialize_with = "read_whole_number", alias = "cortical_neuron_per_vox_count", alias = "per_voxel_neuron_cnt", alias = "neuron_density")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neurons_per_voxel: Option<u32>,
     /// Position [x, y] in the circuit builder. Ignored if either is null. The Brain Visualizer calls
     /// it `coordinate_2d` when moving areas there
     #[serde(alias = "coordinate_2d")]
     #[serde(default, deserialize_with = "read_position_2d")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates_2d: Option<[Option<i32>; 2]>,
     #[serde(alias = "firing_threshold")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_fire_threshold: Option<f64>,
     /// Added to the threshold per voxel along [x, y, z]
     #[serde(default, deserialize_with = "read_increment", alias = "firing_threshold_increment")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_fire_threshold_increment: Option<[f64; 3]>,
     /// The old interface's keys for one axis of the increment
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -587,53 +596,72 @@ pub struct CorticalAreaChanges {
     pub firing_threshold_increment_z: Option<f64>,
     /// 0 for no limit
     #[serde(alias = "firing_threshold_limit")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_firing_threshold_limit: Option<f64>,
     /// In bursts
     #[serde(default, deserialize_with = "read_whole_number", alias = "refractory_period", alias = "refrac")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_refractory_period: Option<u32>,
     /// 0 to 1
     #[serde(alias = "leak_coefficient", alias = "leak")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_leak_coefficient: Option<f64>,
     /// 0 to 1
     #[serde(alias = "leak_variability")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_leak_variability: Option<f64>,
     /// 0 for no limit
     #[serde(default, deserialize_with = "read_whole_number", alias = "consecutive_fire_cnt_max", alias = "consecutive_fire_count")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_consecutive_fire_count: Option<u32>,
     /// In bursts
     #[serde(default, deserialize_with = "read_whole_number", alias = "snooze_length", alias = "snooze_period")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_snooze_period: Option<u32>,
     #[serde(alias = "mp_charge_accumulation")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_mp_charge_accumulation: Option<bool>,
     /// 0 to 1
     #[serde(alias = "excitability")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_excitability: Option<f64>,
     #[serde(alias = "postsynaptic_current")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_post_synaptic_potential: Option<f64>,
     #[serde(alias = "postsynaptic_current_max")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_post_synaptic_potential_max: Option<f64>,
     #[serde(alias = "degeneration")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_degeneracy_coefficient: Option<f64>,
     #[serde(alias = "psp_uniform_distribution")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_psp_uniform_distribution: Option<bool>,
     #[serde(alias = "mp_driven_psp")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_mp_driven_psp: Option<bool>,
     /// Memory areas only: the lifespan of a new memory, in bursts. At least 1
     #[serde(default, deserialize_with = "read_whole_number", alias = "init_lifespan")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_init_lifespan: Option<u32>,
     /// Memory areas only: what the lifespan of a new memory grows by each time its pattern is seen again
     #[serde(default, deserialize_with = "read_whole_number", alias = "lifespan_growth_rate")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_lifespan_growth_rate: Option<u32>,
     /// Memory areas only: the lifespan at which a memory becomes long-term. At least 1
     #[serde(default, deserialize_with = "read_whole_number", alias = "longterm_mem_threshold")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_longterm_mem_threshold: Option<u32>,
     /// Memory areas only: how many bursts a pattern lasts, 1 to 65535. Another one needs `forget_memories` if the area holds memories
     #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub temporal_depth: Option<u32>,
     /// Memory areas only: the most memories, 0 for as many as it has room for
     #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_neuron_cap: Option<u32>,
     /// Memory areas only: "lru" or "none"
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ltm_eviction: Option<LongTermEviction>,
     /// Charge lost per burst by every neuron, besides the leak share. 0 or more
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -650,11 +678,21 @@ pub struct CorticalAreaChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<WrittenNumber>,
     /// Names of the modulators that act on the area, in the order their effects are combined. Empty for none
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
     /// Whether visualizers draw the area
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
     /// Free text kept with the area. Empty for none
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_sub_group: Option<String>,
+}
+
+impl CorticalAreaChanges {
+    /// Whether nothing is asked for. Saying that memories may be forgotten asks for nothing by itself
+    pub(crate) fn asks_nothing(&self) -> bool {
+        *self == Self { forget_memories: self.forget_memories, ..Self::default() }
+    }
 }
 
 /// An edit of a cortical area, as the flat body the Brain Visualizer sends
