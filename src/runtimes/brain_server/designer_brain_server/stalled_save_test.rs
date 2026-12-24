@@ -74,6 +74,8 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (state_notifier, state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
     state_notifier.notify(BrainAccess::Running);
 
+    let (network_requester, _network_responder) = NetworkRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
+
     let configurables = (
         (GenomeFileRequestCategory::EMPTY_CONFIGURABLES.unwrap(), GenomeUploadRequestCategory::EMPTY_CONFIGURABLES.unwrap()),
         OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
@@ -81,10 +83,11 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
         SystemRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         (RegisteredAgentsRequestCategory::EMPTY_CONFIGURABLES.unwrap(), AgentInputRequestCategory::EMPTY_CONFIGURABLES.unwrap()),
         AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
+        NetworkRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
     );
     let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, OldFormats>::new(address)
         .with_refusals(BrainRefusals::new(state_listener))
-        .build_worker(&spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester), configurables))
+        .build_worker(&spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
         .unwrap();
 
     // Answers the health check as the brain server worker does
