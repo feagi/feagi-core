@@ -187,6 +187,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::SizesDisagree", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::SizesDisagree)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::UnsupportedNeuronModel", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::UnsupportedNeuronModel)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)));
+    add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeTakenBack", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeTakenBack)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::CoreAreaNotResizable", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::CoreAreaNotResizable)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeAreaFeedsMemory", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeAreaFeedsMemory)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::UnitAreaNotResizable", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::UnitAreaNotResizable)));

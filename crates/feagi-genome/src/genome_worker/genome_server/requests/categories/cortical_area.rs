@@ -803,9 +803,9 @@ pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
     RegionNotFound,
     #[error("Custom cortical areas can't be placed in the root brain region")]
     RegionNotAllowed,
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The cortical area could not be added to the connectome")]
     CreationFailed,
@@ -828,14 +828,14 @@ pub enum CreateCloneFeagiRequestMessageError {
     RegionMismatch,
     #[error("A memory area's twin can't be cloned with its mappings. Clone it without them")]
     MemoryInputNotCloneable,
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome refused the mappings of the clone, so it was not made")]
     MappingsRefused,
     /// The words of the board rule, which name the connections. The clone was not made
     #[error("{0}")]
     BoardRule(ErrorWords),
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The cortical area could not be added to the connectome")]
     CreationFailed,
@@ -880,7 +880,7 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     SizesDisagree,
     #[error("Neural parameters can only be changed on Feagi Legacy and memory areas for now")]
     UnsupportedNeuronModel,
-    #[error("With another temporal depth memory areas would forget all their memories: {} listed, {not_listed} more. Ask again with forget_memories to go on", memory_areas.len())]
+    #[error("Changing the temporal depth would erase all memories in {} memory areas. The brain is unchanged. To erase them, send the request again with forget_memories", memory_areas.len() + *not_listed as usize)]
     TemporalDepthForgetsMemories {
         /// The area itself first, then those that learned from it
         memory_areas: heapless::Vec<MemoryAreaToForget, MOST_MEMORY_AREAS_LISTED>,
@@ -889,22 +889,25 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     },
     #[error("The memory area has room for {most} memories. It can't get more room while the brain runs")]
     NoRoomForMemoryCap { most: u32 },
-    #[error("The connectome could not apply the change")]
+    #[error("The change to the cortical area failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
+    /// The connectome refused the new size part way, so it was undone. What the mappings of the resized areas had learned starts over
+    #[error("The cortical area could not be resized. It has its old size again, but its connections may have lost what they learned")]
+    ResizeTakenBack,
     #[error("Core areas can't be resized")]
     CoreAreaNotResizable,
     #[error("Memory areas have no size, and a twin gets the size of its source")]
     ResizeAreaFeedsMemory,
-    #[error("Memory areas would forget all their memories: {} listed, {not_listed} more. Ask again with forget_memories to go on", memory_areas.len())]
+    #[error("Changing the size would erase all memories in {} memory areas. The brain is unchanged. To erase them, send the request again with forget_memories", memory_areas.len() + *not_listed as usize)]
     ResizeForgetsMemories {
         /// A fixed size, so that the error holding it has one
         memory_areas: heapless::Vec<MemoryAreaToForget, MOST_MEMORY_AREAS_LISTED>,
         /// How many more there are than the list has room for
         not_listed: u32,
     },
-    #[error("Too many areas would be resized together, or too many memory areas would forget. The most is {most} of each")]
+    #[error("This change affects too many cortical areas at once. It can resize up to {most} areas and erase the memories of up to {most} memory areas")]
     ResizeTooManyAreas { most: u32 },
-    #[error("The area is a sensor or motor area, but it is not known of which unit")]
+    #[error("This sensor or motor area can't be resized, because its unit is not known")]
     UnitAreaNotResizable,
     #[error("dev_count and cortical_dimensions_per_device are only for areas of sensor and motor units")]
     AreaHasNoChannels,
@@ -920,11 +923,11 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("Only one neuron per voxel is supported")]
     DensityNotSupported,
-    #[error("The new size needs more synapses than can be indexed")]
+    #[error("The new size needs more synapses than FEAGI can hold")]
     TooManySynapses,
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("Outside the limits that parameter_schema gives: {0}")]
     OutOfRange(FieldNames),
@@ -969,14 +972,14 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
     DataTypeConfigsDontMatch,
     #[error("The unit can't be made like this: {0}")]
     UnitRefused(RequestError),
-    #[error("Subunit {subunit} would have more neurons than can be indexed")]
+    #[error("Subunit {subunit} would have more neurons than FEAGI can hold")]
     SubunitTooLarge { subunit: u8 },
     /// If memory areas would forget for several areas of the unit, the ID is of the first, and the reason lists the memory areas for all
-    #[error("Area {cortical_id} of the unit, the first that is refused, exists already and could not be resized: {reason}")]
+    #[error("Cortical area {cortical_id} of this unit already exists and could not be resized: {reason}")]
     ResizeRefused { cortical_id: CorticalIdentifierBase64, reason: EditCorticalAreaFeagiRequestMessageError },
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("An area of the unit could not be added to the connectome")]
     CreationFailed,
@@ -1021,7 +1024,7 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("The connectome refuses to remove the area")]
     EngineRefusedRemoval,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome could not remove the area")]
     ConnectomeEditFailed,
@@ -1050,7 +1053,7 @@ pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("The connectome refuses to remove one of the areas")]
     EngineRefusedRemoval,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome could not remove an area")]
     ConnectomeEditFailed,
@@ -1094,7 +1097,7 @@ pub enum EditResetWeightsFeagiRequestMessageError {
     EmptyAreaList,
     #[error("The connectome did not take the change")]
     ConnectomeEditFailed,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("This function is not implemented!")]
     NotImplemented,
@@ -1573,7 +1576,7 @@ define_request_message_category! {
                 CorticalAreaNotFound: "No cortical area has that ID",
                 NotAMemoryArea: "The cortical area is not a memory area. The learning of a connection is stopped on the connection",
                 ConnectomeEditFailed: "The connectome did not take the change",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+                EngineDamaged: "An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again",
             },
         },
         "Coord2d": {
