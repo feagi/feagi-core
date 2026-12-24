@@ -2,6 +2,8 @@
 
 use crate::runtimes::brain_server::agent_numbers::{AgentNumbers, AgentNumbersQuestion, AgentNumbersRequester};
 use crate::runtimes::brain_server::request_system::ReadHealthCheckFeagiRequestMessageResponse;
+use core::future::poll_fn;
+use core::task::Poll;
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_genome::genome_worker::genome_server::brain_summary::{BrainSummary, BrainSummaryQuestion, BrainSummaryRequester};
@@ -10,9 +12,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// How long a health check waits for the genome manager, which may be busy with an edit, and the worker that has the agents.
 /// After that it answers with the last numbers it got
 const MAX_WAIT_FOR_SUMMARY: Duration = Duration::from_millis(100);
-
-/// How long to sleep between two looks for the answer of the genome manager
-const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
 /// How many genomes were loaded since the start. Programs load everything again when it changes
 // TODO count them once a request can replace the genome
@@ -60,8 +59,8 @@ impl HealthReporter {
         }
     }
 
-    pub(crate) fn report(&mut self) -> ReadHealthCheckFeagiRequestMessageResponse {
-        self.refresh();
+    pub(crate) async fn report(&mut self) -> ReadHealthCheckFeagiRequestMessageResponse {
+        self.refresh().await;
         let state = match (self.genome_manager_is_gone, &self.newest) {
             (true, _) => GenomeState::Error,
             (false, None) => GenomeState::Loading,
@@ -108,7 +107,7 @@ impl HealthReporter {
     }
 
     /// Gets new numbers, unless they take too long
-    fn refresh(&mut self) {
+    async fn refresh(&mut self) {
         // An answer to an earlier check that gave up is as old as that check
         self.take_answer();
         self.take_agent_numbers();
@@ -125,14 +124,17 @@ impl HealthReporter {
         let mut waits_for_agents = matches!(asked, Ok(()) | Err(FeagiRequestResponseError::RequestAlreadyOpen));
         let mut waits_for_genome = true;
         let start = Instant::now();
-        loop {
+        poll_fn(|context| {
             waits_for_genome = waits_for_genome && !self.take_answer() && !self.genome_manager_is_gone;
             waits_for_agents = waits_for_agents && !self.take_agent_numbers();
             if !(waits_for_genome || waits_for_agents) || start.elapsed() >= MAX_WAIT_FOR_SUMMARY {
-                return;
+                return Poll::Ready(());
             }
-            std::thread::sleep(POLL_INTERVAL);
-        }
+            // Looking for a reply wakes nobody, and during a stop this worker sleeps until woken, so ask to be polled again
+            context.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await;
     }
 
     /// Whether there is nothing more to wait for
@@ -200,7 +202,7 @@ mod tests {
         let mut health = HealthReporter::new(requester, agents, SystemTime::now());
 
         let start = Instant::now();
-        let report = health.report();
+        let report = block_on_thread(health.report());
         assert!(start.elapsed() < MAX_WAIT_FOR_SUMMARY * 10, "waited {:?}", start.elapsed());
         assert_eq!((report.genome_state.as_str(), report.genome_loading), ("loading", true));
         assert_eq!(
@@ -215,7 +217,7 @@ mod tests {
 
         // The answer to the check that gave up counts as none for the next check, which asks again
         block_on_thread(responder.try_process_next(async |_| summary_with(3))).unwrap();
-        let report = health.report();
+        let report = block_on_thread(health.report());
         assert_eq!((report.genome_state.as_str(), report.genome_loading), ("loaded", false));
         assert_eq!(
             (report.genome_availability, report.brain_readiness, report.burst_engine),
@@ -229,7 +231,7 @@ mod tests {
         assert_eq!(report.feagi_session, session);
 
         block_on_thread(responder.try_process_next(async |_| summary_with(4))).unwrap();
-        assert_eq!(health.report().cortical_area_count, Some(4));
+        assert_eq!(block_on_thread(health.report()).cortical_area_count, Some(4));
     }
 
     #[test]
@@ -238,7 +240,7 @@ mod tests {
         let (agents, _) = create_agent_numbers_channels();
         let mut health = HealthReporter::new(requester, agents, SystemTime::now());
         drop(responder);
-        let report = health.report();
+        let report = block_on_thread(health.report());
         assert_eq!((report.genome_state.as_str(), report.genome_loading), ("error", false));
         assert_eq!(
             (report.genome_availability, report.brain_readiness, report.burst_engine),
