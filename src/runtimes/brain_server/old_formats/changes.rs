@@ -159,7 +159,7 @@ fn change(entry: &GenomeChange) -> Change<'_> {
 pub(super) fn page(reply: &ReadChangesFeagiRequestMessageResponse) -> Option<String> {
     serde_json::to_string(&Page {
         changes: reply.changes.iter().map(change).collect(),
-        latest_sequence: reply.latest_sequence,
+        latest_sequence: reply.latest_sequence.unwrap_or(0),
         oldest_available_sequence: reply.oldest_available_sequence,
         gap: reply.gap,
         has_more: reply.has_more,
