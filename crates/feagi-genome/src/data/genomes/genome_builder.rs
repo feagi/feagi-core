@@ -1267,7 +1267,6 @@ impl BrainRegionIDBuilder {
     }
 }
 
-mod classifier_checks;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
