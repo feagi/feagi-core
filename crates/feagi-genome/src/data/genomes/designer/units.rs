@@ -62,6 +62,8 @@ pub(crate) enum CreateCorticalUnitError<FIQ: FeagiIndexQuantization> {
         /// The memory areas that would forget for any area of the unit, each once
         forgetting: Vec<ForgettingMemoryArea>,
     },
+    #[error("The IDs given are not for the areas of the unit that are missing")]
+    IdsDontFit,
 }
 
 impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for CreateCorticalUnitError<FIQ> {
@@ -79,8 +81,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         place: NewUnitPlace,
         name: Option<&str>,
         memories: ResizeMemories,
+        ids: Option<&[(u8, CorticalIdentifier)]>,
     ) -> Result<UnitAreasMade, CreateCorticalUnitError<FIQ>> {
-        let result = self.create_cortical_unit_edit(request, place, name, memories).await;
+        let result = self.create_cortical_unit_edit(request, place, name, memories, ids).await;
         self.refresh_ports();
         result
     }
@@ -91,6 +94,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         place: NewUnitPlace,
         name: Option<&str>,
         memories: ResizeMemories,
+        ids: Option<&[(u8, CorticalIdentifier)]>,
     ) -> Result<UnitAreasMade, CreateCorticalUnitError<FIQ>> {
         use CreateCorticalUnitError as Error;
         if self.is_engine_damaged {
@@ -128,7 +132,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 .cortical_areas
                 .iter()
                 .find(|(_, (area, _))| area.unit_area.is_some_and(|other| other.occupies_same_place(&unit_area)));
+            // With IDs given, exactly the areas they are for are made, and the others are left as they are
+            let given = ids.map(|ids| ids.iter().find(|(area, _)| *area == unit_area.area()).map(|(_, id)| *id));
             if let Some((&id, (area, _))) = found {
+                match given {
+                    Some(Some(_)) => return Err(Error::IdsDontFit),
+                    Some(None) => continue,
+                    None => {}
+                }
                 let existing = area_size(area);
                 let existing_channels = area.get_unit_area().and_then(|existing| existing.channels());
                 // Channels that aren't known can't be said to differ
@@ -158,9 +169,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 return Err(Error::AreaTooLarge { area: unit_area.area() });
             }
             let spawning_request = new_area::spawning_request::<FIQ>(unit_area.role(), dimensions, new.firing_threshold());
-            let id = spawning_request
-                .roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD)
-                .map_err(CreateCorticalAreaError::from)?;
+            let id = match given {
+                Some(Some(id)) => id,
+                Some(None) => return Err(Error::IdsDontFit),
+                None => spawning_request.roll_valid_cortical_identifier(&CorticalIDInnerRNGSTD).map_err(CreateCorticalAreaError::from)?,
+            };
             if self.contains_cortical_area_id(&id) || new_areas.iter().any(|(other, _)| *other == id) {
                 return Err(CreateCorticalAreaError::CollidingCorticalID(id).into());
             }

@@ -21,7 +21,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     ReadVoxelNeuronsFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    CreateAmalgamationDestinationFeagiRequestMessageError,
+    ApplyChangeError, CreateAmalgamationDestinationFeagiRequestMessageError, ReadChangesFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::CreateResetFeagiRequestMessageError;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
@@ -183,6 +183,7 @@ without_data! {
         EditResetMappingWeightsFeagiRequestMessageError::EngineDamaged => 500,
     }
     // Genome
+    ReadChangesFeagiRequestMessageError {}
     CreateAmalgamationDestinationFeagiRequestMessageError {
         CreateAmalgamationDestinationFeagiRequestMessageError::Failed(_) => 500,
     }
@@ -286,6 +287,18 @@ enum SizeData<'a, Error: Serialize> {
     },
     #[serde(untagged)]
     AsIs(&'a Error),
+}
+
+impl WriteRefusal<ApplyChangeError> for OldFormats {
+    fn write(error: &ApplyChangeError) -> Refusal {
+        let status = match error {
+            ApplyChangeError::NotFound | ApplyChangeError::Taken | ApplyChangeError::Refused | ApplyChangeError::NothingToChange => 409,
+            // Not a conflict, as programs take one to mean that nothing was done
+            ApplyChangeError::PartlyMade | ApplyChangeError::EngineFailed => 500,
+            ApplyChangeError::NotImplemented => 501,
+        };
+        refusal(status, error, None::<&ApplyChangeError>)
+    }
 }
 
 impl WriteRefusal<CreateCustomCorticalAreaFeagiRequestMessageError> for OldFormats {

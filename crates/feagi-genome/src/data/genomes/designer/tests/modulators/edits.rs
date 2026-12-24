@@ -248,8 +248,7 @@ fn a_driver_that_a_modulator_made_goes_stays_and_changes_only_with_it() {
         GenomeObjectMetadata::new("Alone".to_string(), String::new()),
         Default::default(),
         root,
-        request,
-    ));
+        request, None));
     assert!(matches!(made, Err(CreateCorticalAreaError::DriverWithoutModulator(_))));
     assert_eq!(dump(&rig.designer), before);
     // Its other settings can change. This one makes it never fire, so the gate stays closed
@@ -428,7 +427,7 @@ fn a_copy_of_an_area_has_the_same_modulators_and_so_have_its_connections() {
         rig.run(0, before);
         let mut copy = |area, with_mappings| {
             let name = GenomeObjectMetadata::new("Copy".to_string(), String::new());
-            block_on_thread(rig.designer.clone_cortical_area(area, name, Default::default(), with_mappings)).unwrap()
+            block_on_thread(rig.designer.clone_cortical_area(area, name, Default::default(), with_mappings, None)).unwrap()
         };
         let (gated, held, clock) = (copy(it.gated, true), copy(it.held, true), copy(it.clock, false));
         assert_eq!(rig.designer.cortical_areas[&held].0.modulators, [it.hold]);
@@ -859,7 +858,7 @@ fn a_brain_whose_lists_can_not_be_put_back_stays_paused() {
 
 impl Rig {
     fn create(&mut self, name: &str, settings: ModulatorSettings, driver: Option<CorticalIdentifier>) -> Result<ModulatorID, EditError> {
-        block_on_thread(self.designer.create_modulator(name.to_string(), settings, driver))
+        block_on_thread(self.designer.create_modulator(name.to_string(), settings, driver, None))
     }
 
     fn change(&mut self, modulator: ModulatorID, settings: ModulatorSettings) -> Result<(), EditError> {

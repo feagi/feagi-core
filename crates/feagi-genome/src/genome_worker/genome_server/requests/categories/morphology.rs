@@ -11,7 +11,7 @@ use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys}
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MorphologyDefinition {
+pub struct MorphologyDefinition {
     /// Morphology name
     pub name: String,
     /// Morphology type (vectors, patterns, functions, composite)
@@ -26,7 +26,7 @@ pub(crate) struct MorphologyDefinition {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum MorphologyDefinitionParameters {
+pub enum MorphologyDefinitionParameters {
     #[serde(rename = "functions")]
     Functions(),
     #[serde(rename = "vectors")]

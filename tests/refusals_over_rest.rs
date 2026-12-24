@@ -94,6 +94,7 @@ define_request_message_category! {
         "T49": { path: "t49", description: "Refused", response: { ok: bool, }, error: region::CreateCloneFeagiRequestMessageError, },
         "T50": { path: "t50", description: "Refused", response: { ok: bool, }, error: stub_errors::LegacyStubError, },
         "T51": { path: "t51", description: "Refused", response: { ok: bool, }, error: FeagiUnexpectedError, },
+        "T52": { path: "t52", description: "Refused", response: { ok: bool, }, error: genome::ApplyChangeError, },
     },
 }
 
@@ -481,6 +482,13 @@ fn every_refusal() -> Vec<Refused> {
     add("t50", "stub_errors::LegacyStubError::NotImplemented", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::NotImplemented)));
     add("t51", "FeagiUnexpectedError::UnexpectedError", RefusalsResponses::ReadT51(Err(FeagiUnexpectedError::UnexpectedError)));
     add("t51", "FeagiUnexpectedError::NotImplemented", RefusalsResponses::ReadT51(Err(FeagiUnexpectedError::NotImplemented)));
+    add("t52", "genome::ApplyChangeError::NotImplemented", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NotImplemented)));
+    add("t52", "genome::ApplyChangeError::NotFound", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NotFound)));
+    add("t52", "genome::ApplyChangeError::Taken", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::Taken)));
+    add("t52", "genome::ApplyChangeError::Refused", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::Refused)));
+    add("t52", "genome::ApplyChangeError::NothingToChange", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NothingToChange)));
+    add("t52", "genome::ApplyChangeError::PartlyMade", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::PartlyMade)));
+    add("t52", "genome::ApplyChangeError::EngineFailed", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::EngineFailed)));
     refusals
 }
 

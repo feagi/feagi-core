@@ -19,6 +19,8 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
 use super::cortical_area::modulators_without_driver;
+use super::recording::{record_mapping, rules_now};
+use crate::genome_worker::genome_server::change_log::ChangeLog;
 use super::learning::{mapping_frozen, reset_mapping_weights, set_mapping_frozen};
 use super::learned_rule::{edit_learned_mapping, is_learned_edit, learned_pairs, learned_rule, settings_error};
 use super::memory_rule::{create_memory_input, memory_input_pairs, memory_input_rule, MEMORY_INPUT_RULE};
@@ -28,7 +30,8 @@ use crate::data::containers::modulator::ModulatorListError;
 
 pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalMappingRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph: &mut GenomeDesigner<FIQ>
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
 ) -> bool {
 
     responder.try_process_next(
@@ -102,7 +105,7 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                     CorticalMappingResponses::CreateMapping(Ok(CreateMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
                 }
                 CorticalMappingRequests::EditMappingProperties(m) => {
-                    CorticalMappingResponses::EditMappingProperties(edit_mapping_properties(graph, m).await)
+                    CorticalMappingResponses::EditMappingProperties(edit_and_record(graph, changes, m, None).await)
                 }
                 CorticalMappingRequests::EditMapping(_) => {
                     CorticalMappingResponses::EditMapping(Ok(EditMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
@@ -111,11 +114,46 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                 CorticalMappingRequests::EditPlasticityFrozen(m) => CorticalMappingResponses::EditPlasticityFrozen(set_mapping_frozen(graph, m).await),
                 CorticalMappingRequests::EditResetMappingWeights(m) => CorticalMappingResponses::EditResetMappingWeights(reset_mapping_weights(graph, m).await),
                 CorticalMappingRequests::DeleteMapping(m) => {
-                    CorticalMappingResponses::DeleteMapping(delete_mapping(graph, m).await)
+                    CorticalMappingResponses::DeleteMapping(delete_and_record(graph, changes, m).await)
                 }
             }
         }
     ).await.is_ok()
+}
+
+pub(super) async fn edit_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &EditMappingPropertiesFeagiRequestMessage,
+    twin: Option<CorticalIdentifier>,
+) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
+    let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
+    let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
+    let result = edit_mapping_properties(graph, request, twin).await;
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
+    }
+    result
+}
+
+pub(super) async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &DeleteMappingFeagiRequestMessage,
+) -> Result<DeleteMappingFeagiRequestMessageResponse, DeleteMappingFeagiRequestMessageError> {
+    let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
+    let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
+    let result = delete_mapping(graph, request).await;
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
+    }
+    result
 }
 
 /// Deletes the mapping from one area to another. A pair with no mapping is answered as a deleted one, as the old core does: it
@@ -152,6 +190,7 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
 async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &EditMappingPropertiesFeagiRequestMessage,
+    twin: Option<CorticalIdentifier>,
 ) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
@@ -162,7 +201,7 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     }
     // A memory area takes no other rule here
     if CSTProcessingMemory::owns_cortical_identifier(&destination) && request.mapping_string.iter().any(|rule| rule.morphology_id == MEMORY_INPUT_RULE) {
-        let applied = create_memory_input(graph, source, destination, &request.mapping_string).await?;
+        let applied = create_memory_input(graph, source, destination, &request.mapping_string, twin).await?;
         return Ok(edited_mapping(graph, request, source, destination, applied));
     }
     let rules = request.mapping_string.iter().map(|rule| new_mapping_rule(graph, source, destination, rule)).collect::<Result<Vec<NewMappingRule>, Error>>()?;
