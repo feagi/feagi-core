@@ -1,5 +1,5 @@
 //! A link a memory area makes while a brain runs. The engine keeps the links of each source in a list
-use crate::synapse_models::plasticity::SynapseLearning;
+use connectome_basis::synapse_models::plasticity::SynapseLearning;
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use serde::{Deserialize, Serialize};
 

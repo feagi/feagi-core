@@ -367,39 +367,40 @@ fn a_download_gives_the_binary_file() {
     read_genome(&bytes);
 }
 
-/// A save onto a pipe that nobody writes to never ends, as one onto a disk that stalls
+/// Opening a pipe or a device can wait forever, so neither is opened
 #[cfg(unix)]
 #[test]
-fn file_requests_leave_connections_free_while_a_save_stalls() {
-    let folder = std::env::temp_dir().join(format!("feagi-stalled-save-{}", std::process::id()));
+fn saving_refuses_at_once_what_is_not_a_normal_file() {
+    let folder = std::env::temp_dir().join(format!("feagi-not-a-file-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let pipe = folder.join("stalled.genome");
+    let pipe = folder.join("pipe.genome");
     assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let device = folder.join("device.genome");
+    std::os::unix::fs::symlink("/dev/null", &device).unwrap();
+    let notes = folder.join("notes.genome");
+    std::fs::write(&notes, "my notes").unwrap();
+    let notes_link = folder.join("notes-link.genome");
+    std::os::unix::fs::symlink(&notes, &notes_link).unwrap();
+    let real = folder.join("real.genome");
+    let real_link = folder.join("real-link.genome");
+
     let brain = Brain::start(essentials(), None);
     let address = brain.address;
-
-    let save = json!({ "file_path": pipe.to_str().unwrap() });
-    let saving = std::thread::spawn(move || call(address, "POST", "/v1/genome/save", Some(&save)));
-    std::thread::sleep(Duration::from_millis(200));
-    let waiting = std::thread::spawn(move || call(address, "GET", "/v1/genome/download", None));
-    std::thread::sleep(Duration::from_millis(200));
-
-    // More than there are connections
-    let more: Vec<_> = (0..8).map(|_| std::thread::spawn(move || call(address, "GET", "/v1/genome/download", None))).collect();
-    let start = Instant::now();
-    ok(address, "GET", "/v1/system/health_check", None);
-    assert!(start.elapsed() < Duration::from_secs(1), "health waited {:?}", start.elapsed());
-    for refused in more {
-        let (status, reply) = refused.join().unwrap();
-        assert_eq!((status, &reply["error"]), (503, &json!("FilesBusy")), "{reply}");
+    let save = move |target: PathBuf| {
+        let (reply, replied) = std::sync::mpsc::channel();
+        std::thread::spawn(move || reply.send(call(address, "POST", "/v1/genome/save", Some(&json!({ "file_path": target.to_str().unwrap() })))));
+        replied.recv_timeout(Duration::from_secs(10)).expect("the save did not answer")
+    };
+    for target in [&pipe, &device, &notes, &notes_link] {
+        let (status, reply) = save(target.clone());
+        assert_eq!((status, &reply["error"]), (400, &json!("WouldOverwriteAnotherFile")), "{} {reply}", target.display());
     }
-    assert!(!saving.is_finished() && !waiting.is_finished());
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "my notes");
 
-    // Lets the save go on. The pipe holds no genome file, so it is left as it is
-    drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap());
-    let (status, reply) = saving.join().unwrap();
-    assert_eq!((status, &reply["error"]), (400, &json!("WouldOverwriteAnotherFile")), "{reply}");
-    assert_eq!(waiting.join().unwrap().0, 200);
+    // The file worker goes on, and a link to a genome file is saved through
+    assert_eq!(save(real.clone()).0, 200);
+    std::os::unix::fs::symlink(&real, &real_link).unwrap();
+    assert_eq!(save(real_link).0, 200);
     brain.stop();
     std::fs::remove_dir_all(folder).unwrap();
 }
