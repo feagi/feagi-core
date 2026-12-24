@@ -79,7 +79,7 @@ fn changes_after(changes: &ChangeLog, since: u32, limit: Option<u32>) -> Result<
     let page = changes.since(since, limit);
     Ok(ReadChangesFeagiRequestMessageResponse {
         changes: page.changes,
-        latest_sequence: page.latest_sequence.unwrap_or(0),
+        latest_sequence: page.latest_sequence,
         oldest_available_sequence: page.oldest_available_sequence,
         gap: page.gap,
         has_more: page.has_more,
