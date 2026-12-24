@@ -9,9 +9,12 @@ use super::{area_words, as_sent, OldAreaEditRequestCategory, OldCalls};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     AmalgamationHistoryEntry, AmalgamationPendingSummary, CreateAmalgamationDestinationFeagiRequestMessageResponse,
 };
-use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentSummary, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
+use crate::runtimes::brain_server::request_agents::{
+    AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, AgentRegistrationResponses, AgentSummary, CreatedArea, RegisteredAgentsResponses,
+};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
@@ -24,12 +27,10 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     MorphologyResponses, RegionRequestCategory, RegionResponses,
 };
 use feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply, SentRequest};
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 impl OldCalls for OldAreaEditRequestCategory {}
-impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
 impl OldCalls for NetworkRequestCategory {
     fn write(response: NetworkResponses) -> RestReply<NetworkResponses> {
@@ -303,11 +304,61 @@ impl<'a> OldSummary<'a> {
         let sends = agent.has_sensors.then_some(["send_sensor_data", "sensory"]);
         let receives = agent.has_motors.then_some(["receive_motor_data", "motor"]);
         Self {
-            agent_name: &agent.agent_name,
+            agent_name: agent.agent_name.as_deref().unwrap_or(""),
             capabilities: sends.into_iter().chain(receives).flatten().map(|word| (word, true)).collect(),
             device_registrations: agent.units.as_ref().map(|units| registration(units, agent.as_sent.as_deref())),
         }
     }
+}
+
+#[derive(Serialize)]
+struct OldArea<'a> {
+    cortical_id: &'a str,
+    name: &'a str,
+}
+
+/// The old interface wrote an empty name for one that could not be read
+fn old_areas(created: &[CreatedArea]) -> Vec<OldArea<'_>> {
+    let old = created.iter().map(|area| OldArea {
+        cortical_id: &area.cortical_id,
+        name: area.name.as_deref().unwrap_or(""),
+    });
+    old.collect()
+}
+
+#[derive(Serialize)]
+struct OldRegister<'a> {
+    status: &'a str,
+    message: String,
+    success: bool,
+    created: Vec<OldArea<'a>>,
+}
+
+#[derive(Serialize)]
+struct OldImport<'a> {
+    success: bool,
+    message: String,
+    agent_id: &'a str,
+    created: Vec<OldArea<'a>>,
+}
+
+pub(super) fn agent_registration(response: AgentRegistrationResponses) -> RestReply<AgentRegistrationResponses> {
+    let body = match &response {
+        AgentRegistrationResponses::CreateRegister(Ok(reply)) => bare(&OldRegister {
+            status: "success",
+            message: format!("Agent '{}' registered", reply.agent_id),
+            success: true,
+            created: old_areas(&reply.created),
+        }),
+        AgentRegistrationResponses::CreateDeviceRegistrations(Ok(reply)) => bare(&OldImport {
+            success: true,
+            message: format!("Device registrations imported successfully for agent '{}'", reply.agent_id),
+            agent_id: &reply.agent_id,
+            created: old_areas(&reply.created),
+        }),
+        _ => None,
+    };
+    written(body, response)
 }
 
 #[derive(Serialize)]
@@ -327,10 +378,45 @@ pub(super) fn registered_agents(response: RegisteredAgentsResponses) -> RestRepl
                 .collect::<BTreeMap<_, _>>(),
         ),
         RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
-            device_registrations: registration(&reply.units, reply.as_sent.as_deref()),
+            device_registrations: registration(reply.units.as_deref().unwrap_or_default(), reply.as_sent.as_deref()),
             agent_id: &reply.agent_id,
         }),
         _ => None,
     };
     written(body, response)
+}
+
+/// The old interface named a source with a text, empty without a name
+#[derive(Serialize)]
+struct OldFrameStats<'a> {
+    source_id: &'a str,
+    frames_received: u32,
+    sequential_frames_received: u32,
+}
+
+impl<'a> OldFrameStats<'a> {
+    fn of(stats: &'a AgentFrameStats) -> Self {
+        Self {
+            source_id: stats.source_id.as_deref().unwrap_or(""),
+            frames_received: stats.frames_received,
+            sequential_frames_received: stats.sequential_frames_received,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OldSnapshot<'a> {
+    frame_stats: Vec<OldFrameStats<'a>>,
+}
+
+impl OldCalls for AgentInputRequestCategory {
+    fn write(response: AgentInputResponses) -> RestReply<AgentInputResponses> {
+        let body = match &response {
+            AgentInputResponses::ReadSensorSnapshotLast(Ok(reply)) => bare(&OldSnapshot {
+                frame_stats: reply.frame_stats.iter().map(OldFrameStats::of).collect(),
+            }),
+            _ => None,
+        };
+        written(body, response)
+    }
 }

@@ -247,7 +247,7 @@ fn register_over_rest(rest: SocketAddr, body: Value) -> std::thread::JoinHandle<
     std::thread::spawn(move || call(rest, "POST", "/v1/agent/register", Some(&body)))
 }
 
-/// That other REST calls are answered meanwhile can't be asked here, as the REST server serves one connection at a time
+/// Asks only that the agent is served, not that other REST calls are answered meanwhile
 #[test]
 fn an_agent_is_still_served_after_a_registration_over_rest() {
     let (zenoh, rest, worker) = start_rest_brain();
@@ -258,7 +258,7 @@ fn an_agent_is_still_served_after_a_registration_over_rest() {
     agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).unwrap();
     agent.send();
     assert_eq!(next_burst(&mut agent).refused, None);
-    agent.stop();
+    agent.disconnect();
     stop_brain(worker);
 }
 

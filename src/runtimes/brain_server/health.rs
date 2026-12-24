@@ -158,8 +158,11 @@ impl HealthReporter {
                 return;
             }
         }
-        // The same for the agents. If nobody can be asked, the last number stays
+        // The same for the agents. Once nobody can be asked, there is no number
         let asked = self.agents.try_start_request(AgentNumbersQuestion);
+        if !matches!(asked, Ok(()) | Err(FeagiRequestResponseError::RequestAlreadyOpen)) {
+            self.newest_agent_numbers = None;
+        }
         let mut waits_for_agents = matches!(asked, Ok(()) | Err(FeagiRequestResponseError::RequestAlreadyOpen));
         let mut waits_for_genome = true;
         let start = Instant::now();
@@ -184,7 +187,10 @@ impl HealthReporter {
                 self.newest_agent_numbers = Some(numbers);
                 true
             }
-            Err(_) => true,
+            Err(_) => {
+                self.newest_agent_numbers = None;
+                true
+            }
         }
     }
 
@@ -300,6 +306,20 @@ mod tests {
             let said = (state_name(genome_state(&summary)), engine_state_name(&summary), genome_num(&summary));
             assert_eq!(said, words, "{access:?} {is_saving} {brains_run}");
         }
+    }
+
+    #[test]
+    fn gives_no_number_of_agents_once_nobody_can_be_asked() {
+        let (requester, responder) = create_brain_summary_channels();
+        let (agents, agent_responder) = create_agent_numbers_channels();
+        let mut health = HealthReporter::new(requester, agents, SystemTime::now());
+        block_on_thread(health.report());
+        block_on_thread(responder.try_process_next(async |_| summary_with(1))).unwrap();
+        block_on_thread(agent_responder.try_process_next(async |_| AgentNumbers { connected: 2, hash: 7 })).unwrap();
+        assert_eq!(block_on_thread(health.report()).connected_agents, Some(2));
+        drop(agent_responder);
+        let report = block_on_thread(health.report());
+        assert_eq!((report.connected_agents, report.agent_data_hash), (None, None));
     }
 
     #[test]

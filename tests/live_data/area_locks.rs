@@ -99,7 +99,7 @@ fn areas_are_free_once_their_agent_stopped() {
     next_burst(&mut agent);
     brain.assert_stays_locked(&sensor);
     brain.assert_stays_locked(&motor);
-    agent.stop();
+    agent.disconnect();
     brain.assert_gets_free(&sensor);
     brain.assert_gets_free(&motor);
     brain.stop();
@@ -128,7 +128,7 @@ fn areas_are_free_once_the_link_of_their_agent_broke() {
             other => assert!(start.elapsed() < LIMIT, "{other:?} instead of the refusal"),
         }
     }
-    agent.stop();
+    agent.disconnect();
     brain.stop();
 }
 
@@ -140,12 +140,12 @@ fn an_area_stays_locked_until_the_last_agent_left() {
     let mut watching = FeagiAgent::new(network(brain.zenoh), id("watching"), &[count_motor()], SafeStop::LeftToController).unwrap();
     next_burst(&mut both);
     next_burst(&mut watching);
-    both.stop();
+    both.disconnect();
     // Only this one had the sensor, so its registration has ended once that is free
     brain.assert_gets_free(&sensor);
     brain.assert_stays_locked(&motor);
     next_burst(&mut watching);
-    watching.stop();
+    watching.disconnect();
     brain.assert_gets_free(&motor);
     brain.stop();
 }
@@ -161,9 +161,9 @@ fn a_replaced_agent_only_leaves_what_the_new_one_does_not_use() {
     brain.assert_gets_free(&sensor);
     brain.assert_stays_locked(&motor);
     // Says nothing about the second one, which is on another node
-    first.stop();
+    first.disconnect();
     brain.assert_stays_locked(&motor);
-    second.stop();
+    second.disconnect();
     brain.assert_gets_free(&motor);
     brain.stop();
 }
@@ -231,7 +231,7 @@ fn sensor_in_use(unit: u8) -> RegistrationRefusal {
     RegistrationRefusal::SensorInUse {
         unit,
         area: 0,
-        used_by: id("first"),
+        used_by: Some(id("first")),
     }
 }
 
@@ -251,7 +251,7 @@ fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
     assert_eq!(refused(&[count_motor(), proximity()]), sensor_in_use(1));
     assert_eq!(
         sensor_in_use(1).to_string(),
-        "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\""
+        "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\". Disconnect that agent first"
     );
 
     // A connection lost in between would show here
@@ -262,7 +262,7 @@ fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
     check_values(&mut first, &round_values(0));
 
     // What was refused holds nothing
-    first.stop();
+    first.disconnect();
     brain.assert_gets_free(&sensor);
     brain.assert_gets_free(&motor);
     brain.stop();
@@ -293,9 +293,9 @@ fn the_second_program_gets_the_sensor_once_the_first_stopped() {
     next_burst(&mut first);
     let mut second = new_agent(brain.zenoh, "second");
     wait_until_refused(&mut second);
-    first.stop();
+    first.disconnect();
     wait_until_connected(&mut second);
-    second.stop();
+    second.disconnect();
     brain.stop();
 }
 
@@ -309,8 +309,8 @@ fn the_second_program_gets_the_sensor_once_the_link_of_the_first_broke() {
     wait_until_refused(&mut second);
     relay.cut();
     wait_until_connected(&mut second);
-    first.stop();
-    second.stop();
+    first.disconnect();
+    second.disconnect();
     brain.stop();
 }
 
@@ -325,9 +325,9 @@ fn the_second_program_gets_the_sensor_once_the_first_was_replaced_without_it() {
     next_burst(&mut without_sensor);
     wait_until_connected(&mut second);
     next_burst(&mut without_sensor);
-    first.stop();
-    without_sensor.stop();
-    second.stop();
+    first.disconnect();
+    without_sensor.disconnect();
+    second.disconnect();
     brain.stop();
 }
 

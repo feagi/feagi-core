@@ -1,11 +1,12 @@
 //! The agent's loop. It never waits and reads no clock: it gets the brain frames and the time, and says what happened.
 //! Both ways in of [`super::FeagiAgent`] drive it
 
-use super::{AgentEvent, BurstReport, LostReason, UnitState};
+use super::{AgentEvent, BurstReport, LostReason, NotConfirmed, UnitState};
 use crate::connection::Registered;
 use crate::frames::{read_brain_frame, BrainHeader, BrainState, FrameAreas};
 use crate::keys::Key;
 use crate::motor_gate::{MotorGate, Slot};
+use crate::registry::is_newer;
 use core::ops::ControlFlow;
 use core::time::Duration;
 use std::time::Instant;
@@ -21,6 +22,9 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const KEPT_WHILE_SILENT: Duration = Duration::from_secs(2);
 
 const TIME_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(250);
+
+/// A value that has to arrive is sent again after this many bursts without it being used
+const SEND_AGAIN_AFTER_BURSTS: u32 = 5;
 
 pub(super) struct AgentLoop {
     pub(super) units: Vec<UnitState>,
@@ -211,4 +215,72 @@ fn silence_of(header: &BrainHeader, motor_rate_hz: Option<f32>) -> Duration {
     let between_frames = motor_rate_hz.and_then(|rate| Duration::try_from_secs_f32(rate.recip()).ok());
     let between = between_frames.map_or(between_bursts, |between| between.max(between_bursts));
     between.saturating_mul(SILENT_AFTER_BURSTS).max(MIN_SILENCE)
+}
+
+/// A sensor value that has to arrive: what the events say about it
+pub(super) struct Confirmation {
+    /// The newest frame that carried it, as given by `send`
+    pub(super) sent: Option<u32>,
+    bursts_waited: u32,
+}
+
+impl Confirmation {
+    pub(super) fn new(sent: Option<u32>) -> Self {
+        Self { sent, bursts_waited: 0 }
+    }
+
+    /// `Break` once it is known whether it arrived. Otherwise whether it has to be sent again
+    pub(super) fn take(&mut self, event: AgentEvent) -> ControlFlow<Result<BurstReport, NotConfirmed>, bool> {
+        match event {
+            AgentEvent::Burst(report) => {
+                if let (Some(sent), Some(used)) = (self.sent, report.newest_sensor_frame) {
+                    if used == sent || is_newer(used, sent) {
+                        return ControlFlow::Break(Ok(report));
+                    }
+                }
+                self.bursts_waited += 1;
+            }
+            AgentEvent::Connected => self.bursts_waited = SEND_AGAIN_AFTER_BURSTS,
+            AgentEvent::Lost(reason) => return ControlFlow::Break(Err(NotConfirmed::Lost(reason))),
+            AgentEvent::Nothing | AgentEvent::NotConnected(_) | AgentEvent::Paused => {}
+        }
+        let again = self.bursts_waited >= SEND_AGAIN_AFTER_BURSTS;
+        if again {
+            self.bursts_waited = 0;
+        }
+        ControlFlow::Continue(again)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn burst(newest_sensor_frame: Option<u32>) -> AgentEvent {
+        AgentEvent::Burst(BurstReport {
+            burst: 0,
+            newest_sensor_frame,
+            refused: None,
+            is_dead: false,
+            burst_period_us: 1000,
+        })
+    }
+
+    #[test]
+    fn a_value_is_sent_again_until_a_burst_used_it() {
+        let mut confirmation = Confirmation::new(Some(7));
+        for round in 0..2 {
+            for _ in 1..SEND_AGAIN_AFTER_BURSTS {
+                assert_eq!(confirmation.take(burst(Some(6))), ControlFlow::Continue(false), "round {round}");
+            }
+            assert_eq!(confirmation.take(burst(None)), ControlFlow::Continue(true), "round {round}");
+        }
+        assert_eq!(confirmation.take(AgentEvent::Nothing), ControlFlow::Continue(false));
+        assert_eq!(confirmation.take(AgentEvent::Connected), ControlFlow::Continue(true));
+        assert!(matches!(confirmation.take(burst(Some(8))), ControlFlow::Break(Ok(_))));
+        assert_eq!(
+            confirmation.take(AgentEvent::Lost(LostReason::Silence)),
+            ControlFlow::Break(Err(NotConfirmed::Lost(LostReason::Silence)))
+        );
+    }
 }

@@ -269,7 +269,7 @@ fn every_value_arrives_as_in_the_old_core() {
     // One value per burst takes 33.3 s. A busy computer may miss some bursts
     assert!(seconds < 60.0, "took {seconds} s");
 
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 
@@ -317,7 +317,7 @@ fn values_that_come_faster_than_bursts_do_not_pile_up() {
         let (middle, oldest) = (ages[ages.len() / 2], ages[ages.len() - 1]);
         println!("{per_second} per second: the value of a burst was {middle:?} old when its frame arrived, at most {oldest:?}");
         assert!(middle < Duration::from_millis(40), "values wait: {middle:?}");
-        agent.stop();
+        agent.disconnect();
     }
     stop_brain(brain);
 }
@@ -341,7 +341,7 @@ fn the_agent_can_stop_and_start() {
         let connected = start.elapsed();
         check_values(&mut agent, &round_values(round));
         if round % 2 == 0 {
-            agent.stop();
+            agent.disconnect();
         } else {
             // Without a word, like a program that ends
             drop(agent);
@@ -376,7 +376,7 @@ fn the_brain_can_stop_and_start() {
         assert!(matches!(lost, LostReason::BrainStopping | LostReason::Silence));
         println!("round {round}: connected after {connected:.1?}, then lost because of {lost:?}");
     }
-    agent.stop();
+    agent.disconnect();
 }
 
 enum RelayCommand {
@@ -486,11 +486,11 @@ fn the_link_can_break_and_come_back() {
             start.elapsed()
         );
     }
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 
-/// The same through [`FeagiAgent::next_event_until`], on a runtime with one thread
+/// The same through [`FeagiAgent::next_event_async`], on a runtime with one thread
 #[test]
 fn the_link_can_break_and_come_back_without_blocking() {
     let address = free_address();
@@ -506,7 +506,7 @@ fn the_link_can_break_and_come_back_without_blocking() {
         for round in 0..ROUNDS {
             let start = Instant::now();
             loop {
-                match agent.next_event_until(LIMIT, tokio::time::sleep).await {
+                match agent.next_event_async(LIMIT, tokio::time::sleep).await {
                     AgentEvent::Burst(_) => break,
                     _ => assert!(start.elapsed() < LIMIT, "round {round}: no burst"),
                 }
@@ -518,7 +518,7 @@ fn the_link_can_break_and_come_back_without_blocking() {
             relay.cut();
             let start = Instant::now();
             while !matches!(
-                agent.next_event_until(LIMIT, tokio::time::sleep).await,
+                agent.next_event_async(LIMIT, tokio::time::sleep).await,
                 AgentEvent::Lost(LostReason::Silence)
             ) {
                 assert!(start.elapsed() < LIMIT, "round {round}: the loss was not noticed");
@@ -528,8 +528,35 @@ fn the_link_can_break_and_come_back_without_blocking() {
             assert!(noticed < Duration::from_secs(1), "round {round}: only noticed after {noticed:?}");
             relay.mend();
         }
+        // Without a word, on the runtime's thread
+        drop(agent);
     });
-    agent.stop();
+    stop_brain(brain);
+}
+
+/// The same value again is confirmed as well, although nothing changed in it
+#[test]
+fn a_value_is_confirmed_without_blocking() {
+    let address = free_address();
+    let brain = start_brain(address);
+    let mut agent = new_agent(address, "careful");
+    agent.open_network().expect("the network");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        while !matches!(agent.next_event_async(LIMIT, tokio::time::sleep).await, AgentEvent::Burst(_)) {}
+        for round in 0..ROUNDS {
+            agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).expect("a value");
+            let report = agent.send_confirmed_async(LIMIT, tokio::time::sleep).await;
+            assert!(
+                report.is_ok_and(|report| report.newest_sensor_frame.is_some()),
+                "round {round}: {report:?}"
+            );
+        }
+    });
+    agent.disconnect();
     stop_brain(brain);
 }
 
@@ -653,7 +680,7 @@ fn wrong_messages_are_refused_and_harm_nothing() {
     let mut agent = new_agent(address, "right");
     next_burst(&mut agent);
     check_values(&mut agent, &round_values(0));
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 
@@ -714,8 +741,8 @@ fn a_second_agent_of_the_same_name_takes_over() {
     }
     assert!(matches!(first.next_event(Duration::from_secs(1)), AgentEvent::Nothing));
     check_values(&mut second, &round_values(0));
-    first.stop();
-    second.stop();
+    first.disconnect();
+    second.disconnect();
     stop_brain(brain);
 }
 
@@ -740,7 +767,7 @@ fn two_agents_get_the_same_motor_values() {
         }
         assert!(start.elapsed() < Duration::from_secs(2));
     }
-    sensing.stop();
-    watching.stop();
+    sensing.disconnect();
+    watching.disconnect();
     stop_brain(brain);
 }

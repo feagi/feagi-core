@@ -44,31 +44,31 @@ pub fn areas_bytes(voxels_of_areas: impl Iterator<Item = u64>) -> u64 {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
-    #[error("It ends too early")]
+    #[error("The data frame is incomplete")]
     TooShort = 1,
-    #[error("It goes on after its end, or is longer than any valid one")]
+    #[error("The data frame is too long")]
     TooLong = 2,
-    #[error("It is not a frame of this kind")]
+    #[error("The data frame is of another kind")]
     WrongKind = 3,
-    #[error("Its version is not supported")]
+    #[error("The version of the data frame is not supported")]
     WrongVersion = 4,
-    #[error("It is of another registration")]
+    #[error("The data frame belongs to an earlier connection of the agent")]
     WrongSession = 5,
-    #[error("A newer one, or the same one, came before")]
+    #[error("The data frame came twice, or after a newer one")]
     OldSequence = 6,
-    #[error("It has an area that was not registered")]
+    #[error("The data frame contains an area that was not registered")]
     UnknownArea = 7,
-    #[error("It has an area twice")]
+    #[error("The data frame contains the same area twice")]
     AreaTwice = 8,
-    #[error("It has an area with an encoding that is not supported")]
+    #[error("The data frame contains an area with an encoding that is not supported")]
     UnknownEncoding = 9,
-    #[error("It has a voxel outside of its area")]
+    #[error("The data frame contains a voxel outside of its area")]
     VoxelOutside = 10,
-    #[error("It has a strength that is not a number")]
+    #[error("The data frame contains a strength that is not a number")]
     BadStrength = 11,
-    #[error("It has a motor area, which only the brain sends")]
+    #[error("The data frame contains a motor area. Only the brain sends those")]
     WrongDirection = 12,
-    #[error("It was refused for a reason that is not known here")]
+    #[error("The data frame was refused for an unknown reason")]
     Unknown = 255,
 }
 
@@ -175,7 +175,7 @@ pub fn voxel_at(place: u32, size: [u32; 3]) -> Option<[u32; 3]> {
 
 /// The buffer has no room left for what was to be written
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("The buffer is too short for the frame")]
+#[error("The buffer is too short for the data frame")]
 pub struct BufferFull;
 
 /// Writes a frame into a buffer, area after area

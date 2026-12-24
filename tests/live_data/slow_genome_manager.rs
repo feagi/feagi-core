@@ -162,7 +162,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
     let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[count_motor()], SafeStop::LeftToController).unwrap();
     let events = std::thread::spawn(move || {
         let events: Vec<AgentEvent> = (0..3).map(|_| agent.next_event(LIMIT)).collect();
-        agent.stop();
+        agent.disconnect();
         events
     });
     let first = stand.next_of_kind(UnitAreasQuestionKind::Find);
@@ -205,15 +205,16 @@ fn a_dropped_attempt_leaves_nothing_behind() {
         let mut agent = FeagiAgent::new(network(address), id("impatient"), &[count_motor()], SafeStop::LeftToController).unwrap();
         agent.open_network().expect("the network");
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("a runtime");
-        let event = runtime.block_on(async {
+        runtime.block_on(async {
             for _ in 0..2 {
-                let attempt = agent.next_event_until(LIMIT, tokio::time::sleep);
+                let attempt = agent.next_event_async(LIMIT, tokio::time::sleep);
                 assert!(tokio::time::timeout(Duration::from_millis(700), attempt).await.is_err());
             }
-            agent.next_event_until(LIMIT, tokio::time::sleep).await
-        });
-        agent.stop();
-        event
+            let event = agent.next_event_async(LIMIT, tokio::time::sleep).await;
+            // The brain releases what the agent had, checked below
+            agent.disconnect_async().await;
+            event
+        })
     });
     let (mut asked, mut released) = (Vec::new(), Vec::new());
     while asked.len() < 3 || released.len() < 2 {
