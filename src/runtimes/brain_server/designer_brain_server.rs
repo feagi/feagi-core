@@ -1,3 +1,4 @@
+use crate::runtimes::brain_server::agent_numbers::create_agent_numbers_channels;
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::rest_registration::RestRegistration;
@@ -163,7 +164,9 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // System requests are answered by the brain server worker itself, which keeps the responder
         let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
-        let (agent_question_requesters, mut agent_questions) = create_agent_question_channels();
+        let (agent_question_requesters, agent_questions) = create_agent_question_channels();
+        let (agent_numbers_requester, agent_numbers_responder) = create_agent_numbers_channels();
+        let mut agent_questions = agent_questions.with_agent_numbers(agent_numbers_responder);
         let (registration_requester, registration_calls) = AgentRegistrationRequestCategory::spawn_alloc_requester_responser_pair(REGISTRATION_QUEUE_LENGTH);
         let rest_registration = RestRegistration {
             calls: registration_calls,
@@ -221,7 +224,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (command_requester, command_responder) = ChannelBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let handler = DesignerBrainServerCommandHandler {
             system: Some(system_responder),
-            health: HealthReporter::new(brain_summary_requester, started_at),
+            health: HealthReporter::new(brain_summary_requester, agent_numbers_requester, started_at),
             genome_manager,
             neural_processor,
             rest_server,

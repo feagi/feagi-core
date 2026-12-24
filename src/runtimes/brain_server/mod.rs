@@ -1,4 +1,6 @@
 #[cfg(feature = "std")]
+mod agent_numbers;
+#[cfg(feature = "std")]
 mod agent_store;
 #[cfg(feature = "std")]
 pub mod designer_brain_server;
