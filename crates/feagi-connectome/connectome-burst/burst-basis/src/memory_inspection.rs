@@ -1,11 +1,19 @@
-//! Read-only paged inspection of memory area memories, no pause or allocation. A memory is named by its never reused birth number, not its slot.
+//! Read-only inspection of what memory areas hold, by range, with no pause or allocation. A memory is named by its never reused birth number,
+//! not its slot
 
 use crate::connectome_editing::MemoryAreaReport;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use core::ops::Range;
 
-/// The most entries in one answer: memories, neurons or links
-pub const MOST_PER_MEMORY_PAGE: usize = 32;
+/// The most slots of a memory area whose memories one reply holds
+pub const MEMORIES_REPLY_CAPACITY: usize = 128;
+
+/// The most neurons of the pattern of a memory in one reply
+pub const MEMORY_NEURONS_REPLY_CAPACITY: usize = 256;
+
+/// The most places whose learned links one reply holds
+pub const MEMORY_LINKS_REPLY_CAPACITY: usize = 256;
 
 /// What was asked of one memory, or why there is no answer
 #[derive(Debug, Clone, PartialEq)]
@@ -31,26 +39,29 @@ pub struct MemoryReport {
     pub bursts_left: Option<u32>,
 }
 
-/// Asks what a memory area holds, with a page of its memories: the one recalled or formed most recently first. An area recalls or forms one
-/// memory per burst at the most, so no two have the same place
-#[derive(Debug, Clone, Copy)]
+/// Asks for the memories in a range of the slots of a memory area
+#[derive(Debug, Clone)]
 pub struct ConnectomeEditQueryMemories<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub skip: u32,
-    /// At most `MOST_PER_MEMORY_PAGE` are given
-    pub most: u32,
+    /// At most [`MEMORIES_REPLY_CAPACITY`] of them
+    pub slots: Range<FIQ::NeuronIndexCountQuant>,
 }
 
-/// The counts are of the same moment as the page
+/// The memories in a range of slots, in the order of their slots. A slot without a memory has no entry
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoriesPage {
+pub struct MemoriesInSlots {
+    /// Of the same moment as the memories
     pub area: MemoryAreaReport,
-    pub memories: heapless::Vec<MemoryReport, MOST_PER_MEMORY_PAGE>,
+    /// The area's own time in bursts, which wraps. It makes the ages in replies of different bursts comparable
+    pub clock: u32,
+    /// No slot from here on holds a memory
+    pub places: u32,
+    pub memories: heapless::Vec<MemoryReport, MEMORIES_REPLY_CAPACITY>,
 }
 
 /// None: there is no such area, or it is not a memory area
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectomeEditResultantQueryMemories(pub Option<MemoriesPage>);
+pub struct ConnectomeEditResultantQueryMemories(pub Option<MemoriesInSlots>);
 
 /// Asks about one memory
 #[derive(Debug, Clone, Copy)]
@@ -63,12 +74,14 @@ pub struct ConnectomeEditQueryMemory<FIQ: FeagiIndexQuantization> {
 pub struct ConnectomeEditResultantQueryMemory(pub MemoryAnswer<MemoryReport>);
 
 /// Asks which neurons of one source fired in the pattern of a memory
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ConnectomeEditQueryMemoryNeurons<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub birth_number: u32,
     pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub skip: u32,
+    /// Places among them, at most [`MEMORY_NEURONS_REPLY_CAPACITY`]. A fixed type: a neuron can have fired in several bursts, so their
+    /// number has no quantization type
+    pub neurons: Range<u32>,
 }
 
 /// A neuron that fired in the pattern of a memory
@@ -80,36 +93,37 @@ pub struct MemoryPatternNeuron {
     pub neuron: u32,
 }
 
-/// The earliest burst first, and the lowest neuron first in a burst
+/// The neurons in a range of places. Their order is not specified, and stays the same as long as the memory is there
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MemoryNeuronsPage {
-    /// All of them, not only those of the page. 0 also if the memory is older than the input from this source
-    pub total: u32,
-    pub neurons: heapless::Vec<MemoryPatternNeuron, MOST_PER_MEMORY_PAGE>,
+pub struct MemoryNeuronsInRange {
+    /// How many places there are. 0 also if the memory is older than the input from this source
+    pub places: u32,
+    pub neurons: heapless::Vec<MemoryPatternNeuron, MEMORY_NEURONS_REPLY_CAPACITY>,
 }
 
 /// None inside: the engine does not keep them for this source. It only does for a source with a twin, as it needs them to play the memory
 /// back. Of any other it keeps a fingerprint, from which the neurons can't be told
 #[derive(Debug, Clone, PartialEq)]
-pub struct ConnectomeEditResultantQueryMemoryNeurons(pub MemoryAnswer<Option<MemoryNeuronsPage>>);
+pub struct ConnectomeEditResultantQueryMemoryNeurons(pub MemoryAnswer<Option<MemoryNeuronsInRange>>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemoryLinkDirection {
-    /// From the memory to the other area
-    Outgoing,
-    /// From the memories of the other area to the memory
-    Incoming,
+/// Which links of a memory are asked for, at most [`MEMORY_LINKS_REPLY_CAPACITY`] places
+#[derive(Debug, Clone)]
+pub enum MemoryLinkRange<FIQ: FeagiIndexQuantization> {
+    /// From the memory to the other area, by their places among these links. Learning can add and free links between two bursts, which
+    /// moves the places of others. `u32`, as the engine counts learned links: they are kept apart from the synapses a quantization numbers
+    Outgoing(Range<u32>),
+    /// To the memory, by the slots of the other area that hold the memories they come from. A memory has one link to another at the most
+    Incoming(Range<FIQ::NeuronIndexCountQuant>),
 }
 
 /// Asks for the links of a memory in the learned mapping with one other area
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ConnectomeEditQueryMemoryLinks<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub birth_number: u32,
     /// May be the area itself
     pub other: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub direction: MemoryLinkDirection,
-    pub skip: u32,
+    pub links: MemoryLinkRange<FIQ>,
 }
 
 /// What is at the other end of a link
@@ -127,14 +141,14 @@ pub struct MemoryLink {
     pub weight: f32,
 }
 
-/// The strongest link first
+/// The links in a range of places. A place without a link, or with one to a memory that is gone, has no entry
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct MemoryLinksPage {
-    /// All of them, not only those of the page. A link to a memory that is gone is not counted
-    pub total: u32,
-    pub links: heapless::Vec<MemoryLink, MOST_PER_MEMORY_PAGE>,
+pub struct MemoryLinksInRange {
+    /// No place from here on has a link
+    pub places: u32,
+    pub links: heapless::Vec<MemoryLink, MEMORY_LINKS_REPLY_CAPACITY>,
 }
 
 /// Empty also if there is no learned mapping with the other area
 #[derive(Debug, Clone, PartialEq)]
-pub struct ConnectomeEditResultantQueryMemoryLinks(pub MemoryAnswer<MemoryLinksPage>);
+pub struct ConnectomeEditResultantQueryMemoryLinks(pub MemoryAnswer<MemoryLinksInRange>);

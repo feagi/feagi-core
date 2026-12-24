@@ -4,27 +4,54 @@ use super::area_removal_tests::{Brain, Kind};
 use super::learned_links_tests::{learned, links, memories, props, quiet, scene, tick, two_memories, MemorySpec, MEM, MEM2, ORD, TWIN, UP, UP2};
 use super::plastic_synapses_tests::Fiq;
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};
+use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::memory_inspection::{
-    ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoriesPage,
-    MemoryAnswer, MemoryLinkDirection, MemoryLinkEnd, MemoryLinksPage, MemoryNeuronsPage, MemoryReport, MOST_PER_MEMORY_PAGE,
+    ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoriesInSlots,
+    MemoryAnswer, MemoryLinkEnd, MemoryLinkRange, MemoryLinksInRange, MemoryNeuronsInRange, MemoryReport, MEMORIES_REPLY_CAPACITY,
+    MEMORY_LINKS_REPLY_CAPACITY, MEMORY_NEURONS_REPLY_CAPACITY,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use core::cmp::Reverse;
+use core::ops::Range;
 use feagi_basis::parallelism::block_on_thread;
 
-const PAGE: u32 = MOST_PER_MEMORY_PAGE as u32;
+const FULL: u32 = MEMORIES_REPLY_CAPACITY as u32;
+
+/// Which way the links go that are asked for
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Out,
+    In,
+}
+
+/// Slots, or places of links and neurons. Written out, so that a test can also ask for one that ends before it starts
+fn range(start: u32, end: u32) -> Range<u32> {
+    Range { start, end }
+}
+
+fn try_ask(brain: &mut Brain, query: ConnectomeEditEnum<Fiq>) -> Result<ConnectomeEditResultantEnum<Fiq>, ConnectomeEditError<Fiq>> {
+    assert!(!query.pauses_bursting());
+    block_on_thread(brain.engine.run_connectome_edit(query))
+}
 
 fn ask(brain: &mut Brain, query: ConnectomeEditEnum<Fiq>) -> ConnectomeEditResultantEnum<Fiq> {
-    assert!(!query.pauses_bursting());
-    match block_on_thread(brain.engine.run_connectome_edit(query)) {
+    match try_ask(brain, query) {
         Ok(answer) => answer,
         Err(error) => panic!("{error}"),
     }
 }
 
-fn page(brain: &mut Brain, area: usize, skip: u32, most: u32) -> Option<MemoriesPage> {
+/// How long the range of a query was, which the engine must refuse
+fn refused(brain: &mut Brain, query: ConnectomeEditEnum<Fiq>) -> u32 {
+    match try_ask(brain, query) {
+        Err(ConnectomeEditError::MemoryRangeTooLong(asked)) => asked,
+        _ => panic!("not refused"),
+    }
+}
+
+fn in_slots(brain: &mut Brain, area: usize, slots: Range<u32>) -> Option<MemoriesInSlots> {
     let area = brain.area(area);
-    match ask(brain, ConnectomeEditQueryMemories { area, skip, most }.into()) {
+    match ask(brain, ConnectomeEditQueryMemories { area, slots }.into()) {
         ConnectomeEditResultantEnum::QueryMemories(answer) => answer.0,
         _ => panic!("the engine answered with something else"),
     }
@@ -38,12 +65,12 @@ fn memory(brain: &mut Brain, area: usize, birth_number: u32) -> MemoryAnswer<Mem
     }
 }
 
-fn neurons(brain: &mut Brain, area: usize, birth_number: u32, source: usize, skip: u32) -> MemoryAnswer<Option<MemoryNeuronsPage>> {
+fn neurons(brain: &mut Brain, area: usize, birth_number: u32, source: usize, places: Range<u32>) -> MemoryAnswer<Option<MemoryNeuronsInRange>> {
     let query = ConnectomeEditQueryMemoryNeurons {
         area: brain.area(area),
         birth_number,
         source: brain.area(source),
-        skip,
+        neurons: places,
     };
     match ask(brain, query.into()) {
         ConnectomeEditResultantEnum::QueryMemoryNeurons(answer) => answer.0,
@@ -56,15 +83,17 @@ fn linked(
     area: usize,
     birth_number: u32,
     other: usize,
-    direction: MemoryLinkDirection,
-    skip: u32,
-) -> MemoryAnswer<MemoryLinksPage> {
+    way: Way,
+    places: Range<u32>,
+) -> MemoryAnswer<MemoryLinksInRange> {
     let query = ConnectomeEditQueryMemoryLinks {
         area: brain.area(area),
         birth_number,
         other: brain.area(other),
-        direction,
-        skip,
+        links: match way {
+            Way::Out => MemoryLinkRange::Outgoing(places),
+            Way::In => MemoryLinkRange::Incoming(places),
+        },
     };
     match ask(brain, query.into()) {
         ConnectomeEditResultantEnum::QueryMemoryLinks(answer) => answer.0,
@@ -79,17 +108,25 @@ fn found<T: core::fmt::Debug>(answer: MemoryAnswer<T>) -> T {
     }
 }
 
-/// Everything there is, page by page
-fn all_links(brain: &mut Brain, area: usize, birth: u32, other: usize, direction: MemoryLinkDirection) -> Vec<(MemoryLinkEnd, f32)> {
+/// Every link there is, asked for `step` places at a time, the strongest first
+fn all_links(brain: &mut Brain, area: usize, birth: u32, other: usize, way: Way, step: u32) -> Vec<(MemoryLinkEnd, f32)> {
     let mut all = Vec::new();
+    let mut start = 0;
     loop {
-        let page = found(linked(brain, area, birth, other, direction, all.len() as u32));
-        if page.links.is_empty() {
-            assert_eq!(all.len(), page.total as usize);
-            return all;
+        let reply = found(linked(brain, area, birth, other, way, range(start, start + step)));
+        assert!(reply.links.len() <= step as usize, "more links than places");
+        all.extend(reply.links.iter().map(|link| (link.other_end, link.weight)));
+        start += step;
+        if start >= reply.places {
+            assert!(found(linked(brain, area, birth, other, way, range(start, start + step))).links.is_empty());
+            break;
         }
-        all.extend(page.links.iter().map(|link| (link.other_end, link.weight)));
     }
+    let place = |end: MemoryLinkEnd| match end {
+        MemoryLinkEnd::Memory(place) | MemoryLinkEnd::Neuron(place) => place,
+    };
+    all.sort_by(|a, b| b.1.total_cmp(&a.1).then(place(a.0).cmp(&place(b.0))));
+    all
 }
 
 /// How many memories the area ever formed: the birth numbers up to there are known
@@ -98,7 +135,7 @@ fn memories_formed(brain: &mut Brain, area: usize) -> usize {
 }
 
 #[test]
-fn a_list_has_the_memory_recalled_or_formed_last_first_with_its_ages() {
+fn the_memories_in_a_range_of_slots_come_with_their_ages() {
     let mut brain = scene(MemorySpec {
         lifespan: 20,
         threshold: 21,
@@ -110,15 +147,15 @@ fn a_list_has_the_memory_recalled_or_formed_last_first_with_its_ages() {
         tick(&mut brain, &[(UP, neuron)]);
         quiet(&mut brain, 2);
     }
-    let first = page(&mut brain, MEM, 0, PAGE).unwrap();
-    assert_eq!((first.area.memories, first.area.long_term), (3, 1));
+    let first = in_slots(&mut brain, MEM, 0..FULL).unwrap();
+    assert_eq!((first.area.memories, first.area.long_term, first.places), (3, 1, 3));
     let rows: Vec<_> = first
         .memories
         .iter()
         .map(|m| (m.birth_number, m.recalls, m.bursts_left.is_none()))
         .collect();
-    assert_eq!(rows, [(0, 2, true), (2, 0, false), (1, 0, false)]);
-    let [recalled, newest, older] = [0, 1, 2].map(|at| first.memories[at]);
+    assert_eq!(rows, [(0, 2, true), (1, 0, false), (2, 0, false)]);
+    let [recalled, older, newest] = [0, 1, 2].map(|at| first.memories[at]);
     assert_eq!(recalled.since_formed - recalled.since_last_recall.unwrap(), 10);
     assert_eq!((newest.since_last_recall, older.since_last_recall), (None, None));
     assert_eq!(
@@ -127,8 +164,10 @@ fn a_list_has_the_memory_recalled_or_formed_last_first_with_its_ages() {
     );
     assert_eq!(newest.bursts_left.unwrap() - older.bursts_left.unwrap(), 3);
 
+    let clock = first.clock;
     // A burst later all are one older, and it is there for exactly the bursts that it had left
     quiet(&mut brain, 1);
+    assert_eq!(in_slots(&mut brain, MEM, 0..1).unwrap().clock, clock + 1);
     let next = found(memory(&mut brain, MEM, 1));
     assert_eq!(
         (next.since_formed, next.bursts_left),
@@ -144,7 +183,7 @@ fn a_list_has_the_memory_recalled_or_formed_last_first_with_its_ages() {
 }
 
 #[test]
-fn pages_fit_together_and_agree_with_the_engine() {
+fn ranges_of_slots_fit_together_and_agree_with_the_engine() {
     let mut brain = scene(MemorySpec {
         depth: 2,
         slots: 256,
@@ -158,31 +197,54 @@ fn pages_fit_together_and_agree_with_the_engine() {
         let fires: Vec<_> = (0..4).filter(|neuron| random >> neuron & 1 == 1).map(|neuron| (UP, neuron)).collect();
         tick(&mut brain, &fires);
     }
-    let mut held: Vec<u32> = memories(&brain, MEM).iter().map(|(_, birth, _)| *birth).collect();
-    assert!(held.len() > 2 * MOST_PER_MEMORY_PAGE, "{} memories", held.len());
-    for most in [1, 7, PAGE, 1000] {
+    let mut held = memories(&brain, MEM);
+    held.sort_unstable_by_key(|(slot, _, _)| *slot);
+    let births: Vec<u32> = held.iter().map(|(_, birth, _)| *birth).collect();
+    assert!(births.len() > MEMORIES_REPLY_CAPACITY, "{} memories", births.len());
+    for step in [1, 7, FULL] {
         let mut all: Vec<MemoryReport> = Vec::new();
-        loop {
-            let page = page(&mut brain, MEM, all.len() as u32, most).unwrap();
-            assert_eq!(page.area.memories as usize, held.len());
-            assert!(page.memories.len() <= most as usize);
-            if page.memories.is_empty() {
-                break;
-            }
-            all.extend(page.memories.iter().copied());
+        for start in (0..256).step_by(step as usize) {
+            let reply = in_slots(&mut brain, MEM, start..start + step).unwrap();
+            assert_eq!(reply.area.memories as usize, births.len());
+            assert!(reply.places as usize >= births.len() && reply.places <= 256);
+            assert!(start < reply.places || reply.memories.is_empty());
+            all.extend(reply.memories.iter().copied());
         }
-        let age = |memory: &MemoryReport| memory.since_last_recall.unwrap_or(memory.since_formed);
-        assert!(all.windows(2).all(|pair| age(&pair[0]) < age(&pair[1])));
         for report in &all {
             assert_eq!(found(memory(&mut brain, MEM, report.birth_number)), *report);
         }
-        let mut listed: Vec<u32> = all.iter().map(|memory| memory.birth_number).collect();
-        listed.sort_unstable();
-        held.sort_unstable();
-        assert_eq!(listed, held);
+        assert_eq!(all.iter().map(|memory| memory.birth_number).collect::<Vec<_>>(), births);
     }
-    assert!(page(&mut brain, MEM, u32::MAX, PAGE).unwrap().memories.is_empty());
-    assert!(page(&mut brain, MEM, 0, 0).unwrap().memories.is_empty());
+    for nothing in [range(0, 0), range(7, 3), range(u32::MAX - 1, u32::MAX)] {
+        assert!(in_slots(&mut brain, MEM, nothing).unwrap().memories.is_empty());
+    }
+}
+
+#[test]
+fn a_range_longer_than_a_reply_is_refused() {
+    let mut brain = scene(MemorySpec::plain());
+    learned(&mut brain, MEM, MEM, props(3, 1, 3, 1, PlasticityMode::CoFiring));
+    tick(&mut brain, &[(UP, 0)]);
+    quiet(&mut brain, 1);
+    let (area, source) = (brain.area(MEM), brain.area(UP));
+    let too_long = FULL + 1;
+    assert_eq!(refused(&mut brain, ConnectomeEditQueryMemories { area, slots: 0..too_long }.into()), too_long);
+    let too_long = MEMORY_NEURONS_REPLY_CAPACITY as u32 + 1;
+    let query = ConnectomeEditQueryMemoryNeurons { area, birth_number: 0, source, neurons: 0..too_long };
+    assert_eq!(refused(&mut brain, query.into()), too_long);
+    let too_long = MEMORY_LINKS_REPLY_CAPACITY as u32 + 1;
+    for links in [MemoryLinkRange::Outgoing(0..too_long), MemoryLinkRange::Incoming(0..too_long)] {
+        let query = ConnectomeEditQueryMemoryLinks { area, birth_number: 0, other: area, links };
+        assert_eq!(refused(&mut brain, query.into()), too_long);
+    }
+}
+
+/// Every edit has room for the largest reply, so a reply that grows is noticed here
+#[test]
+fn a_reply_stays_small() {
+    let size = size_of::<ConnectomeEditResultantEnum<Fiq>>();
+    println!("{size} bytes, {} of them memories", size_of::<MemoriesInSlots>());
+    assert!(size <= 4096, "{size} bytes");
 }
 
 /// Another memory takes the place of the first
@@ -206,17 +268,16 @@ fn a_forgotten_memory_is_never_taken_for_the_one_in_its_place() {
         [(0, 1)]
     );
     found(memory(&mut brain, MEM, 1));
-    let out = MemoryLinkDirection::Outgoing;
     assert_eq!(memory(&mut brain, MEM, 0), MemoryAnswer::Forgotten);
-    assert_eq!(neurons(&mut brain, MEM, 0, UP, 0), MemoryAnswer::Forgotten);
-    assert_eq!(linked(&mut brain, MEM, 0, MEM, out, 0), MemoryAnswer::Forgotten);
+    assert_eq!(neurons(&mut brain, MEM, 0, UP, 0..1), MemoryAnswer::Forgotten);
+    assert_eq!(linked(&mut brain, MEM, 0, MEM, Way::Out, 0..1), MemoryAnswer::Forgotten);
     assert_eq!(memory(&mut brain, MEM, 2), MemoryAnswer::NeverFormed);
     assert_eq!(memory(&mut brain, MEM, u32::MAX), MemoryAnswer::NeverFormed);
 
     assert_eq!(memory(&mut brain, UP, 0), MemoryAnswer::NotMemoryArea);
-    assert_eq!(neurons(&mut brain, UP, 0, UP, 0), MemoryAnswer::NotMemoryArea);
-    assert_eq!(linked(&mut brain, UP, 0, MEM, out, 0), MemoryAnswer::NotMemoryArea);
-    assert!(page(&mut brain, UP, 0, PAGE).is_none());
+    assert_eq!(neurons(&mut brain, UP, 0, UP, 0..1), MemoryAnswer::NotMemoryArea);
+    assert_eq!(linked(&mut brain, UP, 0, MEM, Way::Out, 0..1), MemoryAnswer::NotMemoryArea);
+    assert!(in_slots(&mut brain, UP, 0..FULL).is_none());
 }
 
 #[test]
@@ -242,17 +303,18 @@ fn a_memory_tells_which_neurons_it_saw_where_the_engine_keeps_them() {
     let mut seen = Vec::new();
     for birth in births {
         let mut rows = Vec::new();
-        loop {
-            let page = found(neurons(&mut brain, MEM, birth, UP, rows.len() as u32)).unwrap();
-            if page.neurons.is_empty() {
-                assert_eq!(page.total as usize, rows.len());
+        for start in (0..).step_by(7) {
+            let reply = found(neurons(&mut brain, MEM, birth, UP, start..start + 7)).unwrap();
+            rows.extend(reply.neurons.iter().map(|seen| (seen.bursts_before_last, seen.neuron)));
+            if start >= reply.places {
+                assert_eq!(reply.places as usize, rows.len());
                 break;
             }
-            rows.extend(page.neurons.iter().map(|seen| (seen.bursts_before_last, seen.neuron)));
         }
+        rows.sort_unstable_by_key(|(before, neuron)| (Reverse(*before), *neuron));
         seen.push(rows);
         // A source without a twin
-        assert_eq!(neurons(&mut brain, MEM, birth, UP2, 0), MemoryAnswer::Found(None));
+        assert_eq!(neurons(&mut brain, MEM, birth, UP2, 0..1), MemoryAnswer::Found(None));
     }
     assert!(seen.contains(&expected), "{seen:?}");
 }
@@ -291,7 +353,7 @@ fn a_memory_tells_its_links_both_ways_and_none_to_a_memory_that_is_gone() {
             wanted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
             let wanted: Vec<_> = wanted.into_iter().map(|(birth, weight)| (MemoryLinkEnd::Memory(birth), weight)).collect();
             outgoing += wanted.len();
-            assert_eq!(all_links(&mut brain, MEM, *birth, MEM2, MemoryLinkDirection::Outgoing), wanted);
+            assert_eq!(all_links(&mut brain, MEM, *birth, MEM2, Way::Out, 3), wanted);
 
             let mut wanted: Vec<_> = to_neurons.iter().filter(|row| row.1 == *birth).map(|row| (row.2, row.4)).collect();
             wanted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -299,14 +361,16 @@ fn a_memory_tells_its_links_both_ways_and_none_to_a_memory_that_is_gone() {
                 .into_iter()
                 .map(|(neuron, weight)| (MemoryLinkEnd::Neuron(neuron), weight))
                 .collect();
-            assert_eq!(all_links(&mut brain, MEM, *birth, ORD, MemoryLinkDirection::Outgoing), wanted);
-            assert!(all_links(&mut brain, MEM, *birth, MEM2, MemoryLinkDirection::Incoming).is_empty());
+            assert_eq!(all_links(&mut brain, MEM, *birth, ORD, Way::Out, 1), wanted);
+            assert!(all_links(&mut brain, MEM, *birth, MEM2, Way::In, 5).is_empty());
         }
         for (_, birth, _) in &alive {
             let mut wanted: Vec<_> = rows.iter().filter(|row| row.3 == *birth).map(|row| (row.1, row.4)).collect();
             wanted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
             let wanted: Vec<_> = wanted.into_iter().map(|(birth, weight)| (MemoryLinkEnd::Memory(birth), weight)).collect();
-            assert_eq!(all_links(&mut brain, MEM2, *birth, MEM, MemoryLinkDirection::Incoming), wanted);
+            assert_eq!(all_links(&mut brain, MEM2, *birth, MEM, Way::In, 5), wanted);
+            // A memory has one link to another at the most, so a slot never gives two
+            assert_eq!(all_links(&mut brain, MEM2, *birth, MEM, Way::In, 1), wanted);
         }
     }
     assert!(outgoing > 100, "{outgoing} links seen");
@@ -323,14 +387,14 @@ fn looking_changes_nothing() {
     let mut memories_seen = 0;
     for _ in 0..60 {
         assert_eq!(asked.run(1), left_alone.run(1));
-        let listed = page(&mut asked, FIRST, 0, PAGE).unwrap();
+        let listed = in_slots(&mut asked, FIRST, 0..FULL).unwrap();
         for report in &listed.memories {
             memories_seen += 1;
-            found(neurons(&mut asked, FIRST, report.birth_number, SOURCE, 0)).unwrap();
+            found(neurons(&mut asked, FIRST, report.birth_number, SOURCE, 0..MEMORY_NEURONS_REPLY_CAPACITY as u32)).unwrap();
             for other in [ORDINARY, SECOND] {
-                all_links(&mut asked, FIRST, report.birth_number, other, MemoryLinkDirection::Outgoing);
+                all_links(&mut asked, FIRST, report.birth_number, other, Way::Out, MEMORY_LINKS_REPLY_CAPACITY as u32);
             }
-            all_links(&mut asked, FIRST, report.birth_number, SECOND, MemoryLinkDirection::Incoming);
+            all_links(&mut asked, FIRST, report.birth_number, SECOND, Way::In, MEMORY_LINKS_REPLY_CAPACITY as u32);
         }
         assert_eq!(asked.state(), left_alone.state());
     }
