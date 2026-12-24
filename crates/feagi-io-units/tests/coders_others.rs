@@ -131,10 +131,10 @@ fn servo_tells_which_area_fired_and_how_far_it_stepped() {
     assert_eq!((fired(&run.states[0]), run.states[0].step()), ((false, false, true), 0.0));
     run.decode(&l, &[(0, 0)], &[], &[]);
     assert_eq!((fired(&run.states[0]), run.states[0].step()), ((true, false, false), 0.0));
-    let before = run.states[0].target();
-    run.decode(&l, &[], &[(1, 0)], &[]);
+    // At the end of the range the target stays, and the step is still told
+    run.decode(&l, &[], &[(0, 0)], &[]);
     assert_eq!(fired(&run.states[0]), (false, true, false));
-    assert_eq!(run.states[0].step(), run.states[0].target() - before);
+    assert_eq!((run.states[0].target(), run.states[0].step()), (1.0, 0.1));
     run.decode(&l, &[], &[], &[]);
     assert_eq!((fired(&run.states[0]), run.states[0].step()), ((false, false, false), 0.0));
 }
