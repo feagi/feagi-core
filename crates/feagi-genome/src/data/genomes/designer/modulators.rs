@@ -338,7 +338,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let metadata = GenomeObjectMetadata::new(name.clone(), String::new());
             let root = self.root_brain_region.0.hierarchy.root_id;
             let neurogenesis = request.export_internal_neurogenesis();
-            let container = CorticalAreaContainer::new(metadata, Default::default(), root, neurogenesis, None, None, Vec::new());
+            let container = CorticalAreaContainer::new(metadata, Default::default(), root, neurogenesis, None, Vec::new());
             result = self.insert_cortical_area(area, container).await;
         }
         if result.is_ok() {

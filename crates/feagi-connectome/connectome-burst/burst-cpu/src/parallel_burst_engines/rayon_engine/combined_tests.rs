@@ -7,14 +7,15 @@ use super::plastic_synapses_tests::{
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum, ConnectomeEditTimeBudget};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use super::leak_regulation_tests::{leak_edit, neuron_state};
 use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat};
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
@@ -315,12 +316,12 @@ fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neur
         gain: 0.1,
         min: 0.0,
         max: 0.5,
-        update_every_n_bursts: 1,
-        arm_bursts: 1,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 1.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.001,
-        leak_levels: 2,
-        counter_timeout_bursts: 1,
+        leak_levels: 2.0,
+        counter_timeout_bursts: 1.0,
     };
     let mut engine = new_engine();
     let input = add_area(&mut engine, 1, INPUT);
@@ -332,8 +333,8 @@ fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neur
         properties.snooze_period = Period::new(SNOOZE as f32);
     });
     connect(&mut engine, (input, 1), (area, 1));
-    let settings = Some(LeakRegulationSettings { constant_leak: CONSTANT_LEAK, homeostat: Some(homeostat) });
-    edit(&mut engine, ConnectomeReshapeStepLeakRegulationSet { area, settings }.into());
+    let step = leak_edit(&engine.rayon_data, area, CONSTANT_LEAK, Some(homeostat));
+    edit(&mut engine, step.into());
 
     // The same by hand: the neuron decides, then its homeostat takes that in, then it leaks, then it gets its input
     let homeostat = leak_homeostat(&homeostat, LEAK).unwrap();
@@ -341,6 +342,8 @@ fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neur
     let mut leak = LEAK;
     let (mut charge, mut fires_in_a_row, mut rest) = (0.0f32, 0, 0);
     let mut number_rests = 0;
+    // The engine's state takes a burst in before the next one, so it is that of the burst before
+    let mut held = (0.0, LEAK);
     for burst in 1..=80 {
         let is_resting = rest > 0;
         let fires = !is_resting && charge >= 1.0;
@@ -359,8 +362,8 @@ fn a_leak_that_tunes_itself_counts_the_bursts_in_which_a_fire_limit_makes_a_neur
         fire(&mut engine, &input, 0);
         run_burst(&mut engine);
         assert_eq!(!fired(&engine, area).is_empty(), fires, "burst {burst}");
-        let state = engine.rayon_data.leak_regulation.neuron_state(area.quant_to_usize(), 0);
-        assert_eq!(state, Some((neuron.average, leak)), "burst {burst}");
+        assert_eq!(neuron_state(&engine.rayon_data, area, 0), Some(held), "burst {burst}");
+        held = (neuron.average.deref(), leak);
     }
     assert!(number_rests > 30, "it rests often: {number_rests}");
     assert_ne!(leak, LEAK, "its leak moved");

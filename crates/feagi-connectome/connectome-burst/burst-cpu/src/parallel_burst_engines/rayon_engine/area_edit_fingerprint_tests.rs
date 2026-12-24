@@ -1,6 +1,6 @@
 //! Area removal and resize must give bit for bit the recorded `state` (from before multi-area resize). Rewrite it only for intended changes.
 
-use super::area_removal_tests::{id, world, Brain, Kind};
+use super::area_removal_tests::{id, world, Brain, BrainState, Kind};
 use core::fmt::Debug;
 
 #[derive(Clone, Copy, Debug)]
@@ -12,10 +12,27 @@ enum Edit {
 /// FNV-1a of the text of a value, in which two decimals only look the same if their bits are
 fn add_to(fingerprint: &mut u64, value: &impl Debug) {
     // The numbers below were written down under the memory model's former type names, which the text holds
-    let text = format!("{value:?}").replace("FeagiLegacyMemory", "MemoryFireHashing").replace("feagi_legacy_memory", "memory_fire_hashing");
+    let mut text = format!("{value:?}").replace("FeagiLegacyMemory", "MemoryFireHashing").replace("feagi_legacy_memory", "memory_fire_hashing");
+    // They were also written down before a legacy neuron held its leak state. What a homeostat measures is compared apart
+    while let Some(start) = text.find(", leak_state: LeakNeuronState {") {
+        let end = start + text[start..].find(" }").expect("the state has an end") + 2;
+        text.replace_range(start..end, "");
+    }
     for byte in text.bytes() {
         *fingerprint = (*fingerprint ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
+}
+
+/// The state of a brain as the numbers below were written down: before a homeostat kept a spike train. No area here with a
+/// homeostat keeps one for anything else
+fn state_of(brain: &Brain) -> BrainState {
+    let mut state = brain.state();
+    for (id, area) in &mut state.areas {
+        if brain.areas.iter().any(|placed| placed.id == *id && placed.homeostat.is_some()) {
+            area.spike_trains = None;
+        }
+    }
+    state
 }
 
 /// Of the brain right after each edit, of every fire until the next, and of the brain then
@@ -28,9 +45,9 @@ fn fingerprint_of(mut brain: Brain, edits: &[Edit]) -> u64 {
             Edit::Remove(area) => brain.remove(area),
         }
         brain.check_integrity();
-        add_to(&mut fingerprint, &(brain.state(), brain.lengths()));
+        add_to(&mut fingerprint, &(state_of(&brain), brain.lengths()));
         add_to(&mut fingerprint, &brain.run(80));
-        add_to(&mut fingerprint, &(brain.state(), brain.lengths()));
+        add_to(&mut fingerprint, &(state_of(&brain), brain.lengths()));
     }
     fingerprint
 }

@@ -90,40 +90,6 @@ impl MappingModulation {
     }
 }
 
-/// What the leak of the neurons of one area gets from its modulators this burst. The `modulate_*` functions
-/// apply a factor to a value with the limits of that value
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LeakModulation {
-    leak: f32,
-    constant_leak: f32,
-}
-
-impl LeakModulation {
-    pub const NONE: Self = Self {
-        leak: 1.0,
-        constant_leak: 1.0,
-    };
-
-    /// A leak share after modulation: times the factor, kept from 0 to 1
-    pub fn modulate_leak(&self, leak: f32) -> f32 {
-        (leak * self.leak).clamp(0.0, 1.0)
-    }
-
-    /// A constant leak after modulation: times the factor, and not below 0
-    pub fn modulate_constant_leak(&self, constant_leak: f32) -> f32 {
-        (constant_leak * self.constant_leak).max(0.0)
-    }
-
-    /// Adds what one modulator of the list says. In the order of the list, as that decides the last digit
-    fn add(&mut self, ModulatorSignal { kind, signal }: ModulatorSignal) {
-        match kind {
-            ModulatorKind::Leak => self.leak *= 1.0 + signal,
-            ModulatorKind::ConstantLeak => self.constant_leak *= 1.0 + signal,
-            _ => {}
-        }
-    }
-}
-
 /// The modulators of one list, as a neuron model gets them
 #[derive(Debug, Clone, Copy)]
 pub struct ModulatorList<'a, Q: QuantizedUnsignedIntegerUnwrappedTrait> {
@@ -167,15 +133,6 @@ impl<'a> ModulationLevels<'a> {
     /// What a mapping entry gets. Kinds that act on other targets change nothing, so a list without a gate leaves it open
     pub fn mapping<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> MappingModulation {
         let mut level = MappingModulation::NONE;
-        if list != ModulatorListIndex::NONE {
-            self.of(list).for_each(|signal| level.add(signal));
-        }
-        level
-    }
-
-    /// What the leak of the neurons of an area gets
-    pub fn leak<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> LeakModulation {
-        let mut level = LeakModulation::NONE;
         if list != ModulatorListIndex::NONE {
             self.of(list).for_each(|signal| level.add(signal));
         }

@@ -120,6 +120,8 @@ fn legacy_properties(refractory_period: f32) -> NMFeagiLegacyDataCorticalPropert
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
@@ -157,7 +159,7 @@ fn power_to_feagi_legacy() -> (Engine, CorticalIndex) {
             cortical_properties: legacy_properties(1.0),
             cortical_internal: Default::default(),
             cortical_variance: legacy_variance(),
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ONE },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE),
         }),
     )));
     map_all_to_all(&mut engine, power, legacy, POWER_DIMENSIONS, LEGACY_DIMENSIONS);
@@ -252,7 +254,7 @@ fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex,
     let mut sources = Vec::new();
     for (key, period) in periods.iter().enumerate() {
         // Neuron `n` fires in burst `n + 1` and then every `period` bursts, as its refractory period is `period - 1`. Power reaches it in burst 1
-        let countdowns = (0..*period).map(|neuron| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new((neuron + 1) as f32) }).collect();
+        let countdowns = (0..*period).map(|neuron| NMFeagiLegacyDataNeuronInternal::new(Period::new((neuron + 1) as f32))).collect();
         let storage = NeurogenesisByStorage::<FIQ, NMFeagiLegacyQuantStandard32Bit>::new(
             layout([*period, 1, 1, 1]),
             NeuronModelUniversalCorticalProperties {
@@ -321,7 +323,7 @@ fn add_twins(engine: &mut Engine, memory: CorticalIndex, sources: Vec<(CorticalI
                 cortical_properties: legacy_properties(0.0),
                 cortical_internal: Default::default(),
                 cortical_variance: legacy_variance(),
-                neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+                neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
             },
         ))));
         let add_twin = ConnectomeReshapeStepMemoryReplayAdd { source_index: source, memory_index: memory, twin_index: twin };

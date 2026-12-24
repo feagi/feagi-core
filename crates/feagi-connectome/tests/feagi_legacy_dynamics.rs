@@ -47,6 +47,8 @@ fn properties() -> Properties {
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
@@ -92,7 +94,7 @@ impl Neuron {
             layout,
             index,
             variance,
-            internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
             scratch: Default::default(),
             train: [0; TRAIN_WORDS],
             charge: potential(0.0),
@@ -111,6 +113,7 @@ impl Neuron {
                 &area_state,
                 &mut self.internal,
                 &mut self.scratch,
+                SpikeTrain::new(&self.train),
             );
             false
         } else {

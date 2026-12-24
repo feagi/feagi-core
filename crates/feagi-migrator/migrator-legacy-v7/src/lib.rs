@@ -1061,13 +1061,13 @@ fn digest_leak(digest: &mut ResultDigest, leak: &LeakRegulationSettings<NMFeagiL
     digest.float(homeostat.gain);
     digest.float(homeostat.min);
     digest.float(homeostat.max);
-    digest.number(u64::from(homeostat.update_every_n_bursts));
-    digest.number(u64::from(homeostat.arm_bursts));
+    digest.number(homeostat.update_every_n_bursts as u64);
+    digest.number(homeostat.arm_bursts as u64);
     digest.flag(homeostat.arm_tau_bursts.is_some());
     digest.float(homeostat.arm_tau_bursts.unwrap_or_default());
     digest.float(homeostat.min_target_firing_per_burst);
-    digest.number(u64::from(homeostat.leak_levels));
-    digest.number(u64::from(homeostat.counter_timeout_bursts));
+    digest.number(homeostat.leak_levels as u64);
+    digest.number(homeostat.counter_timeout_bursts as u64);
 }
 
 /// SHA-256 of ids, settings and connected pairs, in the order of the old ids. The connections are
