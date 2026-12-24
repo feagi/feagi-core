@@ -3,7 +3,9 @@
 
 use super::circuit_size::circuit_size;
 use super::{area_words, OldAreaEditRequestCategory, OldCalls};
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::{AmalgamationHistoryEntry, AmalgamationPendingSummary};
+use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
+    AmalgamationHistoryEntry, AmalgamationPendingSummary, CreateAmalgamationDestinationFeagiRequestMessageResponse,
+};
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
@@ -74,6 +76,14 @@ struct OldClone<'a> {
     message: &'a str,
     amalgamation_id: &'a str,
     circuit_size: [i32; 3],
+}
+
+/// The reply of placing a waiting block, with the count of classifiers that the old interface had. Blocks bring none
+#[derive(Serialize)]
+struct OldPlaced<'a> {
+    #[serde(flatten)]
+    reply: &'a CreateAmalgamationDestinationFeagiRequestMessageResponse,
+    imported_classifier_count: u32,
 }
 
 /// The json of a value that the old interface sent alone
@@ -200,6 +210,7 @@ impl OldCalls for GenomeRequestCategory {
     fn write(response: GenomeResponses) -> RestReply<GenomeResponses> {
         let body = match &response {
             GenomeResponses::ReadCircuits(Ok(reply)) => bare(&reply.circuits),
+            GenomeResponses::CreateAmalgamationDestination(Ok(reply)) => bare(&OldPlaced { reply, imported_classifier_count: 0 }),
             GenomeResponses::ReadAmalgamation(Ok(reply)) => bare(&OldPending { pending: reply.pending.as_ref().map(OldWaiting::new) }),
             GenomeResponses::ReadAmalgamationHistory(Ok(reply)) => bare(&reply.history.iter().map(OldHistory::new).collect::<Vec<_>>()),
             _ => None,

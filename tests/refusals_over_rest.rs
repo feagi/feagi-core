@@ -366,7 +366,9 @@ fn every_refusal() -> Vec<Refused> {
     add("t32", "prelude::DeleteMappingFeagiRequestMessageError::MappingConflict", RefusalsResponses::ReadT32(Err(prelude::DeleteMappingFeagiRequestMessageError::MappingConflict)));
     add("t32", "prelude::DeleteMappingFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT32(Err(prelude::DeleteMappingFeagiRequestMessageError::NotImplemented)));
     add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending)));
-    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch)));
+    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch(error_words("Pending amalgamation_id mismatch: expected a, got b")))));
+    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::Refused", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::Refused(error_words("words")))));
+    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::Failed", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::Failed(error_words("words")))));
     add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented)));
     add("t34", "genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress)));
     add("t34", "genome_file::CreateResetFeagiRequestMessageError::EngineGone", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::EngineGone)));

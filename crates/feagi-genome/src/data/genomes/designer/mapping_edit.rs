@@ -777,7 +777,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// The synapses of one rule between two layouts. With `is_frozen` a learning one starts with its learning stopped
-    fn rule_synapse_data(
+    pub(super) fn rule_synapse_data(
         source_layout: &NeuronLayoutVoxel<FIQ>,
         destination_layout: &NeuronLayoutVoxel<FIQ>,
         rule: &ConnectivityRuleMappingContainerEnum<FIQ>,

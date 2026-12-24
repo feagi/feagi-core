@@ -786,8 +786,69 @@ fn queue(address: SocketAddr, path: &str, body: &[u8]) -> (u16, Value) {
     (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
+/// Places what waits below the root, and gives the ID of the new region
+fn place(address: SocketAddr, queued: &Value) -> String {
+    let id = queued["amalgamation_id"].as_str().unwrap();
+    let path = format!(
+        "/v1/genome/amalgamation_destination?circuit_origin_x=40&circuit_origin_y=0&circuit_origin_z=0&amalgamation_id={id}&rewire_mode=rewire_all"
+    );
+    ok(address, "POST", &path, Some(json!({"brain_region_id": root_region(address)})));
+    id.to_string()
+}
+
+/// A region with its areas by name: sizes, connections, port lists and signal types
+fn by_name(address: SocketAddr, region: &str) -> Value {
+    let members = ok(address, "GET", "/v1/region/regions_members", None)[region].clone();
+    let map = ok(address, "GET", "/v1/cortical_area/cortical_map_detailed", None);
+    let name = |id: &str| {
+        let properties = ok(
+            address,
+            "POST",
+            "/v1/cortical_area/cortical_area_properties",
+            Some(json!({"cortical_id": id})),
+        );
+        properties["cortical_name"].as_str().unwrap().to_string()
+    };
+    let mut areas = serde_json::Map::new();
+    for id in members["areas"].as_array().unwrap() {
+        let id = id.as_str().unwrap();
+        let properties = ok(
+            address,
+            "POST",
+            "/v1/cortical_area/cortical_area_properties",
+            Some(json!({"cortical_id": id})),
+        );
+        let targets = map[id]["cortical_mapping_dst"].as_object().cloned().unwrap_or_default();
+        let targets: serde_json::Map<String, Value> = targets.into_iter().map(|(target, rules)| (name(&target), rules)).collect();
+        areas.insert(
+            name(id),
+            json!([
+                properties["cortical_dimensions"],
+                properties["synapse_count"],
+                properties["incoming_synapse_count"],
+                targets
+            ]),
+        );
+    }
+    let ports = |list: &str| {
+        members[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| name(id.as_str().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let types: serde_json::Map<String, Value> = members["port_encoding"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(id, kind)| (name(id), kind.clone()))
+        .collect();
+    json!({"title": members["title"], "areas": areas, "inputs": ports("designated_inputs"), "outputs": ports("designated_outputs"), "types": types})
+}
+
 #[test]
-fn a_downloaded_region_waits_in_another_brain() {
+fn a_downloaded_region_waits_and_is_placed_in_another_brain() {
     let brain = Brain::start(essentials(), None);
     let address = brain.address;
     let body = json!({"title": "Block", "parent_region_id": root_region(address), "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]});
@@ -795,8 +856,22 @@ fn a_downloaded_region_waits_in_another_brain() {
         .as_str()
         .unwrap()
         .to_string();
-    let area = json!({"cortical_name": "In", "cortical_dimensions": [2, 2, 1], "coordinates_3d": [20, 0, 0], "brain_region_id": region});
-    ok(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(area));
+    let area = |name: &str, place: i32| {
+        let body = json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [place, 0, 0], "brain_region_id": region});
+        ok(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(body))["cortical_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (input, output) = (area("In", 20), area("Out", 30));
+    let encoding = json!({&input: {"kind": "Boolean", "signed": false}});
+    let ports = json!({"region_id": region, "designated_inputs": [input], "designated_outputs": [output], "port_encoding": encoding});
+    ok(address, "PUT", "/v1/region/region", Some(ports));
+    let rule = json!({"morphology_id": "projector", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0,
+        "plasticity_flag": false, "plasticity_constant": 1.0, "ltp_multiplier": 1.0, "ltd_multiplier": 1.0});
+    let mapping = json!({"src_cortical_area": input, "dst_cortical_area": output, "mapping_string": [rule]});
+    ok(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(mapping));
+    let source = by_name(address, &region);
     let file = region_file(address, &region);
     brain.stop();
 
@@ -830,6 +905,8 @@ fn a_downloaded_region_waits_in_another_brain() {
     let text = "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged";
     assert_eq!((status, &reply["message"]), (400, &json!(text)), "{reply}");
     assert_eq!((waiting(address), brain.download()), (pending, before));
+    let placed = place(address, &queued);
+    assert_eq!(by_name(address, &placed), source);
     brain.stop();
 }
 
@@ -847,15 +924,25 @@ fn a_block_waits_by_file_name_or_as_an_old_genome() {
     assert_eq!(waiting(address)["amalgamation_id"], queued["amalgamation_id"]);
     ok(address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
 
+    let areas = || {
+        ok(address, "GET", "/v1/cortical_area/cortical_area/geometry", None)
+            .as_object()
+            .unwrap()
+            .len()
+    };
+    let before = areas();
     let (status, queued) = queue(address, BY_PAYLOAD, include_bytes!("replay_recordings/circuit/circuit.genome"));
     assert_eq!(status, 200, "{queued}");
     assert_eq!(waiting(address)["amalgamation_id"], queued["amalgamation_id"]);
     // An old genome says what was converted, a genome file has nothing to say
     assert!(queued["conversion"].is_object(), "{queued}");
-    ok(address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
+    place(address, &queued);
+    assert!(areas() > before, "{before} {}", areas());
+    assert_eq!(waiting(address), Value::Null);
     let (status, queued) = queue(address, BY_PAYLOAD, &essentials().to_file_bytes().unwrap());
     assert_eq!(status, 200, "{queued}");
     assert_eq!(queued["conversion"], Value::Null, "{queued}");
+    ok(address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
     brain.stop();
 }
 

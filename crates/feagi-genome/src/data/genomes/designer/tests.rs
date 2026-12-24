@@ -86,6 +86,12 @@ enum Fate {
     RefuseReplayAdd,
     /// Says it is corrupted at a step that removes an area, once this many removals have gone through
     CorruptRemovalAfter(u8),
+    /// Says it is corrupted at a step that adds an area, once this many adds have gone through
+    CorruptAreaAddAfter(u8),
+    /// Refuses a step that adds an area as if the memory limit was reached, once this many adds have gone through
+    RefuseAreaAddAfter(u8),
+    /// Refuses the step that replaces the modulators as if the memory limit was reached
+    RefuseModulators,
 }
 
 struct CountingEngineParameters {
@@ -182,6 +188,30 @@ impl BurstEngine<F, ()> for CountingEngine {
                     return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
                 }
                 self.pending_fate = Some(Fate::CorruptRemovalAfter(left - 1));
+            }
+            (Some(Fate::CorruptAreaAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
+                }
+                self.pending_fate = Some(Fate::CorruptAreaAddAfter(left - 1));
+            }
+            (Some(Fate::RefuseAreaAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory {
+                        needed_bytes: 2,
+                        most_bytes: 1,
+                    }));
+                }
+                self.pending_fate = Some(Fate::RefuseAreaAddAfter(left - 1));
+            }
+            (Some(Fate::RefuseModulators), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::ModulationReplace(_))) => {
+                self.pending_fate = None;
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory {
+                    needed_bytes: 2,
+                    most_bytes: 1,
+                }));
             }
             _ => {}
         }
@@ -2621,3 +2651,4 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
 mod modulators;
 mod board;
 mod ports;
+mod add_block;

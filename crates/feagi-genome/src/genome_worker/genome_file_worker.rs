@@ -461,13 +461,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
             GenomeStorageLiteOrFull::Lite(genome) => genome,
             GenomeStorageLiteOrFull::Full(_) => return Err(GenomeLoadError::IsAGenomePlus),
         };
+        let region = BrainRegionID::new_now();
         let summary = AmalgamationPendingSummary {
-            amalgamation_id: BrainRegionID::new_now().to_uuid_string(),
+            amalgamation_id: region.to_uuid_string(),
             genome_title: genome.get_root_brain_region().get_metadata().name.clone(),
             port_sizes: genome.port_sizes(),
         };
         let amalgamation_id = summary.amalgamation_id.clone();
-        self.step(LoadStep::Queue(summary)).await?;
+        self.step(LoadStep::Queue(summary, region, genome)).await?;
         Ok(amalgamation_id)
     }
 

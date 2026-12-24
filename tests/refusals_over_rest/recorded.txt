@@ -217,9 +217,11 @@ prelude::EditPlasticityFrozenFeagiRequestMessageError::NotImplemented 400 {"code
 prelude::DeleteMappingFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"A cortical area does not exist"}
 prelude::DeleteMappingFeagiRequestMessageError::MappingConflict 400 {"code":400,"message":"The deletion conflicts with the current connectome"}
 prelude::DeleteMappingFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending 400 {"code":400,"message":"No amalgamation is pending"}
-genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch 400 {"code":400,"message":"The amalgamation ID does not match the pending amalgamation"}
-genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending 400 {"code":400,"message":"No circuit is waiting to be added. The brain is unchanged"}
+genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch 400 {"code":400,"message":"Pending amalgamation_id mismatch: expected a, got b"}
+genome::CreateAmalgamationDestinationFeagiRequestMessageError::Refused 400 {"code":400,"message":"words"}
+genome::CreateAmalgamationDestinationFeagiRequestMessageError::Failed 500 {"code":500,"message":"words"}
+genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress 400 {"code":400,"message":"A brain is being loaded. Try again when it is done"}
 genome_file::CreateResetFeagiRequestMessageError::EngineGone 500 {"code":500,"message":"The neural engine doesn't answer any more, so there is no brain. Restart FEAGI"}
 genome_file::CreateResetFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
