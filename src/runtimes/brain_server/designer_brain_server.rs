@@ -1,7 +1,7 @@
 use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
 use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::runtimes::brain_server::agent_numbers::create_agent_numbers_channels;
-use super::served::{Forms, Uploads};
+use super::served::{create_old_calls, old_call_configurables, Forms, OldCallRequesters, OldCallsWork, Uploads};
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
 use feagi_genome::genome_worker::genome_file_worker::GenomeLoading;
@@ -48,7 +48,6 @@ use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::rest::server::error::FeagiRestServerError;
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use super::old_formats::{answer_old_area_edit, CorticalAreas, OldAreaEditRequestCategory};
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
@@ -74,18 +73,18 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
-/// The request categories the REST server serves: genome files and uploads, which the file worker answers, the old edit calls of cortical areas,
-/// the genome manager's, system, which the brain server worker answers itself as it does the old edit calls, and those about agents,
-/// which the worker for connected bodies answers,
-/// and network, which the brain server worker answers itself.
-///
-/// Order matters: the first category that has a path answers it. So the old edit calls stand before the genome manager's, and genome
-/// files and uploads do too, as they share paths such as `v1/genome/download` and `v1/genome/upload/barebones`, and the genome manager's reply is declared as the genome in a JSON value, not
-/// the file, and is not answered yet
 type UploadCategory = <Uploads as UploadCalls>::Category;
+
+/// The request categories the REST server serves: the calls only the old interface had, which the brain server worker answers, genome
+/// files and uploads, which the file worker answers, the genome manager's, system, which the brain server worker answers itself,
+/// those about agents, which the worker for connected bodies answers, and network, which the brain server worker answers itself.
+///
+/// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, such as
+/// `v1/genome/download` and `v1/genome/upload/barebones`, so both have to stay before those. Its own reply to a download is declared as the genome
+/// in a JSON value, not the file, and is not answered yet
 type RestGroup = (
+    OldCallRequesters,
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
-    FeagiCategoryRequester<OldAreaEditRequestCategory, ChannelBackend>,
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
@@ -93,7 +92,7 @@ type RestGroup = (
     FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
 );
 
-/// [`RestGroup`] without the old edit calls, whose paths are those of the genome manager's edit, which describes them
+/// [`RestGroup`] without the calls only the old interface had, whose paths are those of the genome manager's edit, which describes them
 #[cfg(feature = "rest_open_api")]
 type DocumentedGroup = (
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
@@ -111,9 +110,6 @@ const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(DocumentedGroup,
 
 /// How many commands can be queued on the brain server worker at once. Only `Stop` is sent
 const COMMAND_QUEUE_LENGTH: usize = 1;
-
-/// How many old edit calls can be queued on the brain server worker at once
-const OLD_EDIT_QUEUE_LENGTH: usize = 8;
 
 /// How many system requests can be queued on the brain server worker at once
 const SYSTEM_REQUEST_QUEUE_LENGTH: usize = 4;
@@ -224,9 +220,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             .build_worker(spawner, (genome_manager_responders, connectome_requester))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
-        // The old edit calls are answered by the brain server worker, which sends them on to the genome manager
-        let (old_edit_requester, old_edit_responder) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(OLD_EDIT_QUEUE_LENGTH);
-        let cortical_areas: CorticalAreas = genome_manager_requesters.cortical_area.clone();
+        let (old_call_requesters, old_calls) = create_old_calls(&genome_manager_requesters);
 
         // Genome files have a worker of their own, as writing one takes too long for the genome manager. It asks the
         // manager for a copy of the genome
@@ -257,11 +251,11 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         // configurables yet. If it fails to start, the genome manager is dropped here, which
         // disconnects it so it exits on its own
         let configurables = (
+            old_call_configurables(),
             (
                 GenomeFileRequestCategory::EMPTY_CONFIGURABLES.expect("the category of genome files declares no configurables"),
                 UploadCategory::EMPTY_CONFIGURABLES.expect("the category of uploads declares no configurables"),
             ),
-            OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.expect("the category of old edit calls declares no configurables"),
             GenomeManagerConfigurables::without_configurables(),
             SystemRequestCategory::EMPTY_CONFIGURABLES.expect("the system category declares no configurables"),
             (
@@ -281,7 +275,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         }
         let (rest_server, ()) = rest_server_builder
             .with_refusals(BrainRefusals::new(state_listener))
-            .build_worker(spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
+            .build_worker(spawner, ((old_call_requesters, (genome_file_requester, upload_requester), genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -315,7 +309,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             peripherals,
             zenoh,
         };
-        let slow_calls = SlowCalls { old_edits: old_edit_responder, cortical_areas, registration: rest_registration, system: system_responder, health, network: network_responder, connection_info };
+        let slow_calls = SlowCalls { old_calls, registration: rest_registration, system: system_responder, health, network: network_responder, connection_info };
         let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler, slow_calls))?;
         Ok((FeagiWorker::new(command_requester, handle), ()))
     }
@@ -390,8 +384,7 @@ async fn system_response(request: &SystemRequests, health: &mut HealthReporter) 
 
 /// The calls that wait on another worker before they are answered
 struct SlowCalls {
-    old_edits: FeagiCategoryResponder<OldAreaEditRequestCategory, ChannelBackend>,
-    cortical_areas: CorticalAreas,
+    old_calls: OldCallsWork,
     registration: RestRegistration<FIQ>,
     system: FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>,
     /// The health check waits for the worker for connected bodies
@@ -406,13 +399,13 @@ struct SlowCalls {
 /// one request after another with `async_process_next` and then pends. `polled_beside` joins several. None of them is dropped before
 /// the worker stops, so no request is received and then dropped
 async fn answer_slow_calls(calls: SlowCalls) -> Infallible {
-    let SlowCalls { old_edits, cortical_areas, mut registration, system, mut health, network, connection_info } = calls;
+    let SlowCalls { old_calls, mut registration, system, mut health, network, connection_info } = calls;
     // Each loop ends only when its channel is closed, and then nothing more comes
     let registrations = pin!(async {
         while registration.answer_next().await {}
         pending::<Infallible>().await
     });
-    let edits_and_registrations = pin!(polled_beside(answer_old_edits(old_edits, cortical_areas), registrations));
+    let old_calls_and_registrations = pin!(polled_beside(old_calls.answer(), registrations));
     let system_requests = async {
         while system.async_process_next(async |request| system_response(&request, &mut health).await).await.is_ok() {}
         pending::<Infallible>().await
@@ -428,15 +421,8 @@ async fn answer_slow_calls(calls: SlowCalls) -> Infallible {
         {}
         pending::<Infallible>().await
     });
-    let others = pin!(polled_beside(edits_and_registrations, network_requests));
+    let others = pin!(polled_beside(old_calls_and_registrations, network_requests));
     polled_beside(system_requests, others).await
-}
-
-/// The loop of the old edit calls
-async fn answer_old_edits(old_edits: FeagiCategoryResponder<OldAreaEditRequestCategory, ChannelBackend>, mut cortical_areas: CorticalAreas) -> Infallible {
-    // Only a closed channel fails, and then nothing more comes
-    while old_edits.async_process_next(async |request| answer_old_area_edit(&mut cortical_areas, request).await).await.is_ok() {}
-    pending().await
 }
 
 /// Runs `work` to its end, moving `beside` on each time `work` is polled
@@ -511,87 +497,6 @@ pub enum DesignerBrainServerLaunchError {
     Spawn(#[from] FeagiWorkerSpawnError),
     #[error("Neural processor rate is invalid: {0}")]
     InvalidFrequency(#[from] TargetFrequencyError),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::runtimes::brain_server::old_formats::{OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
-    use core::task::Poll;
-    use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaRequestCategory;
-
-    fn old_edit(name: &str) -> OldAreaEditRequests {
-        let body = format!(r#"{{"cortical_id": "X19fcG93ZXI=", "cortical_name": "{name}"}}"#);
-        OldAreaEditRequests::EditCorticalArea(OldAreaEditMessage { edit: serde_json::from_str(&body).expect("a body of an old edit") })
-    }
-
-    /// Lets the other side of a join run, then goes on
-    async fn yield_once() {
-        let mut has_yielded = false;
-        poll_fn(|context| {
-            if std::mem::replace(&mut has_yielded, true) {
-                Poll::Ready(())
-            } else {
-                context.waker().wake_by_ref();
-                Poll::Pending
-            }
-        })
-        .await
-    }
-
-    /// The work beside goes on while old edits wait for the genome, and may itself wait for them, as stopping does for the REST server.
-    /// Two edits are answered in the order they came
-    #[test]
-    fn old_edits_wait_for_the_genome_beside_the_rest_of_the_work() {
-        let (old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(2);
-        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(2);
-        let (sent, answered) = std::sync::mpsc::channel();
-        let asking = std::thread::spawn(move || {
-            let mut old_requester = old_requester;
-            for name in ["First", "Second"] {
-                let response = block_on_thread(old_requester.make_request(old_edit(name))).expect("answered");
-                sent.send(response).expect("the test waits for it");
-            }
-        });
-        let mut slow_calls = pin!(answer_old_edits(old_edits, cortical_areas));
-        block_on_thread(polled_beside(
-            async {
-                for _ in 0..1000 {
-                    yield_once().await;
-                }
-                assert!(answered.try_recv().is_err(), "the genome has not answered yet");
-                for _ in 0..2 {
-                    while genome.try_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request)).await.is_err() {
-                        yield_once().await;
-                    }
-                    let response = loop {
-                        match answered.try_recv() {
-                            Ok(response) => break response,
-                            Err(_) => yield_once().await,
-                        }
-                    };
-                    assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
-                }
-            },
-            slow_calls.as_mut(),
-        ));
-        asking.join().expect("the asking thread did not panic");
-    }
-
-    /// The work polled beside only waits for the answer to an old edit and wakes nothing itself, as stopping waits for the REST server.
-    /// The genome answers from another thread, so this ends only if every wake-up arrives through its channel
-    #[test]
-    fn an_old_edit_is_answered_to_work_that_only_waits_for_it() {
-        let (mut old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(1);
-        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
-        let genome_side = std::thread::spawn(move || {
-            block_on_thread(genome.async_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request))).expect("asked");
-        });
-        let mut slow_calls = pin!(answer_old_edits(old_edits, cortical_areas));
-        let response = block_on_thread(polled_beside(old_requester.make_request(old_edit("First")), slow_calls.as_mut())).expect("answered");
-        assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
-        genome_side.join().expect("the genome thread did not panic");
-    }
 }
 
 #[cfg(test)]
@@ -716,3 +621,84 @@ mod file_worker_stop_tests {
 
 #[cfg(test)]
 mod stalled_save_test;
+
+#[cfg(all(test, feature = "old-formats"))]
+mod tests {
+    use super::*;
+    use crate::runtimes::brain_server::old_formats::{OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses};
+    use core::task::Poll;
+    use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaRequestCategory;
+
+    fn old_edit(name: &str) -> OldAreaEditRequests {
+        let body = format!(r#"{{"cortical_id": "X19fcG93ZXI=", "cortical_name": "{name}"}}"#);
+        OldAreaEditRequests::EditCorticalArea(OldAreaEditMessage { edit: serde_json::from_str(&body).expect("a body of an old edit") })
+    }
+
+    /// Lets the other side of a join run, then goes on
+    async fn yield_once() {
+        let mut has_yielded = false;
+        poll_fn(|context| {
+            if std::mem::replace(&mut has_yielded, true) {
+                Poll::Ready(())
+            } else {
+                context.waker().wake_by_ref();
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    /// The work beside goes on while old edits wait for the genome, and may itself wait for them, as stopping does for the REST server.
+    /// Two edits are answered in the order they came
+    #[test]
+    fn old_edits_wait_for_the_genome_beside_the_rest_of_the_work() {
+        let (old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(2);
+        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(2);
+        let (sent, answered) = std::sync::mpsc::channel();
+        let asking = std::thread::spawn(move || {
+            let mut old_requester = old_requester;
+            for name in ["First", "Second"] {
+                let response = block_on_thread(old_requester.make_request(old_edit(name))).expect("answered");
+                sent.send(response).expect("the test waits for it");
+            }
+        });
+        let mut slow_calls = pin!(OldCallsWork { old_edits, cortical_areas }.answer());
+        block_on_thread(polled_beside(
+            async {
+                for _ in 0..1000 {
+                    yield_once().await;
+                }
+                assert!(answered.try_recv().is_err(), "the genome has not answered yet");
+                for _ in 0..2 {
+                    while genome.try_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request)).await.is_err() {
+                        yield_once().await;
+                    }
+                    let response = loop {
+                        match answered.try_recv() {
+                            Ok(response) => break response,
+                            Err(_) => yield_once().await,
+                        }
+                    };
+                    assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
+                }
+            },
+            slow_calls.as_mut(),
+        ));
+        asking.join().expect("the asking thread did not panic");
+    }
+
+    /// The work polled beside only waits for the answer to an old edit and wakes nothing itself, as stopping waits for the REST server.
+    /// The genome answers from another thread, so this ends only if every wake-up arrives through its channel
+    #[test]
+    fn an_old_edit_is_answered_to_work_that_only_waits_for_it() {
+        let (mut old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let genome_side = std::thread::spawn(move || {
+            block_on_thread(genome.async_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request))).expect("asked");
+        });
+        let mut slow_calls = pin!(OldCallsWork { old_edits, cortical_areas }.answer());
+        let response = block_on_thread(polled_beside(old_requester.make_request(old_edit("First")), slow_calls.as_mut())).expect("answered");
+        assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
+        genome_side.join().expect("the genome thread did not panic");
+    }
+}

@@ -4,6 +4,7 @@
 use super::connection_info::OldConnectionInfo;
 use crate::runtimes::brain_server::request_network::{NetworkRequestCategory, NetworkResponses};
 use crate::runtimes::brain_server::circuit_size::circuit_size;
+use super::old_leak::AreaWithOldLeak;
 use super::registration::LegacyRegistration;
 use super::{area_words, as_sent, OldAreaEditRequestCategory, OldCalls};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
@@ -28,7 +29,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
 };
 use feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply, SentRequest};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 impl OldCalls for OldAreaEditRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
@@ -115,7 +116,7 @@ fn written<Response>(body: Option<String>, response: Response) -> RestReply<Resp
 /// as the old interface wrote them
 #[derive(Serialize)]
 struct CreatedUnit<'a> {
-    areas: &'a [CorticalAreaInfo],
+    areas: Vec<AreaWithOldLeak<'a>>,
     cortical_id: &'a str,
     cortical_ids: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +131,10 @@ struct CreatedUnit<'a> {
 const LISTED_OLD_NAMES: [(&str, &str); 3] =
     [("cortical_dimensions", "dimensions"), ("coordinates_2d", "coordinate_2d"), ("neurons_per_voxel", "cortical_neuron_per_vox_count")];
 
+fn with_old_leaks(areas: &HashMap<CorticalIdentifierBase64, CorticalAreaInfo>) -> HashMap<&CorticalIdentifierBase64, AreaWithOldLeak<'_>> {
+    areas.iter().map(|(id, area)| (id, AreaWithOldLeak(area))).collect()
+}
+
 pub(super) fn cortical_area(mut response: CorticalAreaResponses) -> RestReply<CorticalAreaResponses> {
     use CorticalAreaResponses::*;
     area_words::in_reply(&mut response);
@@ -140,6 +145,8 @@ pub(super) fn cortical_area(mut response: CorticalAreaResponses) -> RestReply<Co
         }
     }
     let body = match &response {
+        CreateCorticalAreaProperties(Ok(reply)) => bare(&AreaWithOldLeak(&reply.info)),
+        CreateMultiCorticalAreaProperties(Ok(reply)) => bare(&with_old_leaks(&reply.areas)),
         ReadIpu(Ok(reply)) => bare(&reply.cortical_ids),
         ReadOpu(Ok(reply)) => bare(&reply.cortical_ids),
         ReadCorticalIdNameMapping(Ok(reply)) => bare(&reply.mapping),
@@ -148,7 +155,7 @@ pub(super) fn cortical_area(mut response: CorticalAreaResponses) -> RestReply<Co
         ReadCorticalVisibility(Ok(reply)) => bare(&reply.visibility),
         CreateCorticalNameLocation(Ok(reply)) => bare(&reply.locations),
         CreateCorticalArea(Ok(reply)) => bare(&CreatedUnit {
-            areas: &reply.areas,
+            areas: reply.areas.iter().map(AreaWithOldLeak).collect(),
             cortical_id: &reply.cortical_id,
             cortical_ids: &reply.cortical_ids,
             forgotten_memories: reply.forgotten_memories.as_deref(),
@@ -197,6 +204,7 @@ impl OldCalls for ConnectomeRequestCategory {
         use ConnectomeResponses::*;
         area_words::in_connectome_reply(&mut response);
         let body = match &response {
+            ReadCorticalAreasListDetailed(Ok(reply)) => bare(&with_old_leaks(&reply.areas)),
             ReadPropertiesMappings(Ok(reply)) => bare(&reply.mappings),
             ReadPropertiesDimensions(Ok(reply)) => bare(&reply.dimensions),
             ReadSynapseCount(Ok(reply)) => bare(&reply.count),

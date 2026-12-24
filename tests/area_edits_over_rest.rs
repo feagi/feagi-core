@@ -1590,7 +1590,7 @@ fn each_setting_of_one_kind_of_area_is_refused_by_name_on_the_other() {
                 "neuron_init_lifespan" | "neuron_lifespan_growth_rate" | "neuron_longterm_mem_threshold" | "temporal_depth" | "memory_neuron_cap" => json!(7),
                 "ltm_eviction" => json!("lru"),
                 "neuron_fire_threshold_increment" => json!([0.625, 0.625, 0.625]),
-                "rate_modulated_leak" => json!({"enabled": true}),
+                "neuron_leak_homeostat" => json!({"gain": 0.625}),
                 "neuron_mp_charge_accumulation" => json!(read[key] != json!(true)),
                 "firing_threshold_increment_x" | "firing_threshold_increment_y" | "firing_threshold_increment_z" | "neuron_constant_leak"
                 | "neuron_leak_coefficient" | "neuron_leak_variability" | "neuron_excitability" | "neuron_post_synaptic_potential_max"
@@ -1601,6 +1601,137 @@ fn each_setting_of_one_kind_of_area_is_refused_by_name_on_the_other() {
         }
         assert_eq!(properties(address, area), read);
     }
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+fn edit_areas(address: SocketAddr, body: &Value) -> (u16, Value) {
+    call(address, "PUT", "/v1/cortical_area/multi/cortical_area", Some(body))
+}
+
+/// The leak that adjusts itself, in its old block and in the genome's words
+fn leaks(address: SocketAddr, id: &str) -> (Value, Value) {
+    let read = properties(address, id);
+    // The Brain Visualizer takes what is at the top level over what is in `properties`
+    assert_eq!(read.get("rate_modulated_leak"), None);
+    (read["properties"]["rate_modulated_leak"].clone(), read["neuron_leak_homeostat"].clone())
+}
+
+#[test]
+fn the_old_block_of_the_leak_that_adjusts_itself_is_taken_and_read_back() {
+    let (mut brain, address) = start_server();
+    let area = create_custom(address, "Leaking", 0, None);
+    let memory = create_custom(address, "Memory", 9, Some("MEMORY"));
+    let edit = |block: Value| edit_area(address, &json!({"cortical_id": area, "rate_modulated_leak": block}));
+    assert_eq!(leaks(address, &area), (json!(null), json!(null)));
+
+    // What is not given gets the old default
+    assert_eq!(edit(json!({"enabled": true, "gain": 0.25})).0, 200);
+    let (block, homeostat) = leaks(address, &area);
+    assert_eq!((&block["enabled"], &block["gain"], &block["update_rule"], &block["leak_target"]), (&json!(true), &json!(0.25), &json!("proportional"), &json!("coefficient")));
+    assert_eq!((&block["target_mode"], &block["silent_neurons"], &block["arm_bursts"]), (&json!("area"), &json!("one_sided"), &json!(500)));
+    assert!(block["leak_min"].is_number() && block.get("leak_current_min").is_none(), "{block}");
+    assert_eq!((&homeostat["gain"], &homeostat["rule"], &homeostat["target"]), (&json!(0.25), &json!("Proportional"), &json!("Coefficient")));
+
+    // Also in the reads of several areas
+    let list = json!({"cortical_id_list": [area]});
+    let (_, several) = call(address, "POST", "/v1/cortical_area/multi/cortical_area_properties", Some(&list));
+    let (_, all) = call(address, "GET", "/v1/connectome/cortical_areas/list/detailed", None);
+    for read in [several, all] {
+        assert_eq!(read[area.as_str()]["properties"]["rate_modulated_leak"], block);
+    }
+
+    // The block as it was read changes nothing, alone or with all else that was read
+    assert_eq!(edit(block.clone()).0, 200);
+    assert_eq!(leaks(address, &area), (block.clone(), homeostat.clone()));
+    let read = properties(address, &area);
+    let (status, body) = edit_area(address, &sent_back(&read));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(properties(address, &area), read);
+
+    // Only what is given changes, and null is the default
+    assert_eq!(edit(json!({"gain": 0.5, "arm_bursts": 20})).0, 200);
+    let changed = leaks(address, &area).0;
+    assert_eq!((&changed["gain"], &changed["arm_bursts"], &changed["leak_max"]), (&json!(0.5), &json!(20), &block["leak_max"]));
+    assert_eq!(edit(json!({"arm_bursts": null})).0, 200);
+    let current = json!({"leak_target": "current", "leak_current_min": 1.0, "leak_current_max": 3.0});
+    assert_eq!(edit(current).0, 200);
+    let changed = leaks(address, &area).0;
+    assert_eq!((&changed["arm_bursts"], &changed["leak_current_max"], changed.get("leak_max")), (&json!(500), &json!(3.0), None));
+
+    for (block, names) in [
+        (json!({"update_rule": "other"}), None),
+        (json!({"leak_target": "coefficient", "leak_min": 0.5, "leak_max": 0.25}), None),
+        // More bursts and levels than the model can count
+        (json!({"arm_bursts": 16777217}), None),
+        (json!({"leak_levels": 16777217}), None),
+        (json!({"arm_epoch": 2}), Some("rate_modulated_leak.arm_epoch")),
+        (json!({"arm_epoch": 2, "update_rule": "other"}), Some("rate_modulated_leak.arm_epoch")),
+    ] {
+        let (status, body) = edit(block.clone());
+        assert_eq!(status, 400, "{block}");
+        match names {
+            Some(names) => assert_eq!(body, not_supported(names), "{block}"),
+            None => assert!(!body.to_string().contains("rate_modulated_leak"), "{block}: {body}"),
+        }
+        assert_eq!(leaks(address, &area).0, changed, "{block}");
+    }
+    // Both names for the one leak
+    let both = json!({"cortical_id": area, "rate_modulated_leak": {"gain": 0.25}, "neuron_leak_homeostat": {"gain": 0.75}});
+    assert_eq!(edit_area(address, &both), (400, not_supported("rate_modulated_leak")));
+    let on_memory = json!({"cortical_id": memory, "rate_modulated_leak": {"enabled": true}});
+    assert_eq!(edit_area(address, &on_memory), (400, not_supported("rate_modulated_leak")));
+    let nowhere = json!({"cortical_id": "AQDIAAMEBcg=", "rate_modulated_leak": {"enabled": true}});
+    assert_eq!(edit_area(address, &nowhere), (400, refusal(400, "The cortical area does not exist")));
+
+    for off in [json!({"enabled": false}), json!(null)] {
+        assert_eq!(edit(json!({"enabled": true})).0, 200);
+        assert!(leaks(address, &area).0.is_object());
+        assert_eq!(edit(off.clone()).0, 200, "{off}");
+        assert_eq!(leaks(address, &area), (json!(null), json!(null)), "{off}");
+    }
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+#[test]
+fn a_shared_old_leak_block_comes_before_the_one_of_an_area() {
+    let (mut brain, address) = start_server();
+    let [one, two] = ["One", "Two"].map(|name| create_custom(address, name, if name == "One" { 0 } else { 9 }, None));
+    assert_eq!(edit_area(address, &json!({"cortical_id": two, "rate_modulated_leak": {"enabled": true, "arm_bursts": 7}})).0, 200);
+
+    // Each area keeps what it had, then gets the shared block, then its own
+    let body = json!({"cortical_id_list": [one, two], "rate_modulated_leak": {"enabled": true, "gain": 0.75}, one.as_str(): {"rate_modulated_leak": {"target_firing_per_burst": 0.5}}});
+    let (status, answer) = edit_areas(address, &body);
+    assert_eq!(status, 200, "{answer}");
+    let (of_one, of_two) = (leaks(address, &one).0, leaks(address, &two).0);
+    assert_eq!((&of_one["gain"], &of_one["target_firing_per_burst"], &of_one["arm_bursts"]), (&json!(0.75), &json!(0.5), &json!(500)));
+    assert_eq!((&of_two["gain"], &of_two["arm_bursts"]), (&json!(0.75), &json!(7)));
+
+    // A fault in the block of one area leaves both as they are, also next to a name that can't be set
+    for own in [json!({"update_rule": "other"}), json!({"zebra": 1})] {
+        let body = json!({"cortical_id_list": [one, two], "rate_modulated_leak": {"gain": 0.25}, two.as_str(): {"rate_modulated_leak": own}});
+        assert_eq!(edit_areas(address, &body).0, 400, "{own}");
+        assert_eq!((&leaks(address, &one).0, &leaks(address, &two).0), (&of_one, &of_two), "{own}");
+    }
+
+    // Switched off for both. A gain alone doesn't switch it on again
+    let body = json!({"cortical_id_list": [one, two], "rate_modulated_leak": null, one.as_str(): {"rate_modulated_leak": {"gain": 0.25}}});
+    let (status, answer) = edit_areas(address, &body);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!((leaks(address, &one).0, leaks(address, &two).0), (json!(null), json!(null)));
+
+    // The genome's own words: the shared settings are complete, and those of one area are not
+    let shared = json!({
+        "rule": "Proportional", "target": "Coefficient", "set_point": "Area", "silent_neurons": "OneSided", "target_firing_per_burst": 0.125,
+        "rate_ema_tau_bursts": 50.0, "gain": 0.25, "min": 0.0625, "max": 0.5, "update_every_n_bursts": 1, "arm_bursts": 500,
+        "min_target_firing_per_burst": 0.0078125, "leak_levels": 2, "counter_timeout_bursts": 1,
+    });
+    let body = json!({"cortical_id_list": [one, two], "neuron_leak_homeostat": shared, two.as_str(): {"neuron_leak_homeostat": {"gain": 0.5}}});
+    let (status, answer) = edit_areas(address, &body);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!((&leaks(address, &one).1["gain"], &leaks(address, &two).1["gain"]), (&json!(0.25), &json!(0.5)));
+
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
 }

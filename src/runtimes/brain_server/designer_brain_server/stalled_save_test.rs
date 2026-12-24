@@ -46,12 +46,11 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let manager = GenomeManagerWorkerBuilder::<FIQ>::with_genome(GenomeStorageLiteOrFull::Lite(essentials()));
     // Nothing here calls the genome manager, the system category or the agents, so their other ends only have to be there
     let (genome_manager_requesters, _genome_manager_responders) = manager.spawn_related_channel_pairs();
+    let (old_call_requesters, _old_calls) = create_old_calls(&genome_manager_requesters);
     let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
     let (agent_question_requesters, _agent_questions) = create_agent_question_channels();
     let (registration_requester, _registrations) = AgentRegistrationRequestCategory::spawn_alloc_requester_responser_pair(REGISTRATION_QUEUE_LENGTH);
     let (agent_numbers_requester, _agent_numbers_responder) = create_agent_numbers_channels();
-
-    let (old_edit_requester, _old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(OLD_EDIT_QUEUE_LENGTH);
 
     // No genome is loaded here, so the other ends of what a load needs only have to be there
     let neural_processor = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
@@ -77,8 +76,8 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (network_requester, _network_responder) = NetworkRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
 
     let configurables = (
+        old_call_configurables(),
         (GenomeFileRequestCategory::EMPTY_CONFIGURABLES.unwrap(), UploadCategory::EMPTY_CONFIGURABLES.unwrap()),
-        OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         GenomeManagerConfigurables::without_configurables(),
         SystemRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         (RegisteredAgentsRequestCategory::EMPTY_CONFIGURABLES.unwrap(), AgentInputRequestCategory::EMPTY_CONFIGURABLES.unwrap()),
@@ -87,7 +86,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     );
     let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, Forms>::new(address)
         .with_refusals(BrainRefusals::new(state_listener))
-        .build_worker(&spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
+        .build_worker(&spawner, ((old_call_requesters, (genome_file_requester, upload_requester), genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
         .unwrap();
 
     // Answers the health check as the brain server worker does

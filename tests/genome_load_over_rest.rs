@@ -655,6 +655,14 @@ fn reset_to_no_brain(address: SocketAddr) {
         let (status, reply) = call(address, "GET", path, &[]);
         assert_eq!((status, reply["error"].as_str()), (409, Some("NoGenome")), "{path}: {reply}");
     }
+    // The edits of the old interface are answered in another place than the genome's own calls
+    for (path, body) in [
+        ("/v1/cortical_area/cortical_area", json!({"cortical_id": "X19fcG93ZXI=", "leak": 0.5})),
+        ("/v1/cortical_area/multi/cortical_area", json!({"cortical_id_list": ["X19fcG93ZXI="], "leak": 0.5})),
+    ] {
+        let (status, reply) = call(address, "PUT", path, body.to_string().as_bytes());
+        assert_eq!((status, reply["error"].as_str()), (409, Some("NoGenome")), "{path}: {reply}");
+    }
 }
 
 #[test]
@@ -768,5 +776,78 @@ fn a_build_that_fails_over_a_running_brain_leaves_none_until_the_next_upload() {
     let (status, reply) = upload(address, &essentials().to_file_bytes().unwrap());
     assert_eq!(status, 200, "{reply}");
     assert_eq!(areas_of_the_running_brain(address), areas);
+    brain.stop();
+}
+
+/// The ID of a custom area as the old core wrote it: `c`, the number and 1 to 6, in base 64
+fn old_custom_id(number: usize) -> String {
+    let letter = b"AEIMQUYcgk"[number] as char;
+    format!("Yw{letter}BAgMEBQY=")
+}
+
+/// An area of one neuron in an old genome
+fn old_area(name: &str) -> Value {
+    json!({
+        "cortical_name": name, "block_boundaries": [1, 1, 1], "per_voxel_neuron_cnt": 1, "relative_coordinate": [1, 2, 3],
+        "2d_coordinate": [4, 5], "refractory_period": 2, "firing_threshold": 1.5, "firing_threshold_limit": 0.0,
+        "firing_threshold_increment_x": 0.0, "firing_threshold_increment_y": 0.0, "firing_threshold_increment_z": 0.0,
+        "leak_coefficient": 0.25, "leak_variability": 0.0, "neuron_excitability": 1.0, "postsynaptic_current": 3.0,
+        "postsynaptic_current_max": 30.0, "degeneration": 0.0, "psp_uniform_distribution": false, "mp_charge_accumulation": true,
+        "mp_driven_psp": false, "consecutive_fire_cnt_max": 0, "snooze_length": 0, "cortical_mapping_dst": {}
+    })
+}
+
+/// The converter and the old edits each have their own copy of the old words and defaults
+#[test]
+fn an_old_leak_block_gives_the_same_leak_in_a_genome_and_in_an_edit() {
+    let blocks = [
+        json!({"enabled": true}),
+        json!({"enabled": true, "gain": 0.3, "leak_min": 0.1, "leak_max": 0.4, "arm_tau_bursts": null}),
+        json!({"enabled": true, "leak_target": "current", "leak_current_min": 1.0, "leak_current_max": 3.0}),
+        // This rule has no default for the last two
+        json!({"enabled": true, "update_rule": "counter", "target_mode": "per_neuron", "leak_levels": 3, "counter_timeout_bursts": 5}),
+        json!({
+            "enabled": true, "update_rule": "counter", "leak_target": "current", "target_mode": "per_neuron",
+            "silent_neurons": "unregulated", "target_firing_per_burst": 0.25, "rate_ema_tau_bursts": 40.0, "gain": 0.5,
+            "leak_current_min": 1.5, "leak_current_max": 2.5, "update_every_n_bursts": 3, "arm_bursts": 70, "arm_tau_bursts": 9.0,
+            "min_target_firing_per_burst": 0.125, "leak_levels": 4, "counter_timeout_bursts": 6
+        }),
+    ];
+    let mut blueprint = json!({});
+    for (at, block) in blocks.iter().enumerate() {
+        blueprint[old_custom_id(2 * at)] = old_area(&format!("Converted {at}"));
+        blueprint[old_custom_id(2 * at)]["rate_modulated_leak"] = block.clone();
+        blueprint[old_custom_id(2 * at + 1)] = old_area(&format!("Edited {at}"));
+    }
+    let old_genome = json!({
+        "genome_id": "leaks", "genome_title": "Leaks", "genome_schema_version": 7, "blueprint": blueprint, "brain_regions": {},
+        "neuron_morphologies": {}, "physiology": {"simulation_timestep": 0.05, "max_age": 5}
+    });
+    let genome = migrate_genome(old_genome.to_string().as_bytes()).expect("the old genome converts").genome;
+    let brain = Brain::start(genome, BuiltInGenomes::default());
+    let address = brain.address;
+    wait_until(address, "loaded");
+
+    let (status, areas) = call(address, "GET", "/v1/connectome/cortical_areas/list/detailed", &[]);
+    assert_eq!(status, 200, "{areas}");
+    let id_of = |name: String| {
+        let named = areas.as_object().unwrap().iter().find(|(_, area)| area["cortical_name"] == json!(name));
+        named.unwrap_or_else(|| panic!("no area {name}: {areas}")).0.clone()
+    };
+    for (at, block) in blocks.iter().enumerate() {
+        let (converted, edited) = (id_of(format!("Converted {at}")), id_of(format!("Edited {at}")));
+        let edit = json!({"cortical_id": edited, "rate_modulated_leak": block});
+        let (status, reply) = call(address, "PUT", "/v1/cortical_area/cortical_area", edit.to_string().as_bytes());
+        assert_eq!(status, 200, "{block}: {reply}");
+        let leak_of = |id: &str| {
+            let asked = json!({"cortical_id": id}).to_string();
+            let (status, area) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", asked.as_bytes());
+            assert_eq!(status, 200, "{area}");
+            area["neuron_leak_homeostat"].clone()
+        };
+        let leak = leak_of(&converted);
+        assert!(leak.is_object(), "{block}: {leak}");
+        assert_eq!(leak, leak_of(&edited), "{block}");
+    }
     brain.stop();
 }

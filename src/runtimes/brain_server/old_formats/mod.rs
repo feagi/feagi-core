@@ -11,12 +11,16 @@ mod form;
 mod genome_file;
 mod genome_upload;
 mod old_genomes;
+mod in_properties;
+mod old_leak;
+mod own_calls;
 mod refusals;
 pub mod registration;
 mod replies;
 mod requests;
 
-pub use area_edits::{answer as answer_old_area_edit, CorticalAreas, OldAreaEditRequestCategory};
+pub use area_edits::OldAreaEditRequestCategory;
+pub(crate) use own_calls::{create_old_calls, old_call_configurables, OldCallRequesters, OldCallsWork};
 #[cfg(test)]
 pub use area_edits::{EditCorticalAreaFeagiRequestMessage as OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
 

@@ -208,7 +208,7 @@ fn every_key_of_an_edit_is_described() {
         memory_neuron_cap: Some(0),
         ltm_eviction: Some(LongTermEviction::Never),
         neuron_constant_leak: Some(0.0),
-        rate_modulated_leak: Some(None),
+        neuron_leak_homeostat: Some(None),
         sensory_hold_last_frame: Some(false),
         group_id: Some(WrittenNumber(0)),
         modulators: Some(Vec::new()),
@@ -220,7 +220,7 @@ fn every_key_of_an_edit_is_described() {
     // Keys an edit takes that `area_parameters` does not list
     let unlisted = [
         "firing_threshold_increment_x", "firing_threshold_increment_y", "firing_threshold_increment_z", "forget_memories", "group_id",
-        "neuron_constant_leak", "rate_modulated_leak", "sensory_hold_last_frame",
+        "neuron_constant_leak", "neuron_leak_homeostat", "sensory_hold_last_frame",
     ];
     known.retain(|key| !unlisted.contains(key));
     known.sort();
