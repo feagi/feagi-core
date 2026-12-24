@@ -1,6 +1,7 @@
 //! The leak that adjusts itself, as the old interface wrote it: a `rate_modulated_leak` block with other names, words and defaults. An
 //! edit with one becomes an edit of the genome's own `neuron_leak_homeostat`, and reading an area gives the block beside that
 
+use super::in_properties::InProperties;
 use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaInfo, NeuronLeakHomeostat, NeuronLeakHomeostatChanges,
@@ -341,6 +342,11 @@ impl OldLeakBlock {
     }
 }
 
+#[derive(Serialize)]
+struct NamedBlock {
+    rate_modulated_leak: OldLeakBlock,
+}
+
 /// An area as its message writes it, with the old block in its `properties` if it has this leak
 pub(super) struct AreaWithOldLeak<'a>(pub &'a CorticalAreaInfo);
 
@@ -349,9 +355,8 @@ impl Serialize for AreaWithOldLeak<'_> {
         let Some(block) = OldLeakBlock::of(self.0) else {
             return self.0.serialize(serializer);
         };
-        let mut area = serde_json::to_value(self.0).map_err(serde::ser::Error::custom)?;
-        area["properties"][OLD_LEAK] = serde_json::to_value(block).map_err(serde::ser::Error::custom)?;
-        area.serialize(serializer)
+        let block = NamedBlock { rate_modulated_leak: block };
+        self.0.serialize(InProperties { serializer, block })
     }
 }
 

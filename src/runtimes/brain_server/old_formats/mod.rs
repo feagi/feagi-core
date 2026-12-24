@@ -9,6 +9,7 @@ mod form;
 mod genome_file;
 mod genome_upload;
 mod old_genomes;
+mod in_properties;
 mod old_leak;
 mod own_calls;
 mod refusals;
