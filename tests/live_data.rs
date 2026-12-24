@@ -696,3 +696,11 @@ fn two_agents_get_the_same_motor_values() {
     watching.disconnect();
     stop_brain(brain);
 }
+
+/// His agent's messages differ from ours, so neither brain side may get the other's
+#[test]
+fn the_two_registrations_have_addresses_of_their_own() {
+    let brain = feagi_interop::node::feagi_node_id::FeagiNodeID::from_id_bytes([1; 8]);
+    let ours = feagi_agent_loop::keys::registration_key(brain);
+    assert_ne!(ours.as_str(), feagi_pns::registration::registration_key(brain));
+}
