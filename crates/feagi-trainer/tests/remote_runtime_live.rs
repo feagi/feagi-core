@@ -1,5 +1,9 @@
 //! Samples through a real brain server on free ports with the remote runtime: Count Input voxels drive Count Output one to one.
 
+#[path = "../../../tests/common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -150,10 +154,6 @@ fn genome() -> GenomeStorageLiteOrFull<Fiq> {
             .unwrap();
     }
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
-}
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).unwrap()
 }
 
 fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {

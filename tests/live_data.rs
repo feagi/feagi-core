@@ -23,6 +23,10 @@ mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]
 mod stimulation;
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
@@ -60,12 +64,6 @@ const DELAY: u32 = 1;
 const LIMIT: Duration = Duration::from_secs(15);
 
 //region Set up
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 fn start_brain(zenoh_address: SocketAddr) -> DesignerBrainServerWorker {
     start_brain_with_rest(zenoh_address, free_address())

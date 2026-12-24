@@ -2,6 +2,10 @@
 //! outside the repository: `FEAGI_REFERENCE_SET` names it, with `genomes/`. `FEAGI_LARGE_GENOME` names one large genome
 #![cfg(all(feature = "runtime_feagi_design_server", feature = "legacy-genomes"))]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -17,19 +21,13 @@ use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuil
 use feagi_migrator::migrate_genome;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Genome = GenomeStorageLiteOrFull<FIQ>;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one request, and gives the status, the head and the body of the reply
 fn raw(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
