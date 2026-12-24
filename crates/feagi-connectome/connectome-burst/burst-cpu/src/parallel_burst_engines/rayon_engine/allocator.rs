@@ -756,6 +756,7 @@ mod reshaping {
                 properties,
                 internal,
                 scratch,
+                engine_state: Default::default(),
                 variance: cortical_variance,
                 cortical_level_psp: universal_properties.cortical_level_psp,
             };

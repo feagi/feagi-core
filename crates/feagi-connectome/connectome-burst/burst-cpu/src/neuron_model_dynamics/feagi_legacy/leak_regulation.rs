@@ -4,8 +4,7 @@
 
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostat, LeakHomeostatBurst, LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule,
-    LeakSetPoint, LeakTarget, SilentNeurons,
+    LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
@@ -37,6 +36,44 @@ pub struct LeakNeuronState<NM: NMFeagiLegacyTrait> {
     pub drive: NM::MembranePotentialQuant,
     /// Counter: bursts since the last spike or step down
     pub silent_bursts: NM::Period,
+}
+
+/// The homeostat of an area as the bursts read it: checked settings and what follows from them
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeakHomeostat<NM: NMFeagiLegacyTrait> {
+    pub rule: LeakRule,
+    pub target: LeakTarget,
+    pub set_point: LeakSetPoint,
+    pub silent_neurons: SilentNeurons,
+    pub target_rate: NM::MembranePotentialQuant,
+    /// Share of the average that a burst replaces: `1 - exp(-1 / tau)`
+    pub alpha_rate: NM::MembranePotentialQuant,
+    /// The same for the average while arming
+    pub alpha_arm: NM::MembranePotentialQuant,
+    /// What an average started at 0 has reached after `arm_bursts`: `1 - (1 - alpha_arm)^n`
+    pub arm_bias: NM::MembranePotentialQuant,
+    pub gain: NM::MembranePotentialQuant,
+    pub min: NM::MembranePotentialQuant,
+    pub max: NM::MembranePotentialQuant,
+    /// Value every neuron starts at, and one-sided neurons fall back to
+    pub base: NM::MembranePotentialQuant,
+    pub base_level: NM::MembranePotentialQuant,
+    pub levels: NM::MembranePotentialQuant,
+    pub timeout: NM::Period,
+    pub every: NM::Period,
+    pub arm_bursts: NM::Period,
+    pub min_target_rate: NM::MembranePotentialQuant,
+}
+
+/// What every neuron of an area needs to know about one burst of its homeostat
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LeakHomeostatBurst {
+    /// A proportional leak moves in this burst
+    pub step_due: bool,
+    /// Neurons measure their own rate, and the leak stays
+    pub arming: bool,
+    /// The last arming burst: the measured rates become the targets
+    pub freezing: bool,
 }
 
 /// The leak of the neurons of one area, when it is not a fixed share

@@ -289,7 +289,8 @@ impl Neuron {
         let mut neuron_variance = Nm::generate_neuron_variance::<FIQ>(&self.index, &self.layout, &cortical_variance);
         let mut cortical_scratch = Default::default();
         let no_modulators = ModulationLevels::new(&[], &[0, 0], &[]).list(ModulatorListIndex::NONE);
-        <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_model_cortical_area_dynamics(&self.layout, no_modulators, &self.properties, &mut Default::default(), &mut cortical_scratch);
+        let mut area_state = Default::default();
+        <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_model_cortical_area_dynamics(&self.layout, no_modulators, &self.properties, &mut Default::default(), &mut cortical_scratch, &mut area_state);
         <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_neuron_dynamics_for_psp(
             &mut buffer,
             &BurstIndex::default(),
@@ -299,6 +300,7 @@ impl Neuron {
             &self.properties,
             &Default::default(),
             &cortical_scratch,
+            &area_state,
             &mut self.internal,
             &mut self.scratch,
             &mut neuron_variance,

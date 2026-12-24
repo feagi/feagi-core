@@ -2,13 +2,12 @@
 #[cfg_attr(not(feature = "rayon"), allow(dead_code))]
 pub(crate) mod leak_regulation;
 
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::{ModulatorList, ModulatorSignal};
 use self::leak_regulation::leak_by_share;
 use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
@@ -17,19 +16,51 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacy
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::BurstDelta;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 
-impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
-for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLegacyTrait {
+/// What the CPU engine keeps of an area of the legacy model. All of it is written again in every burst
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeagiLegacyAreaState<NM: NMFeagiLegacyTrait> {
+    /// What the threshold of each neuron, its offset included, is multiplied with
+    pub threshold_factor: NM::MembranePotentialQuant,
+    /// The lowest that product counts as: 0 if a modulator of the threshold is listed, else minus infinity
+    pub threshold_floor: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
+    /// The chance (0 to 1) of a neuron at its threshold to fire
+    pub excitability: NM::MembranePotentialQuant,
+    /// Bursts from one fire of a run to the next, where the fire limit does something
+    pub fire_spacing: Option<Period<NM::Period>>,
+}
+
+impl<NM: NMFeagiLegacyTrait> Default for FeagiLegacyAreaState<NM> {
+    fn default() -> Self {
+        let one = CorticalAreaNeuronPotential::<NM::MembranePotentialQuant>::QUANT_ONE.deref();
+        Self {
+            threshold_factor: one,
+            threshold_floor: CorticalAreaNeuronPotential::new(QuantizedDecimalTrait::from_quantization(f32::NEG_INFINITY)),
+            excitability: one,
+            fire_spacing: None,
+        }
+    }
+}
+
+impl NeuronCPUAreaState for NMFeagiLegacyQuantStandard32Bit {
+    type AreaState = FeagiLegacyAreaState<Self>;
+}
+
+impl<FIQ: FeagiIndexQuantization, NM> NeuronCPUParallelDynamics<FIQ, NM> for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind>
+where
+    NM: NMFeagiLegacyTrait + NeuronCPUAreaState<AreaState = FeagiLegacyAreaState<NM>>,
+{
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
+        area_state: &mut NM::AreaState,
     ) -> () {
         // Worked out once for the area in every burst, and read by each of its neurons
-        cortical_scratch.fire_spacing = fire_spacing::<NM>(cortical_properties);
-        set_firing_terms::<NM>(modulators.signals(), cortical_properties, cortical_scratch);
+        set_firing_terms::<NM>(modulators.signals(), cortical_properties, area_state);
     }
 
     const READS_SPIKE_TRAIN: bool = true;
@@ -42,6 +73,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &NM::CorticalDataInternal,
         cortical_scratch: &NM::CorticalDataScratch,
+        area_state: &NM::AreaState,
         neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
@@ -67,7 +99,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
 
         let charge = *processing_buffer;
         let own_threshold = cortical_properties.firing_threshold + neuron_variance.firing_threshold_offset;
-        let firing_threshold = scale_threshold::<NM>(own_threshold, cortical_scratch);
+        let firing_threshold = scale_threshold::<NM>(own_threshold, area_state);
         let firing_threshold_limit = cortical_properties.firing_threshold_limit;
         let is_within_firing_window =
             charge >= firing_threshold && (firing_threshold_limit == CorticalAreaNeuronPotential::QUANT_ZERO || charge <= firing_threshold_limit);
@@ -75,12 +107,12 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         if is_within_firing_window {
             // The fires in a row come from the spike train, which ends with the burst before. Fires forced by
             // stimulation or replay are in it, so they count too
-            let fire_limit = cortical_scratch.fire_spacing.map(|spacing| FireLimit { spacing, most_fires: cortical_properties.consecutive_fire_count_max });
+            let fire_limit = area_state.fire_spacing.map(|spacing| FireLimit { spacing, most_fires: cortical_properties.consecutive_fire_count_max });
             let fires_in_a_row = fire_limit.map_or(NM::FireCount::QUANT_ZERO, |limit| crate::spike_train::fires_in_a_row(spike_train, limit.spacing, limit.most_fires));
             if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, after which the train has a gap and the count starts again
-            } else if is_excited(cortical_scratch.excitability.quant_to_f32(), random) {
+            } else if is_excited(area_state.excitability.quant_to_f32(), random) {
                 // The charge is left as the outgoing potential, and is cleared once the synapses read it
                 neuron_internal.refractory_countdown = cortical_properties.refractory_period;
                 if fire_limit.is_some_and(|limit| fires_in_a_row + NM::FireCount::QUANT_ONE >= limit.most_fires) {
@@ -102,6 +134,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
         processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_scratch: &NM::CorticalDataScratch,
+        _area_state: &NM::AreaState,
         neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
     ) {
@@ -122,11 +155,11 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> where NM: NMFeagiLega
 #[inline(always)]
 fn scale_threshold<NM: NMFeagiLegacyTrait>(
     own_threshold: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
-    scratch: &NM::CorticalDataScratch,
+    state: &FeagiLegacyAreaState<NM>,
 ) -> CorticalAreaNeuronPotential<NM::MembranePotentialQuant> {
-    let scaled = CorticalAreaNeuronPotential::new(own_threshold.deref() * scratch.threshold_factor);
+    let scaled = CorticalAreaNeuronPotential::new(own_threshold.deref() * state.threshold_factor);
     // The floor also stands for a product that is not a number (infinity times 0)
-    if scaled >= scratch.threshold_floor { scaled } else { scratch.threshold_floor }
+    if scaled >= state.threshold_floor { scaled } else { state.threshold_floor }
 }
 
 /// What the neurons of an area read to decide whether to fire. As in the previous engine, a threshold or chance with a modulator
@@ -134,7 +167,7 @@ fn scale_threshold<NM: NMFeagiLegacyTrait>(
 fn set_firing_terms<NM: NMFeagiLegacyTrait>(
     signals: impl Iterator<Item = ModulatorSignal>,
     properties: &NM::CorticalDataProperties,
-    scratch: &mut NM::CorticalDataScratch,
+    state: &mut FeagiLegacyAreaState<NM>,
 ) {
     // None: no modulator of this is listed. Multiplied in the order of the list, as that decides the last digit
     let (mut threshold, mut chance) = (None::<f32>, None::<f32>);
@@ -149,9 +182,13 @@ fn set_firing_terms<NM: NMFeagiLegacyTrait>(
     let lowest = if threshold.is_some() { 0.0 } else { f32::NEG_INFINITY };
     let own_chance = properties.excitability.quant_to_f32();
     let excitability = chance.map_or(own_chance, |factor| (own_chance * factor).clamp(0.0, 1.0));
-    scratch.threshold_factor = NM::MembranePotentialQuant::from_quantization(threshold.unwrap_or(1.0));
-    scratch.threshold_floor = CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization(lowest));
-    scratch.excitability = NM::MembranePotentialQuant::from_quantization(excitability);
+    // Every field is named, as the state stays between bursts
+    *state = FeagiLegacyAreaState {
+        threshold_factor: NM::MembranePotentialQuant::from_quantization(threshold.unwrap_or(1.0)),
+        threshold_floor: CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization(lowest)),
+        excitability: NM::MembranePotentialQuant::from_quantization(excitability),
+        fire_spacing: fire_spacing::<NM>(properties),
+    };
 }
 
 /// Counts a rest down by a burst, if the neuron is resting. Gives true if it was
@@ -227,8 +264,6 @@ fn is_excited(excitability: f32, random: NeuronRandom) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyDataCorticalScratch;
 
     type NM = NMFeagiLegacyQuantStandard32Bit;
 
@@ -249,10 +284,10 @@ mod tests {
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: false,
         };
-        let mut scratch = NMFeagiLegacyDataCorticalScratch::<NM>::default();
+        let mut state = FeagiLegacyAreaState::<NM>::default();
         let signals = signals.iter().map(|&(kind, signal)| ModulatorSignal { kind, signal });
-        set_firing_terms::<NM>(signals, &properties, &mut scratch);
-        [scratch.threshold_factor, scratch.threshold_floor.deref(), scratch.excitability].map(f32::to_bits)
+        set_firing_terms::<NM>(signals, &properties, &mut state);
+        [state.threshold_factor, state.threshold_floor.deref(), state.excitability].map(f32::to_bits)
     }
 
     fn bits(terms: [f32; 3]) -> [u32; 3] {
@@ -289,12 +324,11 @@ mod tests {
 
     #[test]
     fn a_threshold_that_is_not_a_number_counts_as_the_floor() {
-        let mut scratch = NMFeagiLegacyDataCorticalScratch::<NM>::default();
-        scratch.threshold_factor = 0.0;
+        let mut state = FeagiLegacyAreaState::<NM> { threshold_factor: 0.0, ..Default::default() };
         let infinite = CorticalAreaNeuronPotential::new(f32::INFINITY);
         for floor in [0.0, f32::NEG_INFINITY] {
-            scratch.threshold_floor = CorticalAreaNeuronPotential::new(floor);
-            assert_eq!(scale_threshold::<NM>(infinite, &scratch).deref().to_bits(), floor.to_bits());
+            state.threshold_floor = CorticalAreaNeuronPotential::new(floor);
+            assert_eq!(scale_threshold::<NM>(infinite, &state).deref().to_bits(), floor.to_bits());
         }
     }
 

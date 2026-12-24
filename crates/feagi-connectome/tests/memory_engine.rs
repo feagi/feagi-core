@@ -971,6 +971,7 @@ fn dynamics(
         properties,
         &NMFeagiLegacyMemoryDataCorticalInternal::default(),
         &NMFeagiLegacyMemoryDataCorticalScratch::new(),
+        &(),
         internal,
         &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
         &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
