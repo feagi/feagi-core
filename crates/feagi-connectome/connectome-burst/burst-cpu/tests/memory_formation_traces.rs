@@ -4,7 +4,9 @@ mod support;
 
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
 use serde::Deserialize;
-use support::{pattern_of, settings, AreaStorage};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use support::{pattern_of, settings, settings_of, AreaStorage, Model, Small};
 
 /// The old traces run this many bursts
 const BURSTS: u64 = 48;
@@ -67,7 +69,7 @@ fn event(pattern: u64, kind: &str) -> Event {
     }
 }
 
-fn run(s: &Settings) -> Vec<Row> {
+fn run<NM: NMMemoryFireHashingTrait>(s: &Settings) -> Vec<Row> {
     let mut patterns: Vec<u64> = s.presentations.iter().map(|&(_, pattern)| pattern).collect();
     patterns.sort_unstable();
     patterns.dedup();
@@ -82,8 +84,8 @@ fn run(s: &Settings) -> Vec<Row> {
         .any(|&(burst, _)| s.presentations.iter().filter(|&&(other, _)| other == burst).count() > 1);
     let area_of = |pattern_number: usize| if has_two_in_one_burst { pattern_number } else { 0 };
     let area_count = if has_two_in_one_burst { patterns.len() } else { 1 };
-    let mut areas: Vec<AreaStorage> = (0..area_count).map(|_| AreaStorage::new(SLOTS)).collect();
-    let config = settings(s.initial_lifespan, s.lifespan_growth_rate as u32, s.longterm_threshold, None, true);
+    let mut areas: Vec<AreaStorage<NM>> = (0..area_count).map(|_| AreaStorage::of(SLOTS)).collect();
+    let config = settings_of::<NM>(s.initial_lifespan, s.lifespan_growth_rate as u32, s.longterm_threshold, None, true);
     let mut birth_patterns: Vec<(usize, u32, u64)> = Vec::new();
 
     let mut rows = Vec::new();
@@ -112,7 +114,7 @@ fn run(s: &Settings) -> Vec<Row> {
             let number = patterns.iter().position(|&known| known == pattern).expect("a presented pattern");
             let area = area_of(number);
             if let Some(slot) = areas[area].slot_of(ids[number]) {
-                let would_convert = areas[area].neurons[slot as usize].lifespan >= s.longterm_threshold;
+                let would_convert = areas[area].neurons[slot as usize].lifespan.deref().quant_to_usize() >= s.longterm_threshold as usize;
                 if areas[area].area().promote(slot) && !would_convert {
                     reward_events.push(event(pattern, "promoted_reward"));
                     rewarded.push(pattern);
@@ -185,7 +187,7 @@ fn run(s: &Settings) -> Vec<Row> {
                 let neuron = storage.neurons[storage.slot_of(ids[number])? as usize];
                 Some(NeuronState {
                     pattern: patterns[number],
-                    lifespan: neuron.lifespan,
+                    lifespan: neuron.lifespan.deref().quant_to_usize() as u32,
                     long_term: neuron.is_long_term(),
                     activations: neuron.matches,
                 })
@@ -213,8 +215,14 @@ fn all_formation_traces_match() {
     assert_eq!(golden.traces.len(), 6);
     let mut rows = 0;
     for trace in &golden.traces {
-        let got = run(&trace.settings);
+        let got = run::<Model>(&trace.settings);
         assert_eq!(differences(&trace.rows, &got), 0, "trace {}", trace.name);
+        assert_eq!(
+            differences(&trace.rows, &run::<Small>(&trace.settings)),
+            0,
+            "trace {}, second quantization",
+            trace.name
+        );
         rows += got.len();
     }
     println!("formation traces: {} traces, {rows} rows, 0 differences", golden.traces.len());
@@ -230,7 +238,7 @@ fn a_different_growth_is_found_as_a_difference() {
         .expect("trace");
     let mut changed = trace.settings.clone();
     changed.lifespan_growth_rate = 2.0;
-    assert!(differences(&trace.rows, &run(&changed)) > 0);
+    assert!(differences(&trace.rows, &run::<Model>(&changed)) > 0);
 }
 
 /// The old order is: long-term check, then reward promotion, then the pattern, then ageing. `promote` before `step` puts the promotion
@@ -259,5 +267,5 @@ fn promote_before_step_matches_the_old_order() {
     assert!(area.area().promote(0));
     area.area().step(None, &below, MemoryGate::default(), |_| {});
     assert!(area.neurons[0].is_long_term());
-    assert_eq!(area.neurons[0].lifespan, 5);
+    assert_eq!(area.neurons[0].lifespan.deref(), 5);
 }

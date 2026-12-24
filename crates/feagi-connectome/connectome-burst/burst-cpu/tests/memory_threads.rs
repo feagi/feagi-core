@@ -6,14 +6,13 @@
 mod support;
 
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryStepOutcome};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{
-    BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey,
-};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryCounters;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
 use rayon::prelude::*;
 use serde::Serialize;
-use support::{settings, AreaStorage};
+use support::{settings, AreaStorage, Fiq, MemoryNeuron, MemorySettings};
 
 const AREAS: usize = 16;
 const SOURCES: usize = 2;
@@ -62,7 +61,7 @@ fn burst_fingerprint(area: usize, burst: usize) -> BurstFingerprint {
                 let mut part = FiringFingerprint::default();
                 for neuron in chunk * CHUNK..(chunk + 1) * CHUNK {
                     if fires(area, source, scene, neuron) {
-                        part.add(neuron as u32);
+                        part.add(neuron as u64);
                     }
                 }
                 part
@@ -89,7 +88,7 @@ struct Area {
     storage: AreaStorage,
     ring: Vec<u64>,
     position: PatternWindowPosition,
-    blocks: Vec<ReplayBlock>,
+    blocks: Vec<ReplayBlock<Fiq>>,
     first_free: u32,
     first_of_slot: Vec<u32>,
 }
@@ -100,7 +99,7 @@ impl Area {
             storage: AreaStorage::new(SLOTS),
             ring: vec![0; DEPTH],
             position: PatternWindowPosition::default(),
-            blocks: vec![ReplayBlock::EMPTY; REPLAY_BLOCKS],
+            blocks: vec![ReplayBlock::<Fiq>::EMPTY; REPLAY_BLOCKS],
             first_free: NO_REPLAY_BLOCK,
             first_of_slot: vec![NO_REPLAY_BLOCK; SLOTS],
         };
@@ -142,7 +141,7 @@ struct AreaView<'a> {
     short_term: &'a [u32],
     counters: &'a MemoryCounters,
     ring: &'a [u64],
-    blocks: &'a [ReplayBlock],
+    blocks: &'a [ReplayBlock<Fiq>],
     first_free: u32,
     first_of_slot: &'a [u32],
 }

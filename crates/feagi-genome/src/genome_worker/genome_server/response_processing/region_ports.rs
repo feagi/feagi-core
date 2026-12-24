@@ -1,6 +1,7 @@
 //! The ports of brain regions in requests and replies: reads what a request says about them, refusing by name what can't be read, and
 //! writes what the genome holds
 
+use crate::genome_worker::genome_server::requests::unread::Unread;
 use crate::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource};
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::error_words::{error_words, ErrorWords};
@@ -127,7 +128,7 @@ fn signal_changes(encoding: &PortEncodingBody, form: EntryForm) -> Result<Vec<(C
             .map_err(|error| invalid(format!("port_encoding key '{key}' is not a base64 cortical id: {error}")))?;
         let refused = |detail: ErrorWords| invalid(format!("port_encoding entry for {key}: Bad Parameters: {detail}"));
         match change {
-            PortChangeBody::Other(serde_json::Value::Null) => signals.push((area, None)),
+            PortChangeBody::Other(Unread::Null) => signals.push((area, None)),
             PortChangeBody::Other(_) => return Err(refused(error_words("a port_encoding entry must be a JSON object"))),
             PortChangeBody::Entry(entry) => {
                 if let Some(signal) = stated_signal(entry, form).map_err(refused)? {
@@ -142,17 +143,18 @@ fn signal_changes(encoding: &PortEncodingBody, form: EntryForm) -> Result<Vec<(C
 /// None for an entry that was stored as worked out from the wiring, which is worked out again
 fn stated_signal(entry: &PortEntryBody, form: EntryForm) -> Result<Option<PortSignal>, ErrorWords> {
     let source_allowed = form == EntryForm::Stored;
-    if let Some(key) = entry.others.keys().find(|key| !(source_allowed && key.as_str() == "source")) {
+    let misplaced = (!source_allowed && entry.source.is_some()).then_some("source");
+    if let Some(key) = entry.others.0.keys().map(String::as_str).chain(misplaced).min() {
         let source = if source_allowed { ", source" } else { "" };
         return Err(error_words(format_args!(
             "port_encoding entry has unknown field '{key}' (allowed: kind, signed, frame, positioning{source})"
         )));
     }
-    let is_wiring = match entry.others.get("source") {
+    let is_wiring = match &entry.source {
         None => false,
-        Some(serde_json::Value::String(source)) if source == "author" => false,
-        Some(serde_json::Value::String(source)) if source == "wiring" => true,
-        Some(source) => return Err(error_words(format_args!("port_encoding source {source} is not one of: wiring, author"))),
+        Some(PortWord::Text(source)) if source == "author" => false,
+        Some(PortWord::Text(source)) if source == "wiring" => true,
+        Some(source) => return Err(error_words(format_args!("port_encoding source {} is not one of: wiring, author", shown(source)))),
     };
     let signed = match &entry.signed {
         None => None,
@@ -195,7 +197,10 @@ fn word_of<'de, T: Deserialize<'de>>(value: Option<&'de PortWord>, field: &str, 
     )))
 }
 
-/// The value as it was written
+/// The value as it was written. A list or an object is only named, as it is not kept
 fn shown(value: &PortWord) -> String {
-    serde_json::to_string(value).unwrap_or_default()
+    match value {
+        PortWord::Other(Unread::Given) => "(a list or an object)".to_string(),
+        value => serde_json::to_string(value).unwrap_or_default(),
+    }
 }

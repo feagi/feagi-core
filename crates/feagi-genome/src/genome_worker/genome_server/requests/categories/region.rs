@@ -8,6 +8,7 @@ use crate::basis::brain_region_ports::PortKind;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_io_units::{Frames, Placement};
 use super::cortical_area::ModulatorsWithoutDriver;
+use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 
 /// Summary of one brain region and its members, as listed by `RegionsMembers`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -64,7 +65,11 @@ pub enum PortEncodingSource {
 pub enum PortWord {
     Text(String),
     Flag(bool),
-    Other(serde_json::Value),
+    Whole(i64),
+    /// A whole number above what `Whole` holds
+    Large(u64),
+    Decimal(f64),
+    Other(Unread),
 }
 
 /// A list of port areas, as base64 cortical area IDs
@@ -72,7 +77,7 @@ pub enum PortWord {
 #[serde(untagged)]
 pub enum PortAreaList {
     Areas(Vec<PortWord>),
-    Other(serde_json::Value),
+    Other(Unread),
 }
 
 /// The signal type a request states for one port. What is left out or null is not known
@@ -86,8 +91,11 @@ pub struct PortEntryBody {
     pub frame: Option<PortWord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub positioning: Option<PortWord>,
+    /// Only an entry of a new region can have it
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub source: Option<PortWord>,
     #[serde(flatten)]
-    pub others: BTreeMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
 }
 
 /// An entry, or anything else: null takes a stated signal type back
@@ -95,7 +103,7 @@ pub struct PortEntryBody {
 #[serde(untagged)]
 pub enum PortChangeBody {
     Entry(PortEntryBody),
-    Other(serde_json::Value),
+    Other(Unread),
 }
 
 /// The `port_encoding` of a request: what changes, by area ID. Ports that are not named keep their entry
@@ -103,7 +111,7 @@ pub enum PortChangeBody {
 #[serde(untagged)]
 pub enum PortEncodingBody {
     Changes(BTreeMap<String, PortChangeBody>),
-    Other(serde_json::Value),
+    Other(Unread),
 }
 
 /// Reads a field that was given, also as null, which is then refused and not taken as left out
@@ -224,7 +232,7 @@ pub struct RegionEdit {
     pub coordinate_3d: Option<[i32; 3]>,
     /// Accepted and ignored: there is only one type of region
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub region_type: Option<serde_json::Value>,
+    pub region_type: Option<Unread>,
     /// Replaces the list of input ports
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     pub designated_inputs: Option<PortAreaList>,
@@ -236,7 +244,7 @@ pub struct RegionEdit {
     pub port_encoding: Option<PortEncodingBody>,
     /// Every other key. The genome can't hold any of them, so they are refused
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
 }
 
 /// A brain region, as the body `{"region_id": ...}`

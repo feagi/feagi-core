@@ -30,13 +30,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         } = step;
 
         //region Checks, which change nothing
-        let NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties)) = &new_properties else {
+        let NMEnum::MemoryFireHashing(properties) = &new_properties else {
             return Err(ConnectomeReshapeError::TemporalDepthAreaNotMemory(memory_area));
+        };
+        let temporal_depth = match properties {
+            NMMemoryFireHashingQuantEnum::Standard32Bit(properties) => properties.cortical_properties.temporal_depth,
         };
         if self.area_details(&memory_area)?.neuron_model != new_properties.kind() {
             return Err(ConnectomeReshapeError::TemporalDepthAreaNotMemory(memory_area));
         }
-        let depth = usize::from(properties.cortical_properties.temporal_depth.get());
+        let depth = usize::from(temporal_depth.get());
         let growth = growth_of_spike_trains(memory_area, depth, data)?;
         if growth.needed() > 0 {
             data.estimate_held().plus(growth).check(self.most_bytes())?;
@@ -74,10 +77,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
 }
 
 fn holds_memories<FIQ: FeagiIndexQuantization>(area: Area<FIQ>, data: &RayonConnectome<FIQ>) -> Result<bool, ConnectomeReshapeError<FIQ>> {
-    let memory = data.memory_areas.areas.iter().find(|memory| memory.cortical_index == area);
-    memory
-        .and_then(|memory| data.cortical_model_data.memory_fire_hashing_32_bit.get(memory.cortical_quant_index))
-        .map(|element| element.internal.counters.in_use > 0)
+    data.memory_saved(area)
+        .map(|(_, counters, _)| counters.in_use > 0)
         .ok_or(ConnectomeReshapeError::UnknownFailure)
 }
 
@@ -88,10 +89,7 @@ fn growth_of_spike_trains<FIQ: FeagiIndexQuantization>(
     data: &RayonConnectome<FIQ>,
 ) -> Result<Estimate, ConnectomeReshapeError<FIQ>> {
     let areas = &data.memory_areas;
-    let memory = areas
-        .areas
-        .iter()
-        .find(|memory| memory.cortical_index == area)
+    let memory = areas.find(area)
         .ok_or(ConnectomeReshapeError::UnknownFailure)?;
     let nothing = Estimate::of(0);
     let Some(replay) = memory.replay.as_ref().filter(|_| depth > 1) else {

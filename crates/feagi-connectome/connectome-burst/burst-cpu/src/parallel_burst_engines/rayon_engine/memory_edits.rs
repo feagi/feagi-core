@@ -14,13 +14,7 @@ type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAr
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// None if there is no such area, or it is not a memory area
     pub(super) fn memory_area_report(&self, area: Area<FIQ>) -> Option<MemoryAreaReport> {
-        let area = self.memory_areas.areas.iter().find(|memory| memory.cortical_index == area)?;
-        let saved = &self
-            .cortical_model_data
-            .memory_fire_hashing_32_bit
-            .get(area.cortical_quant_index)?
-            .internal;
-        let counters = &saved.counters;
+        let (area, counters, is_learning_frozen) = self.memory_saved(area)?;
         Some(MemoryAreaReport {
             memories: counters.in_use,
             long_term: counters.long_term,
@@ -30,7 +24,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             no_room: counters.no_room,
             blocked: counters.blocked,
             matched: counters.matched,
-            is_learning_frozen: saved.is_learning_frozen,
+            is_learning_frozen,
         })
     }
 }

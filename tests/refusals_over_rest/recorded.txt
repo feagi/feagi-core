@@ -146,8 +146,6 @@ cortical_area::ReadMemoryFeagiRequestMessageError::NotAMemoryArea 400 {"code":40
 cortical_area::ReadMemoryFeagiRequestMessageError::InvalidCorticalId 400 {"code":400,"message":"The cortical ID is not valid base64"}
 cortical_area::ReadMemoryFeagiRequestMessageError::IntrospectionUnavailable 400 {"code":400,"message":"The engine cannot provide memory runtime detail"}
 cortical_area::ReadMemoryFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-cortical_area::ReadAreaNeuronCountFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"The cortical area does not exist"}
-cortical_area::ReadAreaNeuronCountFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 cortical_area::ReadAreaMemoryUsageFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"The cortical area does not exist"}
 cortical_area::ReadAreaMemoryUsageFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 cortical_area::CreateCorticalAreaPropertiesFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"The cortical area does not exist"}

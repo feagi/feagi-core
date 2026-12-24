@@ -4,6 +4,7 @@
 use super::area_removal_tests::{empty_windows, id, memory_case, Brain, Kind};
 use super::combined_tests::edit;
 use super::plastic_synapses_tests::Area;
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
     ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditQueryMemoryArea, ConnectomeEditResultantEnum, CorticalAreaRemovalRefusal, MemoryAreaReport,
@@ -13,7 +14,6 @@ use burst_basis::connectome_reshaping::{
 };
 use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -114,7 +114,7 @@ fn an_input_that_comes_back_finds_its_memories() {
 fn the_window_starts_again_when_the_inputs_change() {
     let mut brain = two_inputs();
     brain.run(50);
-    let window = |brain: &Brain| brain.engine.rayon_data.memory_areas.areas[0].window.clone();
+    let window = |brain: &Brain| brain.engine.rayon_data.memory_areas.standard_32_bit.areas[0].window.clone();
     assert!(window(&brain).iter().any(|burst| *burst != 0));
     remove_input(&mut brain, id::MEMORY, OTHER);
     assert_eq!(window(&brain), [0; 3]);

@@ -25,6 +25,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
     NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties,
     NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal,
@@ -48,7 +49,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
-use core::num::{NonZeroU16, NonZeroU32};
+use core::num::{NonZeroU16};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
@@ -127,17 +128,17 @@ fn memory<FIQ: FeagiIndexQuantization>() -> Neurogenesis<FIQ> {
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(MEMORY_SLOTS)),
         cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
             NonZeroU16::new(2).unwrap(),
-            NonZeroU32::new(1_000).unwrap(),
-            1,
-            NonZeroU32::new(2_000).unwrap(),
+            memory_wrapped::Lifespan::new(1_000),
+            memory_wrapped::Lifespan::new(1),
+            memory_wrapped::Lifespan::new(2_000),
             None,
             true,
             one,
             one,
             CorticalAreaNeuronPotential::QUANT_ZERO,
+            memory_wrapped::Period::QUANT_ZERO,
             0,
-            0,
-            0,
+            memory_wrapped::Period::QUANT_ZERO,
         ),
         cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
         cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),

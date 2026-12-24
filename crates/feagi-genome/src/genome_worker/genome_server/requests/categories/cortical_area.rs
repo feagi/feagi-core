@@ -13,6 +13,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::cortical_unit::RequestError;
+use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -94,7 +95,7 @@ pub(crate) enum MembraneChangeMode {
 
 /// Full properties of one cortical area, as serialized by the old service layer
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaInfo {
+pub struct CorticalAreaInfo {
     /// Base64 cortical area ID
     pub cortical_id: CorticalIdentifierBase64,
     /// Human-readable ASCII form of the ID (e.g. "___power")
@@ -354,7 +355,7 @@ pub enum CorticalDimensions {
     Axes { x: u32, y: u32, z: u32 },
     /// Each a [`whole_number`], or else invalid too
     Fractions([f64; 3]),
-    Invalid(serde_json::Value),
+    Invalid(Unread),
 }
 
 impl CorticalDimensions {
@@ -444,7 +445,22 @@ pub struct AreaParameter {
     pub update_class: AreaParameterUpdateClass,
     /// What the area asked for has now. Only given if one was asked for, and null if that is not known
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current_value: Option<serde_json::Value>,
+    pub current_value: Option<AreaParameterValue>,
+}
+
+/// The value a parameter of a cortical area has, written as reading the area writes it
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum AreaParameterValue {
+    NotKnown,
+    Flag(bool),
+    Whole(i64),
+    Decimal(f64),
+    Text(String),
+    WholePair([i32; 2]),
+    WholeTriple([i64; 3]),
+    Triple([f64; 3]),
+    Texts(Vec<String>),
 }
 
 /// A 2D position as `[x, y]` or `{"x", "y"}`, both of which the old interface took
@@ -525,7 +541,7 @@ pub struct RateLeakChange {
     pub leak_current_max: Option<Option<f32>>,
     /// Settings that are not known, among them `arm_epoch`. Refused unless null
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
 }
 
 /// What to change of a cortical area. Only what is given changes. `area_parameters` describes every key
@@ -1274,52 +1290,6 @@ define_request_message_category! {
                 IntrospectionUnavailable: "The engine cannot provide memory runtime detail",
             },
         },
-        "IpuList": {
-            path: "ipu/list",
-            description: "The same as ipu",
-            alloc_only: true,
-            response: {
-                cortical_ids: Vec<CorticalIdentifierBase64>,
-            },
-        },
-        "OpuList": {
-            path: "opu/list",
-            description: "The same as opu",
-            alloc_only: true,
-            response: {
-                cortical_ids: Vec<CorticalIdentifierBase64>,
-            },
-        },
-        "CorticalAreaIndexList": {
-            path: "cortical_area_index_list",
-            description: "The indices of all cortical areas in the connectome",
-            alloc_only: true,
-            response: {
-                indices: Vec<u32>,
-            },
-        },
-        "CorticalIdxMapping": {
-            path: "cortical_idx_mapping",
-            description: "The index of every cortical area in the connectome",
-            alloc_only: true,
-            response: {
-                mapping: std::collections::BTreeMap<String, u32>,
-            },
-        },
-        "AreaNeuronCount": {
-            path: ":cortical_id<String>/neuron_count",
-            path_item_descriptions: {
-                cortical_id: "Cortical area ID",
-            },
-            description: "How many neurons a cortical area has",
-            alloc_only: true,
-            response: {
-                neuron_count: u64,
-            },
-            error: {
-                CorticalAreaNotFound: "The cortical area does not exist",
-            },
-        },
         "AreaMemoryUsage": {
             path: ":cortical_id<String>/memory_usage",
             path_item_descriptions: {
@@ -1336,17 +1306,6 @@ define_request_message_category! {
         },
     },
     create: {
-        "BatchOperations": {
-            path: "batch_operations",
-            description: "Does nothing, as in the old interface, whose body is the bare list",
-            alloc_only: true,
-            payload: {
-                operations: Vec<HashMap<String, serde_json::Value>>,
-            },
-            response: {
-                processed: u32,
-            },
-        },
         "MappingRestrictions": {
             path: "mapping_restrictions",
             description: "Always empty, as in the old interface",
@@ -1363,14 +1322,6 @@ define_request_message_category! {
             flatten: true,
             response: {
                 restrictions: HashMap<String, Vec<String>>,
-            },
-        },
-        "CorticalTypeOptions": {
-            path: "cortical_type_options",
-            description: "The kinds of cortical areas, as in the old interface",
-            alloc_only: true,
-            response: {
-                options: Vec<String>,
             },
         },
         "CorticalNameLocation": {
@@ -1612,17 +1563,6 @@ define_request_message_category! {
         },
     },
     delete: {
-        "BulkDelete": {
-            path: "bulk_delete",
-            description: "Deletes nothing, as in the old interface, whose body is the bare list of IDs",
-            alloc_only: true,
-            payload: {
-                cortical_ids: Vec<String>,
-            },
-            response: {
-                deleted_count: u32,
-            },
-        },
         "CorticalArea": {
             path: "cortical_area",
             description: "Delete a cortical area with all its neurons and synapses",

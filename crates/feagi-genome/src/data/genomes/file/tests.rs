@@ -505,7 +505,7 @@ fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
     let big_twin = add_sized_area(&mut builder, inner, "Big twin", 13, BIG);
     let memory = add_memory_area(&mut builder, inner, MEMORY, memory_generator(100)).unwrap();
     let mut capped_generator = memory_generator(60);
-    capped_generator.cortical_properties.most_neurons = NonZeroU32::new(40);
+    capped_generator.cortical_properties.most_neurons = Some(40);
     let capped = add_memory_area(&mut builder, sibling, CAPPED, capped_generator).unwrap();
     builder.add_memory_input(big, memory, Some(big_twin)).unwrap();
     builder.add_memory_input(small, memory, None).unwrap();
@@ -782,7 +782,7 @@ fn damaged_headers_are_errors() {
     changed[MARKER_LENGTH] += 1;
     assert!(matches!(
         load(&changed),
-        Err(GenomeFileLoadError::UnsupportedSchema { found: 10, expected: 9 })
+        Err(GenomeFileLoadError::UnsupportedSchema { found: 11, expected: 10 })
     ));
     let mut changed = file.clone();
     changed[INDEX_SIZE_OFFSET] = FeagiIndexQuantizationStandard::LEVEL as u8;
@@ -1467,6 +1467,20 @@ fn a_memory_area_with_no_slots_or_a_potential_that_is_not_finite_in_a_file_is_an
     }
 }
 
+#[test]
+fn a_memory_area_with_a_lifespan_of_0_in_a_file_is_an_error() {
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::Lifespan;
+    let new_memory = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.initial_lifespan = Lifespan::new(0));
+    let long_term = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.longterm_threshold = Lifespan::new(0));
+    for loaded in [new_memory, long_term] {
+        let error = builder_error(loaded.err().unwrap());
+        assert!(
+            matches!(error, GenomeBuilderError::MemoryAreaLifespanZero(id) if id == memory_id()),
+            "{error:?}"
+        );
+    }
+}
+
 /// A genome that is only a source, a memory area and the twin of the source
 fn small_memory_genome() -> GenomeStorageLiteOrFull<Fiq> {
     let (mut builder, region) = builder_with_region();
@@ -1684,5 +1698,30 @@ fn a_port_that_names_no_area_is_an_error() {
             "{:?}",
             result.err()
         );
+    }
+}
+
+#[test]
+fn a_memory_area_takes_only_whole_periods_of_0_or_more_from_a_file() {
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::Period;
+    for value in [-1.0, 0.5, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        let refractory = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.refractory_period = Period::new(value));
+        let snooze = damaged_by(|saved| saved_memory_generator(saved, memory_id()).cortical_properties.snooze_period = Period::new(value));
+        for loaded in [refractory, snooze] {
+            let error = builder_error(loaded.err().unwrap());
+            assert!(
+                matches!(error, GenomeBuilderError::MemoryAreaPeriodNotWhole(id) if id == memory_id()),
+                "{value}: {error:?}"
+            );
+        }
+    }
+    // No upper limit
+    for value in [0.0, 1.0, 65_536.0, 1.0e9] {
+        let loaded = damaged_by(|saved| {
+            let properties = &mut saved_memory_generator(saved, memory_id()).cortical_properties;
+            properties.refractory_period = Period::new(value);
+            properties.snooze_period = Period::new(value);
+        });
+        assert!(loaded.is_ok(), "{value}");
     }
 }

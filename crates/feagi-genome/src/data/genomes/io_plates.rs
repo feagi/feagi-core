@@ -534,8 +534,8 @@ mod tests {
         let plate = plates.get(out.plate_id).unwrap();
         assert_eq!(plate.declared_index(SERVO, 5), Some(0));
         assert_eq!(plate.declared_index(SERVO, 4), None);
-        let saved = serde_json::to_value(&plates).unwrap();
-        assert_eq!(serde_json::from_value::<IoPlates>(saved).unwrap(), plates);
+        let saved = serde_json::to_string(&plates).unwrap();
+        assert_eq!(serde_json::from_str::<IoPlates>(&saved).unwrap(), plates);
         plates.unlock(out.plate_id).unwrap();
         assert!(plates.is_empty());
     }

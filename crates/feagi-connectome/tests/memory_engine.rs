@@ -7,6 +7,7 @@
 //! mapped to fires in burst `c + 1`. A memory area then sees that fire at the start of burst `c + 2`, and its neuron fires in `c + 3`
 #![cfg(all(feature = "burst-cpu", feature = "allow-reshape-edits"))]
 
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
@@ -27,8 +28,9 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
 use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate, MemoryNeuronDynamics};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
+use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
@@ -104,17 +106,17 @@ impl MemorySpec {
     fn properties(&self) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
         NMMemoryFireHashingDataCorticalProperties::new(
             core::num::NonZeroU16::new(self.depth).unwrap(),
-            core::num::NonZeroU32::new(self.initial_lifespan).unwrap(),
-            self.growth,
-            core::num::NonZeroU32::new(self.threshold).unwrap(),
-            self.most_neurons.and_then(core::num::NonZeroU32::new),
+            memory_wrapped::Lifespan::new(self.initial_lifespan),
+            memory_wrapped::Lifespan::new(self.growth),
+            memory_wrapped::Lifespan::new(self.threshold),
+            self.most_neurons,
             true,
             potential(1.0),
             potential(1.0),
             potential(0.0),
+            memory_wrapped::Period::new(0.0),
             0,
-            0,
-            0,
+            memory_wrapped::Period::new(0.0),
         )
     }
 }
@@ -366,7 +368,7 @@ impl Brain {
             .filter(|neuron| neuron.internal.memory.is_in_use())
             .map(|neuron| {
                 let m = &neuron.internal.memory;
-                (m.birth_number, m.is_long_term(), m.lifespan, m.matches)
+                (m.birth_number, m.is_long_term(), m.lifespan.deref(), m.matches)
             })
             .collect();
         list.sort();
@@ -817,6 +819,60 @@ fn memory_neurons_counters_and_fires_are_the_same_on_1_2_and_8_threads() {
     assert!(traces[0] == traces[2], "1 thread against 8");
 }
 
+/// Every burst: what the first twin fired, how many twins fired the same, and the counters and replay blocks of the memory area
+type ManyTwinsTrace = Vec<(Vec<usize>, usize, MemoryCounters, Option<(usize, usize)>)>;
+
+/// A memory area of 3 bursts with four twins of a source of 5,000 neurons. It makes a neuron in every burst, so that in the end it
+/// has enough slots for each twin to be replayed by a task of its own, and each window is packed in several parts
+fn many_twins_trace() -> ManyTwinsTrace {
+    const NEURONS: usize = 5_000;
+    const BURSTS: usize = 2_200;
+    let mut brain = Brain::new();
+    let source = brain.source(NEURONS);
+    let memory = brain.memory(&MemorySpec { depth: 3, initial_lifespan: 3_000, growth: 3, threshold: 100_000, most_neurons: None, slots: 4_096 });
+    brain.input(&source, &memory, 1);
+    let twins: Vec<Area> = (0..4)
+        .map(|_| {
+            let twin = brain.legacy_area(NEURONS, 1.0, false);
+            brain.twin(&source, &memory, &twin);
+            twin
+        })
+        .collect();
+    // A few neurons spread over the source, and now and then half of it
+    let pattern = |step: usize| -> Vec<usize> {
+        if step % 500 == 499 {
+            return (0..NEURONS).filter(|neuron| neuron % 2 == step % 2).collect();
+        }
+        let mut neurons = vec![step, (step * 7 + 100) % NEURONS, NEURONS - 1 - step];
+        neurons.sort_unstable();
+        neurons.dedup();
+        neurons
+    };
+    let firings: Vec<(usize, Vec<usize>)> = (0..BURSTS).map(|step| (step + 2, pattern(step))).collect();
+    brain.play(&source, &firings);
+    (0..BURSTS + 8)
+        .map(|_| {
+            let frame = brain.burst();
+            let first = frame.fired(&twins[0]);
+            let same = twins.iter().filter(|twin| frame.fired(twin) == first).count();
+            (first, same, brain.counters(&memory), brain.pool(&memory))
+        })
+        .collect()
+}
+
+#[test]
+fn many_twins_of_a_large_source_play_the_same_on_1_2_and_8_threads() {
+    let traces: Vec<ManyTwinsTrace> = [1, 2, 8]
+        .into_iter()
+        .map(|threads| rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(many_twins_trace))
+        .collect();
+    assert!(traces[0].iter().any(|row| row.0.len() > 2_000), "a large window is played");
+    assert!(traces[0].iter().any(|row| row.2.in_use > 2_048), "enough memories for every twin to be a task");
+    assert!(traces[0].iter().all(|row| row.1 == 4), "the four twins fire the same");
+    assert!(traces[0] == traces[1], "1 thread against 2");
+    assert!(traces[0] == traces[2], "1 thread against 8");
+}
+
 //endregion
 
 //region Errors of the memory input step
@@ -856,9 +912,9 @@ fn refused_memory_input_steps_change_nothing() {
 type Properties = NMMemoryFireHashingDataCorticalProperties<MemoryModel>;
 
 /// A neuron that holds a pattern, as a step of the lifecycle makes one
-fn live_neuron() -> MemoryNeuron {
+fn live_neuron() -> MemoryNeuron<MemoryModel> {
     let mut neurons = [MemoryNeuron::default()];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(1) as usize];
+    let mut table = vec![PatternIndex::<FeagiIndexQuantizationStandard>::EMPTY; PatternIndex::<FeagiIndexQuantizationStandard>::table_length(1)];
     let mut short_term = [0u32];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];
@@ -869,13 +925,19 @@ fn live_neuron() -> MemoryNeuron {
     burst.add_source(SourceKey::new(1), fires);
     let pattern = PatternWindow::new(&mut ring, &mut position).push(burst);
     let settings = MemorySettings {
-        initial_lifespan: core::num::NonZeroU32::new(10).unwrap(),
-        lifespan_growth: 1,
-        longterm_threshold: core::num::NonZeroU32::new(100).unwrap(),
+        initial_lifespan: memory_wrapped::Lifespan::new(10),
+        lifespan_growth: memory_wrapped::Lifespan::new(1),
+        longterm_threshold: memory_wrapped::Lifespan::new(100),
         most_neurons: None,
         makes_room: false,
     };
-    let mut area = MemoryArea::new(&mut neurons[..], PatternIndex::new(&mut table).unwrap(), &mut short_term, &mut counters).unwrap();
+    let mut area = MemoryArea::new(
+        &mut neurons[..],
+        PatternIndex::<FeagiIndexQuantizationStandard>::new(&mut table).unwrap(),
+        &mut short_term,
+        &mut counters,
+    )
+    .unwrap();
     area.step(pattern, &settings, MemoryGate::default(), |_| {});
     assert!(neurons[0].is_in_use());
     neurons[0]
@@ -885,17 +947,17 @@ fn live_neuron() -> MemoryNeuron {
 fn recall_properties() -> Properties {
     Properties::new(
         core::num::NonZeroU16::new(1).unwrap(),
-        core::num::NonZeroU32::new(10).unwrap(),
-        1,
-        core::num::NonZeroU32::new(100).unwrap(),
+        memory_wrapped::Lifespan::new(10),
+        memory_wrapped::Lifespan::new(1),
+        memory_wrapped::Lifespan::new(100),
         None,
         true,
         potential(1.5),
         potential(2.0),
         potential(0.0),
+        memory_wrapped::Period::new(0.0),
         0,
-        0,
-        0,
+        memory_wrapped::Period::new(0.0),
     )
 }
 
@@ -925,7 +987,7 @@ fn dynamics(
 
 /// A burst per input for a neuron that holds a pattern. Gives if it fired ('1') or not ('_') in each, and the charge left
 fn recall(properties: &Properties, inputs: &[f32]) -> (String, f32) {
-    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), 0, 0);
+    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
     let mut fires = String::new();
     for input in inputs {
         let mut buffer = potential(*input);
@@ -964,20 +1026,28 @@ fn recall_does_not_fire_above_its_upper_limit() {
 
 #[test]
 fn recall_rests_after_a_fire_and_loses_the_input_meanwhile() {
-    let resting = Properties { refractory_period: 2, ..recall_properties() };
+    let resting = Properties {
+        refractory_period: memory_wrapped::Period::new(2.0),
+        ..recall_properties()
+    };
     assert_eq!(recall(&resting, &[2.0; 5]), ("1__1_".to_string(), 0.0));
 }
 
 #[test]
 fn recall_snoozes_after_the_fire_limit() {
-    let limited = Properties { refractory_period: 1, consecutive_fire_limit: 2, snooze_period: 3, ..recall_properties() };
+    let limited = Properties {
+        refractory_period: memory_wrapped::Period::new(1.0),
+        consecutive_fire_limit: 2,
+        snooze_period: memory_wrapped::Period::new(3.0),
+        ..recall_properties()
+    };
     assert_eq!(recall(&limited, &[2.0; 10]).0, "1_1____1_1");
 }
 
 #[test]
 fn a_pattern_fire_wins_over_recall_and_leaves_its_charge_alone() {
     let properties = recall_properties();
-    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), 0, 0);
+    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
     let mut buffer = potential(1.0);
     assert!(!dynamics(&properties, &mut internal, &mut buffer));
     assert_eq!(internal.charge.deref(), 1.0);
@@ -999,7 +1069,7 @@ fn a_pattern_fire_wins_over_recall_and_leaves_its_charge_alone() {
 #[test]
 fn a_pattern_fire_scheduled_one_burst_ahead_comes_one_burst_later() {
     let properties = recall_properties();
-    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), 0, 0);
+    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
     internal.memory.schedule_fire(1);
     let mut first = potential(0.0);
     let mut second = potential(0.0);

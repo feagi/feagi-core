@@ -11,6 +11,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::leak_regulation::{
     leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint,
     LeakTarget, SilentNeurons,
@@ -100,17 +101,17 @@ pub(super) fn add_memory(engine: &mut Engine, source: Area) -> Area {
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(8)),
         cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
             NonZeroU16::MIN,
-            NonZeroU32::new(1_000).unwrap(),
-            1,
-            NonZeroU32::new(2_000).unwrap(),
+            memory_wrapped::Lifespan::new(1_000),
+            memory_wrapped::Lifespan::new(1),
+            memory_wrapped::Lifespan::new(2_000),
             None,
             true,
             one,
             one,
             CorticalAreaNeuronPotential::QUANT_ZERO,
+            memory_wrapped::Period::new(0.0),
             0,
-            0,
-            0,
+            memory_wrapped::Period::new(0.0),
         ),
         cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
         cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),

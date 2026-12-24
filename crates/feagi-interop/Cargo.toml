@@ -26,7 +26,7 @@ std = [
 alloc = [
     "thingbuf/alloc", "base64/alloc", "serde/alloc",
     "heapless/alloc",
-    "serde_json/alloc", "serde_json/raw_value", "picoserve?/alloc",
+    "serde_json/alloc", "picoserve?/alloc",
     "feagi-basis/alloc"
 ]
 

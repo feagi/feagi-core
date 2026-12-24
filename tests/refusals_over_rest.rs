@@ -17,7 +17,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_core::runtimes::brain_server::old_formats::OldFormats;
+use feagi_core::runtimes::brain_server::old_formats::{OldCalls, OldFormats};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::basis::cortical_mapping::MappingEnd;
 use feagi_genome::basis::error_words::{error_words, ErrorWords};
@@ -56,7 +56,6 @@ define_request_message_category! {
         "T15": { path: "t15", description: "Refused", response: { ok: bool, }, error: cortical_area::ReadParameterSchemaFeagiRequestMessageError, },
         "T16": { path: "t16", description: "Refused", response: { ok: bool, }, error: cortical_area::ReadVoxelNeuronsFeagiRequestMessageError, },
         "T17": { path: "t17", description: "Refused", response: { ok: bool, }, error: cortical_area::ReadMemoryFeagiRequestMessageError, },
-        "T18": { path: "t18", description: "Refused", response: { ok: bool, }, error: cortical_area::ReadAreaNeuronCountFeagiRequestMessageError, },
         "T19": { path: "t19", description: "Refused", response: { ok: bool, }, error: cortical_area::ReadAreaMemoryUsageFeagiRequestMessageError, },
         "T20": { path: "t20", description: "Refused", response: { ok: bool, }, error: cortical_area::CreateCorticalAreaPropertiesFeagiRequestMessageError, },
         "T21": { path: "t21", description: "Refused", response: { ok: bool, }, error: cortical_area::CreateVoxelNeuronsFeagiRequestMessageError, },
@@ -92,6 +91,8 @@ define_request_message_category! {
         "T51": { path: "t51", description: "Refused", response: { ok: bool, }, error: FeagiUnexpectedError, },
     },
 }
+
+impl OldCalls for RefusalsRequestCategory {}
 
 type Channels = FeagiRequestResponseChannelsAllocBackend;
 type Group = FeagiCategoryRequester<RefusalsRequestCategory, Channels>;
@@ -289,8 +290,6 @@ fn every_refusal() -> Vec<Refused> {
     add("t17", "cortical_area::ReadMemoryFeagiRequestMessageError::InvalidCorticalId", RefusalsResponses::ReadT17(Err(cortical_area::ReadMemoryFeagiRequestMessageError::InvalidCorticalId)));
     add("t17", "cortical_area::ReadMemoryFeagiRequestMessageError::IntrospectionUnavailable", RefusalsResponses::ReadT17(Err(cortical_area::ReadMemoryFeagiRequestMessageError::IntrospectionUnavailable)));
     add("t17", "cortical_area::ReadMemoryFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT17(Err(cortical_area::ReadMemoryFeagiRequestMessageError::NotImplemented)));
-    add("t18", "cortical_area::ReadAreaNeuronCountFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT18(Err(cortical_area::ReadAreaNeuronCountFeagiRequestMessageError::CorticalAreaNotFound)));
-    add("t18", "cortical_area::ReadAreaNeuronCountFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT18(Err(cortical_area::ReadAreaNeuronCountFeagiRequestMessageError::NotImplemented)));
     add("t19", "cortical_area::ReadAreaMemoryUsageFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT19(Err(cortical_area::ReadAreaMemoryUsageFeagiRequestMessageError::CorticalAreaNotFound)));
     add("t19", "cortical_area::ReadAreaMemoryUsageFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT19(Err(cortical_area::ReadAreaMemoryUsageFeagiRequestMessageError::NotImplemented)));
     add("t20", "cortical_area::CreateCorticalAreaPropertiesFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT20(Err(cortical_area::CreateCorticalAreaPropertiesFeagiRequestMessageError::CorticalAreaNotFound)));

@@ -7,7 +7,9 @@
 //!
 //! Engines: the baseline, the baseline again, plus 1 and plus 10 memory areas of 50,000 slots that no mapping or input reaches (limit: at
 //! most 2% more per unused area), plus one full memory area of 50,000 long-term neurons that makes room in every burst, and plus one memory
-//! area of 20 bursts with a twin of each of its sources, that replays in every burst. The default is 100 rounds
+//! area of 20 bursts with a twin of each of its sources, that replays in every burst, and plus one full memory area of 20 bursts with five
+//! sources of 100,000 neurons and a twin of each, so that the replay passes over 50,000 slots five times and every new window packs large
+//! sources. The default is 100 rounds
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
@@ -18,6 +20,7 @@ use burst_basis::connectome_reshaping::{
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -37,8 +40,9 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition, SourceKey};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
@@ -75,6 +79,7 @@ const MEMORY_SLOTS: usize = 50_000;
 /// Source areas that make the patterns of the busy memory area. Each fires one neuron per burst, walking through its neurons with the
 /// period of its size. The periods are prime, so the whole pattern repeats only after about 1e10 bursts
 const SOURCE_PERIODS: [usize; 5] = [97, 101, 103, 107, 109];
+const LARGE_SOURCE_PERIODS: [usize; 5] = [100_003, 100_019, 100_043, 100_049, 100_057];
 
 fn layout(dimensions: [usize; 4]) -> NeuronLayoutVoxel<FIQ> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(dimensions))
@@ -162,17 +167,17 @@ fn power_to_feagi_legacy() -> (Engine, CorticalIndex) {
 fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
     NMMemoryFireHashingDataCorticalProperties::new(
         core::num::NonZeroU16::new(depth).unwrap(),
-        core::num::NonZeroU32::new(100).unwrap(),
-        1,
-        core::num::NonZeroU32::new(1).unwrap(),
+        memory_wrapped::Lifespan::new(100),
+        memory_wrapped::Lifespan::new(1),
+        memory_wrapped::Lifespan::new(1),
         None,
         true,
         CorticalAreaNeuronPotential::QUANT_ONE,
         CorticalAreaNeuronPotential::QUANT_ONE,
         CorticalAreaNeuronPotential::QUANT_ZERO,
+        memory_wrapped::Period::new(0.0),
         0,
-        0,
-        0,
+        memory_wrapped::Period::new(0.0),
     )
 }
 
@@ -203,24 +208,30 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
 
 /// The neurons of a full area: every slot holds a long-term neuron of a pattern no source will make. Made by the lifecycle itself
 fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>> {
-    let mut neurons = vec![MemoryNeuron::default(); MEMORY_SLOTS];
-    let mut table = vec![PatternIndex::EMPTY; PatternIndex::table_length(MEMORY_SLOTS as u32) as usize];
+    let mut neurons = vec![MemoryNeuron::<MemoryModel>::default(); MEMORY_SLOTS];
+    let mut table = vec![PatternIndex::<FIQ>::EMPTY; PatternIndex::<FIQ>::table_length(MEMORY_SLOTS)];
     let mut short_term = vec![0u32; MEMORY_SLOTS];
     let mut counters = MemoryCounters::default();
     let mut ring = [0u64];
     let mut position = PatternWindowPosition::default();
     // Any short-term neuron with a lifespan of 1 or more becomes long-term at the start of the next step
     let settings = MemorySettings {
-        initial_lifespan: core::num::NonZeroU32::new(100).unwrap(),
-        lifespan_growth: 1,
-        longterm_threshold: core::num::NonZeroU32::new(1).unwrap(),
+        initial_lifespan: memory_wrapped::Lifespan::new(100),
+        lifespan_growth: memory_wrapped::Lifespan::new(1),
+        longterm_threshold: memory_wrapped::Lifespan::new(1),
         most_neurons: None,
         makes_room: false,
     };
-    let mut area = MemoryArea::new(&mut neurons[..], PatternIndex::new(&mut table).unwrap(), &mut short_term, &mut counters).unwrap();
+    let mut area = MemoryArea::new(
+        &mut neurons[..],
+        PatternIndex::<FIQ>::new(&mut table).unwrap(),
+        &mut short_term,
+        &mut counters,
+    )
+    .unwrap();
     for token in 0..MEMORY_SLOTS as u32 {
         let mut fires = FiringFingerprint::default();
-        fires.add(token);
+        fires.add(token.into());
         let mut burst = BurstFingerprint::default();
         burst.add_source(SourceKey::new(u64::MAX), fires);
         let pattern = PatternWindow::new(&mut ring, &mut position).push(burst);
@@ -230,14 +241,16 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
     assert_eq!(counters.long_term as usize, MEMORY_SLOTS);
     neurons
         .into_iter()
-        .map(|memory| NMMemoryFireHashingDataNeuronInternal::new(memory, CorticalAreaNeuronPotential::QUANT_ZERO, 0, 0))
+        .map(|memory| {
+            NMMemoryFireHashingDataNeuronInternal::new(memory, CorticalAreaNeuronPotential::QUANT_ZERO, memory_wrapped::Period::new(0.0), 0)
+        })
         .collect()
 }
 
 /// The areas that fire one neuron per burst each, walking through their neurons with their own period, as inputs of `memory`
-fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex) -> Vec<(CorticalIndex, usize)> {
+fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex, periods: [usize; 5]) -> Vec<(CorticalIndex, usize)> {
     let mut sources = Vec::new();
-    for (key, period) in SOURCE_PERIODS.iter().enumerate() {
+    for (key, period) in periods.iter().enumerate() {
         // Neuron `n` fires in burst `n + 1` and then every `period` bursts, as its refractory period is `period - 1`. Power reaches it in burst 1
         let countdowns = (0..*period).map(|neuron| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new((neuron + 1) as f32) }).collect();
         let storage = NeurogenesisByStorage::<FIQ, NMFeagiLegacyQuantStandard32Bit>::new(
@@ -262,18 +275,18 @@ fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex)
 }
 
 /// A memory area full of long-term neurons, that has every source area as input
-fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex) -> CorticalIndex {
+fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex, depth: u16, periods: [usize; 5]) -> (CorticalIndex, Vec<(CorticalIndex, usize)>) {
     let storage = NeurogenesisByStorage::<FIQ, MemoryModel>::new(
         memory_layout(),
         memory_universal(),
-        memory_properties(1),
+        memory_properties(depth),
         NMMemoryFireHashingDataCorticalInternal::default(),
         NMMemoryFireHashingDataCorticalVariance::new(),
         long_term_neurons(),
     );
     let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))));
-    add_sources(engine, power, memory);
-    memory
+    let sources = add_sources(engine, power, memory, periods);
+    (memory, sources)
 }
 
 /// An empty memory area of 20 bursts that has every source area as input and a twin of each. It makes a neuron in every burst (the
@@ -289,7 +302,14 @@ fn add_replaying_memory_area(engine: &mut Engine, power: CorticalIndex) -> Corti
         neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
     };
     let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))));
-    for (source, period) in add_sources(engine, power, memory) {
+    let sources = add_sources(engine, power, memory, SOURCE_PERIODS);
+    add_twins(engine, memory, sources);
+    memory
+}
+
+/// A twin of each source, with its layout
+fn add_twins(engine: &mut Engine, memory: CorticalIndex, sources: Vec<(CorticalIndex, usize)>) {
+    for (source, period) in sources {
         let twin = add_area(engine, NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
             NeurogenesisGeneratorUniformDefault {
                 universal_properties: NeuronModelUniversalCorticalProperties {
@@ -307,7 +327,6 @@ fn add_replaying_memory_area(engine: &mut Engine, power: CorticalIndex) -> Corti
         let add_twin = ConnectomeReshapeStepMemoryReplayAdd { source_index: source, memory_index: memory, twin_index: twin };
         assert!(pollster::block_on(engine.run_connectome_edit(add_twin.into())).is_ok());
     }
-    memory
 }
 
 fn median(values: &mut [f64]) -> f64 {
@@ -334,8 +353,12 @@ fn main() {
         add(&format!("+{unused} unused memory areas"), engine);
     }
     let (mut engine, power) = power_to_feagi_legacy();
-    add_full_memory_area(&mut engine, power);
+    add_full_memory_area(&mut engine, power, 1, SOURCE_PERIODS);
     add("+1 full memory area making room every burst", engine);
+    let (mut engine, power) = power_to_feagi_legacy();
+    let (memory, sources) = add_full_memory_area(&mut engine, power, 20, LARGE_SOURCE_PERIODS);
+    add_twins(&mut engine, memory, sources);
+    add("+1 full memory area, depth 20, 5 twins of 100,000 neurons", engine);
     let (mut engine, power) = power_to_feagi_legacy();
     add_replaying_memory_area(&mut engine, power);
     add("+1 memory area with twins, depth 20, replaying every burst", engine);

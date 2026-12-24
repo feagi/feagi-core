@@ -1350,3 +1350,24 @@ fn areas_resized_together_are_as_those_resized_one_after_the_other() {
 }
 
 //endregion
+
+/// The words a new window is packed into grow with the source. 4 neurons take one word, 200 take seven
+#[test]
+fn a_twin_of_a_resized_source_plays_all_of_the_larger_source() {
+    const SOURCE: usize = 1;
+    const MEMORY: usize = 2;
+    const TWIN: usize = 3;
+    let mut brain = Brain::without_chance();
+    brain.add(SOURCE, 4, Kind::Input, 1.0);
+    brain.add_memory(MEMORY, 1);
+    brain.add_memory_input(MEMORY, SOURCE);
+    brain.add_twin(TWIN, SOURCE, MEMORY);
+    brain.run(10);
+    brain.try_resize_areas(&[(SOURCE, 200), (TWIN, 200)], ResizeMemories::Forget).unwrap();
+    let fires = brain.run(12);
+    let of = |burst: usize, id: usize| fires[burst].iter().find(|(area, _)| *area == id).unwrap().1.clone();
+    for burst in 3..12 {
+        assert!(of(burst - 3, SOURCE).iter().any(|neuron| *neuron >= 32));
+        assert_eq!(of(burst, TWIN), of(burst - 3, SOURCE), "burst {burst}");
+    }
+}

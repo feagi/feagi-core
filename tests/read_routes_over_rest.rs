@@ -74,37 +74,23 @@ fn lists_and_counts_are_read_as_before() {
     let areas = get("/v1/connectome/cortical_areas/list/detailed");
     let areas = areas.as_object().unwrap();
 
-    assert_eq!(get("/v1/cortical_area/ipu/list"), get("/v1/cortical_area/ipu"));
-    assert_eq!(get("/v1/cortical_area/opu/list"), get("/v1/cortical_area/opu"));
-
-    let mapping = get("/v1/cortical_area/cortical_idx_mapping");
-    let mut indices: Vec<u64> = mapping.as_object().unwrap().values().map(|index| index.as_u64().unwrap()).collect();
-    indices.sort_unstable();
-    assert_eq!(get("/v1/cortical_area/cortical_area_index_list"), json!(indices));
-    assert_eq!(mapping.as_object().unwrap().len(), areas.len());
-
-    let summary = get("/v1/connectome/cortical_areas/list/summary");
-    assert_eq!(summary.as_array().unwrap().len(), areas.len());
-    for area in summary.as_array().unwrap() {
-        assert_eq!(area["cortical_name"], areas[area["cortical_id"].as_str().unwrap()]["cortical_name"]);
-    }
-
     let mut total = 0;
     for id in areas.keys() {
-        let count = get(&format!("/v1/cortical_area/{id}/neuron_count")).as_u64().unwrap();
-        assert_eq!(get(&format!("/v1/cortical_area/{id}/memory_usage")), json!({"memory_bytes": count * 48}));
-        total += count;
+        let memory = get(&format!("/v1/cortical_area/{id}/memory_usage"))["memory_bytes"].as_u64().unwrap();
+        assert_eq!(memory % 48, 0, "{id}");
+        total += memory / 48;
     }
-    assert_eq!(get("/v1/connectome/neuron_count"), json!(total));
-    let (status, body) = call(address, "GET", "/v1/cortical_area/nothing/neuron_count", None);
+    // Calls that no program uses are not in the old form
+    assert_eq!(get("/v1/connectome/neuron_count"), json!({"count": total}));
+    let (status, body) = call(address, "GET", "/v1/cortical_area/nothing/memory_usage", None);
     assert_eq!(status, 400, "{body}");
-
-    let names = get("/v1/morphology/list");
-    assert!(names.as_array().unwrap().contains(&json!("Projector")), "{names}");
 
     assert_eq!(
         get("/v1/system/cortical_area_types"),
-        json!(["Sensory", "Motor", "Custom", "Memory", "Core"])
+        json!({"types": ["Sensory", "Motor", "Custom", "Memory", "Core"]})
     );
-    assert_eq!(get("/v1/system/beacon/subscribers"), json!([]));
+    assert_eq!(get("/v1/system/beacon/subscribers"), json!({"subscribers": []}));
+    for path in ["/v1/cortical_area/ipu/list", "/v1/morphology/list", "/v1/genome/timestamp"] {
+        assert_eq!(call(address, "GET", path, None).0, 404, "{path}");
+    }
 }

@@ -37,7 +37,7 @@ fn create(name: &str, morphology_type: &str, morphology_parameters: Value) -> Mo
     MorphologyRequests::CreateMorphology(CreateMorphologyFeagiRequestMessage {
         morphology_name: name.to_string(),
         morphology_type: morphology_type.to_string(),
-        morphology_parameters,
+        morphology_parameters: serde_json::from_value(morphology_parameters).unwrap(),
     })
 }
 

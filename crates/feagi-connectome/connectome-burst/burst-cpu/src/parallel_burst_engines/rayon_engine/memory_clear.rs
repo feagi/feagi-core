@@ -1,16 +1,18 @@
 //! Has memory areas forget everything. For a resize of an area they watch: a memory names the neurons of its sources by place, and the new
 //! neurons have other places. And for a new temporal depth, as no pattern is recognised at another one. Everything between bursts
 
+use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
+use crate::neuron_model_dynamics::memory_fire_hashing::replay::NO_REPLAY_BLOCK;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
-use crate::parallel_burst_engines::rayon_engine::memory::{MemoryModel, PatternFire, RayonMemoryAreas, RayonMemoryReplay};
+use crate::parallel_burst_engines::rayon_engine::memory::{PatternFire, RayonMemoryAreas, RayonMemoryModel, RayonMemoryReplay};
 use crate::shared_structs::InverseOutgoingConnectionCount;
 use burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::FiringFingerprint;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::replay::NO_REPLAY_BLOCK;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedElementBase;
@@ -24,7 +26,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
         let mut found: Vec<Area<FIQ>> = Vec::new();
         loop {
             let before = found.len();
-            for memory in &self.areas {
+            for memory in self.all() {
                 let is_reached = memory.inputs.iter().any(|input| {
                     let source = self.sources[input.source].cortical_index;
                     areas.contains(&source) || found.contains(&source)
@@ -51,7 +53,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
 
     /// Every twin, behind its source
     fn twins(&self) -> impl Iterator<Item = (Area<FIQ>, Area<FIQ>)> + '_ {
-        self.areas.iter().flat_map(move |memory| {
+        self.all().flat_map(move |memory| {
             let twins = memory.replay.iter().flat_map(|replay| &replay.twins);
             twins.map(move |twin| (self.sources[memory.inputs[twin.input].source].cortical_index, twin.twin))
         })
@@ -66,6 +68,11 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
                 *fingerprint = FiringFingerprint::default();
             }
         }
+        // A larger source packs more words
+        let Self { standard_32_bit, sources, .. } = self;
+        for memory in &mut standard_32_bit.areas {
+            memory.keep_fired_words(sources);
+        }
     }
 }
 
@@ -76,15 +83,18 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// The words of who fired in the newest burst are not emptied. Only the replay reads them, for slots below the high water mark, which
     /// is 0 from here on, and a memory made later is younger than those fires
     pub(super) fn forget_memories(&self, area: Area<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<u32, ConnectomeReshapeError<FIQ>> {
-        let memory = data
-            .memory_areas
+        match data.memory_areas.kind_of(area).ok_or(ConnectomeReshapeError::UnknownFailure)? {
+            NMMemoryFireHashingQuantKind::Standard32Bit(_) => self.forget_memories_of::<NMMemoryFireHashingQuantStandard32Bit>(area, data),
+        }
+    }
+
+    fn forget_memories_of<NM: RayonMemoryModel>(&self, area: Area<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<u32, ConnectomeReshapeError<FIQ>> {
+        let memory = NM::areas_mut(&mut data.memory_areas)
             .areas
             .iter_mut()
             .find(|memory| memory.cortical_index == area)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?;
-        let counters = &mut data
-            .cortical_model_data
-            .memory_fire_hashing_32_bit
+        let counters = &mut NM::cortical_mut(&mut data.cortical_model_data)
             .get_mut(memory.cortical_quant_index)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?
             .internal
@@ -93,14 +103,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         //region The neurons, and what is known of them
         let own = memory.model_neuron_start..memory.model_neuron_start + memory.slots;
-        let neurons = &mut data.neuron_model_data.memory_fire_hashing_32_bit;
+        let neurons = NM::neurons_mut(&mut data.neuron_model_data);
         for neuron in neurons.store_mut().get_mut(own.clone()).ok_or(ConnectomeReshapeError::UnknownFailure)? {
             neuron.internal = Default::default();
             // It has no links any more
             neuron.inversed_outgoing_connection_count =
                 InverseOutgoingConnectionCount::new_from_count::<FIQ>(FIQ::SynapseIndexCountQuant::QUANT_ZERO);
         }
-        let potentials = &mut data.neuron_potentials.memory_fire_hashing_32_bit;
+        let potentials = NM::potentials_mut(&mut data.neuron_potentials);
         potentials
             .store_mut()
             .get_mut(own)
@@ -116,6 +126,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 blocks,
                 first_free,
                 first_of_slot,
+                fired_words: _,
             } = replay;
             blocks.clear();
             *first_free = NO_REPLAY_BLOCK;
@@ -137,7 +148,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if let Some(rings) = data.table_cortical.cortical_lookups.get(area).and_then(|table| table.delayed_inputs) {
             data.delayed_inputs.restart_area(
                 rings,
-                <MemoryModel as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
+                <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,
                 slots,
             );
         }
@@ -149,10 +160,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         //endregion
 
         let slots_of = |memory_areas: &RayonMemoryAreas<FIQ>, area: Area<FIQ>| {
-            memory_areas
-                .areas
-                .iter()
-                .find(|memory| memory.cortical_index == area)
+            memory_areas.find(area)
                 .map_or(0, |memory| memory.slots)
         };
         let mut sources = Vec::new();

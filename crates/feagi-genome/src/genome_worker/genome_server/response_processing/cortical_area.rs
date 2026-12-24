@@ -15,6 +15,7 @@ use crate::data::genomes::designer::{
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use super::old_leak::changed_homeostat;
+use crate::genome_worker::genome_server::requests::unread::Unread;
 use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationSettings};
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
@@ -37,6 +38,7 @@ use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait}
 use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
@@ -74,17 +76,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::CreateMappingRestrictionsBetweenAreas(_) => CorticalAreaResponses::CreateMappingRestrictionsBetweenAreas(Ok(
                     CreateMappingRestrictionsBetweenAreasFeagiRequestMessageResponse { restrictions: HashMap::new() },
                 )),
-                CorticalAreaRequests::CreateCorticalTypeOptions(_) => {
-                    CorticalAreaResponses::CreateCorticalTypeOptions(Ok(CreateCorticalTypeOptionsFeagiRequestMessageResponse {
-                        options: ["Sensory", "Motor", "Custom", "Memory"].map(str::to_string).to_vec(),
-                    }))
-                }
-                CorticalAreaRequests::CreateBatchOperations(_) => {
-                    CorticalAreaResponses::CreateBatchOperations(Ok(CreateBatchOperationsFeagiRequestMessageResponse { processed: 0 }))
-                }
-                CorticalAreaRequests::DeleteBulkDelete(_) => {
-                    CorticalAreaResponses::DeleteBulkDelete(Ok(DeleteBulkDeleteFeagiRequestMessageResponse { deleted_count: 0 }))
-                }
                 CorticalAreaRequests::ReadIpu(_) => {
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse { cortical_ids }))
@@ -93,31 +84,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Motor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadOpu(Ok(ReadOpuFeagiRequestMessageResponse { cortical_ids }))
                 }
-                CorticalAreaRequests::ReadIpuList(_) => {
-                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
-                    CorticalAreaResponses::ReadIpuList(Ok(ReadIpuListFeagiRequestMessageResponse { cortical_ids }))
-                }
-                CorticalAreaRequests::ReadOpuList(_) => {
-                    let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Motor(_))).map(|id| id.to_base_64()).collect();
-                    CorticalAreaResponses::ReadOpuList(Ok(ReadOpuListFeagiRequestMessageResponse { cortical_ids }))
-                }
-                CorticalAreaRequests::ReadCorticalAreaIndexList(_) => {
-                    let mut indices: Vec<u32> = graph.cortical_areas.values().map(|(_, context)| context.cortical_area_index.quant_to_u32_unchecked()).collect();
-                    indices.sort_unstable();
-                    CorticalAreaResponses::ReadCorticalAreaIndexList(Ok(ReadCorticalAreaIndexListFeagiRequestMessageResponse { indices }))
-                }
-                CorticalAreaRequests::ReadCorticalIdxMapping(_) => {
-                    let mapping = graph
-                        .cortical_areas
-                        .iter()
-                        .map(|(id, (_, context))| (id.to_base_64().as_str().to_string(), context.cortical_area_index.quant_to_u32_unchecked()))
-                        .collect();
-                    CorticalAreaResponses::ReadCorticalIdxMapping(Ok(ReadCorticalIdxMappingFeagiRequestMessageResponse { mapping }))
-                }
-                CorticalAreaRequests::ReadAreaNeuronCount(m) => CorticalAreaResponses::ReadAreaNeuronCount(match neurons_in(graph, &m.cortical_id) {
-                    Some(neuron_count) => Ok(ReadAreaNeuronCountFeagiRequestMessageResponse { neuron_count }),
-                    None => Err(ReadAreaNeuronCountFeagiRequestMessageError::CorticalAreaNotFound),
-                }),
                 CorticalAreaRequests::ReadAreaMemoryUsage(m) => CorticalAreaResponses::ReadAreaMemoryUsage(match neurons_in(graph, &m.cortical_id) {
                     // The old core's estimate of 48 bytes for each neuron
                     Some(neurons) => Ok(ReadAreaMemoryUsageFeagiRequestMessageResponse { memory_bytes: neurons.saturating_mul(48) }),
@@ -869,10 +835,9 @@ fn refuse_out_of_range<FIQ: FeagiIndexQuantization>(
         return Ok(());
     }
     let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
-    let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
-    // Compared as the 32 bits that are held
-    let is_kept = |name: &str, value: f64| area[name].as_f64().is_some_and(|now| now as f32 == value as f32);
-    let names: Vec<&str> = outside.into_iter().filter(|(name, value)| !is_kept(name, *value)).map(|(name, _)| name).collect();
+    // Compared as the 32 bits that are held. One that is no number at all is never kept
+    let is_kept = |now: f64, value: f64| now.is_finite() && now as f32 == value as f32;
+    let names: Vec<&str> = outside.into_iter().filter(|(_, value, held)| !is_kept(held(&area), *value)).map(|(name, ..)| name).collect();
     if names.is_empty() {
         return Ok(());
     }
@@ -898,7 +863,6 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
     let has_neural = memory.is_some() || legacy_properties(graph, &cortical_id).is_some();
     let has_modulators = graph.can_have_modulators(&cortical_id);
     let modulators = area.properties.modulators.clone().unwrap_or_default();
-    let area = serde_json::to_value(&area).unwrap_or_default();
     parameters.retain(|parameter| {
         let is_neural = matches!(parameter.category, AreaParameterCategory::NeuronFiring | AreaParameterCategory::PostSynapticPotential);
         parameter.applies_to.contains(&area_group) && (has_neural || !is_neural) && (has_modulators || parameter.key != "modulators")
@@ -911,13 +875,57 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
     for parameter in &mut parameters {
         // Reading an area gives its modulators among the properties, and only if it has some
         parameter.current_value = Some(match parameter.key.as_str() {
-            "modulators" => modulators.clone().into(),
-            // Properties leave it out while there is none
-            "cortical_sub_group" => area.get("cortical_sub_group").cloned().unwrap_or_else(|| "".into()),
-            key => area.get(key).cloned().unwrap_or_default(),
+            "modulators" => AreaParameterValue::Texts(modulators.clone()),
+            key => current_value(&area, key),
         });
     }
     Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: Some(id.clone()), area_group: Some(area_group), categories, parameters })
+}
+
+/// What reading the area gives for a parameter. Not known if the area has none
+fn current_value(area: &CorticalAreaInfo, key: &str) -> AreaParameterValue {
+    use AreaParameterValue::{Decimal, Flag, NotKnown, Text, Triple, Whole, WholePair, WholeTriple};
+    let whole = |value: u32| Whole(value.into());
+    let whole_triple = |value: [u32; 3]| WholeTriple(value.map(i64::from));
+    match key {
+        "cortical_name" => Text(area.cortical_name.clone()),
+        "visible" => Flag(area.visible),
+        // Properties leave it out while there is none
+        "cortical_sub_group" => Text(area.cortical_sub_group.clone().unwrap_or_default()),
+        "coordinates_3d" => WholeTriple(area.coordinates_3d.map(i64::from)),
+        "coordinates_2d" => WholePair(area.coordinates_2d),
+        "cortical_dimensions" => whole_triple(area.cortical_dimensions),
+        "cortical_dimensions_per_device" => area.cortical_dimensions_per_device.map_or(NotKnown, whole_triple),
+        "dev_count" => area.dev_count.map_or(NotKnown, whole),
+        "neurons_per_voxel" => whole(area.neurons_per_voxel),
+        "neuron_init_lifespan" => whole(area.neuron_init_lifespan),
+        "neuron_lifespan_growth_rate" => Decimal(area.neuron_lifespan_growth_rate),
+        "neuron_longterm_mem_threshold" => whole(area.neuron_longterm_mem_threshold),
+        "temporal_depth" => area.temporal_depth.map_or(NotKnown, whole),
+        "memory_neuron_cap" => area.memory_neuron_cap.map_or(NotKnown, whole),
+        "ltm_eviction" => area.ltm_eviction.map_or(NotKnown, |eviction| {
+            Text(match eviction {
+                LongTermEviction::LeastRecentlyUsed => "lru".to_string(),
+                LongTermEviction::Never => "none".to_string(),
+            })
+        }),
+        "neuron_fire_threshold" => Decimal(area.neuron_fire_threshold),
+        "neuron_fire_threshold_increment" => Triple(area.neuron_fire_threshold_increment),
+        "neuron_firing_threshold_limit" => Decimal(area.neuron_firing_threshold_limit),
+        "neuron_refractory_period" => whole(area.neuron_refractory_period),
+        "neuron_leak_coefficient" => Decimal(area.neuron_leak_coefficient),
+        "neuron_leak_variability" => Decimal(area.neuron_leak_variability),
+        "neuron_consecutive_fire_count" => whole(area.neuron_consecutive_fire_count),
+        "neuron_snooze_period" => whole(area.neuron_snooze_period),
+        "neuron_mp_charge_accumulation" => Flag(area.neuron_mp_charge_accumulation),
+        "neuron_excitability" => Decimal(area.neuron_excitability),
+        "neuron_post_synaptic_potential" => Decimal(area.neuron_post_synaptic_potential),
+        "neuron_post_synaptic_potential_max" => Decimal(area.neuron_post_synaptic_potential_max),
+        "neuron_degeneracy_coefficient" => Decimal(area.neuron_degeneracy_coefficient),
+        "neuron_psp_uniform_distribution" => Flag(area.neuron_psp_uniform_distribution),
+        "neuron_mp_driven_psp" => Flag(area.neuron_mp_driven_psp),
+        _ => NotKnown,
+    }
 }
 
 /// What the size asked for comes to. None if none was. If memories would be forgotten without a go, the refusal says which
@@ -1026,8 +1034,8 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
         .rate_modulated_leak
         .iter()
         .flatten()
-        .flat_map(|block| &block.others)
-        .filter(|(_, value)| !value.is_null())
+        .flat_map(|block| &block.others.0)
+        .filter(|(_, value)| **value == Unread::Given)
         .map(|(key, _)| format!("rate_modulated_leak.{key}"))
         .collect();
     let changes = serde_json::to_value(changes).map_err(|_| Error::InvalidInput)?;
@@ -1422,7 +1430,8 @@ fn apply_memory_changes(
         value.is_finite().then(|| CorticalAreaNeuronPotential::new(value)).ok_or(Error::InvalidInput)
     };
     let bursts = |value: u32| u16::try_from(value).map_err(|_| Error::InvalidInput);
-    let at_least_1 = |value: u32| NonZeroU32::new(value).ok_or(Error::InvalidInput);
+    let rest = |value: u32| bursts(value).map(|value| memory_wrapped::Period::new(f32::from(value)));
+    let at_least_1 = |value: u32| (value != 0).then(|| memory_wrapped::Lifespan::new(value)).ok_or(Error::InvalidInput);
 
     let NeuronModelEditableCorticalProperties { universal_properties: universal, cortical_properties: model, .. } = properties;
     if let Some(psp) = changes.neuron_post_synaptic_potential {
@@ -1442,20 +1451,20 @@ fn apply_memory_changes(
         model.recall_threshold_limit = potential(limit)?;
     }
     if let Some(period) = changes.neuron_refractory_period {
-        model.refractory_period = bursts(period)?;
+        model.refractory_period = rest(period)?;
     }
     if let Some(count) = changes.neuron_consecutive_fire_count {
         model.consecutive_fire_limit = bursts(count)?;
     }
     if let Some(period) = changes.neuron_snooze_period {
-        model.snooze_period = bursts(period)?;
+        model.snooze_period = rest(period)?;
     }
 
     if let Some(lifespan) = changes.neuron_init_lifespan {
         model.initial_lifespan = at_least_1(lifespan)?;
     }
     if let Some(growth) = changes.neuron_lifespan_growth_rate {
-        model.lifespan_growth = growth;
+        model.lifespan_growth = memory_wrapped::Lifespan::new(growth);
     }
     if let Some(threshold) = changes.neuron_longterm_mem_threshold {
         model.longterm_threshold = at_least_1(threshold)?;
@@ -1463,9 +1472,9 @@ fn apply_memory_changes(
     if let Some(depth) = changes.temporal_depth {
         model.temporal_depth = NonZeroU16::new(bursts(depth)?).ok_or(Error::InvalidInput)?;
     }
-    if let Some(cap) = changes.memory_neuron_cap.map(NonZeroU32::new) {
+    if let Some(cap) = changes.memory_neuron_cap.map(|cap| Some(cap).filter(|cap| *cap != 0)) {
         // An area made with a cap has room for no more than that, so "no cap" would still be one
-        let needs = cap.map_or(MEMORIES_OF_AN_UNCAPPED_AREA, |cap| cap.get() as usize);
+        let needs = cap.map_or(MEMORIES_OF_AN_UNCAPPED_AREA, |cap| cap as usize);
         if cap != model.most_neurons && needs > slots as usize {
             return Err(Error::NoRoomForMemoryCap { most: slots });
         }
@@ -1704,11 +1713,11 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
             .unwrap_or(0),
         neuron_snooze_period: model
             .map(|p| p.snooze_period.quant_to_f64() as u32)
-            .or(memory_model.map(|p| u32::from(p.snooze_period)))
+            .or(memory_model.map(|p| p.snooze_period.quant_to_f64() as u32))
             .unwrap_or(0),
         neuron_refractory_period: model
             .map(|p| p.refractory_period.quant_to_f64() as u32)
-            .or(memory_model.map(|p| u32::from(p.refractory_period)))
+            .or(memory_model.map(|p| p.refractory_period.quant_to_f64() as u32))
             .unwrap_or(0),
         neuron_leak_coefficient: potential(model.map(|p| p.leak_coefficient)),
         neuron_leak_variability: potential(model.map(|p| p.leak_variability)),
@@ -1716,11 +1725,11 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         neuron_excitability: potential(model.map(|p| p.excitability)),
         neuron_burst_engine_active: true,
         // Memory areas only
-        neuron_init_lifespan: memory_model.map_or(0, |p| p.initial_lifespan.get()),
-        neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| f64::from(p.lifespan_growth)),
-        neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.get()),
+        neuron_init_lifespan: memory_model.map_or(0, |p| p.initial_lifespan.deref()),
+        neuron_lifespan_growth_rate: memory_model.map_or(0.0, |p| f64::from(p.lifespan_growth.deref())),
+        neuron_longterm_mem_threshold: memory_model.map_or(0, |p| p.longterm_threshold.deref()),
         temporal_depth: memory_model.map(|p| u32::from(p.temporal_depth.get())),
-        memory_neuron_cap: memory_model.map(|p| p.most_neurons.map_or(0, NonZeroU32::get)),
+        memory_neuron_cap: memory_model.map(|p| p.most_neurons.unwrap_or(0)),
         ltm_eviction: memory_model.map(|p| if p.makes_room { LongTermEviction::LeastRecentlyUsed } else { LongTermEviction::Never }),
         mp_learning_enabled: memory_model.map(|_| false),
         mp_change_mode: memory_model.map(|_| MembraneChangeMode::Never),
