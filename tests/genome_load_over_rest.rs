@@ -2,6 +2,10 @@
 //! repository: `FEAGI_REFERENCE_SET` names it, with `genomes/`
 #![cfg(all(feature = "runtime_feagi_design_server", feature = "legacy-genomes"))]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -26,7 +30,7 @@ use feagi_migrator::migrate_genome;
 use serde_json::{json, Value};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Instant;
@@ -35,12 +39,6 @@ type FIQ = FeagiIndexQuantizationLegacy;
 type Genome = GenomeStorageLiteOrFull<FIQ>;
 
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one request, and gives the status and the body of the reply
 fn raw(address: SocketAddr, method: &str, path: &str, content_type: &str, body: &[u8]) -> (u16, String) {

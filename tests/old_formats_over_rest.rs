@@ -6,6 +6,10 @@
 //! the lists marked so are sorted, each keeping its own text
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
@@ -29,7 +33,7 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
 type FIQ = FeagiIndexQuantizationLegacy;
 
@@ -71,12 +75,6 @@ fn genome() -> (GenomeStorageLite<FIQ>, [String; 3], String) {
         .unwrap();
     let ids = [fed, feeding, memory].map(|id| id.to_base_64().to_string());
     (builder.export_as_storage_genome_lite(), ids, region.to_uuid_string())
-}
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
 }
 
 /// Sends one HTTP request with exactly this body, and gives the status, content type and body of the reply

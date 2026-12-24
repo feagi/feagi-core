@@ -2,6 +2,10 @@
 //! Calls get an error instead of waiting forever, the health check says so, and the server can be stopped
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -22,7 +26,7 @@ use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::mpsc::channel;
 use std::time::Instant;
 
@@ -33,12 +37,6 @@ const TOO_LARGE: [usize; 4] = [2000, 2000, 100, 1];
 
 /// How long to wait for anything before the test fails. Only reached if something is broken
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one HTTP request, and gives the status and the body of the reply
 fn get(address: SocketAddr, path: &str) -> (u16, String) {

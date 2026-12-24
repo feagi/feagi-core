@@ -1,12 +1,16 @@
 //! The REST server stays free while a save stalls. The test stands in for the genome manager and holds back the copy of the
 //! genome that the file worker asks for, until it lets it go
 
+#[path = "../../../../tests/common/ports.rs"]
+mod ports;
+
 use super::*;
+use ports::free_address;
 use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalNotifier;
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -34,7 +38,7 @@ fn request(address: SocketAddr, method: &'static str, path: &'static str, body: 
 fn file_requests_leave_connections_free_while_a_save_stalls() {
     let folder = std::env::temp_dir().join(format!("feagi-stalled-save-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let address = free_address();
     let spawner = FeagiStdThreadSpawner;
 
     let (brain_summary_requester, _brain_summary_responder) = create_brain_summary_channels();
