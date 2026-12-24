@@ -126,7 +126,7 @@ pub enum ChangeApplyStatus {
 /// Why a change was not replayed, or not all of it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum ApplyChangeError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("This change history entry can't be repeated, because something it needs is not in this brain. The brain is unchanged")]
     NotFound,
@@ -136,10 +136,10 @@ pub enum ApplyChangeError {
     Refused,
     #[error("This change history entry changes nothing in this brain. The brain is unchanged")]
     NothingToChange,
-    #[error("This change history entry was only partly repeated. Read the brain again to see what changed")]
+    #[error("This change history entry was only partly repeated. Look at the brain to see what changed. If it doesn't run, load it again")]
     PartlyMade,
     /// The connectome did not take it, so it isn't known what was changed
-    #[error("This change history entry could not be repeated. Read the brain again to see whether anything changed")]
+    #[error("This change history entry could not be repeated. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     EngineFailed,
 }
 
@@ -162,10 +162,10 @@ define_request_message_category! {
             },
             response: {
                 changes: Vec<GenomeChange>,
-                latest_sequence: u32, "The number of the newest change history entry, or 0 if there is none",
+                latest_sequence: Option<u32>, "The number of the newest change history entry, or 0 if there is none",
                 oldest_available_sequence: Option<u32>, "The number of the oldest change history entry FEAGI still has",
-                gap: bool, "Part of the change history after `since` is no longer there. Read the whole brain again",
-                has_more: bool, "The change history has more entries after these",
+                gap: bool, "True if part of the change history after `since` is no longer there. Then get the whole brain from FEAGI again",
+                has_more: bool, "True if the change history has more entries after these",
             },
             error: {
                 InvalidLimit: "Ask for between 1 and 10000 entries of the change history at a time",
@@ -262,11 +262,11 @@ define_request_message_category! {
             description: "Repeat an entry of another brain's change history in this brain, under the same IDs",
             alloc_only: true,
             payload: {
-                change_id: GenomeChangeID, "ID of the change history entry. An entry this brain already has does nothing",
-                group_id: GenomeChangeID, "What the entries of one request share",
+                change_id: GenomeChangeID, "ID of the change history entry. If this brain already has the entry, nothing changes",
+                group_id: GenomeChangeID, "The same ID for all entries made by one request",
                 time: SystemTime, "When the entry was made",
                 operation: GenomeChangeOperation, "What was done",
-                after: Option<ChangeSnapshot>, "How it was afterwards, for settings that `operation` doesn't hold",
+                after: Option<ChangeSnapshot>, "The settings after the change, if `operation` doesn't include them",
             },
             response: {
                 status: ChangeApplyStatus, "`applied` or `already_applied`",

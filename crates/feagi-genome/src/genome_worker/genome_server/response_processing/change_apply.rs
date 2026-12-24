@@ -20,6 +20,7 @@ use crate::genome_worker::genome_server::requests::categories::genome::{
     ApplyChangeError, ChangeApplyStatus, CreateChangesApplyFeagiRequestMessage, CreateChangesApplyFeagiRequestMessageResponse,
 };
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{BTreeMap, HashMap};
 
@@ -439,7 +440,7 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                 cortical_dimensions: first.dimensions,
                 coordinates_3d: first.position,
                 coordinates_2d,
-                brain_region_id: first.region_id.clone(),
+                brain_region_id: first.region_id.clone().ok_or(ApplyChangeError::Refused)?,
                 cortical_sub_group: made.and_then(|area| area.cortical_sub_group.clone()),
                 sub_group_id: is_memory.then(|| MEMORY_SUB_GROUP.to_string()),
                 cortical_group: None,
@@ -461,7 +462,7 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                 new_name: first.name.clone(),
                 coordinates_3d: first.position,
                 coordinates_2d: first.position_2d,
-                parent_region_id: Some(first.region_id.clone()),
+                parent_region_id: first.region_id.clone(),
                 // They are changes of their own
                 clone_cortical_mapping: false,
             };
@@ -497,24 +498,24 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                     sizes.insert(*subunit, *size);
                 }
             }
-            let request = CreateCorticalAreaFeagiRequestMessage {
-                cortical_id: unit_key.clone(),
-                cortical_type: first.area_type.clone(),
-                device_count: WrittenNumber(*device_count),
+            let unit = unit_codes::sensors()
+                .chain(unit_codes::motors())
+                .find(|&unit| unit_codes::unit_key(unit) == *unit_key)
+                .ok_or(ApplyChangeError::Refused)?;
+            let wanted = cortical_area::UnitWanted {
+                device_count: *device_count,
                 coordinates_3d: *unit_position,
                 coordinates_2d,
-                cortical_name: unit_name.clone(),
-                data_type_configs_by_subunit: codings,
-                group_id: Some(*group_id),
-                unit_id: None,
+                name: unit_name.as_deref(),
+                data_type_configs_by_subunit: &codings,
+                group: *group_id,
                 neurons_per_voxel: None,
                 per_device_dimensions: None,
-                per_device_dimensions_by_subunit: Some(sizes),
+                per_device_dimensions_by_subunit: Some(&sizes),
                 forget_memories: None,
                 psp_uniform_distribution: is_uniform,
-                neuron_psp_uniform_distribution: None,
             };
-            cortical_area::create_unit_areas(graph, changes, &request, Some(&ids))
+            cortical_area::create_unit_areas(graph, changes, unit, &wanted, Some(&ids))
                 .await
                 .map(drop)
                 .map_err(refused)

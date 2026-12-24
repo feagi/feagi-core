@@ -140,12 +140,12 @@ fn calls_that_did_nothing_answer_as_before() {
     for path in ["/v1/cortical_area/coord_2d", "/v1/cortical_area/suppress_cortical_visibility"] {
         assert_eq!(
             call(address, "PUT", path, Some(&json!({}))),
-            (500, refusal(500, "Not yet implemented")),
+            (500, refusal(500, "This isn't available yet")),
             "{path}"
         );
     }
     assert_eq!(
         call(address, "POST", "/v1/feagi/genome/append", None),
-        (500, refusal(500, "Not yet implemented"))
+        (500, refusal(500, "This isn't available yet"))
     );
 }

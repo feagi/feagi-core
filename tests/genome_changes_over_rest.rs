@@ -317,6 +317,16 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
     });
     let (_, sensor) = one("POST", area, unit, "create_cortical_areas");
     assert_eq!(sensor["operation"]["params"][0]["area_type"], "IPU", "{sensor}");
+    let unit = json!({
+        "cortical_id": "omot", "cortical_type": "OPU", "group_id": 0, "device_count": 1, "coordinates_3d": [0, 40, 0],
+        "data_type_configs_by_subunit": {"0": 5},
+    });
+    let (_, motor) = one("POST", area, unit, "create_cortical_areas");
+    assert_eq!(motor["operation"]["params"][0]["area_type"], "OPU", "{motor}");
+    let mut memory = new_area("M", 60);
+    memory["sub_group_id"] = json!("MEMORY");
+    let (_, change) = one("POST", custom, memory, "create_cortical_areas");
+    assert_eq!(change["operation"]["params"][0]["area_type"], "Memory", "{change}");
 
     let c = copy["operation"]["params"][0]["cortical_id"].clone();
     let new_region = json!({"title": "R", "parent_region_id": root, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0], "areas": [c]});
