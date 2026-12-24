@@ -1039,7 +1039,7 @@ fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
             println!("POST {key} with memories {status} {refused}");
             let message = refused["message"].as_str().unwrap_or_default();
             assert_eq!(status, 400, "{refused}");
-            assert!(message.contains(id.trim_matches('"')) && message.contains("Memory areas would forget all their memories"), "{refused}");
+            assert!(message.contains(id.trim_matches('"')) && message.contains("Changing the size would erase all memories"), "{refused}");
             assert_eq!(state(), before);
         }
     }
@@ -1231,7 +1231,7 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     assert_eq!(status, 200, "{body}");
     let mut resize = json!({"cortical_id": from, "cortical_dimensions": [4, 1, 1]});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&resize));
-    assert_eq!((status, &refused["message"]), (400, &json!("Memory areas would forget all their memories: 1 listed, 0 more. Ask again with forget_memories to go on")), "{refused}");
+    assert_eq!((status, &refused["message"]), (400, &json!("Changing the size would erase all memories in 1 memory areas. The brain is unchanged. To erase them, send the request again with forget_memories")), "{refused}");
     let listed = &refused["error_data"]["ResizeForgetsMemories"]["memory_areas"];
     assert_eq!((&listed[0]["cortical_id"], &listed[0]["memories"]), (&json!(memory), &json!(0)), "{refused}");
     resize["forget_memories"] = json!(true);

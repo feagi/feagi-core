@@ -448,7 +448,6 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             // A builder never resizes or gives another temporal depth, and has no memory limit of its own
             Error::TemporalDepthAreaNotMemory(_)
             | Error::TemporalDepthForgetsMemories(_)
-            | Error::TemporalDepthTooManyAreas(_)
             | Error::ResizeOtherNeuronModel(_)
             | Error::ResizeMemoryArea(_)
             | Error::ResizeInvalidNeurogenesis(_)

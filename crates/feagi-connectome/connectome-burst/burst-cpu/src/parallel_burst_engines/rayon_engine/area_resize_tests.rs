@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove,
     ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
-    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -207,7 +207,7 @@ impl Brain {
         self.try_resize_areas_with(&[(id, neurons)], delay_of)
     }
 
-    /// Forgets as the genome does after a resize, by giving each memory area that watches a resized area its own depth again. Gives the areas
+    /// Forgets as the genome does after a resize, by giving each of these memory areas its own depth again. Gives the areas
     /// that forgot, by id, with how many memories each held
     pub(super) fn forget_memories_of(&mut self, watchers: &[(usize, u16)]) -> Vec<(usize, u32)> {
         let mut forgotten = vec![];
@@ -225,12 +225,14 @@ impl Brain {
             let step = ConnectomeReshapeStepMemoryTemporalDepthSet::<Fiq> {
                 memory_area: self.area(*memory),
                 new_properties: NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)),
-                memories: ResizeMemories::Forget,
+                may_forget: true,
             };
             let ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set) = try_edit(&mut self.engine, step.into()).unwrap() else {
                 panic!("the engine answered with something else")
             };
-            forgotten.extend(set.forgotten.iter().map(|area| (self.id_of(area.memory_area), area.memories)));
+            if set.memories > 0 {
+                forgotten.push((*memory, set.memories));
+            }
         }
         forgotten.sort_unstable();
         forgotten
@@ -260,14 +262,6 @@ fn try_edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) -> Result<Connec
 
 fn edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) {
     try_edit(engine, edit).unwrap_or_else(|error| panic!("{error}"));
-}
-
-impl Brain {
-    fn with_one_input_area(neurons: usize) -> Self {
-        let mut brain = Self::new();
-        brain.add(1, neurons, Kind::Input, 1.0);
-        brain
-    }
 }
 
 /// How many bytes the main arrays hold, summed by hand
@@ -754,7 +748,7 @@ fn a_mapping_just_over_the_limit_is_refused_and_just_under_is_taken() {
     within_five_percent(needed, held(&brain), "a mapping");
 }
 
-/// The command counts the new neurons beside the old ones
+/// The command counts the new neurons, and not the old ones, which are gone by then
 #[test]
 fn a_resize_just_over_the_limit_is_refused_and_just_under_is_taken() {
     let mut brain = Brain::new();
@@ -762,7 +756,6 @@ fn a_resize_just_over_the_limit_is_refused_and_just_under_is_taken() {
     brain.add(2, 400, Kind::Relay, 1.0);
     brain.run(5);
     let before = (brain.state(), brain.lengths());
-    let held_before = held(&brain);
     limit(&mut brain, 0);
     let step = brain.resize_step(2, 1000);
     let needed = needed_of(brain.run_resize(step).unwrap_err());
@@ -772,7 +765,35 @@ fn a_resize_just_over_the_limit_is_refused_and_just_under_is_taken() {
     assert_eq!((brain.state(), brain.lengths()), before, "nothing changed");
     limit(&mut brain, needed);
     brain.resize(2, 1000);
-    within_five_percent(needed, held_before + held(&brain) - held(&Brain::with_one_input_area(20)), "a resize, old and new together");
+    assert_eq!(needed, held(&brain), "what the brain holds after it");
+}
+
+#[test]
+fn an_area_without_connections_shrinks_at_the_limit() {
+    let mut brain = Brain::new();
+    brain.add(1, 20, Kind::Input, 1.0);
+    brain.add(2, 400, Kind::Relay, 1.0);
+    brain.run(5);
+    let most = held(&brain);
+    limit(&mut brain, most);
+    brain.resize(2, 100);
+    assert!(held(&brain) < most);
+    brain.check_integrity();
+}
+
+#[test]
+fn a_connected_area_shrinks_at_the_limit() {
+    let mut brain = Brain::new();
+    brain.add(1, 20, Kind::Input, 1.0);
+    brain.add(2, 400, Kind::Relay, 1.0);
+    brain.link(1, 2);
+    brain.learn(2, 1);
+    brain.run(5);
+    let most = held(&brain);
+    limit(&mut brain, most);
+    brain.resize(2, 100);
+    assert!(held(&brain) < most);
+    brain.check_integrity();
 }
 
 //endregion
@@ -1082,8 +1103,8 @@ fn the_new_spike_trains_of_a_resize_count_for_the_limit() {
         }
         high
     };
-    // 1,024 bursts are 32 words of 4 bytes for each of 400 neurons, held by the old trains and made again for the new
-    assert!(least(1024) >= least(0) + 2 * 400 * 32 * 4, "{} against {}", least(1024), least(0));
+    // 1,024 bursts are 32 words of 4 bytes for each of 400 neurons. The old trains are gone when the new are made
+    assert_eq!(least(1024), least(0) + 400 * 32 * 4);
 }
 
 //region Resized with another setting for the psp

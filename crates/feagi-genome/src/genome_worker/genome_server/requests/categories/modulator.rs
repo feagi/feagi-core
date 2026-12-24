@@ -79,7 +79,7 @@ pub enum WriteModulatorError {
     LearningIntoRewardDriver,
     #[error("The connectome can't hold more modulators")]
     TooManyModulators,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome refused the change. Everything is as it was")]
     ConnectomeEditFailed,
@@ -101,7 +101,7 @@ pub enum DeleteModulatorError {
     ModulatorInUse { users: u32, first_user: ModulatorUserInfo },
     #[error("Something connected to the brain uses the area the modulator made")]
     AreaUsedByAgent,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome refused the change. Everything is as it was")]
     ConnectomeEditFailed,

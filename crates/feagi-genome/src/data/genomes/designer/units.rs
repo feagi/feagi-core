@@ -2,7 +2,7 @@
 
 use super::{
     free_position, voxel_dimensions, CreateCorticalAreaError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner,
-    ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories,
+    ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories,
 };
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
@@ -19,7 +19,6 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ResizeMemories;
 
 /// A new area and the ID it goes by
 pub(super) type NewContainer<FIQ> = (CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>);

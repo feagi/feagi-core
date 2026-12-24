@@ -157,7 +157,7 @@ pub enum EditResetMappingWeightsFeagiRequestMessageError {
     MemoryInputHasNoWeights,
     #[error("The connectome did not take the change")]
     ConnectomeEditFailed,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -399,7 +399,7 @@ define_request_message_category! {
                 MappingNotFound: "There is no connection between the areas",
                 MappingDoesNotLearn: "The connection has no rule that learns",
                 ConnectomeEditFailed: "The connectome did not take the change",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+                EngineDamaged: "An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again",
             },
         },
         "ResetMappingWeights": {

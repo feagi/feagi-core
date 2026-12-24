@@ -410,7 +410,7 @@ pub enum EditRegionError {
     AreaUsedByAgent,
     #[error("The connectome refuses to remove an area of the region")]
     EngineRefusedRemoval,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome failed while it deleted the areas of the region")]
     ConnectomeEditFailed,

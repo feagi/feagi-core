@@ -38,18 +38,31 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-    AreaRoom, ConnectomeEditCheckRoom, ConnectomeEditCorticalAreaProperties, ConnectomeEditLearningSwitch, ConnectomeEditResultantEnum, LearnedMappingReport,
+    ConnectomeEditCorticalAreaProperties, ConnectomeEditLearningSwitch, ConnectomeEditResultantEnum, LearnedMappingReport,
     LearningTarget,
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ForgottenMemories, ResizeMemories,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, MOST_AREAS_PER_RESIZE,
+    AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
+
+/// The most memory areas that a resize, or a new temporal depth, may have forget. It bounds how long bursting stands still
+pub(crate) const MOST_AREAS_PER_RESIZE: usize = 32;
 
 /// The most areas one resize takes: the area and its twins. The engine resizes one per step, so this only bounds how long bursting
 /// stands still. The number is that of the memory areas that can forget, as one reply names both
 const MOST_AREAS_RESIZED_TOGETHER: usize = MOST_AREAS_PER_RESIZE;
+
+/// What an edit does with memories that can't stay. For a resize, those of the memory areas that watch an area it resizes, as they name its
+/// neurons by place. For a new temporal depth, those of the memory area itself, as none would be recognised again
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResizeMemories {
+    /// Refuse the edit
+    Refuse,
+    /// Forget every memory of those areas, and of the memory areas that watch them in turn, with everything learned at either end of them
+    Forget,
+}
 
 /// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would be more neurons than can be
 /// indexed
@@ -328,17 +341,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         forgetting
     }
 
-    /// The memory areas the connectome says forgot, and how many memories each held
-    pub(super) fn named(&self, forgotten: &[ForgottenMemories<FIQ>]) -> Vec<(CorticalIdentifier, u32)> {
-        forgotten
-            .iter()
-            .filter_map(|forgot| {
-                let (memory, _) = self.cortical_areas.iter().find(|(_, (_, context))| context.cortical_area_index == forgot.memory_area)?;
-                Some((*memory, forgot.memories))
-            })
-            .collect()
-    }
-
     /// The areas, and after them those that follow from each, and so on. Each area once, as areas can follow from each other in a ring
     fn with_followers(&self, mut areas: Vec<CorticalIdentifier>, followers: impl Fn(CorticalIdentifier) -> Vec<CorticalIdentifier>) -> Vec<CorticalIdentifier> {
         let mut place = 0;
@@ -422,18 +424,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     async fn resize_paused(
         &mut self,
         resize: &Resize<FIQ>,
-        room: ConnectomeEditCheckRoom<FIQ>,
+        room: Option<ConnectomeReshapeStepCheckRoom<FIQ>>,
         attached: &mut Attached<FIQ>,
     ) -> Result<Vec<(CorticalIdentifier, u32)>, ResizeCorticalAreaError<FIQ>> {
         // The settings first, as they say how long the spike trains are, which the room question counts
         if let Some((new, _)) = &resize.properties {
             self.send_properties(&resize.areas[0], new.clone()).await?;
         }
-        let mut ready = match self.request_edit(room.into()).await {
-            Ok(ConnectomeEditResultantEnum::CheckRoom(_)) => Ok(()),
-            Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-            Err(error) => Err(error),
-        };
+        let mut ready = Ok(());
+        if let Some(room) = room {
+            ready = match self.request_edit(room.into()).await {
+                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CheckRoom(_))) => Ok(()),
+                Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+                Err(error) => Err(error),
+            };
+        }
         let has_modulators = self.has_modulators(LeftOut::Areas(&resize.areas));
         if ready.is_ok() {
             ready = self.leave_out_modulators(LeftOut::Areas(&resize.areas)).await;
@@ -497,7 +502,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.note_bundles(attached);
 
         // Last, as nothing brings memories back
-        match self.forget_after_resize(&resize.areas).await {
+        match self.forget_memories_of(&self.memory_areas_forgetting(&resize.areas)).await {
             Ok(forgotten) => Ok(forgotten),
             Err(error) => {
                 // Memories would name places that hold other neurons now
@@ -608,24 +613,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
     }
 
-    /// Has each memory area that watches a resized area forget, as its memories name neurons by place. Giving it the depth it has does that,
-    /// if it holds any
-    async fn forget_after_resize(&mut self, resized: &[CorticalIdentifier]) -> Result<Vec<(CorticalIdentifier, u32)>, GenomeConnectomeEditError<FIQ>> {
-        let watching = self.memory_areas_forgetting(resized);
-        let mut forgotten: Vec<(CorticalIdentifier, u32)> = watching.iter().map(|memory| (*memory, 0)).collect();
-        for memory in watching {
-            let Some(properties) = self.get_editable_cortical_properties(&memory) else { continue };
-            let step = ConnectomeReshapeStepMemoryTemporalDepthSet { memory_area: self.index_of(&memory), new_properties: properties, memories: ResizeMemories::Forget };
+    /// Has each of these memory areas forget, by giving it the temporal depth it has, which does nothing else to it. Gives how many
+    /// memories each held, which can be none
+    pub(super) async fn forget_memories_of(&mut self, memory_areas: &[CorticalIdentifier]) -> Result<Vec<(CorticalIdentifier, u32)>, GenomeConnectomeEditError<FIQ>> {
+        let mut forgotten = Vec::with_capacity(memory_areas.len());
+        for memory in memory_areas {
+            let Some(properties) = self.get_editable_cortical_properties(memory) else { continue };
+            let step = ConnectomeReshapeStepMemoryTemporalDepthSet { memory_area: self.index_of(memory), new_properties: properties, may_forget: true };
             let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set)) = self.request_edit(step.into()).await? else {
                 return Err(FeagiRequestResponseError::UnexpectedResponse.into());
             };
-            for (memory, memories) in self.named(&set.forgotten) {
-                if let Some((_, sum)) = forgotten.iter_mut().find(|(known, _)| *known == memory) {
-                    *sum = sum.saturating_add(memories);
-                }
-            }
+            forgotten.push((*memory, set.memories));
         }
         Ok(forgotten)
+    }
+
+    /// Has the memory areas behind one that forgot forget as well, as they know memories that are gone
+    pub(super) async fn forget_memories_behind(&mut self, memory_area: &CorticalIdentifier) -> Result<Vec<(CorticalIdentifier, u32)>, GenomeConnectomeEditError<FIQ>> {
+        // The area itself is listed first, and only there, also if memory areas watch each other in a ring
+        let behind = self.with_watching(vec![*memory_area]).split_off(1);
+        self.forget_memories_of(&behind).await
     }
 
     async fn send_properties(&mut self, id: &CorticalIdentifier, new_properties: NMEnum<NMCorticalPropertiesTag>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
@@ -718,15 +725,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(Attached { entries, learned, inputs })
     }
 
-    /// The question whether the connectome has room for all of it at the new size, so that a brain that would not fit is left alone
+    /// The question whether the connectome has room for all of it at the new size, so that a brain that would not fit is left alone.
+    /// None if no area gets more neurons and no mapping more synapses: the question counts all that is added again on top of what is held,
+    /// so near the limit it would refuse a smaller size
     fn room_needed(
         &self,
         resized: &[CorticalIdentifier],
         new_layout: &NeuronLayoutVoxel<FIQ>,
         attached: &Attached<FIQ>,
-    ) -> Result<ConnectomeEditCheckRoom<FIQ>, ResizeCorticalAreaError<FIQ>> {
+    ) -> Result<Option<ConnectomeReshapeStepCheckRoom<FIQ>>, ResizeCorticalAreaError<FIQ>> {
         let synapses = |count: usize| SynapseCount::<FIQ::SynapseIndexCountQuant>::quant_try_from_usize(count).map_err(|_| ResizeCorticalAreaError::TooManySynapses);
         let new_neurons = new_layout.get_number_neurons_to_allocate_for();
+        let has_more_neurons = resized.iter().any(|area| match self.cortical_areas[area].0.neurogenesis.get_layout_cortical_context::<FIQ>() {
+            CorticalLayoutContextEnum::Voxel(old) => old.as_slice()[..3].iter().map(|side| side.quant_to_usize()).product::<usize>() < new_neurons.quant_to_usize(),
+            CorticalLayoutContextEnum::Linear(_) => true,
+        });
+        let pairs_of = |synapse| mapper_of::<FIQ>(synapse).number_of_neuron_pairs().quant_to_usize();
+        if !has_more_neurons && !attached.entries.iter().any(|entry| pairs_of(&entry.new) > pairs_of(&entry.old)) {
+            return Ok(None);
+        }
         let mut affected = resized.to_vec();
         affected.extend(attached.entries.iter().map(|entry| entry.mapping.destination));
         let affected = self.in_connectome_order(affected);
@@ -752,14 +769,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             });
         }
 
-        let pairs = attached.entries.iter().map(|entry| mapper_of(&entry.new).number_of_neuron_pairs().quant_to_usize());
+        let pairs = attached.entries.iter().map(|entry| pairs_of(&entry.new));
         let delays = attached.entries.iter().map(|entry| entry.delay);
         let learned_delays = attached.learned.iter().filter_map(|(pair, _)| Some(self.learned_mappings.get(pair)?.delay));
-        Ok(ConnectomeEditCheckRoom {
+        Ok(Some(ConnectomeReshapeStepCheckRoom {
             areas,
             new_synapses: synapses(pairs.fold(0, usize::saturating_add))?,
             longest_delay: delays.chain(learned_delays).max().unwrap_or(SynapticDelay::SHORTEST),
-        })
+        }))
     }
 }
 

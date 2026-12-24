@@ -12,7 +12,7 @@ use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTy
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole};
 use crate::data::genomes::designer::{
     free_position, voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, CreateMemoryInputError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
-    ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
+    ResizeMemories, ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade, MOST_AREAS_PER_RESIZE,
 };
 use super::old_leak::changed_homeostat;
 use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
@@ -20,7 +20,7 @@ use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 // Regions can be cloned too, so these names are in the prelude twice
@@ -1339,8 +1339,9 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::DensityNotSupported => Error::DensityNotSupported,
         ResizeCorticalAreaError::TooManySynapses => Error::TooManySynapses,
         ResizeCorticalAreaError::EngineDamaged => Error::EngineDamaged,
-        // The reply has no words for what the mappings had learned being lost, which the log says
-        ResizeCorticalAreaError::Connectome(error) | ResizeCorticalAreaError::TakenBack(error) => match too_large(&error) {
+        // Whatever refused it, as learned weights may be gone, which the caller has to be told. The log says what refused it
+        ResizeCorticalAreaError::TakenBack(_) => Error::ResizeTakenBack,
+        ResizeCorticalAreaError::Connectome(error) => match too_large(&error) {
             Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
             None if matches!(&error, GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(ConnectomeReshapeError::TooManySynapses))) => Error::TooManySynapses,
             None => Error::ConnectomeEditFailed,
