@@ -123,7 +123,7 @@ impl FeagiAgent {
     }
 
     /// The values of all channels of an area, if the unit is a motor other than a servo and doesn't move in steps.
-    /// An agent can't read a motor that moves in steps yet
+    /// An agent can't read a motor that moves in steps yet.
     /// While the link is down they stay those of the last burst, until a new connection
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
         match self.units.get(unit)? {
