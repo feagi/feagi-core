@@ -162,6 +162,8 @@ pub struct CorticalAreaInfo {
     pub unit_id: Option<u16>,
     /// IPU/OPU only: the number of the area in its unit
     pub subunit_id: Option<u8>,
+    /// IPU/OPU only: the number of the area's coding, as `data_type_configs_by_subunit` takes it when the unit is made
+    pub data_type_config: Option<u16>,
     /// Legacy alias of unit_id
     pub group_id: Option<u16>,
     pub coding_signage: Option<String>,
@@ -1396,8 +1398,8 @@ define_request_message_category! {
             },
             response: {
                 message: String,
-                cortical_id: String, "ID of the first area of the unit (backward compatibility)",
-                cortical_ids: String, "IDs of all areas of the unit in the order of its sub-units, also of those that existed already, separated by a comma and a space",
+                cortical_id: String, "The first of `cortical_ids`, empty if there is none (backward compatibility)",
+                cortical_ids: String, "IDs of the areas that were created, then of those that were resized, separated by a comma and a space. An area that was there as asked for is not named",
                 unit_count: u32, "Number of areas in `cortical_ids`",
                 areas: Vec<CorticalAreaInfo>, "Full details of every created area. Empty if the unit existed already",
                 forgotten_memories: Option<Vec<ForgottenMemories>>, "The memory areas that forgot for the resized areas, as in an edit. Left out over REST if none did",
