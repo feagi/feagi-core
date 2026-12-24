@@ -151,7 +151,6 @@ impl OldCalls for AgentRegistrationRequestCategory {
                     return Ok(CreateDeviceRegistrationsFeagiRequestMessage::new(path.agent_id.clone(), units, kept(&old.device_registrations)).into());
                 }
             }
-            _ => {}
         }
         as_sent::<Self>(call, sent)
     }
