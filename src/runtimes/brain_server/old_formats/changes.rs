@@ -1,9 +1,12 @@
 //! The list of genome changes as programs of the old interface read it
 
-use feagi_genome::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChange, GenomeChangeOperation};
+use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use feagi_genome::genome_worker::genome_server::change_log::{AreaWithIncoming, ChangeSnapshot, GenomeChange, GenomeChangeOperation as Operation};
+use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinition;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{MappingRule, MorphologyDefinition};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::time::UNIX_EPOCH;
 
 #[derive(Serialize)]
@@ -26,7 +29,7 @@ struct Change<'a> {
     source: &'static str,
     replayable: bool,
     targets: Vec<Target<'a>>,
-    operation: &'a GenomeChangeOperation,
+    operation: &'a Operation,
     #[serde(skip_serializing_if = "Option::is_none")]
     before: Option<Snapshot<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -39,7 +42,11 @@ struct Change<'a> {
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Snapshot<'a> {
+    Rules(&'a [MappingRule]),
+    AreaWithIncoming(&'a AreaWithIncoming),
+    Area(&'a CorticalAreaInfo),
     Morphology(&'a MorphologyDefinition),
+    Areas(&'a BTreeMap<String, CorticalAreaInfo>),
 }
 
 /// One thing a change touched. For a rename, `id` is the old name and `related_id` the new one
@@ -51,20 +58,44 @@ struct Target<'a> {
     related_id: Option<&'a str>,
 }
 
-fn targets(operation: &GenomeChangeOperation) -> Vec<Target<'_>> {
-    use GenomeChangeOperation::*;
-    let morphology = |id, related_id| vec![Target { kind: "morphology", id, related_id }];
+fn one<'a>(kind: &'static str, id: &'a str) -> Target<'a> {
+    Target { kind, id, related_id: None }
+}
+
+fn two<'a>(kind: &'static str, id: &'a str, related_id: &'a str) -> Target<'a> {
+    Target {
+        kind,
+        id,
+        related_id: Some(related_id),
+    }
+}
+
+fn area(id: &CorticalIdentifierBase64) -> Target<'_> {
+    one("cortical_area", id.as_str())
+}
+
+fn targets(operation: &Operation) -> Vec<Target<'_>> {
     match operation {
-        CreateMorphology { morphology_id, .. } | UpdateMorphology { morphology_id, .. } | DeleteMorphology { morphology_id } => {
-            morphology(morphology_id, None)
-        }
-        RenameMorphology { old_id, new_id } => morphology(old_id, Some(new_id.as_str())),
+        Operation::CreateCorticalAreas { params } => params.iter().map(|params| area(&params.cortical_id)).collect(),
+        Operation::UpdateCorticalArea { cortical_id, .. } | Operation::DeleteCorticalArea { cortical_id } => vec![area(cortical_id)],
+        Operation::MoveIoGroups { moves } => moves.iter().map(|moved| area(&moved.cortical_id)).collect(),
+        Operation::UpdateCorticalMapping {
+            src_area_id, dst_area_id, ..
+        } => vec![two("cortical_mapping", src_area_id.as_str(), dst_area_id.as_str())],
+        Operation::CreateMorphology { morphology_id, .. }
+        | Operation::UpdateMorphology { morphology_id, .. }
+        | Operation::DeleteMorphology { morphology_id } => vec![one("morphology", morphology_id)],
+        Operation::RenameMorphology { old_id, new_id } => vec![two("morphology", old_id, new_id)],
     }
 }
 
 fn snapshot(snapshot: &ChangeSnapshot) -> Snapshot<'_> {
     match snapshot {
+        ChangeSnapshot::Rules(rules) => Snapshot::Rules(rules),
+        ChangeSnapshot::AreaWithIncoming(area) => Snapshot::AreaWithIncoming(area),
+        ChangeSnapshot::Area(area) => Snapshot::Area(area),
         ChangeSnapshot::Morphology(definition) => Snapshot::Morphology(definition),
+        ChangeSnapshot::Areas(areas) => Snapshot::Areas(areas),
     }
 }
 
@@ -73,7 +104,7 @@ fn change(entry: &GenomeChange) -> Change<'_> {
     let time_ms = entry.time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis());
     Change {
         sequence: entry.sequence,
-        group_id: change_id.clone(),
+        group_id: entry.group_id.to_string(),
         change_id,
         timestamp_ms: time_ms,
         recorded_at_ms: time_ms,
