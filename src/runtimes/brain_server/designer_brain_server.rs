@@ -72,13 +72,14 @@ type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, 
 
 type UploadCategory = <Uploads as UploadCalls>::Category;
 
-/// The request categories the REST server serves: the calls only the old interface had, which the brain server worker answers, genome
-/// files and uploads, which the file worker answers, the genome manager's, system, which the brain server worker answers itself, and
-/// those about agents, which the worker for connected bodies answers.
+/// The request categories the REST server serves: [`OldCallRequesters`], which the brain server worker answers or sends on to the genome
+/// manager, genome files and uploads, which the file worker answers, the genome manager's, system, which the brain server worker answers
+/// itself, and those about agents, which the worker for connected bodies answers. The first are the old edits of areas and all calls about
+/// mappings and rules, and none without the old formats.
 ///
-/// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, such as
-/// `v1/genome/download` and `v1/genome/upload/barebones`, so both have to stay before those. Its own reply to a download is declared as the genome
-/// in a JSON value, not the file, and is not answered yet
+/// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, so both have to
+/// stay before those: every path of [`OldCallRequesters`], and others such as `v1/genome/download` and `v1/genome/upload/barebones`. The
+/// genome manager's own reply to a download is declared as the genome in a JSON value, not the file, and is not answered yet
 type RestGroup = (
     OldCallRequesters,
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
@@ -87,7 +88,7 @@ type RestGroup = (
     AgentQuestionRequesters,
 );
 
-/// [`RestGroup`] without the calls only the old interface had, whose paths are those of the genome manager's edit, which describes them
+/// [`RestGroup`] without [`OldCallRequesters`], as the genome manager's own categories describe the same paths
 #[cfg(feature = "rest_open_api")]
 type DocumentedGroup = (
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
@@ -577,7 +578,8 @@ mod tests {
     };
     use core::task::Poll;
     use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
-        CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory,
+        CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory, ReadInfoFeagiRequestMessage,
+        ReadMappingListFeagiRequestMessage,
     };
 
     /// The old calls that are sent on to these areas. Nothing answers about mappings and rules
@@ -661,5 +663,26 @@ mod tests {
         let response = block_on_thread(polled_beside(old_requester.make_request(old_edit("First")), slow_calls.as_mut())).expect("answered");
         assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
         genome_side.join().expect("the genome thread did not panic");
+    }
+
+    /// A call about mappings or rules fails on its channel once the genome manager is gone, which the REST server answers with 503, as it
+    /// does for the calls it sends to the genome manager itself
+    #[test]
+    fn mapping_and_rule_calls_fail_once_the_genome_manager_is_gone() {
+        let (cortical_areas, _) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((_, mut mapping_calls, mut rule_calls), work) = create_old_calls_to(cortical_areas, mappings, rules);
+        let mut slow_calls = pin!(work.answer());
+        block_on_thread(polled_beside(
+            async {
+                // The first is taken, and the second finds nobody
+                for _ in 0..2 {
+                    assert!(mapping_calls.request(ReadMappingListFeagiRequestMessage {}).await.is_err());
+                    assert!(rule_calls.request(ReadInfoFeagiRequestMessage::new("projector".to_string())).await.is_err());
+                }
+            },
+            slow_calls.as_mut(),
+        ));
     }
 }

@@ -2,7 +2,7 @@
 //! that names a rule gets the current name here, unless the genome has a rule of that very name
 
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
+use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
@@ -50,19 +50,17 @@ const RENAMED_RULES: [RenamedRule; 9] = [
 //region Answering
 
 /// Sends a call about mappings on to the genome, and gives its answer. An old rule name becomes the current one if that rule connects
-/// the two areas as the old one did. Else it goes on as sent, and the genome refuses it
+/// the two areas as the old one did. Else it goes on as sent, and the genome refuses it. None if the genome's worker is gone
 pub(super) async fn answer_mapping(
     mappings: &mut Mappings,
     rules: &mut Rules,
     areas: &mut CorticalAreas,
     mut request: CorticalMappingRequests,
-) -> CorticalMappingResponses {
+) -> Option<CorticalMappingResponses> {
     if let CorticalMappingRequests::EditMappingProperties(edit) = &mut request {
         take_old_names(rules, areas, edit).await;
     }
-    let unanswered = CorticalMappingRequestCategory::not_implemented_response(&request);
-    // Only fails if the genome's worker is gone
-    mappings.make_request(request).await.unwrap_or(unanswered)
+    mappings.make_request(request).await.ok()
 }
 
 async fn take_old_names(rules: &mut Rules, areas: &mut CorticalAreas, edit: &mut EditMappingPropertiesFeagiRequestMessage) {
@@ -89,8 +87,9 @@ async fn size_of(areas: &mut CorticalAreas, area: &CorticalIdentifierBase64) -> 
     Some(areas.request(message).await.ok()?.ok()?.info.cortical_dimensions)
 }
 
-/// Sends a call about rules on to the genome, and gives its answer under the name that was asked for
-pub(super) async fn answer_rule(rules: &mut Rules, mut request: MorphologyRequests) -> MorphologyResponses {
+/// Sends a call about rules on to the genome, and gives its answer under the name that was asked for. None if the genome's worker is
+/// gone
+pub(super) async fn answer_rule(rules: &mut Rules, mut request: MorphologyRequests) -> Option<MorphologyResponses> {
     let mut asked_name = None;
     match &mut request {
         MorphologyRequests::ReadInfo(message) => asked_name = take_old_name(rules, &mut message.morphology_id).await,
@@ -110,9 +109,7 @@ pub(super) async fn answer_rule(rules: &mut Rules, mut request: MorphologyReques
         }
         _ => {}
     }
-    let unanswered = MorphologyRequestCategory::not_implemented_response(&request);
-    // Only fails if the genome's worker is gone
-    let mut response = rules.make_request(request).await.unwrap_or(unanswered);
+    let mut response = rules.make_request(request).await.ok()?;
     if let Some(asked_name) = asked_name {
         match &mut response {
             MorphologyResponses::ReadInfo(Ok(rule)) => rule.morphology_name = asked_name,
@@ -120,7 +117,7 @@ pub(super) async fn answer_rule(rules: &mut Rules, mut request: MorphologyReques
             _ => {}
         }
     }
-    response
+    Some(response)
 }
 
 /// Turns the name into the current one if it is an old one. Then gives the old one

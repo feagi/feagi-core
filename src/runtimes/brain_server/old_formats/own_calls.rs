@@ -1,6 +1,7 @@
 //! The calls that are answered here, as the genome has no such calls, or doesn't know the names in them. The brain server worker answers
 //! them, beside its other work
 
+use core::cell::Cell;
 use core::convert::Infallible;
 use core::future::{pending, poll_fn, Future};
 use core::pin::{pin, Pin};
@@ -72,9 +73,8 @@ impl RestRefusals<OldAreaEditRequestCategory> for BrainRefusals {
 }
 
 impl OldCallsWork {
-    /// Answers the calls until the server stops. Each category has a loop of its own, which owns the responder, takes one request after
-    /// another with `async_process_next` and then pends. It is not dropped before the worker stops, so no request is received and then
-    /// dropped
+    /// Answers the calls until the server stops. Each category has a loop of its own, which owns the responder and takes one request
+    /// after another with `async_process_next`. It is dropped before the worker stops only if the genome's worker is gone
     pub(crate) async fn answer(self) -> Infallible {
         let Self { old_edits, mapping_calls, rule_calls, cortical_areas, mut mappings, rules } = self;
         let (mut edited_areas, mut mapped_areas) = (cortical_areas.clone(), cortical_areas);
@@ -85,19 +85,43 @@ impl OldCallsWork {
             pending::<Infallible>().await
         });
         let mapping = pin!(async {
-            while mapping_calls
-                .async_process_next(async |request| answer_mapping(&mut mappings, &mut mapping_rules, &mut mapped_areas, request).await)
-                .await
-                .is_ok()
-            {}
+            answer_while_genome(mapping_calls, async |request| {
+                answer_mapping(&mut mappings, &mut mapping_rules, &mut mapped_areas, request).await
+            })
+            .await;
             pending::<Infallible>().await
         });
         let naming = pin!(async {
-            while rule_calls.async_process_next(async |request| answer_rule(&mut rules, request).await).await.is_ok() {}
+            answer_while_genome(rule_calls, async |request| answer_rule(&mut rules, request).await).await;
             pending::<Infallible>().await
         });
         side_by_side(edits, mapping, naming).await
     }
+}
+
+/// Answers one call after another until `answer` gives None, as the genome's worker is gone. The call it was asked for and all later
+/// ones then fail on their channel, as they do without this worker in between
+async fn answer_while_genome<Category: FeagiRequestCategory>(
+    calls: FeagiCategoryResponder<Category, Channels>,
+    mut answer: impl AsyncFnMut(Category::RequestEnum) -> Option<Category::ResponseEnum>,
+) {
+    let is_gone = Cell::new(false);
+    let mut answering = pin!(async {
+        let mut answer_or_wait = async |request| match answer(request).await {
+            Some(response) => response,
+            None => {
+                is_gone.set(true);
+                pending().await
+            }
+        };
+        while calls.async_process_next(&mut answer_or_wait).await.is_ok() {}
+    });
+    // Returning drops the call that waits, and the responder
+    poll_fn(|context| {
+        let polled = answering.as_mut().poll(context);
+        if is_gone.get() { Poll::Ready(()) } else { polled }
+    })
+    .await
 }
 
 /// Moves all three on each time it is polled, so that none waits for another
