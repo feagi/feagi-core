@@ -6,7 +6,7 @@
 //! the slices never change, and on a desktop, where the engine may give a longer slice and link the new records in. How many links a
 //! mapping may hold, and when the slice grows, is for the engine to decide.
 use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::{no_record, PoolRecord, RecordPool};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::learned_link::LearnedLink;
+use crate::neuron_model_dynamics::memory_fire_hashing::learned_link::LearnedLink;
 use serde::{Deserialize, Serialize};
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 

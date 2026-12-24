@@ -12,6 +12,7 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrappe
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
 
+pub(crate) mod learned_link;
 pub(crate) mod learned_links;
 pub mod lifecycle;
 pub mod pattern;
