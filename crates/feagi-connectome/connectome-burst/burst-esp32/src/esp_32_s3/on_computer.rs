@@ -14,10 +14,12 @@ use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultan
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
+use connectome_basis::neuron_layout::voxel::{NeuronLayoutTagVoxel, NeuronLayoutVoxel};
 use connectome_basis::neuron_layout::NeuronLayoutParameters;
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::{NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -34,6 +36,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxe
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineSynapseIndex;
 use feagi_basis::collections::quant_indexed::quant_indexed::{QuantIndexedSlice, QuantIndexedSliceMut};
+use feagi_basis::collections::spatial::writer::{SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::BurstIndex;
@@ -470,6 +473,228 @@ impl<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> ModelOnComputer<FIQ, N
         }
     }
 }
+
+//region Smaller indexes
+
+impl<Wide: FeagiIndexQuantization> S3Connectome<Wide> {
+    /// The same brain with smaller indexes, or everything there is too much of for them
+    pub fn narrowed<Narrow: FeagiIndexQuantization>(self) -> Result<S3Connectome<Narrow>, Vec<S3FillingError>> {
+        let S3Connectome {
+            neurons,
+            models,
+            axon_bundles,
+            burst_index,
+            burst_index_started_over,
+        } = self;
+        let areas = &neurons.table_cortical;
+        // Every index points into one of these or right behind it, and nothing an area counts is more than there is in all
+        let reasons: Vec<S3FillingError> = [
+            too_many::<Narrow::CorticalAreaIndexCountQuant>(areas.len(), "cortical areas"),
+            too_many::<Narrow::NeuronIndexCountQuant>(areas.iter().map(|area| area.neurons()).sum(), "neurons"),
+            too_many::<Narrow::NeuronIndexCountQuant>(
+                areas.iter().last().map_or(0, |area| area.potentials().end),
+                "places for neurons, as each area starts at a whole group",
+            ),
+            too_many::<Narrow::NeuronIndexCountQuant>(neurons.busy.len(), "blocks of neurons"),
+            too_many::<Narrow::NeuronIndexCountQuant>(neurons.shares.len(), "neurons that share their potential"),
+            too_many::<Narrow::AxonBundleIndexCountQuant>(axon_bundles.table_axon_bundle.len(), "mappings"),
+            too_many::<Narrow::SynapseIndexCountQuant>(neurons.spike_trains.len(), "words of spike trains"),
+            too_many::<Narrow::SynapseIndexCountQuant>(axon_bundles.parts.len(), "parts of mappings"),
+            too_many::<Narrow::SynapseIndexCountQuant>(axon_bundles.rows.len(), "rows of synapses"),
+            too_many::<Narrow::SynapseIndexCountQuant>(axon_bundles.list_starts.len(), "starts of synapse lists"),
+            too_many::<Narrow::SynapseIndexCountQuant>(axon_bundles.list_destinations.len(), "listed synapses"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !reasons.is_empty() {
+            return Err(reasons);
+        }
+
+        let one = |error| vec![error];
+        // Without `..`, so that a new field can't be forgotten
+        let S3NeuronArrays {
+            table_cortical,
+            potentials,
+            sums,
+            shares,
+            spike_trains,
+            fired,
+            got_input,
+            busy,
+        } = neurons;
+        let S3NeuronModelCollections {
+            exclusive_power_float_32,
+            feagi_legacy_32_bit,
+        } = models;
+        let S3AxonBundles {
+            table_axon_bundle,
+            parts,
+            rows,
+            list_starts,
+            list_destinations,
+        } = axon_bundles;
+        Ok(S3Connectome {
+            neurons: S3NeuronArrays {
+                table_cortical: QuantIndexedSliceMut::new(all(table_cortical.iter().map(narrow_area)).map_err(one)?),
+                potentials,
+                sums,
+                shares,
+                spike_trains,
+                fired,
+                got_input,
+                busy,
+            },
+            models: S3NeuronModelCollections {
+                exclusive_power_float_32: narrow_model(exclusive_power_float_32).map_err(one)?,
+                feagi_legacy_32_bit: narrow_model(feagi_legacy_32_bit).map_err(one)?,
+            },
+            axon_bundles: S3AxonBundles {
+                table_axon_bundle: QuantIndexedSlice::new(all(table_axon_bundle.iter().map(narrow_axon_bundle)).map_err(one)?),
+                parts: all(parts.iter().map(narrow_shape)).map_err(one)?,
+                rows: QuantIndexedSlice::new(all(rows.iter().map(narrow_row)).map_err(one)?),
+                list_starts: QuantIndexedSlice::new(all(list_starts.iter().copied().map(narrow)).map_err(one)?),
+                list_destinations: QuantIndexedSlice::new(all(list_destinations.iter().copied().map(narrow)).map_err(one)?),
+            },
+            burst_index,
+            burst_index_started_over,
+        })
+    }
+}
+
+/// Every one of them, or the first error
+fn all<T>(things: impl Iterator<Item = Result<T, S3FillingError>>) -> Result<&'static mut [T], S3FillingError> {
+    Ok(things.collect::<Result<Vec<_>, _>>()?.leak())
+}
+
+fn too_many<I: QuantizedUnsignedIntegerTrait>(needed: usize, what: &'static str) -> Option<S3FillingError> {
+    index::<I>(needed, what).err()
+}
+
+/// Checked again, although [`too_many`] looked at every total: an index that is cut would point somewhere else without a word
+fn narrow<I: QuantizedUnsignedIntegerTrait, Smaller: QuantizedUnsignedIntegerTrait>(wide: I) -> Result<Smaller, S3FillingError> {
+    index(wide.quant_to_usize(), "a single index")
+}
+
+fn narrow_area<Wide: FeagiIndexQuantization, Narrow: FeagiIndexQuantization>(
+    area: &S3TableCorticalElement<Wide>,
+) -> Result<S3TableCorticalElement<Narrow>, S3FillingError> {
+    let S3TableCorticalElement {
+        neuron_model,
+        model_cortical_index,
+        number_neurons,
+        first_engine_neuron,
+        first_potential,
+        first_block,
+        first_spike_train_word,
+        spike_train_words_per_neuron,
+        first_share,
+    } = area;
+    Ok(S3TableCorticalElement {
+        neuron_model: *neuron_model,
+        model_cortical_index: narrow(*model_cortical_index)?,
+        number_neurons: narrow(*number_neurons)?,
+        first_engine_neuron: narrow(*first_engine_neuron)?,
+        first_potential: narrow(*first_potential)?,
+        first_block: narrow(*first_block)?,
+        first_spike_train_word: narrow(*first_spike_train_word)?,
+        spike_train_words_per_neuron: narrow(*spike_train_words_per_neuron)?,
+        first_share: first_share.map(narrow).transpose()?,
+    })
+}
+
+fn narrow_model<Wide: FeagiIndexQuantization, Narrow: FeagiIndexQuantization, NM>(
+    model: S3NeuronModelCollection<Wide, NM>,
+) -> Result<S3NeuronModelCollection<Narrow, NM>, S3FillingError>
+where
+    NM: S3NeuronModel<Wide> + S3NeuronModel<Narrow> + NeuronModel<NeuronLayoutTag = NeuronLayoutTagVoxel>,
+{
+    let S3NeuronModelCollection { areas, internal, variance } = model;
+    let areas = areas.iter().map(|area| {
+        // The area values follow from the properties and are worked out again, as `load` does
+        let S3CorticalModelElement {
+            cortical_index,
+            layout,
+            properties,
+            area_values: _,
+            first_internal,
+            first_variance,
+        } = area;
+        Ok(S3CorticalModelElement {
+            cortical_index: narrow(*cortical_index)?,
+            layout: narrow_layout(layout)?,
+            area_values: <NM as S3NeuronModel<Narrow>>::Dynamics::process_model_cortical_area_properties(&properties.cortical_properties),
+            properties: properties.clone(),
+            first_internal: first_internal.map(narrow).transpose()?,
+            first_variance: first_variance.map(narrow).transpose()?,
+        })
+    });
+    Ok(S3NeuronModelCollection {
+        areas: QuantIndexedSliceMut::new(all(areas)?),
+        internal,
+        variance,
+    })
+}
+
+/// A layout doesn't tell in which order it counts, so this takes the order that leaves every neuron in its place. If both do (only one axis
+/// is longer than 1), it takes the first, and the saved bytes can differ from those of a brain filled with the smaller indexes
+fn narrow_layout<Wide: FeagiIndexQuantization, Narrow: FeagiIndexQuantization>(
+    layout: &NeuronLayoutVoxel<Wide>,
+) -> Result<NeuronLayoutVoxel<Narrow>, S3FillingError> {
+    let size = layout.get_cortical_layout_context();
+    let size = NeuronLayoutVoxel::<Narrow>::checked_dimensions(*size.as_slice()).map_err(|_| S3FillingError::InvalidStoredData)?;
+    let is_the_same = |narrowed: &NeuronLayoutVoxel<Narrow>| {
+        (0..layout.get_number_neurons_to_allocate_for().quant_to_usize()).all(|neuron| {
+            let before = layout.get_neuron_layout_context_unchecked(&CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron));
+            let after = narrowed.get_neuron_layout_context_unchecked(&CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron));
+            before.as_slice().map(|place| place.quant_to_usize()) == after.as_slice().map(|place| place.quant_to_usize())
+        })
+    };
+    let orders = [
+        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(size),
+        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterDecrementing>(size),
+    ];
+    orders.into_iter().find(is_the_same).ok_or(S3FillingError::InvalidStoredData)
+}
+
+fn narrow_axon_bundle<Wide: FeagiIndexQuantization, Narrow: FeagiIndexQuantization>(
+    bundle: &S3TableAxonBundleElement<Wide>,
+) -> Result<S3TableAxonBundleElement<Narrow>, S3FillingError> {
+    let S3TableAxonBundleElement {
+        source,
+        destination,
+        properties,
+        first_part,
+        parts_end,
+    } = bundle;
+    Ok(S3TableAxonBundleElement {
+        source: narrow(*source)?,
+        destination: narrow(*destination)?,
+        properties: properties.clone(),
+        first_part: narrow(*first_part)?,
+        parts_end: narrow(*parts_end)?,
+    })
+}
+
+fn narrow_shape<Wide: FeagiIndexQuantization, Narrow: FeagiIndexQuantization>(
+    shape: &S3SynapsesShape<Wide>,
+) -> Result<S3SynapsesShape<Narrow>, S3FillingError> {
+    Ok(match shape {
+        S3SynapsesShape::OneToOne => S3SynapsesShape::OneToOne,
+        S3SynapsesShape::Rows(first) => S3SynapsesShape::Rows(narrow(*first)?),
+        S3SynapsesShape::Lists(first) => S3SynapsesShape::Lists(narrow(*first)?),
+    })
+}
+
+fn narrow_row<Wide: FeagiIndexQuantization, Narrow: FeagiIndexQuantization>(row: &S3Row<Wide>) -> Result<S3Row<Narrow>, S3FillingError> {
+    let S3Row { first_destination, count } = row;
+    Ok(S3Row {
+        first_destination: narrow(*first_destination)?,
+        count: narrow(*count)?,
+    })
+}
+
+//endregion
 
 /// `position` as an index, if its number type can count that far
 fn index<I: QuantizedUnsignedIntegerTrait>(position: usize, what: &'static str) -> Result<I, S3FillingError> {

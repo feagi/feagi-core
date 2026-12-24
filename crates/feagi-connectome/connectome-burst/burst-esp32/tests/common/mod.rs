@@ -7,27 +7,26 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use connectome_basis::visualization::VisualizationStructureChangeCounter;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
-type Fiq = FeagiIndexQuantizationLow;
-type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
+type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
 /// Hands over an area and says that it got number `index`, as `burst-cpu` would
-pub fn add_area(
-    filler: &mut S3ConnectomeFiller<Fiq>,
+pub fn add_area<FIQ: FeagiIndexQuantization>(
+    filler: &mut S3ConnectomeFiller<FIQ>,
     index: usize,
-    neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>>,
-) -> Result<Area, S3FillingError> {
+    neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
+) -> Result<Area<FIQ>, S3FillingError> {
     let add = ConnectomeReshapeStepCorticalAreaAdd {
         cortical_area_neurogenesis: neurogenesis.clone(),
     };
     let taken = filler.take(&add.into());
-    let new_cortical_index = Area::quant_from_usize_unchecked(index);
+    let new_cortical_index = Area::<FIQ>::quant_from_usize_unchecked(index);
     let resultant = ConnectomeReshapeResultantCorticalAreaAdd {
         new_cortical_index,
         visualization_start_index: QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(0),
@@ -37,11 +36,11 @@ pub fn add_area(
     taken.map(|_| new_cortical_index)
 }
 
-pub fn add_mapping(
-    filler: &mut S3ConnectomeFiller<Fiq>,
-    source_index: Area,
-    destination_index: Area,
-    synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<Fiq>>,
+pub fn add_mapping<FIQ: FeagiIndexQuantization>(
+    filler: &mut S3ConnectomeFiller<FIQ>,
+    source_index: Area<FIQ>,
+    destination_index: Area<FIQ>,
+    synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
     delay: SynapticDelay,
 ) -> Result<(), S3FillingError> {
     let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {

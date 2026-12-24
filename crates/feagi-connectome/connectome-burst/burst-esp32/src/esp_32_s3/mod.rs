@@ -7,6 +7,8 @@ pub mod connectome;
 pub mod edits;
 pub mod engine;
 pub mod input_output;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod narrowing_tests;
 pub mod neuron_block;
 pub mod neuron_model_dynamics;
 // Not on a chip, also if another crate of its program switches the feature on
