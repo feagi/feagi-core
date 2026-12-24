@@ -108,6 +108,9 @@ impl WriteRefusal<GenomeLoadError> for OldFormats {
     fn write(error: &GenomeLoadError) -> Refusal {
         use GenomeLoadError as E;
         let (status, name) = match error {
+            E::NoGenome => (409, "NoGenome"),
+            E::GenomeLoading => (409, "GenomeLoading"),
+            E::AmalgamationAlreadyPending => (400, "AmalgamationAlreadyPending"),
             E::NotAGenome => (400, "NotAGenome"),
             E::FileDamaged => (400, "FileDamaged"),
             E::UnsupportedVersion { .. } => (400, "UnsupportedVersion"),

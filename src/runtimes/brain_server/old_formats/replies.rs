@@ -1,7 +1,9 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
+use super::circuit_size::circuit_size;
 use super::{area_words, OldAreaEditRequestCategory, OldCalls};
+use feagi_genome::genome_worker::genome_server::requests::categories::genome::{AmalgamationHistoryEntry, AmalgamationPendingSummary};
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
@@ -25,6 +27,54 @@ impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
 impl OldCalls for TrainingRequestCategory {}
+
+// The replies about a waiting block, which gave its size where the messages give its port areas
+
+#[derive(Serialize)]
+struct OldWaiting<'a> {
+    amalgamation_id: &'a str,
+    genome_title: &'a str,
+    circuit_size: [i32; 3],
+}
+
+impl<'a> OldWaiting<'a> {
+    fn new(waiting: &'a AmalgamationPendingSummary) -> Self {
+        Self { amalgamation_id: &waiting.amalgamation_id, genome_title: &waiting.genome_title, circuit_size: circuit_size(&waiting.port_sizes) }
+    }
+}
+
+#[derive(Serialize)]
+struct OldPending<'a> {
+    pending: Option<OldWaiting<'a>>,
+}
+
+#[derive(Serialize)]
+struct OldHistory<'a> {
+    amalgamation_id: &'a str,
+    genome_title: &'a str,
+    circuit_size: [i32; 3],
+    status: &'a str,
+    timestamp_ms: i64,
+}
+
+impl<'a> OldHistory<'a> {
+    fn new(entry: &'a AmalgamationHistoryEntry) -> Self {
+        Self {
+            amalgamation_id: &entry.amalgamation_id,
+            genome_title: &entry.genome_title,
+            circuit_size: circuit_size(&entry.port_sizes),
+            status: &entry.status,
+            timestamp_ms: entry.timestamp_ms,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OldClone<'a> {
+    message: &'a str,
+    amalgamation_id: &'a str,
+    circuit_size: [i32; 3],
+}
 
 /// The json of a value that the old interface sent alone
 fn bare(value: &impl Serialize) -> Option<String> {
@@ -150,6 +200,8 @@ impl OldCalls for GenomeRequestCategory {
     fn write(response: GenomeResponses) -> RestReply<GenomeResponses> {
         let body = match &response {
             GenomeResponses::ReadCircuits(Ok(reply)) => bare(&reply.circuits),
+            GenomeResponses::ReadAmalgamation(Ok(reply)) => bare(&OldPending { pending: reply.pending.as_ref().map(OldWaiting::new) }),
+            GenomeResponses::ReadAmalgamationHistory(Ok(reply)) => bare(&reply.history.iter().map(OldHistory::new).collect::<Vec<_>>()),
             _ => None,
         };
         written(body, response)
@@ -173,6 +225,11 @@ impl OldCalls for RegionRequestCategory {
         use RegionResponses::*;
         let body = match &response {
             ReadRegions(Ok(reply)) => bare(&reply.region_ids),
+            CreateClone(Ok(reply)) => bare(&OldClone {
+                message: &reply.message,
+                amalgamation_id: &reply.amalgamation_id,
+                circuit_size: circuit_size(&reply.port_sizes),
+            }),
             ReadRegionTitles(Ok(reply)) => bare(&reply.titles),
             _ => None,
         };

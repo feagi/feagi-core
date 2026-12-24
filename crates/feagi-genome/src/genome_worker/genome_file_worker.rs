@@ -9,6 +9,8 @@
 //! An upload may carry something other than a genome file. What a server takes is set at compile time by the type it gives
 //! the worker for `UploadCalls`, as `NeuronProcessorSingleEngineWorkerBuilder` is given its `Engine`
 
+use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
+use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
@@ -79,14 +81,29 @@ pub trait UploadCalls: 'static {
     /// Why no genome file could be made
     type Refusal;
 
+    /// Which call that adds a block it was, for the reply
+    type AddCall;
+
     /// None for the empty request
-    fn take(request: <Self::Category as FeagiRequestCategory>::RequestEnum) -> Option<(Self::Call, Upload)>;
+    fn take(request: <Self::Category as FeagiRequestCategory>::RequestEnum) -> Option<Sent<Self::Call, Self::AddCall>>;
 
     /// The bytes of a genome file, of what was uploaded
     fn to_genome_file(bytes: Vec<u8>) -> Result<(Vec<u8>, Self::Report), Self::Refusal>;
 
     fn reply(call: Self::Call, result: Result<(Loaded, Self::Report), NotLoaded<Self::Refusal>>)
         -> <Self::Category as FeagiRequestCategory>::ResponseEnum;
+
+    /// The reply to a call that adds a block, with the ID under which the block waits and, for an upload, its report
+    fn reply_added(call: Self::AddCall, result: Result<(String, Option<Self::Report>), NotLoaded<Self::Refusal>>)
+        -> <Self::Category as FeagiRequestCategory>::ResponseEnum;
+}
+
+/// What a call of the upload category asks for
+pub enum Sent<Call, AddCall> {
+    /// Load this in place of the running brain
+    Load(Call, Upload),
+    /// Let this wait, to be added to the running brain as a block
+    Add(AddCall, GenomeSource),
 }
 
 /// What an upload carries
@@ -352,11 +369,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         &mut self,
         request: <Uploads::Category as FeagiRequestCategory>::RequestEnum,
     ) -> <Uploads::Category as FeagiRequestCategory>::ResponseEnum {
-        let Some((call, Upload { bytes, file_name })) = Uploads::take(request) else {
-            return Recyclable::new_for_recycler();
-        };
-        let read = || Uploads::to_genome_file(bytes).map(|(bytes, report)| (GenomeSource::Upload(bytes), report));
-        Uploads::reply(call, self.load(read, file_name).await)
+        match Uploads::take(request) {
+            Some(Sent::Load(call, Upload { bytes, file_name })) => {
+                let read = || Uploads::to_genome_file(bytes).map(|(bytes, report)| (GenomeSource::Upload(bytes), report));
+                Uploads::reply(call, self.load(read, file_name).await)
+            }
+            Some(Sent::Add(call, source)) => {
+                let source = match source {
+                    GenomeSource::Upload(bytes) => Uploads::to_genome_file(bytes)
+                        .map(|(bytes, report)| (GenomeSource::Upload(bytes), Some(report)))
+                        .map_err(NotLoaded::Upload),
+                    built_in => Ok((built_in, None)),
+                };
+                let result = match source {
+                    Ok((source, report)) => self.queue(source).await.map(|id| (id, report)).map_err(NotLoaded::Load),
+                    Err(refused) => Err(refused),
+                };
+                Uploads::reply_added(call, result)
+            }
+            None => Recyclable::new_for_recycler(),
+        }
     }
 
     async fn load_built_in(&mut self, source: GenomeSource) -> Result<Loaded, GenomeLoadError> {
@@ -421,6 +453,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         }
         self.step(LoadStep::Reset).await.map_err(gone)?;
         Ok(CreateResetFeagiRequestMessageResponse { message: "The brain was reset. There is no brain now. Load a brain".to_string() })
+    }
+
+    /// Reads and checks a genome as for a load, and has the manager let it wait. The brain isn't touched
+    async fn queue(&mut self, source: GenomeSource) -> Result<String, GenomeLoadError> {
+        let genome = match check::<FIQ>(source, &self.loading.built_in_genomes)?.genome {
+            GenomeStorageLiteOrFull::Lite(genome) => genome,
+            GenomeStorageLiteOrFull::Full(_) => return Err(GenomeLoadError::IsAGenomePlus),
+        };
+        let summary = AmalgamationPendingSummary {
+            amalgamation_id: BrainRegionID::new_now().to_uuid_string(),
+            genome_title: genome.get_root_brain_region().get_metadata().name.clone(),
+            port_sizes: genome.port_sizes(),
+        };
+        let amalgamation_id = summary.amalgamation_id.clone();
+        self.step(LoadStep::Queue(summary)).await?;
+        Ok(amalgamation_id)
     }
 
     async fn step(&mut self, step: LoadStep<FIQ>) -> Result<(), GenomeLoadError> {

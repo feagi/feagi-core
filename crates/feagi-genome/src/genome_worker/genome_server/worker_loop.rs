@@ -14,6 +14,7 @@ use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::agent::agent_response;
+use crate::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
 use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::genome_worker::genome_server::response_processing::connectome::connectome_response;
 use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
@@ -80,6 +81,8 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     /// The old brain waits to be dropped, until whoever connects bodies heard that its areas are gone
     replacing: Option<Replacing>,
+    /// The block that waits to be added, and the history of those before it
+    amalgamations: Amalgamations,
     /// There is no brain because it was reset, and not because of a failure
     was_reset: bool,
 }
@@ -105,6 +108,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
     async fn load_step(&mut self, step: &mut LoadStep<FIQ>) -> Result<(), GenomeLoadError> {
         match core::mem::replace(step, LoadStep::Nothing) {
             LoadStep::Nothing => {}
+            LoadStep::Queue(_) if self.state == BrainAccess::NoBrain => return Err(GenomeLoadError::NoGenome),
+            LoadStep::Queue(_) if self.state != BrainAccess::Running => return Err(GenomeLoadError::GenomeLoading),
+            LoadStep::Queue(_) if self.amalgamations.waiting().is_some() => return Err(GenomeLoadError::AmalgamationAlreadyPending),
+            LoadStep::Queue(summary) => self.amalgamations.queue(summary),
             LoadStep::Start => {
                 if self.state == BrainAccess::Running {
                     self.set_state(BrainAccess::Checking);
@@ -124,6 +131,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             }
             LoadStep::Built(None) => self.no_brain(),
             LoadStep::Reset => {
+                self.amalgamations.drop_waiting();
                 self.was_reset = true;
                 self.brain = None;
                 self.set_state(BrainAccess::NoBrain);
@@ -137,6 +145,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                     return Err(GenomeLoadError::BuildFailed { part: GenomePart::Start });
                 }
                 self.genome_num = self.genome_num.saturating_add(1);
+                // A block that waits belongs to the brain before
+                self.amalgamations.drop_waiting();
                 let learned_counts = LearnedSynapseCountsAsker::new(self.connectome.clone());
                 self.brain = Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
                 self.set_state(BrainAccess::Running);
@@ -147,6 +157,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
 
     fn no_brain(&mut self) {
         self.was_reset = false;
+        self.amalgamations.drop_waiting();
         self.brain = None;
         self.set_state(BrainAccess::NoBrain);
     }
@@ -190,6 +201,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             engine: brain.map(|brain| *brain.designer.get_current_state()),
             brains_run: self.genome_num,
             was_reset: self.was_reset,
+            amalgamation_pending: brain.and_then(|_| self.amalgamations.waiting().cloned()),
             brain: brain.map(|brain| brain_numbers(&brain.designer, &brain.burst_metrics, brain.loaded_at)),
         }
     }
@@ -224,7 +236,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
 )
 {
     let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, file_state_signal, mut saving_signal, load_steps } = start;
-    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, file_state_signal, is_saving: false, genome_num: 0, connectome: connectome.clone(), replacing: None, was_reset: false };
+    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, file_state_signal, is_saving: false, genome_num: 0, connectome: connectome.clone(), replacing: None, was_reset: false, amalgamations: Amalgamations::new() };
     manager.set_state(BrainAccess::Replacing);
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let burst_metrics = BurstMetricsAsker::new(connectome.clone());
@@ -267,7 +279,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         }
 
         if is_open {
-            let GenomeManager { brain, unit_areas, .. } = &mut manager;
+            let GenomeManager { brain, unit_areas, amalgamations, .. } = &mut manager;
             let Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log, .. }) = brain else { continue };
             // Looking is not work, or the loop would never sleep
             burst_metrics.look(std::time::Instant::now(), designer.get_target_frequency().duration_between_ticks());
@@ -284,10 +296,10 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             busy |= connectome_response(&connectome, designer).await;
             busy |= cortical_area_response(&cortical_area, designer).await;
             busy |= cortical_mapping_response(&cortical_mapping, designer).await;
-            busy |= genome_response(&genome, designer).await;
+            busy |= genome_response(&genome, designer, amalgamations).await;
             busy |= modulator_response(&modulator, designer).await;
             busy |= morphology_response(&morphology, designer).await;
-            busy |= region_response(&region, designer).await;
+            busy |= region_response(&region, designer, amalgamations).await;
             busy |= evolution_response(&evolution).await;
             busy |= feagi_genome_response(&feagi_genome).await;
             busy |= neuroplasticity_response(&neuroplasticity).await;

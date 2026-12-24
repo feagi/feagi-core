@@ -2,18 +2,18 @@
 //!
 //! Converted from the old `genome` endpoints.
 
+use crate::basis::brain_region_ports::PortSizes;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Summary of an amalgamation that is waiting for a destination
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AmalgamationPendingSummary {
     /// ID of the pending amalgamation
     pub amalgamation_id: String,
     /// Title of the genome being amalgamated
     pub genome_title: String,
-    /// Dimensions of the imported circuit bounding box (x, y, z)
-    pub circuit_size: [i32; 3],
+    pub port_sizes: PortSizes,
 }
 
 /// One entry of the amalgamation history
@@ -21,8 +21,7 @@ pub struct AmalgamationPendingSummary {
 pub struct AmalgamationHistoryEntry {
     pub amalgamation_id: String,
     pub genome_title: String,
-    /// Dimensions of the imported circuit bounding box (x, y, z)
-    pub circuit_size: [i32; 3],
+    pub port_sizes: PortSizes,
     /// "pending" | "confirmed" | "cancelled" | "replaced"
     pub status: String,
     /// Unix time in milliseconds

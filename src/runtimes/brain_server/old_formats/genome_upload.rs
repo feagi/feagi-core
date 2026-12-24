@@ -8,7 +8,8 @@ use super::{OldCalls, OldFormats};
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
-use feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Upload, UploadCalls};
+use feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
+use feagi_genome::genome_worker::genome_load::GenomeSource;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
 use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
 use serde::Serialize;
@@ -68,6 +69,47 @@ define_request_message_category! {
     base_path: "v1/genome",
     category_description: "Loading a brain from an uploaded file",
     create: {
+        "AmalgamationByPayload": {
+            path: "amalgamation_by_payload",
+            description: "Let a genome wait, to be added to the running brain as a block",
+            alloc_only: true,
+            payload: {
+                genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
+            },
+            response: {
+                message: String,
+                amalgamation_id: String, "ID of the block that waits",
+                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
+            },
+            error: UploadError,
+        },
+        "AmalgamationByUpload": {
+            path: "amalgamation_by_upload",
+            description: "The same. The file is the body, or the only field of a form, named `file`",
+            alloc_only: true,
+            payload: {
+                genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
+            },
+            response: {
+                message: String,
+                amalgamation_id: String, "ID of the block that waits",
+                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
+            },
+            error: UploadError,
+        },
+        "AmalgamationByFilename": {
+            path: "amalgamation_by_filename",
+            description: "Let a built-in brain wait, to be added to the running brain as a block",
+            alloc_only: true,
+            payload: {
+                built_in: BuiltInName, "barebones or essential",
+            },
+            response: {
+                message: String,
+                amalgamation_id: String, "ID of the block that waits",
+            },
+            error: UploadError,
+        },
         "Upload": {
             path: "upload",
             description: "Load a brain in place of the running one",
@@ -101,6 +143,18 @@ define_request_message_category! {
     },
 }
 
+/// Which built-in brain to add
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum BuiltInName {
+    #[serde(rename = "barebones")]
+    Barebones,
+    #[serde(rename = "essential")]
+    Essential,
+}
+
+/// The message of every call that lets a block wait
+const QUEUED: &str = "Amalgamation queued";
+
 /// The upload calls as the old interface had them
 pub struct OldUploads;
 
@@ -110,21 +164,37 @@ pub enum UploadCall {
     UploadFile,
 }
 
+/// Which of the calls that add a block
+pub enum AddCall {
+    ByPayload,
+    ByUpload,
+    ByFilename,
+}
+
 impl UploadCalls for OldUploads {
     type Category = GenomeUploadRequestCategory;
     type Call = UploadCall;
+    type AddCall = AddCall;
     /// Only a genome of the old FEAGI has one
     type Report = Option<ConversionSummary>;
     type Refusal = UploadError;
 
-    fn take(request: GenomeUploadRequests) -> Option<(UploadCall, Upload)> {
-        match request {
-            GenomeUploadRequests::CreateUpload(sent) => Some((UploadCall::Upload, Upload { bytes: sent.genome, file_name: sent.file_name })),
-            GenomeUploadRequests::CreateUploadFile(sent) => {
-                Some((UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name }))
-            }
-            GenomeUploadRequests::Nothing => None,
-        }
+    fn take(request: GenomeUploadRequests) -> Option<Sent<UploadCall, AddCall>> {
+        use GenomeUploadRequests as R;
+        Some(match request {
+            R::CreateUpload(sent) => Sent::Load(UploadCall::Upload, Upload { bytes: sent.genome, file_name: sent.file_name }),
+            R::CreateUploadFile(sent) => Sent::Load(UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name }),
+            R::CreateAmalgamationByPayload(sent) => Sent::Add(AddCall::ByPayload, GenomeSource::Upload(sent.genome)),
+            R::CreateAmalgamationByUpload(sent) => Sent::Add(AddCall::ByUpload, GenomeSource::Upload(sent.genome)),
+            R::CreateAmalgamationByFilename(sent) => Sent::Add(
+                AddCall::ByFilename,
+                match sent.built_in {
+                    BuiltInName::Barebones => GenomeSource::Barebones,
+                    BuiltInName::Essential => GenomeSource::Essential,
+                },
+            ),
+            R::Nothing => return None,
+        })
     }
 
     fn to_genome_file(bytes: Vec<u8>) -> Result<(Vec<u8>, Option<ConversionSummary>), UploadError> {
@@ -154,6 +224,26 @@ impl UploadCalls for OldUploads {
             }
         }
     }
+
+    fn reply_added(call: AddCall, result: Result<(String, Option<Option<ConversionSummary>>), NotLoaded<UploadError>>) -> GenomeUploadResponses {
+        let result = result.map_err(|not_loaded| match not_loaded {
+            NotLoaded::Upload(error) => error,
+            NotLoaded::Load(error) => UploadError::Load(error),
+        });
+        use GenomeUploadResponses as R;
+        let message = QUEUED.to_string();
+        match call {
+            AddCall::ByPayload => R::CreateAmalgamationByPayload(result.map(|(amalgamation_id, report)| {
+                CreateAmalgamationByPayloadFeagiRequestMessageResponse { message, amalgamation_id, conversion: report.flatten() }
+            })),
+            AddCall::ByUpload => R::CreateAmalgamationByUpload(result.map(|(amalgamation_id, report)| {
+                CreateAmalgamationByUploadFeagiRequestMessageResponse { message, amalgamation_id, conversion: report.flatten() }
+            })),
+            AddCall::ByFilename => R::CreateAmalgamationByFilename(
+                result.map(|(amalgamation_id, _)| CreateAmalgamationByFilenameFeagiRequestMessageResponse { message, amalgamation_id }),
+            ),
+        }
+    }
 }
 
 impl OldCalls for GenomeUploadRequestCategory {
@@ -163,6 +253,29 @@ impl OldCalls for GenomeUploadRequestCategory {
         let body = sent.body.unwrap_or_default();
         let file_name = || sent.query_as::<UploadQuery>().unwrap_or_default().file_name;
         match call {
+            GenomeUploadPathMatch::CreateAmalgamationByPayload(_) => {
+                Ok(CreateAmalgamationByPayloadFeagiRequestMessage::new(body.to_vec()).into())
+            }
+            GenomeUploadPathMatch::CreateAmalgamationByUpload(_) => {
+                let file = match sent.content_type {
+                    Some(content_type) if is_form(sent.content_type) => file_of_form(content_type, body)
+                        .map_err(|error| ReadError::Refused(GenomeUploadResponses::CreateAmalgamationByUpload(Err(error))))?,
+                    _ => body,
+                };
+                Ok(CreateAmalgamationByUploadFeagiRequestMessage::new(file.to_vec()).into())
+            }
+            GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => {
+                let named = sent.body_as::<NamedBrain>().ok_or(ReadError::Unreadable)?;
+                let built_in = match named.file_name.or(named.filename).or(named.genome_file_name).as_deref() {
+                    Some("barebones") => BuiltInName::Barebones,
+                    Some("essential") => BuiltInName::Essential,
+                    _ => {
+                        let error = UploadError::Load(GenomeLoadError::BuiltInGenomeMissing);
+                        return Err(ReadError::Refused(GenomeUploadResponses::CreateAmalgamationByFilename(Err(error))));
+                    }
+                };
+                Ok(CreateAmalgamationByFilenameFeagiRequestMessage::new(built_in).into())
+            }
             GenomeUploadPathMatch::CreateUpload(_) if is_form(sent.content_type) => {
                 Err(ReadError::Refused(GenomeUploadResponses::CreateUpload(Err(UploadError::FormNotSupported))))
             }
@@ -199,10 +312,21 @@ impl OldCalls for GenomeUploadRequestCategory {
         }
     }
 
-    fn body_limit(_call: &GenomeUploadPathMatch) -> Option<(usize, &'static str)> {
-        // A genome of the old FEAGI may be longer than a genome file, which is checked once it is known which it is
-        Some((MAX_OLD_GENOME_BYTES, TOO_LARGE))
+    fn body_limit(call: &GenomeUploadPathMatch) -> Option<(usize, &'static str)> {
+        match call {
+            GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => None,
+            // A genome of the old FEAGI may be longer than a genome file, which is checked once it is known which it is
+            _ => Some((MAX_OLD_GENOME_BYTES, TOO_LARGE)),
+        }
     }
+}
+
+/// The names the old FEAGI takes for which built-in brain to add
+#[derive(serde::Deserialize)]
+struct NamedBrain {
+    file_name: Option<String>,
+    filename: Option<String>,
+    genome_file_name: Option<String>,
 }
 
 /// What the query of an upload may say

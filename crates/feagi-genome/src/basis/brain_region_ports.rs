@@ -4,6 +4,13 @@ use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_io_units::{AreaCoding, Frames, Placement, ValueCount};
 use serde::{Deserialize, Serialize};
 
+/// The sizes of the port areas of a block, each as its voxels along x, y and z
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortSizes {
+    pub inputs: Vec<[u32; 3]>,
+    pub outputs: Vec<[u32; 3]>,
+}
+
 /// The kind of signal a port carries. Saved in genome files: new kinds go last
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PortKind {
