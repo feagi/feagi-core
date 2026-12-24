@@ -250,7 +250,7 @@ pub enum RegistrationRefusal {
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
-    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\"", used_by.as_ref().map_or("", |name| name.as_str()))]
+    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\". Disconnect that agent first", used_by.as_ref().map_or("", |name| name.as_str()))]
     SensorInUse { unit: u8, area: u8, used_by: Option<FeagiAgentIdentifier> },
     /// `place` is the place of the area in the request
     #[error("The brain has no area with the ID of stimulated area {place}")]
