@@ -208,9 +208,7 @@ impl Rig {
             },
             countdowns
                 .into_iter()
-                .map(|countdown| NMFeagiLegacyDataNeuronInternal {
-                    refractory_countdown: Period::new(countdown),
-                })
+                .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(countdown)))
                 .collect(),
         );
         self.add_area(

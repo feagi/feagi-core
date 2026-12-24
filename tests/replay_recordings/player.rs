@@ -130,9 +130,7 @@ fn add_player_area(engine: &mut Engine, countdowns: Vec<f32>, areas_before: usiz
         },
         countdowns
             .into_iter()
-            .map(|countdown| NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::new(countdown),
-            })
+            .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(countdown)))
             .collect(),
     );
     add_area(

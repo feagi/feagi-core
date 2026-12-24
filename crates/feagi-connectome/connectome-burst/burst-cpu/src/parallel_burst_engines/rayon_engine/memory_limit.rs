@@ -129,7 +129,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         sum = vector(sum, &synapses.voxel_multiplier_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32);
         sum = vector(sum, &synapses.voxel_plastic_float_32_destination_neurons);
-        sum.bytes(self.delayed_inputs.bytes_held()).bytes(self.leak_regulation.held_bytes())
+        sum.bytes(self.delayed_inputs.bytes_held())
             .bytes(self.firing.bytes_held())
             .bytes(self.learned_mappings.bytes_held())
             .bytes(self.areas_with_charges.charges.bytes_held())
@@ -185,8 +185,8 @@ mod tests {
     type Error = ConnectomeReshapeError<FeagiIndexQuantizationLegacy>;
 
     #[test]
-    fn a_plain_legacy_neuron_takes_no_more_than_it_did() {
-        assert_eq!(bytes_per_neuron::<FeagiIndexQuantizationLegacy, NMFeagiLegacyQuantStandard32Bit>(), 29);
+    fn a_legacy_neuron_takes_45_bytes_with_its_leak_state() {
+        assert_eq!(bytes_per_neuron::<FeagiIndexQuantizationLegacy, NMFeagiLegacyQuantStandard32Bit>(), 45);
     }
 
     #[test]

@@ -7,13 +7,13 @@ use burst_basis::connectome_editing::{
 };
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
@@ -26,7 +26,6 @@ use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, En
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::parallel_burst_engines::rayon_engine::leak_regulation::{self, LeakState};
 use feagi_basis::quantization::quantizable::{DecimalQuantizationLevel, QuantizedDecimalTrait};
 
 pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
@@ -342,7 +341,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
             NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
-            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => self.set_legacy_properties(&edit.engine_cortical_index, p, data),
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(p)) => {
                 let temporal_depth = p.cortical_properties.temporal_depth;
@@ -357,33 +356,6 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-    /// [`Self::set_cortical_properties`] for an area of the legacy model, whose leak may tune itself. New homeostat settings start its
-    /// state over, and a new leak share has each neuron restart its leak from it
-    fn set_legacy_properties(
-        &mut self,
-        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        new: NeuronModelEditableCorticalProperties<NMFeagiLegacyQuantStandard32Bit>,
-        data: &mut RayonConnectome<FIQ>,
-    ) -> Result<(), ConnectomeEditError<FIQ>> {
-        let missing = || ConnectomeEditError::GeneralEngineFailure("Data of an existing cortical area is missing!", true);
-        NMFeagiLegacyQuantStandard32Bit::checked_homeostat(&new.cortical_properties)
-            .map_err(|_| ConnectomeEditError::GeneralEngineFailure("The leak settings of the area are refused", false))?;
-        let details = self.get_cortical_details_mut(index).ok_or_else(missing)?;
-        let cortical_data_index = details.neuron_model_cortical_level_data_index.ok_or_else(missing)?;
-        let (start, end) = details.occupied_phase_2_engine_neuron_slots;
-        let old = &data.cortical_model_data.feagi_legacy_32_bit.get(cortical_data_index).ok_or_else(missing)?.properties;
-        let (old_homeostat, old_leak) = (old.homeostat, old.leak_coefficient.quant_to_f32().to_bits());
-        let (homeostat, leak) = (new.cortical_properties.homeostat, new.cortical_properties.leak_coefficient.quant_to_f32().to_bits());
-
-        self.set_cortical_properties(index, new, data)?;
-        if homeostat != old_homeostat {
-            leak_regulation::start_area(data, *index, FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(end.quant_to_usize() - start.quant_to_usize()));
-        } else if homeostat.is_some() && leak != old_leak {
-            data.cortical_model_data.feagi_legacy_32_bit.get_mut(cortical_data_index).ok_or_else(missing)?.internal.restart_leak = true;
-        }
-        Ok(())
-    }
-
     /// Overwrites the cortical level properties of an area, along with everything derived from them.
     /// The area must be of neuron model `NM`
     fn set_cortical_properties<NM: RayonNeuronModel>(
@@ -402,17 +374,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         // kept as they are until the genome is loaded again
         let spike_train_bursts = NM::spike_train_bursts(&new.cortical_properties);
         let kept_bursts = data.firing.spike_train_bursts(index);
-        let neurons = engine_end.quant_to_usize() - engine_start.quant_to_usize();
         if spike_train_bursts > kept_bursts {
+            let neurons = engine_end.quant_to_usize() - engine_start.quant_to_usize();
             let needed = data.estimate_held().items(neurons, bytes_per_spike_train(spike_train_bursts) - bytes_per_spike_train(kept_bursts));
             if !needed.fits(self.most_bytes()) {
                 return Err(ConnectomeEditError::GeneralEngineFailure("Spike trains this long would go over the memory limit", false));
             }
-        }
-        let starts_homeostat = matches!(NM::checked_homeostat(&new.cortical_properties), Ok(true))
-            && !data.leak_regulation.has_states(*index);
-        if starts_homeostat && !data.estimate_held().items(neurons, size_of::<LeakState>()).fits(self.most_bytes()) {
-            return Err(ConnectomeEditError::GeneralEngineFailure("The homeostat of the area would go over the memory limit", false));
         }
 
         let table = data.table_cortical.cortical_lookups.get_mut(*index).ok_or_else(missing)?;
@@ -446,7 +413,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
 
-        element.scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
+        element.scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
         element.cortical_level_psp = new.universal_properties.cortical_level_psp;
         element.properties = new.cortical_properties;
         element.variance = new.cortical_variance;
@@ -470,7 +437,6 @@ mod reshaping {
     use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
     use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
     use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
-    use crate::parallel_burst_engines::rayon_engine::leak_regulation::{self, LeakState};
     use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
     use crate::parallel_burst_engines::rayon_engine::connectome::{
         with_neurogenesis, RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
@@ -483,6 +449,7 @@ mod reshaping {
     };
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
     use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+    use connectome_basis::neuron_models::model_basis::NeuronModel;
     use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
         EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
     };
@@ -521,7 +488,6 @@ mod reshaping {
                 data.learned_mappings = Default::default();
                 data.delayed_inputs = Default::default();
                 data.firing = Default::default();
-                data.leak_regulation = Default::default();
             }
 
             // Engine neuron slots, reusing a free range if one fits
@@ -587,8 +553,10 @@ mod reshaping {
                     self.cortical_areas.push(Some(details));
                 }
             }
-
-            leak_regulation::start_area(data, new_cortical_index, FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(model.neuron_count));
+            data.phase_1_cortical_dynamics
+                .cortical_indexes_dynamics
+                .push(new_cortical_index)
+                .map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
 
             if let NMKind::FeagiLegacyMemory(memory) = kind {
                 let add = match memory {
@@ -719,9 +687,6 @@ mod reshaping {
         ) -> Result<AddedModelData<FIQ>, ConnectomeReshapeError<FIQ>> {
             let layout = method.get_neuron_layout().clone();
             method.check_against_layout(&layout).map_err(|_| ConnectomeReshapeError::UnknownFailure)?; // TODO validation error variant
-            let keeps_states =
-                NM::checked_homeostat(method.get_model_cortical_properties()).map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
-            let state_bytes = if keeps_states { size_of::<LeakState>() } else { 0 };
             let neuron_count = layout.get_number_neurons_to_allocate_for().quant_to_usize();
             // Before the first change. A slot of a removed area is reused, so it adds nothing to the tables
             if cortical_slot.is_none() {
@@ -730,7 +695,6 @@ mod reshaping {
                     .estimate_held()
                     .items(neuron_count, crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_neuron::<FIQ, NM>())
                     .items(neuron_count, bytes_per_spike_train(NM::spike_train_bursts(method.get_model_cortical_properties())))
-                    .items(neuron_count, state_bytes)
                     .bytes(RayonFiring::<FIQ>::bytes_of_groups(neuron_count))
                     .bytes(crate::parallel_burst_engines::rayon_engine::connectome::RayonPhase3Visualization::<FIQ>::bytes_of_area(neuron_count, visualization_kind));
                 if !self.has_free_area_slot() {
@@ -739,6 +703,8 @@ mod reshaping {
                 if !self.has_free_model_area_slot(kind) {
                     needed = needed.bytes(core::mem::size_of::<RayonDataCorticalModelElement<NM>>());
                 }
+                // Its place in the list of the areas that run their cortical level dynamics
+                needed = needed.bytes(core::mem::size_of::<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>());
                 needed.check::<FIQ>(self.most_bytes())?;
             }
             let cortical_variance = method.get_model_cortical_variance().clone();
@@ -774,7 +740,7 @@ mod reshaping {
             // Cortical level data
             let spike_train_bursts = NM::spike_train_bursts(method.get_model_cortical_properties());
             let (properties, internal) = method.into_model_cortical_data();
-            let scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &properties, &internal);
+            let scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &properties, &internal);
             let element = RayonDataCorticalModelElement {
                 properties,
                 internal,

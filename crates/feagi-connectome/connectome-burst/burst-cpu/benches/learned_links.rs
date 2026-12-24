@@ -245,9 +245,7 @@ fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex,
     for (key, period) in periods.iter().enumerate() {
         // Neuron `n` fires in burst `n + 1` and then every `period` bursts, as its refractory period is `period - 1`. Power reaches it in burst 1
         let countdowns = (0..*period)
-            .map(|neuron| NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::new((neuron + 1) as f32),
-            })
+            .map(|neuron| NMFeagiLegacyDataNeuronInternal::new(Period::new((neuron + 1) as f32)))
             .collect();
         let storage = NeurogenesisByStorage::<FIQ, NMFeagiLegacyQuantStandard32Bit>::new(
             layout([*period, 1, 1, 1]),
@@ -316,9 +314,7 @@ fn brain(kind: BrainKind) -> (Engine, CorticalIndex, CorticalIndex) {
                 cortical_properties: legacy_properties(1.0),
                 cortical_internal: Default::default(),
                 cortical_variance: legacy_variance(),
-                neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                    refractory_countdown: Period::QUANT_ONE,
-                },
+                neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE),
             },
         ))),
     );

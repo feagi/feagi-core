@@ -16,12 +16,6 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::neuron_models::neuron_models::{feagi_legacy, feagi_legacy_memory};
-#[cfg(feature = "allow-reshape-edits")]
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-#[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 #[cfg(feature = "allow-reshape-edits")]
@@ -240,13 +234,6 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         modulators.push(Modulator { settings: *settings, state, driver, graded_start });
         signals.push(ModulatorSignal { kind: settings.kind(), signal });
     }
-    // The areas of the legacy neuron model that list one of these kinds have their terms worked out once per burst
-    let kinds = [ModulatorKind::FiringThreshold, ModulatorKind::FiringProbability, ModulatorKind::Leak, ModulatorKind::ConstantLeak];
-    let is_one = |modulator: &ModulatorIndex<_>| kinds.contains(&step.modulators[modulator.quant_to_usize()].settings.kind());
-    let is_legacy = |area: usize| matches!(areas[area].as_ref().unwrap().neuron_model, NMKind::FeagiLegacy(_));
-    let targets = step.areas.iter().map(|(area, list)| (area.quant_to_usize(), &step.lists[list.quant_to_usize() - 1]));
-    let modulated: Vec<usize> =
-        targets.filter(|(area, list)| is_legacy(*area) && list.iter().any(is_one)).map(|(area, _)| area).collect();
 
     data.modulation = RayonModulation {
         modulators,
@@ -274,15 +261,6 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     for (place, target) in learned_places.into_iter().zip(&step.learned_mappings) {
         data.learned_mappings.mappings[place].modulation = target.list;
     }
-    // Back to their own terms. Phase 1d then writes those of the areas that list modulators of them
-    for area in data.cortical_model_data.feagi_legacy_32_bit.iter_mut() {
-        <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> as NeuronCPUParallelDynamics<FIQ, NMFeagiLegacyQuantStandard32Bit>>::process_model_cortical_area_properties(
-            &area.properties,
-            &mut area.scratch,
-        );
-    }
-    let modulated = modulated.into_iter().map(EngineCorticalIndex::quant_from_usize_unchecked).collect();
-    data.phase_1_cortical_dynamics.cortical_indexes_dynamics = QuantIndexedVector::from_vec(modulated);
     //endregion
     Ok(ConnectomeReshapeResultantModulationReplace)
 }

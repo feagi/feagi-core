@@ -17,7 +17,6 @@ mod learned_mapping_edits;
 #[cfg(feature = "allow-reshape-edits")]
 mod memory_allocator;
 mod modulation;
-mod leak_regulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
 #[cfg(feature = "allow-reshape-edits")]
@@ -63,6 +62,8 @@ mod memory_inspection_tests;
 mod firing_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod leak_equality_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod leak_regulation_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_resize_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]

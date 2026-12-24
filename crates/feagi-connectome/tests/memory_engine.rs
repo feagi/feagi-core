@@ -254,7 +254,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }
@@ -278,7 +278,7 @@ impl Brain {
             },
             countdowns
                 .iter()
-                .map(|countdown| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new(*countdown) })
+                .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(*countdown)))
                 .collect(),
         );
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))), countdowns.len())
@@ -655,6 +655,27 @@ fn a_memory_area_is_sent_as_one_voxel_and_changes_no_byte_of_other_areas() {
     }
 }
 
+/// Without modulators, who fired is only counted in a burst with a visualization due. What a memory area shows is counted
+/// then, whatever the bursts before it did
+#[test]
+fn a_memory_area_shows_its_own_burst_after_bursts_without_a_visualization() {
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let memory = brain.memory(&ONE_MEMORY);
+    brain.input(&source, &memory, 1);
+    // The memory neuron fires in bursts 4 and 8
+    brain.play(&source, &[(2, vec![0, 1]), (6, vec![0, 1])]);
+    let mut shown = Vec::new();
+    for burst in 0..10 {
+        if [4, 6, 8, 9].contains(&burst) {
+            shown.push((burst, brain.burst().memory_fired(&memory)));
+        } else {
+            block_on_thread(brain.engine.run_burst(false));
+        }
+    }
+    assert_eq!(shown, [(4, true), (6, false), (8, true), (9, false)]);
+}
+
 //endregion
 
 //region Memory areas as sources, and sharing a source
@@ -976,7 +997,6 @@ fn dynamics(
         internal,
         &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
         &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
-        &[],
         SpikeTrain::new(&[]),
         NeuronRandom::new(SeededRandom::from_seed(0), 0),
     )
@@ -1105,7 +1125,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }

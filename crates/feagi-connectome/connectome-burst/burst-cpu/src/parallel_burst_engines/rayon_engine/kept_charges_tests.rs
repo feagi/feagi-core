@@ -6,7 +6,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ResizeMemories,
 };
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
-use super::leak_regulation::tests::leak_edit;
+use super::leak_regulation_tests::leak_edit;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 

@@ -211,7 +211,7 @@ async fn add_power_to_feagi_legacy(engine: &mut InnerEngine, legacy_dimensions: 
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ONE },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE),
         }),
     ))).await;
 
