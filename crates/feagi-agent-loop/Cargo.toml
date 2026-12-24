@@ -16,7 +16,7 @@ description = "Our agent library for FEAGI brains, beside `feagi-pns`: registrat
 std = [
     "alloc",
     "serde/std", "thiserror/std", "postcard/use-std",
-    "feagi-basis/std", "feagi-interop/std",
+    "feagi-basis/std", "feagi-interop/std", "feagi-interop/shared_memory",
 ]
 
 alloc = [
