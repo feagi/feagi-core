@@ -256,7 +256,7 @@ pub struct FeagiAgent {
     motor_rate_hz: Option<f32>,
     /// The number of the Death area in the frames of this registration
     death_number: Option<u16>,
-    /// Servos and step motors pass it. Temporary, see [`crate::motor_gate`]
+    /// Only servos pass it. Temporary, see [`crate::motor_gate`]
     gate: MotorGate<Vec<Slot>>,
     /// Where each unit's areas begin in the gate
     motor_slots: Vec<Vec<usize>>,
