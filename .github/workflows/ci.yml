@@ -134,7 +134,7 @@ jobs:
 
       # Every set listed here builds today. Add a set once it builds, and it stays that way.
       # Not listed because they fail today:
-      # - for the small chip, what needs burst-cpu, feagi-genome, feagi-interop, feagi-migrator or the Trainer, as they lack `#![no_std]`
+      # - for the small chip, what needs burst-cpu, feagi-genome, feagi-migrator or the Trainer, as they lack `#![no_std]`
       # - for the web, anything with the feature `std`, as its random numbers need to be told where to come from
       - name: Check each feature set
         shell: bash
@@ -181,6 +181,8 @@ jobs:
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features alloc
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features log-defmt
+          --target thumbv7em-none-eabihf -p feagi-interop --no-default-features
+          --target thumbv7em-none-eabihf -p feagi-interop --no-default-features --features alloc
           --target thumbv7em-none-eabihf -p feagi-io-units
           --target thumbv7em-none-eabihf -p burst-esp32 --no-default-features
           --target thumbv7em-none-eabihf -p feagi-core --no-default-features --features feagi-io-units

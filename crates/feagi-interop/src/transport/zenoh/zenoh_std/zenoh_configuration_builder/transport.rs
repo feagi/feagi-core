@@ -1,4 +1,8 @@
-﻿use super::error::ZenohConfigBuildError;
+﻿use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::error::ZenohConfigBuildError;
 
 /// Unicast, multicast, link, shared memory, and authentication settings.
 #[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize)]

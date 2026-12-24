@@ -1,3 +1,5 @@
+use alloc::string::{String, ToString};
+
 use super::error::ZenohConfigBuildError;
 
 /// Prefix applied to every key expression on the session.

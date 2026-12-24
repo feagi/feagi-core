@@ -19,13 +19,14 @@ std = [
     "alloc",
     "zenoh",
     "transport_ws", # Websocket is currently the only transport ZenohConfigurationBuilder supports
+    "dep:thingbuf",
     "thiserror/std", "thingbuf/std", "base64/std", "serde/std",
     "serde_json/std", "picoserve?/std", "serde-json-core?/std",
     "feagi-basis/std"
 ]
 
 alloc = [
-    "thingbuf/alloc", "base64/alloc", "serde/alloc",
+    "thingbuf?/alloc", "base64/alloc", "serde/alloc",
     "heapless/alloc",
     "serde_json/alloc", "picoserve?/alloc",
     "feagi-basis/alloc"
@@ -67,14 +68,13 @@ feagi-basis = { path = "../feagi-basis", default-features = false }
 # External Crates
 # Always used
 thiserror = { workspace = true }
-thingbuf = { workspace = true }
 base64 = { workspace = true }
 paste = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 heapless = { workspace = true, features = ["serde"] }
-rand = {workspace = true}
 
 # STD toggled
+thingbuf = { workspace = true, optional = true } # The channels of the Zenoh worker
 zenoh = { workspace = true, optional = true, features = ["default", "unstable", "internal"] } # TODO swap this with zenoh-no-std in no std env
 
 # Optionally Used

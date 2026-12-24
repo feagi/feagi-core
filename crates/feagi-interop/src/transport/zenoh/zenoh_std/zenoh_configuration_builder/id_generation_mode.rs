@@ -1,3 +1,6 @@
+use alloc::format;
+use alloc::string::String;
+
 /// How a Zenoh ID is picked on start. The id must be unique on a network.
 #[derive(Clone, Copy, Debug, Hash, Default)]
 pub enum ZenohIDGenerationMode {

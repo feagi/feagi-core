@@ -1,3 +1,8 @@
+use alloc::string::String;
+#[cfg(feature = "serde_json")]
+use alloc::string::ToString;
+use alloc::vec::Vec;
+
 use super::configuration_builder::ZenohSTDConfigurationBuilder;
 use super::connect::{ZenohConnectConfig, ZenohEndpointEntry, ZenohEndpointRetry, ZenohListenConfig, ZenohTimeoutMs};
 use super::error::ZenohConfigBuildError;
