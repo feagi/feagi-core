@@ -13,7 +13,9 @@ use crate::data::genomes::designer::{GenomeDesigner, RegionPortsEdit};
 use crate::genome_worker::genome_server::change_log::{
     AreaOrigin, ChangeLog, ChangeSnapshot, CreatedAreaParams, GenomeChangeOperation, RecordedRule,
 };
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CreateCloneFeagiRequestMessage, WrittenNumber};
+use crate::genome_worker::genome_server::requests::categories::cortical_area::{
+    CorticalAreaInfo, CreateCloneFeagiRequestMessage, CreateCloneFeagiRequestMessageError, WrittenNumber,
+};
 use crate::genome_worker::genome_server::requests::categories::genome::{
     ApplyChangeError, ChangeApplyStatus, CreateChangesApplyFeagiRequestMessage, CreateChangesApplyFeagiRequestMessageResponse,
 };
@@ -41,6 +43,7 @@ pub(super) async fn apply_change<FIQ: FeagiIndexQuantization>(
     let sequence = changes.mark_replayed(latest, request.change_id, request.group_id, request.time, result.is_ok());
     match result {
         Err(_) if made_any => Err(ApplyChangeError::PartlyMade),
+        Err(_) if graph.is_engine_damaged() => Err(ApplyChangeError::EngineFailed),
         Err(error) => Err(error),
         Ok(()) if !made_any => Err(ApplyChangeError::NothingToChange),
         Ok(()) => Ok(CreateChangesApplyFeagiRequestMessageResponse {
@@ -286,9 +289,63 @@ async fn replay<FIQ: FeagiIndexQuantization>(
     }
 }
 
+/// The error of a call that a repeat goes through
+trait CallError {
+    /// The connectome failed it, which isn't found before something may have been changed
+    fn is_of_engine(&self) -> bool;
+}
+
+macro_rules! call_errors {
+    ($($error:ident: $engine:pat),* $(,)?) => {
+        $(impl CallError for $error {
+            fn is_of_engine(&self) -> bool {
+                matches!(self, $engine)
+            }
+        })*
+    };
+}
+
+call_errors!(
+    CreateCustomCorticalAreaFeagiRequestMessageError: Self::EngineDamaged | Self::CreationFailed,
+    CreateCloneFeagiRequestMessageError: Self::EngineDamaged | Self::CreationFailed,
+    CreateCorticalAreaFeagiRequestMessageError: Self::EngineDamaged | Self::CreationFailed,
+    EditCorticalAreaFeagiRequestMessageError: Self::EngineDamaged | Self::ConnectomeEditFailed,
+    DeleteCorticalAreaFeagiRequestMessageError: Self::EngineDamaged | Self::ConnectomeEditFailed,
+    // The one conflict a mapping's calls declare stands for the connectome too
+    EditMappingPropertiesFeagiRequestMessageError: Self::MappingConflict,
+    DeleteMappingFeagiRequestMessageError: Self::MappingConflict,
+    EditMorphologyFeagiRequestMessageError: Self::MappingConflict,
+    WriteModulatorError: Self::EngineDamaged | Self::ConnectomeEditFailed,
+    DeleteModulatorError: Self::EngineDamaged | Self::ConnectomeEditFailed,
+    EditRegionError: Self::EngineDamaged | Self::ConnectomeEditFailed,
+    CreateSimulationTimestepFeagiRequestMessageError: Self::ConnectomeNotResponding,
+);
+
+/// For the errors of calls that change no connectome
+macro_rules! never_of_engine {
+    ($($error:ident),*) => {
+        $(impl CallError for $error {
+            fn is_of_engine(&self) -> bool {
+                false
+            }
+        })*
+    };
+}
+
+never_of_engine!(
+    CreateMoveGroupsFeagiRequestMessageError,
+    CreateMorphologyFeagiRequestMessageError,
+    DeleteMorphologyFeagiRequestMessageError,
+    EditRenameFeagiRequestMessageError,
+    EditModulatorRenameFeagiRequestMessageError
+);
+
 /// The reason a call gives for refusing stays in that call's own words, which may not be meant for this one
-fn refused<E>(_: E) -> ApplyChangeError {
-    ApplyChangeError::Refused
+fn refused<E: CallError>(error: E) -> ApplyChangeError {
+    match error.is_of_engine() {
+        true => ApplyChangeError::EngineFailed,
+        false => ApplyChangeError::Refused,
+    }
 }
 
 fn existing<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id: &CorticalIdentifierBase64) -> Result<CorticalIdentifier, ApplyChangeError> {

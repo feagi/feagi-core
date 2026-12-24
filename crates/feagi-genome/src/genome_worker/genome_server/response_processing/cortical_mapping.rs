@@ -134,8 +134,11 @@ pub(super) async fn edit_and_record<FIQ: FeagiIndexQuantization>(
     let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
     let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
     let result = edit_mapping_properties(graph, request, twin).await;
-    if let (true, Some((source, destination))) = (result.is_ok(), pair) {
-        record_mapping(graph, changes, None, source, destination, before);
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
     }
     result
 }
@@ -148,8 +151,11 @@ pub(super) async fn delete_and_record<FIQ: FeagiIndexQuantization>(
     let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
     let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
     let result = delete_mapping(graph, request).await;
-    if let (true, Some((source, destination))) = (result.is_ok(), pair) {
-        record_mapping(graph, changes, None, source, destination, before);
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
     }
     result
 }

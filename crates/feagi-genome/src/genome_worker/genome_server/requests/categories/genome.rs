@@ -101,16 +101,19 @@ pub enum ChangeApplyStatus {
 pub enum ApplyChangeError {
     #[error("This function is not implemented!")]
     NotImplemented,
-    #[error("Nothing was changed: something this change needs is not in this brain")]
+    #[error("This change history entry can't be repeated, because something it needs is not in this brain. The brain is unchanged")]
     NotFound,
-    #[error("Nothing was changed: this brain already has something with the same name or ID")]
+    #[error("This change history entry can't be repeated, because this brain already has something with the same name or ID. The brain is unchanged")]
     Taken,
-    #[error("Nothing was changed: this change can't be made on this brain")]
+    #[error("This change history entry can't be repeated in this brain. The brain is unchanged")]
     Refused,
-    #[error("Nothing was changed: this change leaves this brain as it is")]
+    #[error("This change history entry changes nothing in this brain. The brain is unchanged")]
     NothingToChange,
-    #[error("Only part of this change was made. Read the brain again to see what changed")]
+    #[error("This change history entry was only partly repeated. Read the brain again to see what changed")]
     PartlyMade,
+    /// The connectome did not take it, so it isn't known what was changed
+    #[error("This change history entry could not be repeated. Read the brain again to see whether anything changed")]
+    EngineFailed,
 }
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ApplyChangeError {
@@ -237,18 +240,18 @@ define_request_message_category! {
     create: {
         "ChangesApply": {
             path: "changes/apply",
-            description: "Repeat a change that was recorded on another brain, under the same IDs",
+            description: "Repeat an entry of another brain's change history in this brain, under the same IDs",
             alloc_only: true,
             payload: {
-                change_id: GenomeChangeID, "ID of the change. One that is in the change history already does nothing",
-                group_id: GenomeChangeID, "What the changes of one request share",
-                time: SystemTime, "When it was made",
+                change_id: GenomeChangeID, "ID of the change history entry. An entry this brain already has does nothing",
+                group_id: GenomeChangeID, "What the entries of one request share",
+                time: SystemTime, "When the entry was made",
                 operation: GenomeChangeOperation, "What was done",
-                after: Option<ChangeSnapshot>, "What it was afterwards, for settings the operation doesn't hold",
+                after: Option<ChangeSnapshot>, "How it was afterwards, for settings that `operation` doesn't hold",
             },
             response: {
-                status: ChangeApplyStatus, "applied or already_applied",
-                sequence: Option<u32>, "The number of its change history entry here, if it was made now",
+                status: ChangeApplyStatus, "`applied` or `already_applied`",
+                sequence: Option<u32>, "The number of the new change history entry in this brain, if one was made",
             },
             error: ApplyChangeError,
         },

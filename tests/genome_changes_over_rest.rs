@@ -594,7 +594,24 @@ fn the_recorded_edits_repeat_on_a_copy_of_the_brain() {
     again["change_id"] = json!("00000000-0000-7000-8000-000000000001");
     let (status, reply) = apply(&again);
     assert_eq!(status, 409, "{reply}");
-    assert_eq!(reply["message"], "Nothing was changed: this change can't be made on this brain", "{reply}");
+    assert_eq!(reply["message"], "This change history entry can't be repeated in this brain. The brain is unchanged", "{reply}");
+    assert_eq!(call(there, "GET", "/v1/genome/changes?since=0", None, None).1["latest_sequence"], copied["latest_sequence"]);
+    // Each of the other reasons, under new IDs. The first area was made and is still there, B was deleted, and A has no
+    // connection to C
+    let of_kind = |kind: &str| recorded.iter().find(|change| change["operation"]["kind"] == kind).expect("recorded").clone();
+    let refused = |mut change: Value, id: u8, reason: &str| {
+        change["change_id"] = json!(format!("00000000-0000-7000-8000-00000000001{id}"));
+        let (status, reply) = apply(&change);
+        assert_eq!(status, 409, "{reply}");
+        assert_eq!(reply["message"], format!("This change history entry {reason}. The brain is unchanged"), "{reply}");
+    };
+    refused(of_kind("create_cortical_areas"), 0, "can't be repeated, because this brain already has something with the same name or ID");
+    let mut gone = of_kind("update_cortical_area");
+    gone["operation"]["cortical_id"] = b.clone();
+    refused(gone, 1, "can't be repeated, because something it needs is not in this brain");
+    let mut none = of_kind("update_cortical_mapping");
+    none["operation"] = json!({"kind": "update_cortical_mapping", "src_area_id": a, "dst_area_id": c, "mapping_data": []});
+    refused(none, 2, "changes nothing in this brain");
     assert_eq!(call(there, "GET", "/v1/genome/changes?since=0", None, None).1["latest_sequence"], copied["latest_sequence"]);
     // An ID that is not one of ours can't be read
     again["change_id"] = json!("another");

@@ -317,7 +317,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// If the connectome can't be edited any more, as an edit failed in a way that leaves it unknown. Reading still works
-    #[cfg(test)]
     pub fn is_engine_damaged(&self) -> bool {
         self.is_engine_damaged
     }

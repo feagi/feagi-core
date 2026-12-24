@@ -294,7 +294,7 @@ impl WriteRefusal<ApplyChangeError> for OldFormats {
         let status = match error {
             ApplyChangeError::NotFound | ApplyChangeError::Taken | ApplyChangeError::Refused | ApplyChangeError::NothingToChange => 409,
             // Not a conflict, as programs take one to mean that nothing was done
-            ApplyChangeError::PartlyMade => 500,
+            ApplyChangeError::PartlyMade | ApplyChangeError::EngineFailed => 500,
             ApplyChangeError::NotImplemented => 501,
         };
         refusal(status, error, None::<&ApplyChangeError>)
