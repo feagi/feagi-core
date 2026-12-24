@@ -243,6 +243,7 @@ fn started() -> Brain {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,

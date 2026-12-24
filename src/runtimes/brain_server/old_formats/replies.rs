@@ -1,12 +1,15 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
+use super::registration::LegacyRegistration;
 use super::OldCalls;
-use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory, RegisteredAgentsResponses};
+use crate::runtimes::brain_server::request_agents::{
+    AgentInputRequestCategory, AgentSummary, RegisteredAgentsRequestCategory, RegisteredAgentsResponses,
+};
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
+use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
 use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{FeagiGenomeRequestCategory, GenomeRequestCategory, GenomeResponses};
@@ -17,9 +20,10 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::RestReply;
+use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
-impl OldCalls for AgentRequestCategory {}
 impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
@@ -181,10 +185,51 @@ impl OldCalls for SystemRequestCategory {
     }
 }
 
+#[derive(Serialize)]
+struct OldSummary<'a> {
+    agent_name: &'a str,
+    capabilities: &'a BTreeMap<String, bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_registrations: Option<LegacyRegistration>,
+}
+
+/// The registration as the program sent it, or if that isn't kept, as its units say
+fn registration(units: &[CorticalUnitSpawnRequest], as_sent: Option<&str>) -> LegacyRegistration {
+    let sent = as_sent.and_then(|text| serde_json::from_str(text).ok());
+    sent.unwrap_or_else(|| LegacyRegistration::from_requests(units).registration)
+}
+
+impl<'a> OldSummary<'a> {
+    fn of(agent: &'a AgentSummary) -> Self {
+        Self {
+            agent_name: &agent.agent_name,
+            capabilities: &agent.capabilities,
+            device_registrations: agent.units.as_ref().map(|units| registration(units, agent.as_sent.as_deref())),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OldRegistrations<'a> {
+    device_registrations: LegacyRegistration,
+    agent_id: &'a str,
+}
+
 impl OldCalls for RegisteredAgentsRequestCategory {
     fn write(response: RegisteredAgentsResponses) -> RestReply<RegisteredAgentsResponses> {
         let body = match &response {
             RegisteredAgentsResponses::ReadList(Ok(reply)) => bare(&reply.agent_ids),
+            RegisteredAgentsResponses::ReadAllCapabilities(Ok(reply)) => bare(
+                &reply
+                    .agents
+                    .iter()
+                    .map(|(id, agent)| (id, OldSummary::of(agent)))
+                    .collect::<BTreeMap<_, _>>(),
+            ),
+            RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
+                device_registrations: registration(&reply.units, reply.as_sent.as_deref()),
+                agent_id: &reply.agent_id,
+            }),
             _ => None,
         };
         written(body, response)

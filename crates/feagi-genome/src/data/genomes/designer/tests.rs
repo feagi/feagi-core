@@ -81,6 +81,8 @@ enum Fate {
     RefusePlasticityAfter(u8),
     /// Refuses the step that adds the playback of a memory input as if the memory limit was reached
     RefuseReplayAdd,
+    /// Refuses a step that adds an area as if the memory limit was reached, once this many adds have gone through
+    RefuseAreaAddAfter(u8),
     /// Says it is corrupted at a step that removes an area, once this many removals have gone through
     CorruptRemovalAfter(u8),
 }
@@ -168,6 +170,13 @@ impl BurstEngine<F, ()> for CountingEngine {
                     return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
                 }
                 self.pending_fate = Some(Fate::RefusePlasticityAfter(left - 1));
+            }
+            (Some(Fate::RefuseAreaAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+                }
+                self.pending_fate = Some(Fate::RefuseAreaAddAfter(left - 1));
             }
             (Some(Fate::RefuseReplayAdd), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryReplayAdd(_))) => {
                 self.pending_fate = None;
@@ -2515,15 +2524,16 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
     let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None, ResizeMemories::Refuse)).unwrap().created[0]);
     let before = brain.designer.cortical_areas.len();
 
-    let (requester, responder) = create_unit_areas_channels::<F>();
+    let (requester, mut responder) = create_unit_areas_channels::<F>();
     let question = UnitAreasQuestion {
         number: 1,
         kind: UnitAreasQuestionKind::Find,
         units: units.iter().map(|unit| unit.with_channels(2.try_into().unwrap())).collect(),
         stimulated_areas: Vec::new(),
+        creation: None,
     };
     requester.questions.try_send(question).unwrap();
-    assert!(responder.answer_next(&mut brain.designer));
+    assert!(block_on_thread(responder.answer_next(&mut brain.designer)));
     let answer = requester.answers.try_recv().unwrap();
 
     assert_eq!(answer.refused, Some(UnitAreasError::SizeDiffers));
@@ -2542,3 +2552,4 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
 mod modulators;
 mod board;
 mod ports;
+mod missing_units;

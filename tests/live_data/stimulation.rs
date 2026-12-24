@@ -250,7 +250,9 @@ fn stimulating_agent(stand: &Stand, name: String) -> Connection {
         bursts_per_second: 1000.0,
         refused: None,
         size_conflicts: Vec::new(),
+        created: Vec::new(),
         stimuli: Stimuli::default(),
+        registered: None,
     };
     FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().unwrap();
     agent.join().unwrap()

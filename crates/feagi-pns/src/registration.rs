@@ -4,7 +4,7 @@ use crate::frames::{areas_bytes, FRAME_VERSION};
 use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 pub use feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
-use feagi_io_units::{CorticalUnitSpawnRequest, RequestError, MAX_AREAS};
+use feagi_io_units::{AreaName, CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_UNITS_OF_AGENT: usize = 32;
@@ -153,9 +153,21 @@ pub struct AcceptedRegistration {
     pub stimulated_areas: heapless::Vec<[u32; 3], MAX_STIMULATED_AREAS_OF_AGENT>,
     /// If brain frames say when the Death area fires. So for an agent with a motor, if the brain has that area
     pub has_death_signal: bool,
+    /// The areas the brain made for this registration: the place of each in `areas`, and its ID
+    pub created: heapless::Vec<(u8, CorticalIdBytes), MAX_AREAS_OF_AGENT>,
 }
 
 impl AcceptedRegistration {
+    /// The names of the areas the brain made, from the table of units. `units` are those of the request
+    pub fn created_area_names<'a>(&'a self, units: &'a [CorticalUnitSpawnRequest]) -> impl Iterator<Item = AreaName> + 'a {
+        self.created.iter().filter_map(|(place, _)| {
+            let registered = self.areas.get(usize::from(*place))?;
+            let checked = units.get(usize::from(registered.unit))?.check().ok()?;
+            let new = checked.areas(0).find(|new| new.unit_area().area() == registered.area);
+            new.map(|new| new.name())
+        })
+    }
+
     /// The number in the frames of the Death area, if the agent is told about it. It comes after the stimulated areas
     pub fn number_of_death_signal(&self) -> Option<u16> {
         let number = || u16::try_from(self.areas.len() + self.stimulated_areas.len()).ok();
@@ -244,4 +256,7 @@ pub enum RegistrationRefusal {
     StimulatedAreaMissing { place: u8 },
     #[error("Stimulated area {place} is of a kind that can't be stimulated")]
     StimulatedAreaNotSupported { place: u8 },
+    /// Nothing was made
+    #[error("The brain has no area {area} of unit {unit} and could not make it: {reason}")]
+    CreationRefused { unit: u8, area: u8, reason: CreationFailure },
 }

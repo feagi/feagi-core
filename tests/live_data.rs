@@ -8,6 +8,8 @@
 mod agent_questions;
 #[path = "live_data/area_kinds.rs"]
 mod area_kinds;
+#[path = "live_data/area_creation.rs"]
+mod area_creation;
 #[path = "live_data/area_locks.rs"]
 mod area_locks;
 #[path = "live_data/death_and_rate.rs"]
@@ -80,11 +82,21 @@ fn start_brain_with_genome(
     rest_address: SocketAddr,
     initial_genome: GenomeStorageLiteOrFull<Fiq>,
 ) -> DesignerBrainServerWorker {
+    start_brain_that(zenoh_address, rest_address, initial_genome, false)
+}
+
+fn start_brain_that(
+    zenoh_address: SocketAddr,
+    rest_address: SocketAddr,
+    initial_genome: GenomeStorageLiteOrFull<Fiq>,
+    creates_missing_areas: bool,
+) -> DesignerBrainServerWorker {
     let mut zenoh_configuration = ZenohConfigurationBuilder::new();
     zenoh_configuration.set_ws_server_bind(zenoh_address);
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: creates_missing_areas,
         zenoh_configuration: zenoh_configuration.build().unwrap(),
         initial_genome,
         run_seed: 0,
