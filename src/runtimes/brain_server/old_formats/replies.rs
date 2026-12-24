@@ -296,7 +296,7 @@ struct OldSummary<'a> {
 /// The registration as the program sent it, or if that isn't kept, as its units say
 fn registration(units: &[CorticalUnitSpawnRequest], as_sent: Option<&str>) -> LegacyRegistration {
     let sent = as_sent.and_then(|text| serde_json::from_str(text).ok());
-    sent.unwrap_or_else(|| LegacyRegistration::from_requests(units).registration)
+    sent.unwrap_or_else(|| LegacyRegistration::from_requests(units))
 }
 
 impl<'a> OldSummary<'a> {

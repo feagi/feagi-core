@@ -122,7 +122,7 @@ fn as_written(devices: &Value) -> LegacyRegistration {
     let import = registration.units();
     assert!(import.refused.is_empty(), "{:?}", import.refused);
     let units: Vec<CorticalUnitSpawnRequest> = import.units.into_iter().map(|unit| unit.request).collect();
-    LegacyRegistration::from_requests(&units).registration
+    LegacyRegistration::from_requests(&units)
 }
 
 fn area_count(address: SocketAddr) -> usize {
