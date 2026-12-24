@@ -37,8 +37,7 @@ impl AgentKey {
 
 pub(super) struct StoredAgent {
     pub(super) key: AgentKey,
-    /// Empty if the agent has none
-    pub(super) name: String,
+    pub(super) name: Option<String>,
     pub(super) units: Vec<CorticalUnitSpawnRequest>,
     /// The registration a program sent over REST. The oldest are let go when they take too much room
     pub(super) as_sent: Option<String>,
@@ -87,7 +86,7 @@ mod tests {
     fn agent(key: usize) -> StoredAgent {
         StoredAgent {
             key: AgentKey(key.to_string()),
-            name: key.to_string(),
+            name: Some(key.to_string()),
             units: Vec::new(),
             as_sent: None,
         }
