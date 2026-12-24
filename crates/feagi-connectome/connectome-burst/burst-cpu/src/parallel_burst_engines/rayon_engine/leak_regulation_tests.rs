@@ -66,7 +66,7 @@ fn kept<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ
     let homeostat = leak_homeostat(&element.properties.homeostat?, element.properties.leak_coefficient.deref()).ok()?;
     let index = table.model_neuron_quant_start.quant_to_usize() + neuron;
     let state = data.neuron_model_data.feagi_legacy_32_bit.store()[index].internal.leak_state;
-    let bursts = element.internal.leak_bursts;
+    let bursts = u64::from(element.internal.leak_bursts);
     // Before its first burst a neuron has yet to be started
     let state = if bursts > 0 { state } else { new_leak_state(&homeostat) };
     Some((homeostat, state, bursts))

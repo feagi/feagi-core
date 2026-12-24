@@ -77,6 +77,18 @@ pub fn homeostat_burst<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, number:
     }
 }
 
+/// The count of the burst after `bursts`. Before it would pass the highest value it goes down by a multiple of `every`, so that every
+/// later burst means what it did: arming is over by then. It stays above `arm_bursts`, and so never 0, which means starting over
+pub fn count_leak_burst<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, bursts: u32) -> u32 {
+    bursts.checked_add(1).unwrap_or_else(|| {
+        let next = u64::from(bursts) + 1;
+        let every = whole(area.every);
+        let lowest = whole(area.arm_bursts) + 1;
+        // Settings with an arming or a step of billions of bursts leave no room to go down: the count stays
+        u32::try_from(next - next.saturating_sub(lowest) / every * every).unwrap_or(bursts)
+    })
+}
+
 /// A neuron at the start of its area: at the base leak, with no firing record
 pub fn new_leak_state<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>) -> LeakNeuronState<NM> {
     let mut state = LeakNeuronState::default();
@@ -107,10 +119,10 @@ pub fn step_area_leak<NM: NMFeagiLegacyTrait>(
     internal.leak_share_used = Some(properties.leak_coefficient);
 
     let Some(homeostat) = &scratch.homeostat else { return };
-    scratch.leak_take_in = (internal.leak_bursts > 0).then(|| homeostat_burst(homeostat, internal.leak_bursts));
+    scratch.leak_take_in = (internal.leak_bursts > 0).then(|| homeostat_burst(homeostat, u64::from(internal.leak_bursts)));
     scratch.leak_restarts = has_new_share;
-    internal.leak_bursts = internal.leak_bursts.saturating_add(1);
-    scratch.homeostat_burst = homeostat_burst(homeostat, internal.leak_bursts);
+    internal.leak_bursts = count_leak_burst(homeostat, internal.leak_bursts);
+    scratch.homeostat_burst = homeostat_burst(homeostat, u64::from(internal.leak_bursts));
 }
 
 /// Whether two areas have the homeostat set the same. A setting that is not a number counts as the same as itself, as it
@@ -662,6 +674,32 @@ mod tests {
         assert_eq!(leak_charge(1.0, 0.0, 0.4, 5), 0.0);
         assert_eq!(leak_charge(-1.0, 0.0, 0.4, 1), -1.0);
         assert_eq!(leak_charge(1.0, 0.0, 0.25, 2), 0.5);
+    }
+
+    /// The kept count says of every burst what a count that never stops would say, also where it is brought down
+    #[test]
+    fn a_kept_burst_count_means_what_the_full_count_means() {
+        for (every, arm_bursts) in [(1.0, 1.0), (7.0, 1.0), (7.0, 500.0), (1_000.0, 3.0)] {
+            let mut settings = defaults();
+            settings.set_point = LeakSetPoint::PerNeuron;
+            settings.update_every_n_bursts = every;
+            settings.arm_bursts = arm_bursts;
+            let area = leak_homeostat(&settings, 0.1).unwrap();
+            for start in [0, u32::MAX - 10] {
+                let (mut kept, mut full) = (start, u64::from(start));
+                for _ in 0..3_000 {
+                    kept = count_leak_burst(&area, kept);
+                    full += 1;
+                    assert!(kept > 0);
+                    let (of_kept, of_full) = (homeostat_burst(&area, u64::from(kept)), homeostat_burst(&area, full));
+                    assert_eq!(
+                        (of_kept.step_due, of_kept.arming, of_kept.freezing),
+                        (of_full.step_due, of_full.arming, of_full.freezing),
+                        "every {every}, arming {arm_bursts}, burst {full}"
+                    );
+                }
+            }
+        }
     }
 }
 //endregion

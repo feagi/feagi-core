@@ -99,9 +99,10 @@ impl<NM: NMFeagiLegacyTrait> crate::neuron_models::model_basis::model_data::Cort
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct NMFeagiLegacyDataCorticalInternal<NM: NMFeagiLegacyTrait> {
-    /// Bursts the homeostat of the area has set the leak of: a running total, so of a fixed width. Not saved
+    /// Bursts the homeostat of the area has set the leak of, from 1. The engine keeps it small once arming is over, so it is not the
+    /// total. Not saved
     #[serde(skip)]
-    pub leak_bursts: u64,
+    pub leak_bursts: u32,
     /// The homeostat settings and the leak share of the last burst, by which the area notices an edit. Not saved
     #[serde(skip, default = "Option::default")]
     pub homeostat_used: Option<LeakHomeostatSettings<NM>>,
