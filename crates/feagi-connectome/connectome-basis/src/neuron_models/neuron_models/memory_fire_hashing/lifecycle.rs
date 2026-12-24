@@ -126,7 +126,7 @@ pub struct MemorySettings<NM: NMMemoryFireHashingTrait> {
 }
 
 /// Counters of an area, next to the slots. Everything but the totals could be found from the slots (see `rebuild`), but a rebuild doesn't
-/// know the clock or the birth numbers
+/// know the clock or the birth numbers. The totals stop at the highest value instead of starting over
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryCounters {
     /// The birth number the next new neuron gets
@@ -144,11 +144,11 @@ pub struct MemoryCounters {
     /// Every slot from here on is free: the highest slot ever in use, plus 1
     pub slots_high_water: u32,
     /// Neurons removed to make room, in total
-    pub evicted: u64,
+    pub evicted: u32,
     /// New patterns dropped because there was no room, in total
-    pub no_room: u64,
+    pub no_room: u32,
     /// New patterns dropped because the area was frozen or formation was blocked, in total
-    pub blocked: u64,
+    pub blocked: u32,
     /// Known patterns seen, in total
-    pub matched: u64,
+    pub matched: u32,
 }
