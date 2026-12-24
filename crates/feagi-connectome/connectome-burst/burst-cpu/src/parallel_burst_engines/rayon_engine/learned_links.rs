@@ -14,8 +14,8 @@ use crate::parallel_burst_engines::rayon_engine::modulation::{scale_output, Rayo
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use crate::synapse_cpu_parallel_dynamics::plasticity::{
-    learn_synapse, saw_fire, weight_of_new_synapse, AssociativePairs, AxonBundleLearningInputs, BurstSignal, FiredInWindow,
-    LearningSynapseCPUParallelDynamics, Punished, Rewarded, TracesOnly,
+    learn_synapse, saw_fire, weight_of_new_synapse, AssociativePairs, AxonBundleLearningInputs, BurstLearning, BurstSignal, FiredInWindow,
+    LearningSynapseCPUParallelDynamics, PlasticBundleState, Punished, Rewarded, TracesOnly,
 };
 use burst_basis::connectome_editing::LearnedMappingReport;
 use connectome_basis::modulation::{ModulatedStrength, ModulatorListIndex};
@@ -31,8 +31,8 @@ use connectome_basis::synapse_models::plasticity::{PlasticityWindow, SynapseLear
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    BurstLearning, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
-    SMV2VPlasticDataAxonBundleScratch, SMV2VPlasticQuantDefinition,
+    PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
+    SMV2VPlasticQuantDefinition,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
@@ -118,7 +118,7 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     pub(super) place: usize,
     pub(super) properties: SMV2VPlasticDataAxonBundleProperties,
     pub(super) internal: SMV2VPlasticDataAxonBundleInternal,
-    pub(super) scratch: SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
+    pub(super) engine_state: PlasticBundleState<f32>,
     /// Which list of modulators it uses. `NONE` for no modulators. Set by the edit that replaces the modulators
     pub(super) modulation: ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>,
     pub(super) source_slots: usize,
@@ -145,7 +145,6 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         delay: SynapticDelay,
         place: usize,
         properties: SMV2VPlasticDataAxonBundleProperties,
-        scratch: SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
         most_links: u32,
         source_slots: usize,
         destination_slots: usize,
@@ -161,7 +160,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             place,
             properties,
             internal: SMV2VPlasticDataAxonBundleInternal::default(),
-            scratch,
+            engine_state: PlasticBundleState::default(),
             modulation: ModulatorListIndex::NONE,
             source_slots,
             map,
@@ -695,17 +694,19 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             self.current_burst,
             &mapping.properties,
             &mut internal,
-            &mut mapping.scratch,
+            &mut (),
+            &mut mapping.engine_state,
         );
         <PlasticDynamics<FIQ> as LearningSynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::prepare_model_learning(
             &learning,
             &mapping.properties,
             &internal,
-            &mut mapping.scratch,
+            &mut (),
+            &mut mapping.engine_state,
         );
-        let has_step = mapping.scratch.learning != BurstLearning::Rests;
+        let has_step = mapping.engine_state.learning != BurstLearning::Rests;
         let window = mapping.properties.rule.window;
-        let step_up = mapping.scratch.step_up;
+        let step_up = mapping.engine_state.step_up;
         // Waiting for reward: the mode asks for it, or a reward modulator is listed
         let needs_reward = mapping.properties.mode == PlasticityMode::RewardGated || learning.modulation.reward().is_some();
         let signal = learning
@@ -806,7 +807,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             destination: destination_area,
             place,
             properties,
-            scratch,
+            engine_state,
             map,
             pieces,
             scratch_candidates,
@@ -820,7 +821,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             destination_area: *destination_area,
             place: *place,
             properties: &*properties,
-            scratch: &*scratch,
+            state: &*engine_state,
             map: *map,
             burst,
             candidates: &*scratch_candidates,
@@ -831,7 +832,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         let work = pieces.iter().map(|piece| piece.links_in_use as usize).sum::<usize>() + burst.destination_high + run.candidates.source.len();
         let per_item = pieces_per_item(work, pieces.len());
         // Which signal it is goes into the code of the loop. Links learn as associative synapses
-        match run.scratch.learning {
+        match run.state.learning {
             BurstLearning::Rests => run.step_pieces::<DQ, TracesOnly, false>(pieces, per_item),
             BurstLearning::TracesOnly => run.step_pieces::<DQ, TracesOnly, true>(pieces, per_item),
             BurstLearning::Reward => run.step_pieces::<DQ, Rewarded, true>(pieces, per_item),
@@ -849,7 +850,7 @@ struct PieceRun<'a, FIQ: FeagiIndexQuantization> {
     destination_area: Area<FIQ>,
     place: usize,
     properties: &'a SMV2VPlasticDataAxonBundleProperties,
-    scratch: &'a SMV2VPlasticDataAxonBundleScratch<SMV2VPlasticFloat32Definition>,
+    state: &'a PlasticBundleState<f32>,
     map: PieceMap,
     burst: LearnedBurst,
     candidates: &'a LearnedScratch,
@@ -953,7 +954,8 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                                 &AxonBundleLocalSynapseIndex::quant_from_usize_unchecked(0),
                                 self.properties,
                                 &burst.internal,
-                                self.scratch,
+                                &(),
+                                self.state,
                                 &mut link.learning,
                                 &mut (),
                                 &(),
@@ -973,7 +975,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                                 })
                             };
                             let result = learn_synapse::<SMV2VPlasticFloat32Definition, AssociativePairs, S>(
-                                self.scratch,
+                                self.state,
                                 &mut link.learning,
                                 FiredInWindow::new(source_fired_in_window, destination_fired_in_window),
                             );

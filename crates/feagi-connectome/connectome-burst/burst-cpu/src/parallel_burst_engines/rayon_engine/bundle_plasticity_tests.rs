@@ -4,6 +4,7 @@
 use super::area_removal_tests::{Brain, Bundle, Kind, Link, RemoveError};
 use super::combined_tests::{learns, modulate, modulator};
 use super::connectome::RayonDataAxonBundleModelElement;
+use crate::synapse_cpu_parallel_dynamics::plasticity::PlasticBundleState;
 use super::memory_limit::bytes_per_spike_train;
 use super::plastic_synapses_tests::{add_plastic_mapping_by, all_to_all, Fiq};
 use burst_basis::burst_engine::BurstEngine;
@@ -16,7 +17,7 @@ use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRul
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticDataAxonBundleScratch, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
+    PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
 };
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -290,7 +291,7 @@ fn changes() -> Vec<(&'static str, Props, Props)> {
 }
 
 #[test]
-fn each_setting_changed_in_turn_keeps_weights_and_traces_and_renews_the_scratch() {
+fn each_setting_changed_in_turn_keeps_weights_and_traces_and_renews_the_engine_state() {
     for (name, old, new) in changes() {
         for shape in SHAPES {
             let (mut brain, target) = learned_world(&old, shape);
@@ -304,8 +305,8 @@ fn each_setting_changed_in_turn_keeps_weights_and_traces_and_renews_the_scratch(
             let element = brain.element(target);
             assert_eq!(element.properties, new, "{what}: properties");
             assert_eq!(
-                element.scratch,
-                SMV2VPlasticDataAxonBundleScratch::<Def>::default(),
+                element.engine_state,
+                PlasticBundleState::<f32>::default(),
                 "{what}: nothing is left of what the old settings came to, the next burst works it out anew"
             );
             assert_eq!(

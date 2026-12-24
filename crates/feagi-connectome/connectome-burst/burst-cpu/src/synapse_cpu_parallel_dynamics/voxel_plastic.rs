@@ -1,30 +1,47 @@
 use connectome_basis::spike_train::SpikeTrain;
 use crate::synapse_cpu_parallel_dynamics::plasticity::{
-    is_covered_by, learn_synapse, saw_fire, start_burst, AxonBundleLearningInputs, BurstSignal, FiredInWindow,
-    LearningSynapseCPUParallelDynamics, PairRule,
+    is_covered_by, learn_synapse, saw_fire, start_burst, AxonBundleLearningInputs, BurstLearning, BurstSignal, FiredInWindow,
+    LearningSynapseCPUParallelDynamics, PairRule, PlasticBundleState,
 };
-use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::plasticity::SynapseLearning;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    BurstLearning, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
-    SMV2VPlasticDataAxonBundleScratch, SMV2VPlasticDefinition, SMV2VPlasticQuantDefinition,
+    PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticDefinition,
+    SMV2VPlasticQuantDefinition,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
 use feagi_basis::BurstIndex;
 
-impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> SynapseCPUParallelDynamics<FIQ, SM>
+impl SynapseCPUBundleState for SMV2VPlasticFloat32Definition {
+    type BundleState = PlasticBundleState<<Self as SMV2VPlasticDefinition>::Weight>;
+}
+
+/// The plastic models, each with the state of its weight type
+pub trait SMV2VPlasticCPUDefinition:
+    SMV2VPlasticDefinition + SynapseCPUBundleState<BundleState = PlasticBundleState<<Self as SMV2VPlasticDefinition>::Weight>>
+{
+}
+
+impl<SM> SMV2VPlasticCPUDefinition for SM where
+    SM: SMV2VPlasticDefinition + SynapseCPUBundleState<BundleState = PlasticBundleState<<SM as SMV2VPlasticDefinition>::Weight>>
+{
+}
+
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticCPUDefinition> SynapseCPUParallelDynamics<FIQ, SM>
     for CPUParallelSynapseDynamics<FIQ, SMV2VPlasticQuantDefinition>
 {
     fn process_model_axon_bundle_dynamics(
         _burst_index: &BurstIndex,
         axon_bundle_properties: &SMV2VPlasticDataAxonBundleProperties,
         _axon_bundle_internal: &mut SMV2VPlasticDataAxonBundleInternal,
-        axon_bundle_scratch: &mut SMV2VPlasticDataAxonBundleScratch<SM>,
+        _axon_bundle_scratch: &mut (),
+        bundle_state: &mut PlasticBundleState<SM::Weight>,
     ) {
-        axon_bundle_scratch.sign = if axon_bundle_properties.is_inhibitory {
+        bundle_state.sign = if axon_bundle_properties.is_inhibitory {
             SM::Weight::QUANT_NEGATIVE_ONE
         } else {
             SM::Weight::QUANT_ONE
@@ -38,25 +55,27 @@ impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> SynapseCPUParallel
         _synapse_index: &AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant>,
         _axon_bundle_properties: &SMV2VPlasticDataAxonBundleProperties,
         _axon_bundle_internal: &SMV2VPlasticDataAxonBundleInternal,
-        axon_bundle_scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
+        _axon_bundle_scratch: &(),
+        bundle_state: &PlasticBundleState<SM::Weight>,
         synapse_internal: &mut SynapseLearning<SM::Weight>,
         _synapse_scratch: &mut (),
         _synapse_variance: &(),
     ) {
         let weight = CorticalAreaNeuronPotential::<DestinationQuant>::from_quantization(synapse_internal.weight);
-        let sign = CorticalAreaNeuronPotential::<DestinationQuant>::from_quantization(axon_bundle_scratch.sign);
+        let sign = CorticalAreaNeuronPotential::<DestinationQuant>::from_quantization(bundle_state.sign);
         *destination_potential += CorticalAreaNeuronPotential::<DestinationQuant>::from_quantization(*source_potential) * weight * sign;
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> LearningSynapseCPUParallelDynamics<FIQ, SM>
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticCPUDefinition> LearningSynapseCPUParallelDynamics<FIQ, SM>
     for CPUParallelSynapseDynamics<FIQ, SMV2VPlasticQuantDefinition>
 {
     fn prepare_model_learning(
         learning: &AxonBundleLearningInputs,
         axon_bundle_properties: &SMV2VPlasticDataAxonBundleProperties,
         axon_bundle_internal: &SMV2VPlasticDataAxonBundleInternal,
-        axon_bundle_scratch: &mut SMV2VPlasticDataAxonBundleScratch<SM>,
+        _axon_bundle_scratch: &mut (),
+        bundle_state: &mut PlasticBundleState<SM::Weight>,
     ) {
         let is_learning = axon_bundle_properties.mode != PlasticityMode::Off
             && !axon_bundle_internal.is_frozen
@@ -64,7 +83,7 @@ impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> LearningSynapseCPU
             && is_covered_by(axon_bundle_properties.rule.window, learning.bursts_recorded);
         let needs_reward = axon_bundle_properties.mode == PlasticityMode::RewardGated;
         start_burst(
-            axon_bundle_scratch,
+            bundle_state,
             &axon_bundle_properties.rule,
             is_learning.then(|| learning.modulation.learning_signal(needs_reward)),
         );
@@ -72,9 +91,10 @@ impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> LearningSynapseCPU
 
     fn burst_learning(
         axon_bundle_properties: &SMV2VPlasticDataAxonBundleProperties,
-        axon_bundle_scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
+        _axon_bundle_scratch: &(),
+        bundle_state: &PlasticBundleState<SM::Weight>,
     ) -> (BurstLearning, bool) {
-        (axon_bundle_scratch.learning, axon_bundle_properties.rule.is_associative)
+        (bundle_state.learning, axon_bundle_properties.rule.is_associative)
     }
 
     #[inline]
@@ -82,11 +102,12 @@ impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> LearningSynapseCPU
         source: SpikeTrain<'_>,
         destination: SpikeTrain<'_>,
         axon_bundle_properties: &SMV2VPlasticDataAxonBundleProperties,
-        axon_bundle_scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
+        _axon_bundle_scratch: &(),
+        bundle_state: &PlasticBundleState<SM::Weight>,
         synapse_internal: &mut SynapseLearning<SM::Weight>,
     ) {
         let window = axon_bundle_properties.rule.window;
         let ends = FiredInWindow::new(saw_fire(window, source), saw_fire(window, destination));
-        learn_synapse::<SM, P, S>(axon_bundle_scratch, synapse_internal, ends);
+        learn_synapse::<SM, P, S>(bundle_state, synapse_internal, ends);
     }
 }

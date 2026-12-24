@@ -213,7 +213,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             });
         }
         let (properties, internal, scratch, variance) = synaptogenesis.into_axon_bundle_data();
-        let model_element = RayonDataAxonBundleModelElement { properties, internal, scratch, variance };
+        let model_element = RayonDataAxonBundleModelElement { properties, internal, scratch, variance, engine_state: Default::default() };
         let model_axon_bundle_quant_start = match model_slot.or_else(|| self.take_free_model_bundle(SM::DEFINITION)) {
             Some(slot) => {
                 collections.axon_bundles.set(slot, model_element).ok_or(ConnectomeReshapeError::UnknownFailure)?;

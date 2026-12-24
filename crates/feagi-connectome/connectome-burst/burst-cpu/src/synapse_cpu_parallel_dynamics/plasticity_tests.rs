@@ -11,6 +11,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 };
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use feagi_basis::prelude::QuantizedDecimalTrait;
 use feagi_basis::BurstIndex;
 
 type SM = SMV2VPlasticFloat32Definition;
@@ -176,26 +177,26 @@ fn bits(synapse: &SynapseLearning<f32>) -> (u32, u32) {
 fn learn_new(
     learning: BurstLearning,
     is_associative: bool,
-    scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
+    state: &PlasticBundleState<f32>,
     synapse: &mut SynapseLearning<f32>,
     ends: FiredInWindow,
 ) -> LearningResult {
     match (learning, is_associative) {
         (BurstLearning::Rests, _) => LearningResult::NONE,
-        (BurstLearning::TracesOnly, false) => learn_synapse::<SM, PlainPairs, TracesOnly>(scratch, synapse, ends),
-        (BurstLearning::TracesOnly, true) => learn_synapse::<SM, AssociativePairs, TracesOnly>(scratch, synapse, ends),
-        (BurstLearning::Reward, false) => learn_synapse::<SM, PlainPairs, Rewarded>(scratch, synapse, ends),
-        (BurstLearning::Reward, true) => learn_synapse::<SM, AssociativePairs, Rewarded>(scratch, synapse, ends),
-        (BurstLearning::Punishment, false) => learn_synapse::<SM, PlainPairs, Punished>(scratch, synapse, ends),
-        (BurstLearning::Punishment, true) => learn_synapse::<SM, AssociativePairs, Punished>(scratch, synapse, ends),
+        (BurstLearning::TracesOnly, false) => learn_synapse::<SM, PlainPairs, TracesOnly>(state, synapse, ends),
+        (BurstLearning::TracesOnly, true) => learn_synapse::<SM, AssociativePairs, TracesOnly>(state, synapse, ends),
+        (BurstLearning::Reward, false) => learn_synapse::<SM, PlainPairs, Rewarded>(state, synapse, ends),
+        (BurstLearning::Reward, true) => learn_synapse::<SM, AssociativePairs, Rewarded>(state, synapse, ends),
+        (BurstLearning::Punishment, false) => learn_synapse::<SM, PlainPairs, Punished>(state, synapse, ends),
+        (BurstLearning::Punishment, true) => learn_synapse::<SM, AssociativePairs, Punished>(state, synapse, ends),
     }
 }
 
-/// Every synapse learns for several bursts, so that what one leaves goes into the next, in the settings and in the scratch
+/// Every synapse learns for several bursts, so that what one leaves goes into the next, in the settings and in the state
 #[test]
 fn every_burst_gives_the_same_bits_as_before() {
     let mut random = Random(0x2545_F491_4F6C_DD1D);
-    let mut scratch = SMV2VPlasticDataAxonBundleScratch::<SM>::default();
+    let mut state = PlasticBundleState::<f32>::default();
     // Bursts by what they do, then changed weights, weights brought down to the limit and down to 0
     let (mut seen, mut changed, mut limited, mut emptied) = ([[0u32; 2]; 4], 0u32, 0u32, 0u32);
 
@@ -220,9 +221,9 @@ fn every_burst_gives_the_same_bits_as_before() {
             let step = is_learning
                 .then(|| inputs.modulation.learning_signal(needs_reward))
                 .and_then(|signal| old::this_burst(&properties.rule, signal));
-            <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::prepare_model_learning(&inputs, &properties, &internal, &mut scratch);
+            <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::prepare_model_learning(&inputs, &properties, &internal, &mut (), &mut state);
             let (learning, is_associative) =
-                <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::burst_learning(&properties, &scratch);
+                <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::burst_learning(&properties, &(), &state);
 
             // The ends by when each last fired, as a train holds it
             let mut trains = [[0u32; 3]; 2];
@@ -237,33 +238,33 @@ fn every_burst_gives_the_same_bits_as_before() {
             assert_eq!((saw_fire(properties.rule.window, source), saw_fire(properties.rule.window, destination)), (fired[0], fired[1]));
 
             let old_result = step.as_ref().map_or(LearningResult::NONE, |step| step.learn(&mut old_synapse, ends));
-            let new_result = learn_new(learning, is_associative, &scratch, &mut new_synapse, ends);
+            let new_result = learn_new(learning, is_associative, &state, &mut new_synapse, ends);
             match (learning, is_associative) {
                 (BurstLearning::Rests, _) => {}
                 (BurstLearning::TracesOnly, false) => <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::process_model_synapse_learning::<
                     PlainPairs,
                     TracesOnly,
-                >(source, destination, &properties, &scratch, &mut through_trait),
+                >(source, destination, &properties, &(), &state, &mut through_trait),
                 (BurstLearning::TracesOnly, true) => <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::process_model_synapse_learning::<
                     AssociativePairs,
                     TracesOnly,
-                >(source, destination, &properties, &scratch, &mut through_trait),
+                >(source, destination, &properties, &(), &state, &mut through_trait),
                 (BurstLearning::Reward, false) => <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::process_model_synapse_learning::<
                     PlainPairs,
                     Rewarded,
-                >(source, destination, &properties, &scratch, &mut through_trait),
+                >(source, destination, &properties, &(), &state, &mut through_trait),
                 (BurstLearning::Reward, true) => <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::process_model_synapse_learning::<
                     AssociativePairs,
                     Rewarded,
-                >(source, destination, &properties, &scratch, &mut through_trait),
+                >(source, destination, &properties, &(), &state, &mut through_trait),
                 (BurstLearning::Punishment, false) => <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::process_model_synapse_learning::<
                     PlainPairs,
                     Punished,
-                >(source, destination, &properties, &scratch, &mut through_trait),
+                >(source, destination, &properties, &(), &state, &mut through_trait),
                 (BurstLearning::Punishment, true) => <Dynamics as LearningSynapseCPUParallelDynamics<_, SM>>::process_model_synapse_learning::<
                     AssociativePairs,
                     Punished,
-                >(source, destination, &properties, &scratch, &mut through_trait),
+                >(source, destination, &properties, &(), &state, &mut through_trait),
             }
 
             let what = format!("case {case}, burst {burst}: {properties:?}, {inputs:?}, {ends:?}");
@@ -305,9 +306,9 @@ fn sending_gives_the_same_bits_as_before() {
         let mut properties = random_properties(&mut random);
         properties.is_inhibitory = random.below(2) == 0;
         let mut internal = SMV2VPlasticDataAxonBundleInternal::default();
-        let mut scratch = SMV2VPlasticDataAxonBundleScratch::<SM>::default();
+        let mut state = PlasticBundleState::<f32>::default();
         let burst_index = BurstIndex::default();
-        <Dynamics as SynapseCPUParallelDynamics<_, SM>>::process_model_axon_bundle_dynamics(&burst_index, &properties, &mut internal, &mut scratch);
+        <Dynamics as SynapseCPUParallelDynamics<_, SM>>::process_model_axon_bundle_dynamics(&burst_index, &properties, &mut internal, &mut (), &mut state);
 
         let usual = random.up_to(500.0) - 250.0;
         let source = random.of(&[0.0, -0.0, 1.0, usual, usual]);
@@ -324,7 +325,8 @@ fn sending_gives_the_same_bits_as_before() {
             &AxonBundleLocalSynapseIndex::new(0u32),
             &properties,
             &internal,
-            &scratch,
+            &(),
+            &state,
             &mut synapse,
             &mut (),
             &(),
@@ -353,15 +355,15 @@ fn settings() -> PlasticityRuleSettings {
     }
 }
 
-fn a_burst(settings: &PlasticityRuleSettings, signal: f32) -> SMV2VPlasticDataAxonBundleScratch<SM> {
-    let mut scratch = SMV2VPlasticDataAxonBundleScratch::default();
-    start_burst(&mut scratch, settings, Some(signal));
-    scratch
+fn a_burst(settings: &PlasticityRuleSettings, signal: f32) -> PlasticBundleState<f32> {
+    let mut state = PlasticBundleState::default();
+    start_burst(&mut state, settings, Some(signal));
+    state
 }
 
 fn learn_at(settings: &PlasticityRuleSettings, signal: f32, synapse: &mut SynapseLearning<f32>, ends: FiredInWindow) -> LearningResult {
-    let scratch = a_burst(settings, signal);
-    learn_new(scratch.learning, settings.is_associative, &scratch, synapse, ends)
+    let state = a_burst(settings, signal);
+    learn_new(state.learning, settings.is_associative, &state, synapse, ends)
 }
 
 /// Weight and trace after the bursts, each a signal and the ends that fired, starting from a weight of 20
@@ -411,9 +413,9 @@ fn nothing_happens_without_steps_and_signal() {
     // With a signal the traces still change, and the limit still applies
     assert_eq!(a_burst(&no_steps, REWARD).learning, BurstLearning::Reward);
     // Nor in a burst in which the synapses must not learn
-    let mut scratch = a_burst(&settings(), REWARD);
-    start_burst(&mut scratch, &settings(), None);
-    assert_eq!(scratch.learning, BurstLearning::Rests);
+    let mut state = a_burst(&settings(), REWARD);
+    start_burst(&mut state, &settings(), None);
+    assert_eq!(state.learning, BurstLearning::Rests);
 }
 
 #[test]
