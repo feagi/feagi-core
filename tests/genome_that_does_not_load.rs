@@ -42,9 +42,18 @@ fn free_address() -> SocketAddr {
 
 /// Sends one HTTP request, and gives the status and the body of the reply
 fn get(address: SocketAddr, path: &str) -> (u16, String) {
+    send(address, "GET", path, "")
+}
+
+fn send(address: SocketAddr, method: &str, path: &str, sent: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(address).expect("server accepts connections");
     stream.set_read_timeout(Some(WAIT_LIMIT)).unwrap();
-    write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sent}",
+        sent.len()
+    )
+    .unwrap();
     let mut response = String::new();
     stream
         .read_to_string(&mut response)
@@ -128,8 +137,12 @@ fn a_genome_the_engine_refuses_gives_errors_instead_of_waiting_forever() {
     ] {
         let (status, body) = get(address, path);
         println!("GET {path} {status} {body}");
-        assert!(status >= 500, "{path} answered {status}: {body}");
+        assert!(status == 409 && body.contains("\"NoGenome\""), "{path} answered {status}: {body}");
     }
+
+    // A write of another category under a base path that another worker shares
+    let (status, body) = send(address, "POST", "/v1/agent/manual_stimulation", r#"{"stimulation_payload":{}}"#);
+    assert!(status == 409 && body.contains("\"NoGenome\""), "manual stimulation answered {status}: {body}");
 
     // On another thread, so that a stop that never ends fails the test instead of holding it up
     let (stopped, has_stopped) = channel();

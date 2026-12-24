@@ -163,6 +163,8 @@ pub(crate) enum NotStimulated {
 pub enum UnitAreasError {
     #[error("Unit {unit} asks for something its kind does not allow")]
     UnitRefused { unit: u8 },
+    #[error("There is no brain at the moment")]
+    NoBrain,
     #[error("The genome has no area {area} of unit {unit}")]
     AreaMissing { unit: u8, area: u8 },
     #[error("Areas of the units have another size or number of channels in the genome")]
@@ -223,6 +225,13 @@ pub struct UnitAreasRequester<FIQ: FeagiIndexQuantization> {
     pub answers: Receiver<UnitAreasAnswer<FIQ>>,
 }
 
+/// What a look for a question found while there is no brain
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LookWithoutBrain {
+    Nothing,
+    Answered,
+}
+
 /// Held by the genome manager
 pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     questions: Receiver<UnitAreasQuestion>,
@@ -277,6 +286,21 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
         let _ = self.answers.try_send(answer);
         true
+    }
+
+    /// Answers the next question while there is no brain
+    pub(crate) fn answer_next_without_brain(&self) -> LookWithoutBrain {
+        let Ok(question) = self.questions.try_recv_ref() else { return LookWithoutBrain::Nothing };
+        match question.kind {
+            UnitAreasQuestionKind::Find => {
+                let mut answer = UnitAreasAnswer::new_for_recycler();
+                answer.number = question.number;
+                answer.refused = Some(UnitAreasError::NoBrain);
+                let _ = self.answers.try_send(answer);
+                LookWithoutBrain::Answered
+            }
+            UnitAreasQuestionKind::Release => LookWithoutBrain::Answered,
+        }
     }
 
     /// Says that all areas found so far can't be used any more. To be called when the whole genome was replaced, before the next

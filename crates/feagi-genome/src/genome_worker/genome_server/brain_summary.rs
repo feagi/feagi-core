@@ -3,10 +3,13 @@
 
 use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::designer::GenomeDesigner;
+use crate::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::change_hashes::ChangeHashes;
 use crate::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
 use core::time::Duration;
+// The module of the designer is private, and the summary carries its state
+pub use crate::data::genomes::designer::DesignerGenomeState;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
@@ -21,9 +24,23 @@ const CHANNEL_SLOTS: usize = 1;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BrainSummaryQuestion;
 
-/// Only answered once the genome is loaded
+/// Answered in every state
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrainSummary {
+    pub access: BrainAccess,
+    /// A genome file is being written from a copy
+    pub is_saving: bool,
+    /// What the genome manager last told the engine to do, none without a brain
+    pub engine: Option<DesignerGenomeState>,
+    /// How many brains have run since the start
+    pub brains_run: u32,
+    /// None without a brain
+    pub brain: Option<BrainNumbers>,
+}
+
+/// The size and state of a brain. The counts are totals over all areas, so u64 at every index level
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrainNumbers {
     pub cortical_areas: u64,
     /// Counted as `connectome/stats` does
     pub neurons: u64,
@@ -34,8 +51,7 @@ pub struct BrainSummary {
     /// Also true while the bursts are paused
     pub burst_engine_answers: bool,
     pub genome_loaded_at: SystemTime,
-    /// Only `None` in a slot that was never written
-    pub root_region: Option<BrainRegionID>,
+    pub root_region: BrainRegionID,
     pub change_hashes: ChangeHashes,
 }
 
@@ -48,14 +64,11 @@ impl Recyclable for BrainSummaryQuestion {
 impl Recyclable for BrainSummary {
     fn new_for_recycler() -> Self {
         Self {
-            cortical_areas: 0,
-            neurons: 0,
-            synapses: None,
-            simulation_timestep: Duration::ZERO,
-            burst_engine_answers: false,
-            genome_loaded_at: SystemTime::UNIX_EPOCH,
-            root_region: None,
-            change_hashes: ChangeHashes::default(),
+            access: BrainAccess::Replacing,
+            is_saving: false,
+            engine: None,
+            brains_run: 0,
+            brain: None,
         }
     }
 }
@@ -70,23 +83,24 @@ pub fn create_brain_summary_channels() -> (BrainSummaryRequester, BrainSummaryRe
 }
 
 /// Answers the next question, if there is one. Returns whether one was answered
-pub(crate) async fn answer_brain_summary<FIQ: FeagiIndexQuantization>(
-    responder: &BrainSummaryResponder,
+pub(crate) async fn answer_brain_summary(responder: &BrainSummaryResponder, summary: impl FnOnce() -> BrainSummary) -> bool {
+    responder.try_process_next(async |_question| summary()).await.is_ok()
+}
+
+/// The numbers of the brain that runs
+pub(crate) fn brain_numbers<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
     burst_metrics: &BurstMetricsAsker<FIQ>,
     genome_loaded_at: SystemTime,
-) -> bool {
-    responder
-        .try_process_next(async |_question| BrainSummary {
-            cortical_areas: genome.get_cortical_areas().len() as u64,
-            neurons: genome.get_cortical_areas().values().map(|(area, _)| neuron_count_of(area)).sum(),
-            synapses: genome.knows_learned_synapse_counts().then(|| genome.total_synapse_count()),
-            simulation_timestep: genome.get_target_frequency().duration_between_ticks(),
-            burst_engine_answers: burst_metrics.engine_answers(),
-            genome_loaded_at,
-            root_region: Some(*genome.get_root_brain_region_id()),
-            change_hashes: ChangeHashes::of(genome),
-        })
-        .await
-        .is_ok()
+) -> BrainNumbers {
+    BrainNumbers {
+        cortical_areas: genome.get_cortical_areas().len() as u64,
+        neurons: genome.get_cortical_areas().values().map(|(area, _)| neuron_count_of(area)).sum(),
+        synapses: genome.knows_learned_synapse_counts().then(|| genome.total_synapse_count()),
+        simulation_timestep: genome.get_target_frequency().duration_between_ticks(),
+        burst_engine_answers: burst_metrics.engine_answers(),
+        genome_loaded_at,
+        root_region: *genome.get_root_brain_region_id(),
+        change_hashes: ChangeHashes::of(genome),
+    }
 }

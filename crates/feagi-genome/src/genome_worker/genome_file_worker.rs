@@ -7,6 +7,7 @@
 //! worker does the rest on a thread of its own
 
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
 use crate::genome_worker::genome_server::requests::categories::genome_file::{
     CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, GenomeFileError, GenomeFileRequestCategory, GenomeFileRequests,
@@ -20,6 +21,8 @@ use feagi_basis::feagi_error;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::observability::component;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalNotifierStd;
+use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalNotifier;
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
@@ -45,12 +48,20 @@ const COMMAND_QUEUE_CAPACITY: usize = 1;
 pub struct GenomeFileWorkerBuilder<FIQ: FeagiIndexQuantization> {
     /// Where `save` without a path writes to, below `cache/.genome`. Without one, a path has to be named
     pub data_folder: Option<PathBuf>,
+    /// Told true while a genome file is being written
+    saving_signal: Option<FeagiSignalNotifierStd<bool>>,
     _quantization: PhantomData<fn() -> FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeFileWorkerBuilder<FIQ> {
     pub fn new(data_folder: Option<PathBuf>) -> Self {
-        Self { data_folder, _quantization: PhantomData }
+        Self { data_folder, saving_signal: None, _quantization: PhantomData }
+    }
+
+    /// Also tells when a genome file is being written
+    pub fn with_saving_signal(mut self, saving_signal: FeagiSignalNotifierStd<bool>) -> Self {
+        self.saving_signal = Some(saving_signal);
+        self
     }
 }
 
@@ -70,9 +81,10 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
     ) -> Result<(FeagiWorker<FeagiStdThreadSpawner, Channels, (), ()>, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
         let (responder, genome) = inputs;
         let data_folder = self.data_folder;
+        let saving_signal = self.saving_signal;
         let (requester, commands) = Channels::create_channels(COMMAND_QUEUE_CAPACITY);
         let handle = spawner
-            .spawn_worker(move || run_genome_file_worker::<FIQ>(commands, responder, genome, data_folder))
+            .spawn_worker(move || run_genome_file_worker::<FIQ>(commands, responder, genome, data_folder, saving_signal))
             .map_err(WorkerStartError::WorkerError)?;
         Ok((FeagiWorker::new(requester, handle), ()))
     }
@@ -96,6 +108,7 @@ impl FeagiWorkerCommandProcessor for GenomeFileCommandHandler {
 struct GenomeFiles<FIQ: FeagiIndexQuantization> {
     genome: GenomeCopyRequester<FIQ>,
     data_folder: Option<PathBuf>,
+    saving_signal: Option<FeagiSignalNotifierStd<bool>>,
     /// Of the last save
     file_name: String,
 }
@@ -105,9 +118,10 @@ async fn run_genome_file_worker<FIQ: FeagiIndexQuantization>(
     responder: FileResponder,
     genome: GenomeCopyRequester<FIQ>,
     data_folder: Option<PathBuf>,
+    saving_signal: Option<FeagiSignalNotifierStd<bool>>,
 ) {
     let mut commands = pin!(FeagiWorkerCommandRouter::new(GenomeFileCommandHandler, commands).run_until_stopped());
-    let mut files = GenomeFiles::<FIQ> { genome, data_folder, file_name: String::new() };
+    let mut files = GenomeFiles::<FIQ> { genome, data_folder, saving_signal, file_name: String::new() };
     let mut requests = pin!(async {
         while responder.async_process_next(async |request: GenomeFileRequests| files.answer(request).await).await.is_ok() {}
         // Only `Stop`, or the end of the command channel, ends the worker. A worker that ends because nobody can send requests
@@ -143,10 +157,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
     /// The genome as the genome manager has it now
     async fn running_genome(&mut self) -> Result<GenomeStorageLite<FIQ>, GenomeFileError> {
         self.genome
-            .make_request_in_place(|_: &mut GenomeCopyQuestion| {}, |copy| copy.genome.take())
+            .make_request_in_place(|_: &mut GenomeCopyQuestion| {}, |copy| core::mem::replace(&mut copy.genome, Err(BrainAccess::Replacing)))
             .await
             .map_err(|_| GenomeFileError::EngineGone)?
-            .ok_or(GenomeFileError::EngineGone)
+            .map_err(|state| match state {
+                BrainAccess::NoBrain => GenomeFileError::NoGenome,
+                BrainAccess::Running | BrainAccess::Checking | BrainAccess::Replacing => GenomeFileError::GenomeLoading,
+            })
+    }
+
+    fn tell_saving(&self, is_saving: bool) {
+        if let Some(signal) = &self.saving_signal {
+            signal.notify(is_saving);
+        }
     }
 
     async fn save(&mut self, request: CreateSaveFeagiRequestMessage) -> Result<CreateSaveFeagiRequestMessageResponse, GenomeFileError> {
@@ -155,7 +178,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         if let Some(title) = request.genome_title {
             genome.set_title(title);
         }
-        write_genome_file(&target, &file_bytes(genome)?)?;
+        self.tell_saving(true);
+        let written = file_bytes(genome).and_then(|bytes| write_genome_file(&target, &bytes));
+        self.tell_saving(false);
+        written?;
         self.file_name = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(CreateSaveFeagiRequestMessageResponse { message: "Genome saved".to_string(), file_path: target.display().to_string() })
     }

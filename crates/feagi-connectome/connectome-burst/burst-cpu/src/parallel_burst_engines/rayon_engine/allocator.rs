@@ -454,7 +454,8 @@ mod reshaping {
     use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
     use connectome_basis::modulation::ModulatorListIndex;
     use burst_basis::connectome_reshaping::{
-        ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
+        ConnectomeReshapeError, ConnectomeReshapeResultantClear, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepClear,
+        ConnectomeReshapeStepCorticalAreaAdd,
         ConnectomeReshapeStepHandler, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
     };
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
@@ -472,6 +473,20 @@ mod reshaping {
     use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
     impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {}
+
+    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepClear, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+        async fn handle_reshape(
+            &mut self,
+            _step: ConnectomeReshapeStepClear,
+            data: &mut RayonConnectome<FIQ>,
+        ) -> Result<ConnectomeReshapeResultantClear, ConnectomeReshapeError<FIQ>> {
+            let structure = data.phase_3_visualization.change_counter();
+            *data = Default::default();
+            data.phase_3_visualization.follow(structure);
+            *self = Self::with_most_bytes(self.most_bytes());
+            Ok(ConnectomeReshapeResultantClear)
+        }
+    }
 
     //region Add Cortical Area
     /// Add Cortical Area

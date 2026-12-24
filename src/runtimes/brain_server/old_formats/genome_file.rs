@@ -49,6 +49,7 @@ impl WriteRefusal<GenomeFileError> for OldFormats {
         use GenomeFileError as E;
         let status = match error {
             E::EngineGone | E::CannotSave | E::CannotWriteFile => 500,
+            E::NoGenome | E::GenomeLoading => 409,
             E::NotImplemented => 501,
             E::FileNameNotAllowed | E::WouldOverwriteAnotherFile | E::NoDataFolder => 400,
         };
