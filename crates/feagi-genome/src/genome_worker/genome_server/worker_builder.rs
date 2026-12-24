@@ -37,6 +37,7 @@ pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     brain_summary: Option<BrainSummaryResponder>,
     genome_copies: Option<GenomeCopyResponder<FIQ>>,
     state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
+    file_state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
     saving_signal: Option<FeagiSignalListenerStd<bool>>,
     load_steps: Option<(LoadStepResponder<FIQ>, FeagiSignalNotifierStd<()>)>,
 }
@@ -51,6 +52,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
             brain_summary: None,
             genome_copies: None,
             state_signal: None,
+            file_state_signal: None,
             saving_signal: None,
             load_steps: None,
         }
@@ -80,6 +82,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
     /// Also tells whenever the brain can or can't be read and edited
     pub fn with_state_signal(mut self, state_signal: FeagiSignalNotifierStd<BrainAccess>) -> Self {
         self.state_signal = Some(state_signal);
+        self
+    }
+
+    /// The same, for the genome file worker. A signal has one listener, so it takes one of its own
+    pub fn with_file_state_signal(mut self, file_state_signal: FeagiSignalNotifierStd<BrainAccess>) -> Self {
+        self.file_state_signal = Some(file_state_signal);
         self
     }
 
@@ -141,11 +149,12 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         let brain_summary = self.brain_summary;
         let genome_copies = self.genome_copies;
         let state_signal = self.state_signal;
+        let file_state_signal = self.file_state_signal;
         let saving_signal = self.saving_signal;
         let load_steps = self.load_steps;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
         let handle = spawner.spawn_worker(move || {
-            let start = GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, saving_signal, load_steps };
+            let start = GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, file_state_signal, saving_signal, load_steps };
             run_genome_manager::<FIQ>(cmd_responder, responders, start)
         }).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))

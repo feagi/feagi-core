@@ -20,7 +20,7 @@ use feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
 const FILES_BUSY: &str = r#"{"error":"FilesBusy","message":"Other brain file requests are running. Try again when they are done. The brain is unchanged"}"#;
 const LOADING: &str = r#"{"error":"GenomeLoading","message":"A brain is being loaded. Try again when it is done"}"#;
-const NO_BRAIN: &str = r#"{"error":"NoGenome","message":"There is no brain, as the last load failed. Load a brain"}"#;
+const NO_BRAIN: &str = r#"{"error":"NoGenome","message":"There is no brain. Load a brain"}"#;
 
 pub(crate) struct BrainRefusals {
     changes: RefCell<FeagiSignalListenerStd<BrainAccess>>,
@@ -57,6 +57,8 @@ impl RestRefusals<GenomeFileRequestCategory> for BrainRefusals {
     fn refuse(&self, method: FeagiMessageEnum, request: &GenomeFileRequests) -> Option<(u16, &'static str)> {
         match request {
             GenomeFileRequests::ReadDownload(_) | GenomeFileRequests::CreateSave(_) => self.without_brain(method),
+            // Also taken when there is nothing left to drop
+            GenomeFileRequests::CreateReset(_) => self.without_brain(method).filter(|_| self.access.get() != BrainAccess::NoBrain),
             // The name is known without a brain
             GenomeFileRequests::ReadFileName(_) | GenomeFileRequests::Nothing => None,
             // A load brings a brain, so it passes in every state

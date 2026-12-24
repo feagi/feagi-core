@@ -11,6 +11,6 @@ pub enum BrainAccess {
     Checking,
     /// There is no brain yet, or the old one is replaced
     Replacing,
-    /// A load failed after the old brain was stopped
+    /// A load failed after the old brain was stopped, or the brain was reset
     NoBrain,
 }

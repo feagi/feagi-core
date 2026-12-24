@@ -9,7 +9,7 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 pub enum GenomeFileError {
     #[error("The neural engine doesn't answer any more, so there is no brain. Restart FEAGI")]
     EngineGone,
-    #[error("There is no brain, as the last load failed. Load a brain")]
+    #[error("There is no brain. Load a brain")]
     NoGenome,
     #[error("A brain is being loaded. Try again when it is done")]
     GenomeLoading,
@@ -101,10 +101,10 @@ define_request_message_category! {
         },
         "FileName": {
             path: "file_name",
-            description: "Get the name of the genome file of the last save, empty before one",
+            description: "Get the name of the genome file of the last save or upload",
             alloc_only: true,
             response: {
-                genome_file_name: String,
+                genome_file_name: Option<String>, "None without a brain, and before a save or an upload that named one",
             },
             error: GenomeFileError,
         },
@@ -129,6 +129,18 @@ define_request_message_category! {
                 brain_region_count: u32,
             },
             error: GenomeLoadError,
+        },
+        "Reset": {
+            path: "reset",
+            description: "Reset the genome to its default state, clearing all cortical areas and brain regions",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+            error: {
+                TransitionInProgress: "Another genome transition is in progress",
+                EngineGone: "The neural engine doesn't answer any more, so there is no brain. Restart FEAGI",
+            },
         },
         "Save": {
             path: "save",

@@ -278,17 +278,6 @@ define_request_message_category! {
                 message: String,
             },
         },
-        "Reset": {
-            path: "reset",
-            description: "Reset the genome to its default state, clearing all cortical areas and brain regions",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-            error: {
-                TransitionInProgress: "Another genome transition is in progress",
-            },
-        },
         "AmalgamationByFilename": {
             path: "amalgamation_by_filename",
             description: "Queue an amalgamation of an embedded default genome by name",

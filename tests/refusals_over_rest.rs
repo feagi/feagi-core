@@ -23,7 +23,7 @@ use feagi_genome::basis::cortical_mapping::MappingEnd;
 use feagi_genome::basis::error_words::{error_words, ErrorWords};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{MemoryAreaToForget, ModulatorUserInfo};
 use feagi_genome::genome_worker::genome_server::requests::categories::region::{RequiredRegionField, UnsupportedRegionField};
-use feagi_genome::genome_worker::genome_server::requests::categories::{
+use feagi_genome::genome_worker::genome_server::requests::categories::{genome_file, 
     burst_engine, connectome, cortical_area, genome, prelude, region, stub_errors,
 };
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
@@ -71,7 +71,7 @@ define_request_message_category! {
         "T31": { path: "t31", description: "Refused", response: { ok: bool, }, error: prelude::EditPlasticityFrozenFeagiRequestMessageError, },
         "T32": { path: "t32", description: "Refused", response: { ok: bool, }, error: prelude::DeleteMappingFeagiRequestMessageError, },
         "T33": { path: "t33", description: "Refused", response: { ok: bool, }, error: genome::CreateAmalgamationDestinationFeagiRequestMessageError, },
-        "T34": { path: "t34", description: "Refused", response: { ok: bool, }, error: genome::CreateResetFeagiRequestMessageError, },
+        "T34": { path: "t34", description: "Refused", response: { ok: bool, }, error: genome_file::CreateResetFeagiRequestMessageError, },
         "T35": { path: "t35", description: "Refused", response: { ok: bool, }, error: genome::CreateAmalgamationByFilenameFeagiRequestMessageError, },
         "T36": { path: "t36", description: "Refused", response: { ok: bool, }, error: prelude::WriteModulatorError, },
         "T37": { path: "t37", description: "Refused", response: { ok: bool, }, error: prelude::DeleteModulatorError, },
@@ -364,8 +364,9 @@ fn every_refusal() -> Vec<Refused> {
     add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending)));
     add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch)));
     add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented)));
-    add("t34", "genome::CreateResetFeagiRequestMessageError::TransitionInProgress", RefusalsResponses::ReadT34(Err(genome::CreateResetFeagiRequestMessageError::TransitionInProgress)));
-    add("t34", "genome::CreateResetFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT34(Err(genome::CreateResetFeagiRequestMessageError::NotImplemented)));
+    add("t34", "genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress)));
+    add("t34", "genome_file::CreateResetFeagiRequestMessageError::EngineGone", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::EngineGone)));
+    add("t34", "genome_file::CreateResetFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::NotImplemented)));
     add("t35", "genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName", RefusalsResponses::ReadT35(Err(genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName)));
     add("t35", "genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT35(Err(genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented)));
     add("t36", "prelude::WriteModulatorError::ModulatorNotFound", RefusalsResponses::ReadT36(Err(prelude::WriteModulatorError::ModulatorNotFound)));
