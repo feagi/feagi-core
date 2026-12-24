@@ -23,6 +23,7 @@ use serde::de::{DeserializeSeed, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use super::area_words;
+use super::old_leak::{asked_of_area, given, OldLeakBlock, RateLeakChange, OLD_LEAK};
 
 /// The requester of the genome's cortical areas, which the edits are sent on with
 pub type CorticalAreas = FeagiCategoryRequester<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>;
@@ -102,6 +103,8 @@ define_request_message_category! {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SentAreaEdit {
     cortical_id: CorticalIdentifierBase64,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    rate_modulated_leak: Option<Option<RateLeakChange>>,
     #[serde(flatten)]
     changes: CorticalAreaChanges,
     /// Every key that is not a setting. Must be the last field, as it takes whatever keys are left
@@ -113,6 +116,8 @@ pub struct SentAreaEdit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SentMultiAreaEdit {
     cortical_id_list: Vec<CorticalIdentifierBase64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    rate_modulated_leak: Option<Option<RateLeakChange>>,
     #[serde(flatten)]
     shared: CorticalAreaChanges,
     /// Every key that is not a setting, among them the IDs of the areas with changes of their own. Must be the last field
@@ -121,8 +126,10 @@ pub struct SentMultiAreaEdit {
 }
 
 /// The changes to only one area of a [`SentMultiAreaEdit`]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SentOwnChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    rate_modulated_leak: Option<Option<RateLeakChange>>,
     #[serde(flatten)]
     changes: CorticalAreaChanges,
     #[serde(flatten)]
@@ -160,6 +167,8 @@ pub struct SentProperties {
     cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<MappingRule>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     modulators: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rate_modulated_leak: Option<OldLeakBlock>,
 }
 
 /// A body as sent, read with every old name turned into the new one. A setting given under both is then there twice, and is refused
@@ -336,6 +345,7 @@ fn held_value(info: &CorticalAreaInfo, key: &str) -> Option<SentValue> {
         "properties" => Some(SentValue::Properties(SentProperties {
             cortical_mapping_dst: info.properties.cortical_mapping_dst.clone(),
             modulators: info.properties.modulators.clone(),
+            rate_modulated_leak: OldLeakBlock::of(info),
         })),
         "cortical_subtype" => text(&info.cortical_subtype),
         "encoding_type" => text(&info.encoding_type),
@@ -402,9 +412,9 @@ pub async fn answer(genome: &mut CorticalAreas, request: OldAreaEditRequests) ->
 }
 
 async fn edit_area(genome: &mut CorticalAreas, sent: SentAreaEdit) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
-    let SentAreaEdit { cortical_id, mut changes, others } = sent;
+    let SentAreaEdit { cortical_id, rate_modulated_leak, mut changes, others } = sent;
     // The area is only read if something may have to be left out. If it can't be read, the edit goes on as sent, and the genome says why
-    let read = others.iter().any(|(key, value)| !asks_nothing(key, value)) || gives_setting_of_some_kinds(&changes);
+    let read = others.iter().any(|(key, value)| !asks_nothing(key, value)) || gives_setting_of_some_kinds(&changes) || matches!(rate_modulated_leak, Some(Some(_)));
     let mut info = if read {
         let message = CreateCorticalAreaPropertiesFeagiRequestMessage::new(CorticalAreaIdOnly { cortical_id });
         genome.request(message).await.ok().and_then(Result::ok).map(|response| response.info)
@@ -418,7 +428,11 @@ async fn edit_area(genome: &mut CorticalAreas, sent: SentAreaEdit) -> Result<Cor
     if let Some(info) = &info {
         drop_held_settings(&mut changes, info);
     }
-    let others = refused_keys(others.iter(), info.as_ref().as_slice());
+    let mut others = refused_keys(others.iter(), info.as_ref().as_slice());
+    let blocks: Vec<_> = rate_modulated_leak.iter().collect();
+    if !take_old_leak(&blocks, info.as_ref(), None, &mut changes, &mut others) && others.0.is_empty() {
+        return Err(EditCorticalAreaFeagiRequestMessageError::InvalidInput);
+    }
     let edit = CorticalAreaEdit { cortical_id, changes, others };
     // The request only fails if the genome's worker is gone
     let response = genome.request(GenomeAreaEdit::new(edit)).await.map_err(|_| EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)?;
@@ -426,7 +440,7 @@ async fn edit_area(genome: &mut CorticalAreas, sent: SentAreaEdit) -> Result<Cor
 }
 
 async fn edit_areas(genome: &mut CorticalAreas, sent: SentMultiAreaEdit) -> Result<MultiCorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
-    let SentMultiAreaEdit { cortical_id_list, mut shared, others } = sent;
+    let SentMultiAreaEdit { cortical_id_list, rate_modulated_leak, mut shared, others } = sent;
     let (own_entries, shared_others): (Vec<_>, Vec<_>) =
         others.into_iter().partition(|(key, _)| cortical_id_list.iter().any(|id| id.as_str() == key.as_str()));
     let mut own: HashMap<String, Result<SentOwnChanges, Unread>> = own_entries
@@ -440,6 +454,8 @@ async fn edit_areas(genome: &mut CorticalAreas, sent: SentMultiAreaEdit) -> Resu
 
     let read = shared_others.iter().any(|(key, value)| !asks_nothing(key, value))
         || gives_setting_of_some_kinds(&shared)
+        || matches!(rate_modulated_leak, Some(Some(_)))
+        || own.values().flatten().any(|own| matches!(own.rate_modulated_leak, Some(Some(_))))
         || own.values().flatten().any(|own| own.others.iter().any(|(key, value)| !asks_nothing(key, value)) || gives_setting_of_some_kinds(&own.changes));
     let infos = if read {
         let message = CreateMultiCorticalAreaPropertiesFeagiRequestMessage::new(CorticalAreaIdList { cortical_id_list: cortical_id_list.clone() });
@@ -456,27 +472,67 @@ async fn edit_areas(genome: &mut CorticalAreas, sent: SentMultiAreaEdit) -> Resu
         }
     }
     leave_out_shared(&mut shared, &mut own, &cortical_id_list, &infos);
+    // Each area gets what the shared block and then its own make of the leak it has
+    if rate_modulated_leak.is_some() {
+        for id in &cortical_id_list {
+            own.entry(id.as_str().to_string()).or_insert_with(|| Ok(SentOwnChanges::default()));
+        }
+    }
 
     // A shared key is left out only if every listed area that exists holds it. The genome refuses the edit if one doesn't exist
     let listed: Vec<&CorticalAreaInfo> = cortical_id_list.iter().filter_map(|id| infos.get(id)).collect();
     let shared_refused = refused_keys(shared_others.iter().map(|(key, value)| (key, value)), &listed);
     let mut per_area_changes: HashMap<String, PerAreaEntry> =
         shared_refused.0.into_keys().map(|key| (key, PerAreaEntry::Other(Unread::Given))).collect();
+    let mut has_invalid_leak = false;
     for (key, entry) in own {
         let entry = match entry {
-            Ok(own) => {
+            Ok(mut own) => {
                 let info = infos.iter().find(|(id, _)| id.as_str() == key).map(|(_, info)| info);
-                let others = refused_keys(own.others.iter(), info.as_slice());
+                let mut others = refused_keys(own.others.iter(), info.as_slice());
+                let blocks: Vec<_> = rate_modulated_leak.iter().chain(&own.rate_modulated_leak).collect();
+                has_invalid_leak |= !take_old_leak(&blocks, info, Some(&shared), &mut own.changes, &mut others);
                 PerAreaEntry::Own(OwnCorticalAreaChanges { changes: own.changes, others })
             }
             Err(unread) => PerAreaEntry::Other(unread),
         };
         per_area_changes.insert(key, entry);
     }
+    // Another fault is what the genome names
+    if has_invalid_leak && !per_area_changes.values().any(has_fault) && cortical_id_list.iter().all(|id| infos.contains_key(id)) {
+        return Err(EditCorticalAreaFeagiRequestMessageError::InvalidInput);
+    }
 
     let edit = MultiCorticalAreaEdit { cortical_id_list, shared_changes: shared, per_area_changes };
     let response = genome.request(GenomeMultiAreaEdit::new(edit)).await.map_err(|_| EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)?;
     response.map(|response| response.result)
+}
+
+/// Puts what the old blocks ask of an area into its changes, and what of them is to be refused into the other keys. An edit that gives
+/// this leak under both names has the old one refused. False for a block that can't be read, whose name is not among the refused then
+fn take_old_leak(
+    blocks: &[&Option<RateLeakChange>],
+    info: Option<&CorticalAreaInfo>,
+    shared: Option<&CorticalAreaChanges>,
+    changes: &mut CorticalAreaChanges,
+    others: &mut UnknownKeys,
+) -> bool {
+    if !blocks.is_empty() && (changes.neuron_leak_homeostat.is_some() || shared.is_some_and(|shared| shared.neuron_leak_homeostat.is_some())) {
+        others.0.insert(OLD_LEAK.to_string(), Unread::Given);
+        return true;
+    }
+    let asked = asked_of_area(blocks, info);
+    others.0.extend(asked.refused.into_iter().map(|name| (name, Unread::Given)));
+    changes.neuron_leak_homeostat = changes.neuron_leak_homeostat.or(asked.change);
+    !asked.is_invalid
+}
+
+/// Whether the genome is sure to refuse the entry
+fn has_fault(entry: &PerAreaEntry) -> bool {
+    match entry {
+        PerAreaEntry::Own(own) => own.others.0.values().any(|value| *value == Unread::Given),
+        PerAreaEntry::Other(value) => *value == Unread::Given,
+    }
 }
 
 /// A shared setting that some of the areas don't have, and all of those hold already, is taken out of the shared changes and given to
@@ -499,7 +555,7 @@ fn leave_out_shared(
                             if infos.get(id).is_some_and(|info| !not_of_this_kind(info).contains(key)) {
                                 let entry = own
                                     .entry(id.as_str().to_string())
-                                    .or_insert_with(|| Ok(SentOwnChanges { changes: CorticalAreaChanges::default(), others: HashMap::new() }));
+                                    .or_insert_with(|| Ok(SentOwnChanges::default()));
                                 if let Ok(own) = entry {
                                     own.changes.$field = own.changes.$field.or(value);
                                 }

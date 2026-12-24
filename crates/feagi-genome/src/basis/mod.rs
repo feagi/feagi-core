@@ -11,5 +11,4 @@ pub mod cortical_area;
 pub mod cortical_unit;
 pub mod error_words;
 pub mod modulator;
-pub mod old_leak;
 pub mod cortical_neuron_arrangement;

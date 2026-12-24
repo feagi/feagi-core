@@ -95,6 +95,13 @@ fn a_genome_file_uploads_and_an_old_genome_is_refused() {
     let (status, reply) = call(address, "POST", "/v1/genome/upload/file", &file);
     assert_eq!(status, 200, "{reply}");
     assert_eq!(loaded(address)["genome_num"], 3);
+
+    // The old names are none of the genome's
+    for old in [r#""rate_modulated_leak":{"enabled":true}"#, r#""leak":0.5"#] {
+        let edit = format!(r#"{{"cortical_id":"X19fcG93ZXI=",{old}}}"#);
+        let (status, reply) = call(address, "PUT", "/v1/cortical_area/cortical_area", edit.as_bytes());
+        assert!(status == 400 && reply.contains("FieldsNotSupported"), "{old}: {reply}");
+    }
     block_on_thread(worker.stop()).expect("the brain server stops");
     worker.join().expect("the brain server did not panic");
 }

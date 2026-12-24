@@ -10,6 +10,7 @@ use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::cortical_unit::RequestError;
@@ -135,6 +136,12 @@ pub struct CorticalAreaInfo {
     pub neuron_refractory_period: u32,
     pub neuron_leak_coefficient: f64,
     pub neuron_leak_variability: f64,
+    /// Charge lost per burst by every neuron, besides the leak share. Left out for areas that can't have one, as memory areas
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neuron_constant_leak: Option<f64>,
+    /// The leak that adjusts itself. Left out if the area has none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neuron_leak_homeostat: Option<NeuronLeakHomeostat>,
     pub neuron_mp_charge_accumulation: bool,
     pub neuron_excitability: f64,
     pub neuron_burst_engine_active: bool,
@@ -500,48 +507,158 @@ fn given<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deseriali
     T::deserialize(deserializer).map(Some)
 }
 
-/// The old interface's `rate_modulated_leak` block. Each setting is missing (kept), null (its default) or a value
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct RateLeakChange {
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub enabled: Option<Option<bool>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub target_firing_per_burst: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub rate_ema_tau_bursts: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub gain: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_min: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_max: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub update_every_n_bursts: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub target_mode: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub arm_bursts: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub arm_tau_bursts: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub min_target_firing_per_burst: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub silent_neurons: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub update_rule: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_levels: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub counter_timeout_bursts: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_target: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_current_min: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_current_max: Option<Option<f32>>,
-    /// Settings that are not known, among them `arm_epoch`. Refused unless null
-    #[serde(flatten)]
-    pub others: UnknownKeys,
+/// The settings of the leak that adjusts itself, as [`LeakHomeostatSettings`] has them. `min` and `max` are shares from 0 to 1 for
+/// `Coefficient`, and currents of at least 0 for `Current`
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NeuronLeakHomeostat {
+    pub rule: LeakRule,
+    pub target: LeakTarget,
+    pub set_point: LeakSetPoint,
+    pub silent_neurons: SilentNeurons,
+    pub target_firing_per_burst: f64,
+    pub rate_ema_tau_bursts: f64,
+    pub gain: f64,
+    pub min: f64,
+    pub max: f64,
+    pub update_every_n_bursts: u32,
+    pub arm_bursts: u32,
+    /// Null for a quarter of `arm_bursts`
+    pub arm_tau_bursts: Option<f64>,
+    pub min_target_firing_per_burst: f64,
+    pub leak_levels: u32,
+    pub counter_timeout_bursts: u32,
+}
+
+impl From<LeakHomeostatSettings> for NeuronLeakHomeostat {
+    fn from(settings: LeakHomeostatSettings) -> Self {
+        Self {
+            rule: settings.rule,
+            target: settings.target,
+            set_point: settings.set_point,
+            silent_neurons: settings.silent_neurons,
+            target_firing_per_burst: settings.target_firing_per_burst.into(),
+            rate_ema_tau_bursts: settings.rate_ema_tau_bursts.into(),
+            gain: settings.gain.into(),
+            min: settings.min.into(),
+            max: settings.max.into(),
+            update_every_n_bursts: settings.update_every_n_bursts,
+            arm_bursts: settings.arm_bursts,
+            arm_tau_bursts: settings.arm_tau_bursts.map(f64::from),
+            min_target_firing_per_burst: settings.min_target_firing_per_burst.into(),
+            leak_levels: settings.leak_levels,
+            counter_timeout_bursts: settings.counter_timeout_bursts,
+        }
+    }
+}
+
+/// Rounded to the 32 bits the neuron model has
+impl From<NeuronLeakHomeostat> for LeakHomeostatSettings {
+    fn from(settings: NeuronLeakHomeostat) -> Self {
+        Self {
+            rule: settings.rule,
+            target: settings.target,
+            set_point: settings.set_point,
+            silent_neurons: settings.silent_neurons,
+            target_firing_per_burst: settings.target_firing_per_burst as f32,
+            rate_ema_tau_bursts: settings.rate_ema_tau_bursts as f32,
+            gain: settings.gain as f32,
+            min: settings.min as f32,
+            max: settings.max as f32,
+            update_every_n_bursts: settings.update_every_n_bursts,
+            arm_bursts: settings.arm_bursts,
+            arm_tau_bursts: settings.arm_tau_bursts.map(|tau| tau as f32),
+            min_target_firing_per_burst: settings.min_target_firing_per_burst as f32,
+            leak_levels: settings.leak_levels,
+            counter_timeout_bursts: settings.counter_timeout_bursts,
+        }
+    }
+}
+
+/// What to change of a [`NeuronLeakHomeostat`]. Only what is given changes. An area without one needs every setting but
+/// `arm_tau_bursts`, and another `target` needs `min` and `max`, as they are then of another unit
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NeuronLeakHomeostatChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<LeakRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<LeakTarget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_point: Option<LeakSetPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silent_neurons: Option<SilentNeurons>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_firing_per_burst: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_ema_tau_bursts: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gain: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub update_every_n_bursts: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub arm_bursts: Option<u32>,
+    /// Null takes it away
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub arm_tau_bursts: Option<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_target_firing_per_burst: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub leak_levels: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub counter_timeout_bursts: Option<u32>,
+}
+
+impl NeuronLeakHomeostatChanges {
+    /// The settings once these changes are made to those the area has. None if one that is needed is missing
+    pub fn applied_to(&self, now: Option<NeuronLeakHomeostat>) -> Option<NeuronLeakHomeostat> {
+        let target = self.target.or(now.map(|now| now.target))?;
+        let bounds = now.filter(|now| now.target == target);
+        Some(NeuronLeakHomeostat {
+            rule: self.rule.or(now.map(|now| now.rule))?,
+            target,
+            set_point: self.set_point.or(now.map(|now| now.set_point))?,
+            silent_neurons: self.silent_neurons.or(now.map(|now| now.silent_neurons))?,
+            target_firing_per_burst: self.target_firing_per_burst.or(now.map(|now| now.target_firing_per_burst))?,
+            rate_ema_tau_bursts: self.rate_ema_tau_bursts.or(now.map(|now| now.rate_ema_tau_bursts))?,
+            gain: self.gain.or(now.map(|now| now.gain))?,
+            min: self.min.or(bounds.map(|now| now.min))?,
+            max: self.max.or(bounds.map(|now| now.max))?,
+            update_every_n_bursts: self.update_every_n_bursts.or(now.map(|now| now.update_every_n_bursts))?,
+            arm_bursts: self.arm_bursts.or(now.map(|now| now.arm_bursts))?,
+            arm_tau_bursts: self.arm_tau_bursts.unwrap_or(now.and_then(|now| now.arm_tau_bursts)),
+            min_target_firing_per_burst: self.min_target_firing_per_burst.or(now.map(|now| now.min_target_firing_per_burst))?,
+            leak_levels: self.leak_levels.or(now.map(|now| now.leak_levels))?,
+            counter_timeout_bursts: self.counter_timeout_bursts.or(now.map(|now| now.counter_timeout_bursts))?,
+        })
+    }
+}
+
+/// Every setting given, whatever the area has
+impl From<NeuronLeakHomeostat> for NeuronLeakHomeostatChanges {
+    fn from(settings: NeuronLeakHomeostat) -> Self {
+        Self {
+            rule: Some(settings.rule),
+            target: Some(settings.target),
+            set_point: Some(settings.set_point),
+            silent_neurons: Some(settings.silent_neurons),
+            target_firing_per_burst: Some(settings.target_firing_per_burst),
+            rate_ema_tau_bursts: Some(settings.rate_ema_tau_bursts),
+            gain: Some(settings.gain),
+            min: Some(settings.min),
+            max: Some(settings.max),
+            update_every_n_bursts: Some(settings.update_every_n_bursts),
+            arm_bursts: Some(settings.arm_bursts),
+            arm_tau_bursts: Some(settings.arm_tau_bursts),
+            min_target_firing_per_burst: Some(settings.min_target_firing_per_burst),
+            leak_levels: Some(settings.leak_levels),
+            counter_timeout_bursts: Some(settings.counter_timeout_bursts),
+        }
+    }
 }
 
 /// The keys of [`CorticalAreaChanges`] that only a memory area has
@@ -554,7 +671,7 @@ pub const KEYS_NOT_OF_MEMORY_AREAS: [&str; 12] = [
     "firing_threshold_increment_y",
     "firing_threshold_increment_z",
     "neuron_constant_leak",
-    "rate_modulated_leak",
+    "neuron_leak_homeostat",
     "neuron_fire_threshold_increment",
     "neuron_leak_coefficient",
     "neuron_leak_variability",
@@ -642,10 +759,9 @@ pub struct CorticalAreaChanges {
     /// Charge lost per burst by every neuron, besides the leak share. 0 or more
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neuron_constant_leak: Option<f64>,
-    /// The self regulating leak, as the old interface wrote it. Only the given settings change, a null setting goes back to its default,
-    /// and null instead of the whole block takes it away
+    /// The leak that adjusts itself. Null switches it off
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub rate_modulated_leak: Option<Option<RateLeakChange>>,
+    pub neuron_leak_homeostat: Option<Option<NeuronLeakHomeostatChanges>>,
     /// Sensor areas only: whether the last frame stays while no new one arrives
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensory_hold_last_frame: Option<bool>,

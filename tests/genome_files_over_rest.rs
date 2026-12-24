@@ -261,6 +261,11 @@ fn edit_everything(address: SocketAddr) -> usize {
     edit(
         "PUT",
         "/v1/cortical_area/cortical_area",
+        json!({"cortical_id": to, "neuron_constant_leak": 0.5, "rate_modulated_leak": {"enabled": true, "gain": 0.3}}),
+    );
+    edit(
+        "PUT",
+        "/v1/cortical_area/cortical_area",
         json!({"cortical_id": from, "cortical_dimensions": {"x": 4, "y": 4, "z": 2}}),
     );
     edit(
