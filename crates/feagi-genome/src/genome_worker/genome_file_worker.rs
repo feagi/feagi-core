@@ -21,9 +21,12 @@ use crate::genome_worker::genome_server::requests::categories::genome_file::{
     GenomeFileError, GenomeLoadError, GenomeFileRequestCategory, GenomeFileRequests,
     GenomeFileResponses, ReadDownloadFeagiRequestMessageResponse, ReadDownloadRegionFeagiRequestMessageResponse, ReadFileNameFeagiRequestMessageResponse,
 };
+use core::cell::Cell;
 use core::convert::Infallible;
+use core::future::{poll_fn, Future};
+use core::pin::pin;
+use core::task::Poll;
 use core::marker::PhantomData;
-use core::ops::ControlFlow;
 use feagi_basis::feagi_error;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
@@ -46,8 +49,6 @@ use std::path::{Path, PathBuf};
 type Channels = FeagiRequestResponseChannelsAllocBackend;
 type FileResponder = FeagiCategoryResponder<GenomeFileRequestCategory, Channels>;
 type UploadResponder<Uploads> = FeagiCategoryResponder<<Uploads as UploadCalls>::Category, Channels>;
-/// How long the worker sleeps when no command or request is waiting. Bounds how late one is taken while idle
-const IDLE_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(1);
 
 /// The end of the name of a genome file
 const GENOME_FILE_EXTENSION: &str = "genome";
@@ -199,20 +200,93 @@ async fn run_genome_file_worker<FIQ: FeagiIndexQuantization, Uploads: UploadCall
     data_folder: Option<PathBuf>,
     saving_signal: Option<FeagiSignalNotifierStd<bool>>,
 ) {
-    let mut commands = FeagiWorkerCommandRouter::new(GenomeFileCommandHandler, commands);
-    let mut files = GenomeFiles::<FIQ> { genome, loading, data_folder, saving_signal, file_name: None, access: BrainAccess::Replacing };
-    // One request at a time, from either category. It looks, as the genome manager does with its categories, since waiting on
-    // one channel would leave the other. It runs until it is told to stop, also once nobody can send requests any more
-    loop {
-        let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
-            break;
-        };
-        busy |= responder.try_process_next(async |request: GenomeFileRequests| files.answer(request).await).await.is_ok();
-        busy |= uploads.try_process_next(async |request| files.upload::<Uploads>(request).await).await.is_ok();
-        if !busy {
-            std::thread::sleep(IDLE_POLL_INTERVAL);
+    let mut commands = pin!(FeagiWorkerCommandRouter::new(GenomeFileCommandHandler, commands).run_until_stopped());
+    // One request at a time, from either category: whichever takes one takes the files with it, and puts them back when it has
+    // answered. Only that one is polled meanwhile, so the other doesn't take a request, and `Stop` waits for a running load
+    let files = Cell::new(Some(GenomeFiles::<FIQ> { genome, loading, data_folder, saving_signal, file_name: None, access: BrainAccess::Replacing }));
+    let at_work = Cell::new(None::<Category>);
+    // Only `Stop`, or the end of the command channel, ends the worker. A worker that ends because nobody can send requests
+    // any more can miss a `Stop` published while its command responder is dropped, and the sender then waits forever
+    // (the TODO at the top of `feagi_worker.rs`)
+    let mut file_requests = pin!(async {
+        while responder
+            .async_process_next(async |request: GenomeFileRequests| {
+                let Some(mut taken) = files.take() else {
+                    return Recyclable::new_for_recycler();
+                };
+                at_work.set(Some(Category::Files));
+                let response = taken.answer(request).await;
+                files.set(Some(taken));
+                at_work.set(None);
+                response
+            })
+            .await
+            .is_ok()
+        {
+            // So that the other category and the commands get their turn
+            yield_once().await;
         }
-    }
+        core::future::pending::<()>().await;
+    });
+    let mut upload_requests = pin!(async {
+        while uploads
+            .async_process_next(async |request| {
+                let Some(mut taken) = files.take() else {
+                    return Recyclable::new_for_recycler();
+                };
+                at_work.set(Some(Category::Uploads));
+                let response = taken.upload::<Uploads>(request).await;
+                files.set(Some(taken));
+                at_work.set(None);
+                response
+            })
+            .await
+            .is_ok()
+        {
+            yield_once().await;
+        }
+        core::future::pending::<()>().await;
+    });
+    // The worker waits for a command or a request, whichever comes first, and the channel that has one wakes it
+    poll_fn(|context| {
+        match at_work.get() {
+            Some(Category::Files) => _ = file_requests.as_mut().poll(context),
+            Some(Category::Uploads) => _ = upload_requests.as_mut().poll(context),
+            None => {}
+        }
+        if at_work.get().is_none() {
+            _ = file_requests.as_mut().poll(context);
+        }
+        if at_work.get().is_none() {
+            _ = upload_requests.as_mut().poll(context);
+        }
+        if at_work.get().is_none() && commands.as_mut().poll(context).is_ready() {
+            return Poll::Ready(());
+        }
+        Poll::Pending
+    })
+    .await;
+}
+
+/// The two categories the worker answers
+#[derive(Clone, Copy)]
+enum Category {
+    Files,
+    Uploads,
+}
+
+/// Lets the others be polled once before going on
+async fn yield_once() {
+    let mut yielded = false;
+    poll_fn(|context| {
+        if core::mem::replace(&mut yielded, true) {
+            Poll::Ready(())
+        } else {
+            context.waker().wake_by_ref();
+            Poll::Pending
+        }
+    })
+    .await;
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
