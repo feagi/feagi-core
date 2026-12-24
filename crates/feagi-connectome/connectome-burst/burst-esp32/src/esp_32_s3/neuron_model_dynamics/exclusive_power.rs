@@ -1,6 +1,7 @@
-use super::{NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
+use super::{add_signals, NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
 use crate::esp_32_s3::neuron_block::NeuronMask;
 use crate::esp_32_s3::potential_loops::PotentialLoops;
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -31,5 +32,14 @@ where
         _cortical_properties: &NM::CorticalDataProperties,
     ) {
         PotentialLoops::add_inputs(potentials, sums, got_input, true);
+    }
+
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        _sums: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
+        _cortical_properties: &NM::CorticalDataProperties,
+    ) {
+        add_signals(potentials, signals);
     }
 }

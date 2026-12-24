@@ -1239,6 +1239,130 @@ fn arrays_the_vector_unit_cant_read_are_refused() {
     assert_eq!(connectome.check(), Err(S3ConnectomeError::NotAligned));
 }
 
+/// Two areas of 4 neurons that fire above 4. Those of the first keep their charge, those of the second don't
+fn one_area_keeps_its_charge(random: &mut Random) -> Both {
+    let areas = [true, false].map(|is_accumulating_charge| {
+        let mut properties = legacy_properties(random);
+        properties.cortical_properties = NMFeagiLegacyDataCorticalProperties {
+            refractory_period: Period::new(0.0),
+            firing_threshold: Potential::new(4.0),
+            leak_coefficient: Potential::QUANT_ZERO,
+            firing_threshold_limit: Potential::QUANT_ZERO,
+            excitability: Potential::new(1.0),
+            consecutive_fire_count_max: 0,
+            is_accumulating_charge,
+            ..properties.cortical_properties
+        };
+        (legacy(properties, [4, 1, 1, 1], 0.0), 4)
+    });
+    Both::new(&areas, &[], 0)
+}
+
+fn signals(signals: &[(usize, f32)]) -> Vec<NeuronSignal<Fiq>> {
+    let signal = |&(neuron, potential)| NeuronSignal {
+        neuron: Neuron::quant_from_usize_unchecked(neuron),
+        potential,
+    };
+    signals.iter().map(signal).collect()
+}
+
+/// A neuron that keeps its charge leaves out what adds up to less than nothing, not each signal below zero
+#[test]
+fn the_signals_of_a_neuron_add_up_before_they_are_judged() {
+    let random = &mut Random(11);
+    let mut both = one_area_keeps_its_charge(random);
+    // Adds up to 2, to less than nothing and to nothing, and one without input
+    both.input(0, &signals(&[(0, 5.0), (1, 1.0), (2, 0.5), (0, -3.0), (1, -2.0), (2, -0.5)]));
+    let neurons = &both.s3.connectome.neurons;
+    let held: Vec<f32> = neurons.potentials[..4].iter().map(|potential| potential.quant_to_f32()).collect();
+    assert_eq!(held, [2.0, 0.0, 0.0, 0.0]);
+    let got_input: Vec<usize> = neurons.got_input[0].neurons().collect();
+    assert_eq!(got_input, [0, 1, 2]);
+
+    let mut fires = 0;
+    for burst in 0..5000 {
+        for index in 0..2 {
+            let of_this_burst: Vec<(usize, f32)> = (0..random.below(20))
+                .map(|_| (random.below(4), random.pick(&[1.0, 0.3, 0.7, 0.1, 0.0, -0.1, -0.3, -0.7, -2.0])))
+                .collect();
+            both.input(index, &signals(&of_this_burst));
+        }
+        assert!(both.s3.connectome.neurons.sums.iter().all(|sum| *sum == Potential::QUANT_ZERO));
+        both.compare_charges(&format!("before burst {burst}"));
+        fires += both.burst(&format!("burst {burst}"));
+    }
+    assert!(fires > 500, "only {fires} fires");
+}
+
+/// Each call is judged by itself, so +5 and then -3 leave 5 in a neuron that keeps its charge
+#[test]
+fn two_calls_for_an_area_in_a_burst_are_judged_apart() {
+    let mut both = one_area_keeps_its_charge(&mut Random(12));
+    for index in 0..2 {
+        both.input(index, &signals(&[(0, 5.0), (1, 1.0), (2, -3.0), (3, 1.0), (3, -2.0)]));
+        both.input(index, &signals(&[(0, -3.0), (1, 1.0), (1, -0.5), (2, 5.0), (3, 0.25)]));
+    }
+    let held = |both: &Both, index| -> Vec<f32> {
+        let neurons = &both.s3.connectome.neurons;
+        let area = &neurons.table_cortical[area(index)];
+        neurons.potentials[area.potentials()][..4]
+            .iter()
+            .map(|potential| potential.quant_to_f32())
+            .collect()
+    };
+    assert_eq!(held(&both, 0), [5.0, 1.5, 5.0, 0.25]);
+    assert_eq!(held(&both, 1), [2.0, 1.5, 2.0, -0.75]);
+    both.compare_charges("after two calls");
+    assert!(both.burst("the burst after two calls") > 0);
+    both.compare_charges("after the burst");
+}
+
+/// Sums that leave the range of `f32`, or aren't a number, come to the same on both engines, whatever the order
+#[test]
+fn signals_at_the_limit_of_f32_count_as_on_burst_cpu() {
+    const MAX: f32 = f32::MAX;
+    const INFINITY: f32 = f32::INFINITY;
+    let extremes = [
+        MAX,
+        -MAX,
+        INFINITY,
+        -INFINITY,
+        f32::NAN,
+        f32::MIN_POSITIVE,
+        -f32::MIN_POSITIVE,
+        1.0,
+        -1.0,
+        0.0,
+    ];
+    let random = &mut Random(13);
+    let mut cases = vec![
+        vec![MAX, MAX, -MAX],
+        vec![MAX, -MAX, MAX],
+        vec![-MAX, -MAX, MAX],
+        vec![INFINITY, -INFINITY],
+        vec![f32::NAN, 1.0],
+    ];
+    cases.extend((0..500).map(|_| (0..1 + random.below(5)).map(|_| random.pick(&extremes)).collect()));
+    for case in cases {
+        let mut both = one_area_keeps_its_charge(random);
+        let of_a_neuron: Vec<(usize, f32)> = case.iter().map(|potential| (1, *potential)).collect();
+        for call in 0..2 {
+            for index in 0..2 {
+                both.input(index, &signals(&of_a_neuron));
+            }
+            both.compare_charges(&format!("{case:?}, call {call}"));
+        }
+        for burst in 0..3 {
+            both.burst(&format!("{case:?}, burst {burst}"));
+            both.compare_charges(&format!("{case:?}, after burst {burst}"));
+        }
+        assert!(
+            both.s3.connectome.neurons.sums.iter().all(|sum| *sum == Potential::QUANT_ZERO),
+            "{case:?}"
+        );
+    }
+}
+
 #[test]
 fn input_for_what_isnt_there_is_refused() {
     let areas = [(plain_area(&mut Random(4)), 4)];
