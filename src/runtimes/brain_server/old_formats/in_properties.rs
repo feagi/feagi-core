@@ -1,4 +1,6 @@
 //! Writes an area as its message does, with one more block inside its `properties`
+//!
+//! Serde writes a struct with a flattened field as a map, which is refused here. The area message must have no such field
 
 use serde::Serialize;
 use serde::ser::{Error, Impossible, SerializeStruct, Serializer};
