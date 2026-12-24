@@ -106,7 +106,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             .ok_or(ConnectomeReshapeError::UnknownFailure)?;
         mapping.delay = delay;
         mapping.properties = parameters.axon_bundle_properties;
-        mapping.scratch = parameters.axon_bundle_scratch;
+        mapping.engine_state = Default::default();
         Ok(ConnectomeReshapeResultantLearnedMappingSettingsReplace)
     }
 }

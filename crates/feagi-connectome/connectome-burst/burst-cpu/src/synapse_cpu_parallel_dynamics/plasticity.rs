@@ -3,15 +3,58 @@
 
 use crate::modulator_dynamics::MappingModulation;
 use crate::spike_train::fired_within;
-use crate::synapse_cpu_parallel_dynamics::SynapseCPUParallelDynamics;
+use crate::synapse_cpu_parallel_dynamics::{SynapseCPUBundleState, SynapseCPUParallelDynamics};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    BurstLearning, SMV2VPlasticDataAxonBundleScratch, SMV2VPlasticDefinition,
-};
-use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDefinition;
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+
+/// What the synapses of an axon bundle do in a burst
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BurstLearning {
+    /// Nothing, not even their traces change
+    #[default]
+    Rests,
+    /// Their traces change, their weights don't
+    TracesOnly,
+    Reward,
+    Punishment,
+}
+
+/// What this engine works out from the settings of a plastic axon bundle for the burst it runs, anew in every burst
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlasticBundleState<Weight> {
+    pub learning: BurstLearning,
+    /// What is left of a trace after this burst
+    pub trace_decay: Weight,
+    /// Learning rate and signal together
+    pub scale: Weight,
+    pub step_up: Weight,
+    pub step_down: Weight,
+    /// What the trace goes down by if only one end fired: 1 or 0
+    pub apart: Weight,
+    /// Raising a weight stops here. Infinity for no limit
+    pub max_weight: Weight,
+    /// Times what a synapse passes on: -1 for inhibitory synapses, else 1
+    pub sign: Weight,
+}
+
+impl<Weight: QuantizedDecimalUnwrappedTrait> Default for PlasticBundleState<Weight> {
+    fn default() -> Self {
+        let zero = Weight::QUANT_ZERO;
+        Self {
+            learning: BurstLearning::Rests,
+            trace_decay: zero,
+            scale: zero,
+            step_up: zero,
+            step_down: zero,
+            apart: zero,
+            max_weight: zero,
+            sign: zero,
+        }
+    }
+}
 
 /// What decides if and how strongly an axon bundle learns in a burst, apart from its own data
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,7 +69,7 @@ pub struct AxonBundleLearningInputs {
 pub trait LearningSynapseCPUParallelDynamics<FIQ, SM>: SynapseCPUParallelDynamics<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: SynapseV2VModelDefinition,
+    SM: SynapseCPUBundleState,
 {
     /// Called per axon bundle and burst, after `process_model_axon_bundle_dynamics`
     fn prepare_model_learning(
@@ -34,12 +77,14 @@ where
         axon_bundle_properties: &SM::AxonBundleDataProperties,
         axon_bundle_internal: &SM::AxonBundleDataInternal,
         axon_bundle_scratch: &mut SM::AxonBundleDataScratch,
+        bundle_state: &mut SM::BundleState,
     );
 
     /// What the synapses of a prepared axon bundle do in this burst, and if their weights change only while both ends fired
     fn burst_learning(
         axon_bundle_properties: &SM::AxonBundleDataProperties,
         axon_bundle_scratch: &SM::AxonBundleDataScratch,
+        bundle_state: &SM::BundleState,
     ) -> (BurstLearning, bool);
 
     /// Called per synapse of an axon bundle that doesn't rest in this burst, no matter if its source neuron fired. Runs after
@@ -49,6 +94,7 @@ where
         destination: SpikeTrain<'_>,
         axon_bundle_properties: &SM::AxonBundleDataProperties,
         axon_bundle_scratch: &SM::AxonBundleDataScratch,
+        bundle_state: &SM::BundleState,
         synapse_internal: &mut SM::SynapseDataInternal,
     );
 }
@@ -79,7 +125,7 @@ pub trait BurstSignal {
     const CHANGES_WEIGHTS: bool;
 
     /// What is added to a weight whose synapse has this trace, which isn't 0
-    fn change<SM: SMV2VPlasticDefinition>(scratch: &SMV2VPlasticDataAxonBundleScratch<SM>, trace: SM::Weight) -> SM::Weight;
+    fn change<SM: SMV2VPlasticDefinition>(state: &PlasticBundleState<SM::Weight>, trace: SM::Weight) -> SM::Weight;
 }
 
 /// No signal. Not the same as a change of 0, which brings down a weight that is above the limit
@@ -93,7 +139,7 @@ impl BurstSignal for TracesOnly {
     const CHANGES_WEIGHTS: bool = false;
 
     #[inline]
-    fn change<SM: SMV2VPlasticDefinition>(_scratch: &SMV2VPlasticDataAxonBundleScratch<SM>, _trace: SM::Weight) -> SM::Weight {
+    fn change<SM: SMV2VPlasticDefinition>(_state: &PlasticBundleState<SM::Weight>, _trace: SM::Weight) -> SM::Weight {
         SM::Weight::QUANT_ZERO
     }
 }
@@ -102,11 +148,11 @@ impl BurstSignal for Rewarded {
     const CHANGES_WEIGHTS: bool = true;
 
     #[inline]
-    fn change<SM: SMV2VPlasticDefinition>(scratch: &SMV2VPlasticDataAxonBundleScratch<SM>, trace: SM::Weight) -> SM::Weight {
+    fn change<SM: SMV2VPlasticDefinition>(state: &PlasticBundleState<SM::Weight>, trace: SM::Weight) -> SM::Weight {
         if trace > SM::Weight::QUANT_ZERO {
-            scratch.scale * trace * scratch.step_up
+            state.scale * trace * state.step_up
         } else {
-            scratch.scale * trace * scratch.step_down
+            state.scale * trace * state.step_down
         }
     }
 }
@@ -115,9 +161,9 @@ impl BurstSignal for Punished {
     const CHANGES_WEIGHTS: bool = true;
 
     #[inline]
-    fn change<SM: SMV2VPlasticDefinition>(scratch: &SMV2VPlasticDataAxonBundleScratch<SM>, trace: SM::Weight) -> SM::Weight {
+    fn change<SM: SMV2VPlasticDefinition>(state: &PlasticBundleState<SM::Weight>, trace: SM::Weight) -> SM::Weight {
         if trace > SM::Weight::QUANT_ZERO {
-            scratch.scale * trace * scratch.step_down
+            state.scale * trace * state.step_down
         } else {
             // Both are below 0, so this would raise the weight. Punishment never does
             SM::Weight::QUANT_ZERO
@@ -150,8 +196,8 @@ pub fn is_covered_by(window: PlasticityWindow, bursts_recorded: u32) -> bool {
 
 /// This burst's numbers from checked settings; `signal` scales every change (1 unrewarded, below 0 punishment, 0 traces only).
 /// None if the synapses must not learn, or signal and both steps are 0.
-pub fn start_burst<SM: SMV2VPlasticDefinition>(
-    scratch: &mut SMV2VPlasticDataAxonBundleScratch<SM>,
+pub fn start_burst<Weight: QuantizedDecimalUnwrappedTrait>(
+    state: &mut PlasticBundleState<Weight>,
     rule: &PlasticityRuleSettings,
     signal: Option<f32>,
 ) {
@@ -161,17 +207,17 @@ pub fn start_burst<SM: SMV2VPlasticDefinition>(
         // some, so the same brain would learn slightly differently on each
         bursts => libm::expf(-1.0 / bursts as f32),
     };
-    let step_down = SM::Weight::from_quantized_unsigned_integer(step_size(rule.constant, rule.ltd_multiplier));
+    let step_down = Weight::from_quantized_unsigned_integer(step_size(rule.constant, rule.ltd_multiplier));
     let weakens_apart =
-        rule.one_sided_firing == OneSidedFiring::Weakens && step_down > SM::Weight::QUANT_ZERO && !rule.is_associative;
-    scratch.trace_decay = SM::Weight::from_quantization(trace_decay);
-    scratch.step_up = weight_of_new_synapse(rule);
-    scratch.step_down = step_down;
-    scratch.apart = if weakens_apart { SM::Weight::QUANT_ONE } else { SM::Weight::QUANT_ZERO };
-    scratch.max_weight = SM::Weight::from_quantization(rule.max_weight.unwrap_or(f32::INFINITY));
+        rule.one_sided_firing == OneSidedFiring::Weakens && step_down > Weight::QUANT_ZERO && !rule.is_associative;
+    state.trace_decay = Weight::from_quantization(trace_decay);
+    state.step_up = weight_of_new_synapse(rule);
+    state.step_down = step_down;
+    state.apart = if weakens_apart { Weight::QUANT_ONE } else { Weight::QUANT_ZERO };
+    state.max_weight = Weight::from_quantization(rule.max_weight.unwrap_or(f32::INFINITY));
 
-    let has_steps = scratch.step_up != SM::Weight::QUANT_ZERO || scratch.step_down != SM::Weight::QUANT_ZERO;
-    scratch.learning = match signal {
+    let has_steps = state.step_up != Weight::QUANT_ZERO || state.step_down != Weight::QUANT_ZERO;
+    state.learning = match signal {
         None => BurstLearning::Rests,
         Some(signal) if !has_steps && signal == 0.0 => BurstLearning::Rests,
         Some(signal) if signal > 0.0 => BurstLearning::Reward,
@@ -179,7 +225,7 @@ pub fn start_burst<SM: SMV2VPlasticDefinition>(
         Some(_) => BurstLearning::TracesOnly,
     };
     // Multiplied before the conversion, as the other order rounds differently
-    scratch.scale = SM::Weight::from_quantization(rule.learning_rate * signal.unwrap_or(0.0));
+    state.scale = Weight::from_quantization(rule.learning_rate * signal.unwrap_or(0.0));
 }
 
 //endregion
@@ -231,14 +277,14 @@ impl LearningResult {
 /// The calculation order matches the previous engine; another order rounds differently.
 #[inline]
 pub fn learn_synapse<SM: SMV2VPlasticDefinition, P: PairRule, S: BurstSignal>(
-    scratch: &SMV2VPlasticDataAxonBundleScratch<SM>,
+    state: &PlasticBundleState<SM::Weight>,
     synapse: &mut SynapseLearning<SM::Weight>,
     ends: FiredInWindow,
 ) -> LearningResult {
-    let mut trace = synapse.trace * scratch.trace_decay;
+    let mut trace = synapse.trace * state.trace_decay;
     match ends {
         FiredInWindow::Both => trace += SM::Weight::QUANT_ONE,
-        FiredInWindow::OnlyOne => trace -= scratch.apart,
+        FiredInWindow::OnlyOne => trace -= state.apart,
         FiredInWindow::Neither => {}
     }
     synapse.trace = trace;
@@ -248,13 +294,13 @@ pub fn learn_synapse<SM: SMV2VPlasticDefinition, P: PairRule, S: BurstSignal>(
         return LearningResult::NONE;
     }
 
-    let change = S::change(scratch, trace);
+    let change = S::change::<SM>(state, trace);
     let before = synapse.weight;
     let mut weight = before + change;
     // Applies to a change of 0 too, which brings down a weight that was set above the limit
     if change >= SM::Weight::QUANT_ZERO {
-        if weight > scratch.max_weight {
-            weight = scratch.max_weight;
+        if weight > state.max_weight {
+            weight = state.max_weight;
         }
     } else if weight < SM::Weight::QUANT_ZERO {
         weight = SM::Weight::QUANT_ZERO;

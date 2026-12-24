@@ -111,7 +111,6 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             delay,
             place,
             parameters.axon_bundle_properties,
-            parameters.axon_bundle_scratch,
             most_links,
             source_slots,
             destination_slots,
