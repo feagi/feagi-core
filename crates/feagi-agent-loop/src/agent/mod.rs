@@ -3,34 +3,31 @@
 
 mod motors;
 mod sensors;
+mod state;
 pub use sensors::ValueShape;
 
-use crate::connection::{Connection, ConnectionError};
-use crate::frames::{BrainHeader, BrainState, FrameError, SENSOR_HEADER_BYTES};
-use crate::motor_gate::{MotorGate, Slot};
-use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
+use crate::connection::{ConnectionError, Node, Registered};
+use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
+use crate::motor_gate::MotorGate;
+use crate::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::safe_stop::SafeStop;
+use core::future::{poll_fn, Future};
+use core::ops::ControlFlow;
+use core::pin::pin;
+use core::task::Poll;
 use core::time::Duration;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
+use state::AgentLoop;
 use std::time::Instant;
 
 /// How long [`FeagiAgent::next_event`] sleeps between looking for a brain frame
 const POLL_INTERVAL: Duration = Duration::from_micros(500);
-
-/// The connection is silent after this many bursts without a brain frame, but not before [`MIN_SILENCE`]
-const SILENT_AFTER_BURSTS: u32 = 5;
-const MIN_SILENCE: Duration = Duration::from_millis(250);
-
-/// For the first brain frame, as only it says how long a burst takes
-const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// How long a silent connection is kept, in case the brain was only busy
-const KEPT_WHILE_SILENT: Duration = Duration::from_secs(2);
-
-const TIME_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(250);
 
 //region Events
 
@@ -246,38 +243,9 @@ pub struct FeagiAgent {
     zenoh_config: ZenohConfiguration,
     agent_id: FeagiAgentIdentifier,
     requests: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
-    units: Vec<UnitState>,
-    link: Link,
-    last_sequence: u32,
-    frame_buffer: Vec<u8>,
-    motor_rate_hz: Option<f32>,
-    /// The number of the Death area in the frames of this registration
-    death_number: Option<u16>,
-    /// Servos and step motors pass it. Temporary, see [`crate::motor_gate`]
-    gate: MotorGate<Vec<Slot>>,
-    /// Where each unit's areas begin in the gate
-    motor_slots: Vec<Vec<usize>>,
-    started: Instant,
-}
-
-#[allow(clippy::large_enum_variant)] // There is one per agent
-enum Link {
-    /// Tries again from then on, or never
-    Down { next_attempt: Option<Instant> },
-    Up {
-        connection: Connection,
-        last_frame: Instant,
-        silent_after: Duration,
-        told: Told,
-    },
-}
-
-/// What was last said about a connection
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Told {
-    Running,
-    Paused,
-    Silent,
+    state: AgentLoop,
+    /// Made at the first attempt, and again after it ended
+    node: Option<Node>,
 }
 
 impl FeagiAgent {
@@ -300,47 +268,39 @@ impl FeagiAgent {
             .collect::<Result<Vec<_>, _>>()?;
         let (slots, motor_slots) = motors::gate_slots(&units, &requests);
         Ok(Self {
-            gate: MotorGate::new(slots),
-            motor_slots,
-            started: Instant::now(),
             zenoh_config,
             agent_id,
             requests,
-            units,
-            link: Link::Down {
-                next_attempt: Some(Instant::now()),
-            },
-            last_sequence: 0,
-            frame_buffer: vec![0; max_bytes],
-            motor_rate_hz: None,
-            death_number: None,
+            state: AgentLoop::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
+            node: None,
         })
     }
 
     pub fn is_connected(&self) -> bool {
-        matches!(
-            self.link,
-            Link::Up {
-                told: Told::Running | Told::Paused,
-                ..
-            }
-        )
+        self.state.is_connected()
     }
 
     /// Ends the wait after [`LostReason::Replaced`]. This agent then replaces the other one
     pub fn connect_again(&mut self) {
-        if let Link::Down {
-            next_attempt: next_attempt @ None,
-        } = &mut self.link
-        {
-            *next_attempt = Some(Instant::now());
-        }
+        self.state.connect_again(Instant::now());
     }
 
     /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
     /// refuses more than its burst rate
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
-        self.motor_rate_hz = motor_rate_hz;
+        self.state.motor_rate_hz = motor_rate_hz;
+    }
+
+    /// Connects to the network now, if the agent isn't on it, and waits for that. It doesn't look for a brain.
+    ///
+    /// A program that uses [`Self::next_event_until`] on a runtime with only one thread has to call this before the
+    /// runtime starts: Zenoh panics when it connects on such a thread. Others need not call it. After the network
+    /// ended by itself, the next attempt connects again, which panics on such a runtime too
+    pub fn open_network(&mut self) -> Result<(), ConnectionError> {
+        if self.node.is_none() {
+            self.node = Some(Node::open(self.zenoh_config.clone())?);
+        }
+        Ok(())
     }
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
@@ -348,7 +308,11 @@ impl FeagiAgent {
     pub fn next_event(&mut self, wait: Duration) -> AgentEvent {
         let end = Instant::now() + wait;
         loop {
-            if let Some(event) = self.try_next_event() {
+            let now = Instant::now();
+            if self.state.attempt_is_due(now) {
+                return self.connect();
+            }
+            if let Some(event) = self.try_next_event(now) {
                 return event;
             }
             let remaining = end.saturating_duration_since(Instant::now());
@@ -359,146 +323,200 @@ impl FeagiAgent {
         }
     }
 
-    fn try_next_event(&mut self) -> Option<AgentEvent> {
-        let now = Instant::now();
-        let Link::Up {
-            connection,
-            last_frame,
-            silent_after,
-            told,
-        } = &mut self.link
-        else {
-            return self.try_connect(now);
-        };
-
-        let units = &mut self.units;
-        let death_number = self.death_number;
-        let read = connection.read_next(|header, areas| {
-            let mut is_dead = false;
-            if header.state == BrainState::Running {
-                units.iter_mut().for_each(|unit| unit.read_burst(areas.clone()));
-                // Areas that didn't fire are not in a frame
-                is_dead = areas.clone().any(|area| Some(area.number) == death_number);
+    /// Like [`Self::next_event`], without blocking the thread while it waits. `sleep` is the timer of the program's
+    /// runtime, such as `tokio::time::sleep`: it gives a future that ends after the time it gets. The agent asks for
+    /// one that ends when it has something to do, so a lost brain is noticed during a long `wait` as well.
+    ///
+    /// The future may be dropped at any time: no brain frame is lost, and an attempt to connect starts anew.
+    /// Connecting to the network still blocks, see [`Self::open_network`]
+    pub async fn next_event_until<Sleep, Wait>(&mut self, wait: Duration, mut sleep: Sleep) -> AgentEvent
+    where
+        Sleep: FnMut(Duration) -> Wait,
+        Wait: Future<Output = ()>,
+    {
+        let end = Instant::now() + wait;
+        loop {
+            let now = Instant::now();
+            if self.state.attempt_is_due(now) {
+                return self.connect_without_blocking().await;
             }
-            (header, is_dead)
-        });
-        match read {
-            Ok(Some((header, is_dead))) => {
-                *last_frame = now;
-                *silent_after = silence_of(&header, self.motor_rate_hz);
-                match header.state {
-                    BrainState::Running => {
-                        *told = Told::Running;
-                        self.pass_gate();
-                        Some(AgentEvent::Burst(BurstReport {
-                            burst: header.burst,
-                            newest_sensor_frame: header.newest_sensor_frame,
-                            refused: header.refused,
-                            is_dead,
-                            burst_period_us: header.microseconds_between_bursts,
-                        }))
-                    }
-                    BrainState::Replaced => Some(self.lose(LostReason::Replaced)),
-                    BrainState::Stopping => Some(self.lose(LostReason::BrainStopping)),
-                    BrainState::AreasChanged => Some(self.lose(LostReason::AreasChanged)),
-                    BrainState::Paused | BrainState::Unknown => {
-                        self.gate.end_moves();
-                        (core::mem::replace(told, Told::Paused) != Told::Paused).then_some(AgentEvent::Paused)
-                    }
-                }
+            if let Some(event) = self.try_next_event(now) {
+                return event;
             }
-            Ok(None) => {
-                let silence = now.saturating_duration_since(*last_frame);
-                if *told != Told::Silent && silence >= *silent_after {
-                    *told = Told::Silent;
-                    self.gate.clear();
-                    return Some(AgentEvent::Lost(LostReason::Silence));
-                }
-                if *told == Told::Silent && silence >= *silent_after + KEPT_WHILE_SILENT {
-                    self.disconnect(Some(now));
-                }
-                None
+            let now = Instant::now();
+            if now >= end {
+                return AgentEvent::Nothing;
             }
-            Err(_) => {
-                let was_told = *told == Told::Silent;
-                let event = self.lose(LostReason::Silence);
-                (!was_told).then_some(event)
+            let wake_at = self.state.wake_at().map_or(end, |at| at.min(end));
+            let timer = sleep(wake_at.saturating_duration_since(now));
+            // Without a registration, what arrives is of no use
+            let Some(node) = self.node.as_ref().filter(|_| self.state.is_registered()) else {
+                timer.await;
+                continue;
+            };
+            let mut frame = pin!(FeagiChannelReceiver::async_recv_ref(node.brain_frames()));
+            let mut timer = pin!(timer);
+            let state = &mut self.state;
+            // No await between taking a frame and giving its event, or a dropped future would lose it
+            let event = poll_fn(|context| {
+                if let Poll::Ready(received) = frame.as_mut().poll(context) {
+                    // A closed channel is seen at the next look
+                    let event = match &received {
+                        Ok(item) => item
+                            .0
+                            .as_ref()
+                            .and_then(|sample| state.on_frame(&sample.payload, Instant::now()).break_value()),
+                        Err(_) => None,
+                    };
+                    return Poll::Ready(event.flatten());
+                }
+                timer.as_mut().poll(context).map(|()| None)
+            })
+            .await;
+            if let Some(event) = event {
+                return event;
             }
         }
     }
 
-    fn try_connect(&mut self, now: Instant) -> Option<AgentEvent> {
-        if !matches!(self.link, Link::Down { next_attempt: Some(at) } if now >= at) {
+    /// What there is to say without waiting and without connecting
+    fn try_next_event(&mut self, now: Instant) -> Option<AgentEvent> {
+        if !self.state.is_registered() {
             return None;
         }
-        match Connection::open_with_motor_rate(
-            self.zenoh_config.clone(),
-            &self.agent_id,
-            &self.requests,
-            &StimulatedAreas::new(),
-            self.motor_rate_hz,
-        ) {
-            Ok(connection) => {
-                self.take_over(connection.registration().clone());
-                self.gate.clear();
-                self.link = Link::Up {
-                    connection,
-                    last_frame: Instant::now(),
-                    silent_after: FIRST_FRAME_TIMEOUT,
-                    told: Told::Running,
-                };
-                Some(AgentEvent::Connected)
+        let node = self.node.as_ref()?;
+        loop {
+            match FeagiChannelReceiver::try_recv_ref(node.brain_frames()) {
+                Ok(item) => {
+                    let Some(sample) = &item.0 else { continue };
+                    if let ControlFlow::Break(event) = self.state.on_frame(&sample.payload, now) {
+                        return event;
+                    }
+                }
+                Err(FeagiChannelReceiveError::ChannelClosed) => break,
+                Err(_) => return self.state.on_time(now),
+            }
+        }
+        self.node = None;
+        self.state.network_ended(now)
+    }
+
+    fn connect(&mut self) -> AgentEvent {
+        if let Err(error) = self.open_network() {
+            return self.not_connected(error);
+        }
+        let outcome = block_on_thread(self.register());
+        self.finish_attempt(outcome)
+    }
+
+    async fn connect_without_blocking(&mut self) -> AgentEvent {
+        if let Err(error) = self.open_network() {
+            return self.not_connected(error);
+        }
+        let outcome = self.register().await;
+        self.finish_attempt(outcome)
+    }
+
+    async fn register(&mut self) -> Result<Registered, ConnectionError> {
+        let node = self.node.as_mut().expect("the network was opened");
+        // Old frames would take the room of the first new ones
+        while FeagiChannelReceiver::try_recv_ref(node.brain_frames()).is_ok() {}
+        node.register(&self.agent_id, &self.requests, &StimulatedAreas::new(), self.state.motor_rate_hz)
+            .await
+    }
+
+    fn finish_attempt(&mut self, outcome: Result<Registered, ConnectionError>) -> AgentEvent {
+        match outcome {
+            Ok(registered) => {
+                self.state.registered(registered, Instant::now());
+                AgentEvent::Connected
             }
             Err(error) => {
-                self.link = Link::Down {
-                    next_attempt: Some(Instant::now() + TIME_BETWEEN_ATTEMPTS),
-                };
-                Some(AgentEvent::NotConnected(error))
+                // The network itself failed. A new node at the next attempt
+                if matches!(error, ConnectionError::Worker(_) | ConnectionError::Channel(_)) {
+                    self.node = None;
+                }
+                self.not_connected(error)
             }
         }
     }
 
-    fn take_over(&mut self, registration: AcceptedRegistration) {
-        self.death_number = registration.number_of_death_signal();
-        self.units.iter_mut().for_each(UnitState::forget_values);
-        for (number, area) in registration.areas.iter().enumerate() {
-            if let Some(unit) = self.units.get_mut(usize::from(area.unit)) {
-                unit.set_area_number(area.area, number as u16);
-            }
-        }
-    }
-
-    fn lose(&mut self, reason: LostReason) -> AgentEvent {
-        self.disconnect((reason != LostReason::Replaced).then(Instant::now));
-        AgentEvent::Lost(reason)
-    }
-
-    fn disconnect(&mut self, next_attempt: Option<Instant>) {
-        self.gate.clear();
-        if let Link::Up { connection, .. } = core::mem::replace(&mut self.link, Link::Down { next_attempt }) {
-            connection.close();
-        }
+    fn not_connected(&mut self, error: ConnectionError) -> AgentEvent {
+        self.state.attempt_failed(Instant::now());
+        AgentEvent::NotConnected(error)
     }
 
     /// Leaves the network, and waits until that is done
     pub fn stop(mut self) {
-        self.disconnect(None);
+        self.state.disconnect(None);
+        if let Some(node) = self.node.take() {
+            node.stop();
+        }
     }
-}
-
-fn silence_of(header: &BrainHeader, motor_rate_hz: Option<f32>) -> Duration {
-    let between_bursts = Duration::from_micros(u64::from(header.microseconds_between_bursts));
-    // With a lower rate, frames are further apart than bursts
-    let between_frames = motor_rate_hz.and_then(|rate| Duration::try_from_secs_f32(rate.recip()).ok());
-    let between = between_frames.map_or(between_bursts, |between| between.max(between_bursts));
-    between.saturating_mul(SILENT_AFTER_BURSTS).max(MIN_SILENCE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::task::{Context, Waker};
+    use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
+    use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
     use feagi_io_units::{MotorUnit, SensorUnit};
+
+    /// [`FeagiAgent::next_event_until`] drops its wait for a frame when the sleep ends first
+    #[test]
+    fn a_dropped_wait_for_a_frame_loses_none() {
+        let (frames, received) = FeagiChannelAllocBuilder::<ZenohItem<ZenohSample>>::create_channels(2);
+        let mut context = Context::from_waker(Waker::noop());
+        for sent_before_the_drop in [false, true] {
+            let send = || {
+                let sample = ZenohSample {
+                    key: String::new(),
+                    payload: vec![u8::from(sent_before_the_drop)],
+                };
+                FeagiChannelTransmitter::try_send(&frames, ZenohItem(Some(sample))).ok().expect("room");
+            };
+            {
+                let mut wait = pin!(FeagiChannelReceiver::async_recv_ref(&received));
+                assert!(wait.as_mut().poll(&mut context).is_pending());
+                if sent_before_the_drop {
+                    send();
+                }
+            }
+            if !sent_before_the_drop {
+                send();
+            }
+            let item = FeagiChannelReceiver::try_recv_ref(&received).ok().expect("the frame is still there");
+            let sample = item.0.as_ref().expect("a sample");
+            assert_eq!(sample.payload, [u8::from(sent_before_the_drop)]);
+        }
+    }
+
+    #[test]
+    fn after_the_network_ended_the_next_attempt_connects_to_it_again() {
+        // Listens and finds nobody, so no other program is needed
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_server_bind("127.0.0.1:0".parse().unwrap());
+        let id = FeagiAgentIdentifier::try_new("alone").unwrap();
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
+        let mut agent = FeagiAgent::new(network.build().unwrap(), id, &requests, SafeStop::LeftToController).unwrap();
+        agent.open_network().expect("the network");
+        agent.node.as_mut().expect("a node").end_worker();
+
+        let wait = Duration::from_secs(10);
+        let ended = agent.next_event(wait);
+        assert!(
+            matches!(ended, AgentEvent::NotConnected(ConnectionError::Worker(_) | ConnectionError::Channel(_))),
+            "{ended:?}"
+        );
+        assert!(agent.node.is_none());
+        let again = agent.next_event(wait);
+        assert!(matches!(again, AgentEvent::NotConnected(ConnectionError::NoBrainFound)), "{again:?}");
+        assert!(agent.node.is_some());
+        agent.stop();
+    }
 
     #[test]
     fn values_sized_by_the_shape_are_accepted() {

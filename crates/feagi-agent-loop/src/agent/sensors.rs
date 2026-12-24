@@ -1,6 +1,6 @@
 //! The sensor side of [`FeagiAgent`]: keeping new values and sending them
 
-use super::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, Link, NotConfirmed, UnitState};
+use super::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, UnitState};
 use crate::frames::{place_of, FrameWriter, SensorHeader};
 use crate::registry::is_newer;
 use core::time::Duration;
@@ -106,7 +106,7 @@ impl FeagiAgent {
 
     /// What an area of a sensor takes. Answers before any connection
     pub fn sensor_shape(&self, unit: usize, area: usize) -> Option<ValueShape> {
-        match self.units.get(unit)? {
+        match self.state.units.get(unit)? {
             UnitState::Sensor { areas, .. } => Some(match &areas.get(area)?.layout {
                 SensorLayout::Percentage(layout) => ValueShape::of(layout),
                 SensorLayout::Grid(layout) => ValueShape::of_grid(layout),
@@ -142,7 +142,7 @@ impl FeagiAgent {
         area: usize,
         set: impl FnOnce(&mut SensorArea) -> Result<(), FeagiAgentError>,
     ) -> Result<(), FeagiAgentError> {
-        let Some(UnitState::Sensor { areas, has_new, was_set }) = self.units.get_mut(unit) else {
+        let Some(UnitState::Sensor { areas, has_new, was_set }) = self.state.units.get_mut(unit) else {
             return Err(FeagiAgentError::NoSuchSensor);
         };
         set(areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?)?;
@@ -155,23 +155,22 @@ impl FeagiAgent {
     /// number of the frame, or None without a connection, which drops the values
     pub fn send(&mut self) -> Option<u32> {
         let has_new = |unit: &UnitState| matches!(unit, UnitState::Sensor { has_new: true, .. });
-        if !self.units.iter().any(has_new) {
+        if !self.state.units.iter().any(has_new) {
             return None;
         }
-        let Link::Up { connection, .. } = &self.link else {
+        let (Some(link), Some(node)) = (&self.state.link, &self.node) else {
             self.forget_new_values();
             return None;
         };
 
         // 0 means "no frame"
-        let sequence = self.last_sequence.checked_add(1).unwrap_or(1);
-        self.last_sequence = sequence;
+        let sequence = self.state.last_sequence.checked_add(1).unwrap_or(1);
         let header = SensorHeader {
-            session: connection.registration().session.get(),
+            session: link.session,
             sequence,
         };
-        let mut writer = FrameWriter::new_sensor(&mut self.frame_buffer, header).expect("the buffer fits all areas");
-        for unit in self.units.iter().filter(|unit| has_new(unit)) {
+        let mut writer = FrameWriter::new_sensor(&mut self.state.frame_buffer, header).expect("the buffer fits all areas");
+        for unit in self.state.units.iter().filter(|unit| has_new(unit)) {
             let UnitState::Sensor { areas, .. } = unit else { continue };
             for area in areas {
                 let Some(number) = area.number else { continue };
@@ -182,13 +181,14 @@ impl FeagiAgent {
                 }
             }
         }
-        connection.send_sensor_frame(writer.finish());
+        node.send(&link.sensor_key, writer.finish());
+        self.state.last_sequence = sequence;
         self.forget_new_values();
         Some(sequence)
     }
 
     fn forget_new_values(&mut self) {
-        for unit in &mut self.units {
+        for unit in &mut self.state.units {
             if let UnitState::Sensor { has_new, .. } = unit {
                 *has_new = false;
             }
@@ -221,7 +221,7 @@ impl FeagiAgent {
             }
             if bursts_waited >= SEND_AGAIN_AFTER_BURSTS {
                 bursts_waited = 0;
-                for unit in &mut self.units {
+                for unit in &mut self.state.units {
                     // A grid of zeros has no voxels and is still a value
                     if let UnitState::Sensor { has_new, was_set, .. } = unit {
                         *has_new = *was_set;
@@ -257,14 +257,14 @@ mod picture_tests {
 
     /// The voxels a picture unit would send, as x, y, z and strength
     fn kept(agent: &FeagiAgent) -> Vec<([u32; 3], f32)> {
-        let UnitState::Sensor { areas, .. } = &agent.units[0] else {
+        let UnitState::Sensor { areas, .. } = &agent.state.units[0] else {
             panic!("a sensor")
         };
         areas[0].channels[0].iter().map(|voxel| (voxel.xyz(), voxel.strength_value())).collect()
     }
 
     fn buffer(agent: &FeagiAgent) -> *const Voxel {
-        let UnitState::Sensor { areas, .. } = &agent.units[0] else {
+        let UnitState::Sensor { areas, .. } = &agent.state.units[0] else {
             panic!("a sensor")
         };
         areas[0].channels[0].as_ptr()
