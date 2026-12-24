@@ -193,7 +193,7 @@ define_request_message_category! {
         },
         "PropertiesDimensions": {
             path: "properties/dimensions",
-            description: "The sizes of the connectome. Not implemented",
+            description: "The sizes of the brain. This isn't available yet",
             alloc_only: true,
             response: {
                 dimensions: [u32; 3],
