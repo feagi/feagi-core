@@ -1,5 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring, write_fired_words, NEURONS_PER_GROUP};
+use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
 use crate::synapse_cpu_parallel_dynamics::plasticity::{
@@ -42,7 +42,7 @@ use connectome_basis::visualization::{
 use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
 use feagi_basis::{BurstDelta, BurstIndex};
 use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
@@ -520,34 +520,44 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// The firing phase (`firing.rs`): what the neurons did, worked out once for everyone. Must run in every burst, right
     /// after the neuron dynamics. `visualization` is a slot to fill, if a visualization is due and one is free
     pub(super) fn burst_phase_3_firing(&mut self, visualization: Option<&mut BurstVisualizationData<FIQ>>) {
-        let RayonConnectome { phase_3_visualization: layout, firing, phase_2_neuron_dynamics, table_cortical, .. } = self;
+        let RayonConnectome { phase_3_visualization: layout, firing, phase_2_neuron_dynamics, table_cortical, modulation, .. } = self;
         let table_cortical = &*table_cortical;
         firing.record(&phase_2_neuron_dynamics.neuron_flags, |area| table_cortical.cortical_lookups.get(*area).unwrap().first_group);
 
-        let Some(visualization) = visualization else { return };
-        visualization.version = VISUALIZATION_VERSION;
-        visualization.change_counter = layout.change_counter;
-        let bits = &mut visualization.bit_data;
-        if bits.store().len() != layout.number_bytes {
-            *bits = BitBatchParDataVector::new_uniform(
-                NeuronVisualizationVoxelBitIndex::quant_from_usize_unchecked(layout.number_bytes * VoxelBitPacked::BITS as usize),
-                0,
-            );
+        // Only modulators and a visualization read how many fired in an area. Without either, nothing is counted
+        if visualization.is_none() && modulation.is_empty() {
+            return;
         }
 
-        // Areas are in order and leave no gaps, so each takes its bytes off the front of what remains
-        let fired = firing.fired().store().as_slice();
-        let mut remaining = bits.store_mut().as_mut_slice();
+        let mut remaining = visualization.map(|visualization| {
+            visualization.version = VISUALIZATION_VERSION;
+            visualization.change_counter = layout.change_counter;
+            let bits = &mut visualization.bit_data;
+            if bits.store().len() != layout.number_bytes {
+                *bits = BitBatchParDataVector::new_uniform(
+                    NeuronVisualizationVoxelBitIndex::quant_from_usize_unchecked(layout.number_bytes * VoxelBitPacked::BITS as usize),
+                    0,
+                );
+            }
+            bits.store_mut().as_mut_slice()
+        });
+
+        // The walk over the areas, which hold every area: it counts who fired in each and writes its bytes if a
+        // visualization is due. Areas are in order and leave no gaps, so each takes its bytes off the front of what remains
         for area in &layout.areas {
-            let (bytes, rest) = remaining.split_at_mut(area.number_bytes());
-            remaining = rest;
-            let groups = area.first_group.quant_to_usize()..area.first_group.quant_to_usize() + area.number_neurons.div_ceil(NEURONS_PER_GROUP);
+            let bytes = remaining.take().map(|whole| {
+                let (bytes, rest) = whole.split_at_mut(area.number_bytes());
+                remaining = Some(rest);
+                bytes
+            });
             match area.kind {
-                RayonVisualizedAreaKind::EveryNeuron => write_fired_words(bytes, &fired[groups]),
-                // TODO from the activity of whole areas, once there is a phase for it (step 5 of the design)
+                RayonVisualizedAreaKind::EveryNeuron => firing.count_area(area.area, area.first_group, area.number_neurons, bytes),
                 RayonVisualizedAreaKind::AnyNeuron => {
-                    let is_any_firing = fired[groups].iter().any(|word| *word != 0);
-                    bytes.copy_from_slice(&[VoxelBitPacked::from(is_any_firing), 0, 0, 0]);
+                    firing.count_area(area.area, area.first_group, area.number_neurons, None);
+                    if let Some(bytes) = bytes {
+                        let is_any_firing = firing.activity(area.area) > FIQ::NeuronIndexCountQuant::QUANT_ZERO;
+                        bytes.copy_from_slice(&[VoxelBitPacked::from(is_any_firing), 0, 0, 0]);
+                    }
                 }
             }
         }
