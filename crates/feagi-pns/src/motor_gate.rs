@@ -164,7 +164,7 @@ impl Slot {
 
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum MotorGateError {
-    #[error("A top speed is more than 0 and at most {highest} of the range per second")]
+    #[error("The top speed must be more than 0 and at most {highest} times the joint's full range per second")]
     TopSpeedRefused { highest: f32 },
     #[error("The unit has no such motor value")]
     NoSuchMotor,
