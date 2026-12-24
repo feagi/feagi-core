@@ -220,8 +220,9 @@ prelude::DeleteMappingFeagiRequestMessageError::NotImplemented 400 {"code":400,"
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending 400 {"code":400,"message":"No amalgamation is pending"}
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch 400 {"code":400,"message":"The amalgamation ID does not match the pending amalgamation"}
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-genome::CreateResetFeagiRequestMessageError::TransitionInProgress 400 {"code":400,"message":"Another genome transition is in progress"}
-genome::CreateResetFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress 400 {"code":400,"message":"Another genome transition is in progress"}
+genome_file::CreateResetFeagiRequestMessageError::EngineGone 500 {"code":500,"message":"The neural engine doesn't answer any more, so there is no brain. Restart FEAGI"}
+genome_file::CreateResetFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName 400 {"code":400,"message":"Not an embedded genome; use AmalgamationByPayload instead"}
 genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 prelude::WriteModulatorError::ModulatorNotFound 404 {"code":404,"message":"No modulator has that name"}

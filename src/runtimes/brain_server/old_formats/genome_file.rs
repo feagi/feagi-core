@@ -40,6 +40,10 @@ impl OldCalls for GenomeFileRequestCategory {
     fn write(response: GenomeFileResponses) -> RestReply<GenomeFileResponses> {
         use GenomeFileResponses as R;
         let body = match &response {
+            // The old interface answered an empty name where there is none
+            R::ReadFileName(Ok(reply)) => {
+                serde_json::to_string(&FileName { genome_file_name: reply.genome_file_name.as_deref().unwrap_or_default() })
+            }
             R::CreateUploadBarebones(Ok(reply)) => {
                 serde_json::to_string(&BuiltIn::new("barebones", reply.cortical_area_count, reply.brain_region_count))
             }
@@ -58,6 +62,11 @@ impl OldCalls for GenomeFileRequestCategory {
             Err(_) => RestReply::AsMessage(response),
         }
     }
+}
+
+#[derive(Serialize)]
+struct FileName<'a> {
+    genome_file_name: &'a str,
 }
 
 #[derive(Serialize)]

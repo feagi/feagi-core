@@ -274,6 +274,10 @@ fn the_built_in_genomes_load() {
 const TOO_LARGE: [usize; 4] = [2000, 2000, 100, 1];
 
 fn genome_with_an_area_that_is_too_large() -> GenomeStorageLiteOrFull<FIQ> {
+    genome_with_an_area(TOO_LARGE)
+}
+
+fn genome_with_an_area(size: [usize; 4]) -> GenomeStorageLiteOrFull<FIQ> {
     let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap());
     let root = *builder.get_root_region_id();
     let region = builder
@@ -289,7 +293,7 @@ fn genome_with_an_area_that_is_too_large() -> GenomeStorageLiteOrFull<FIQ> {
         <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
     >();
     generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
-        DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(TOO_LARGE),
+        DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size),
     );
     let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<
         NMNeurogenesisGeneratorTag<FIQ>,
@@ -626,6 +630,124 @@ fn every_listed_genome_loads_or_is_refused_by_name() {
     println!("loaded {loaded}, refused {refused:?}, different {}: {differ:?}", differ.len());
     brain.stop();
     assert!(differ.is_empty());
+}
+
+fn reset(address: SocketAddr) -> (u16, Value) {
+    call(address, "POST", "/v1/genome/reset", b"{}")
+}
+
+/// Asserts the answer to a reset that was carried out, and that there is no brain after it
+fn reset_to_no_brain(address: SocketAddr) {
+    let (status, reply) = reset(address);
+    let message = "The brain was reset. There is no brain now. Load a brain";
+    assert_eq!((status, reply), (200, json!({ "message": message })));
+    // Already so when the reply arrives
+    let health = health(address);
+    assert_eq!(
+        (&health["genome_state"], &health["brain_readiness"]),
+        (&json!("missing"), &json!(false)),
+        "{health}"
+    );
+    assert_eq!(health["cortical_area_count"], Value::Null, "{health}");
+    for path in ["/v1/cortical_area/cortical_area_id_list", "/v1/genome/download"] {
+        let (status, reply) = call(address, "GET", path, &[]);
+        assert_eq!((status, reply["error"].as_str()), (409, Some("NoGenome")), "{path}: {reply}");
+    }
+}
+
+#[test]
+fn a_reset_leaves_no_brain_and_an_upload_brings_one() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let areas = areas_of_the_running_brain(address);
+    reset_to_no_brain(address);
+    // Again, now without a brain
+    reset_to_no_brain(address);
+    // A bad file leaves it that way
+    let (status, reply) = upload(address, b"not a genome");
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(health(address)["genome_state"], json!("missing"));
+
+    let (status, reply) = upload(address, &essentials().to_file_bytes().unwrap());
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(areas_of_the_running_brain(address), areas);
+    let health = health(address);
+    assert_eq!(
+        (&health["genome_state"], &health["genome_num"]),
+        (&json!("loaded"), &json!(2)),
+        "{health}"
+    );
+    brain.stop();
+}
+
+#[test]
+fn a_reset_after_a_failed_start_clears_the_error() {
+    let brain = Brain::start(genome_with_an_area_that_is_too_large(), BuiltInGenomes::default());
+    wait_until(brain.address, "error");
+    reset_to_no_brain(brain.address);
+    brain.stop();
+}
+
+#[test]
+fn a_reset_during_an_upload_is_refused() {
+    let brain = Brain::started();
+    let address = brain.address;
+    // Takes long enough to be met while it loads
+    let large = genome_with_an_area([200, 200, 100, 1]).to_file_bytes().unwrap();
+    let done = AtomicBool::new(false);
+    let mut refused = 0;
+    std::thread::scope(|scope| {
+        let loading = scope.spawn(|| {
+            let reply = upload(address, &large);
+            done.store(true, Ordering::SeqCst);
+            reply
+        });
+        while !done.load(Ordering::SeqCst) && refused == 0 {
+            if health(address)["genome_state"] == json!("loading") {
+                let (status, reply) = reset(address);
+                assert_eq!((status, reply["error"].as_str()), (409, Some("GenomeLoading")), "{reply}");
+                refused += 1;
+            }
+        }
+        let (status, reply) = loading.join().unwrap();
+        assert_eq!(status, 200, "{reply}");
+    });
+    assert_eq!(refused, 1, "the upload was over before a reset met it");
+    areas_of_the_running_brain(address);
+    brain.stop();
+}
+
+fn file_name(address: SocketAddr) -> Value {
+    call(address, "GET", "/v1/genome/file_name", &[]).1["genome_file_name"].clone()
+}
+
+/// A brain that was loaded from a file of this name
+fn started_from_a_named_file() -> Brain {
+    let brain = Brain::started();
+    let bytes = essentials().to_file_bytes().unwrap();
+    let (status, reply) = call(brain.address, "POST", "/v1/genome/upload?file_name=mine.genome", &bytes);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(file_name(brain.address), json!("mine.genome"));
+    brain
+}
+
+#[test]
+fn the_file_name_is_empty_after_a_reset() {
+    let brain = started_from_a_named_file();
+    reset_to_no_brain(brain.address);
+    assert_eq!(file_name(brain.address), json!(""));
+    brain.stop();
+}
+
+#[test]
+fn the_file_name_is_empty_after_a_failed_load() {
+    let brain = started_from_a_named_file();
+    let bytes = genome_with_an_area_that_is_too_large().to_file_bytes().unwrap();
+    let (status, reply) = upload(brain.address, &bytes);
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(health(brain.address)["genome_state"], json!("error"));
+    assert_eq!(file_name(brain.address), json!(""));
+    brain.stop();
 }
 
 /// The only case in which a load takes the brain of the user: the build fails after the old one is gone

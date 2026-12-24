@@ -25,11 +25,14 @@ enum GenomeState {
     Saving,
     /// A load failed after the old brain was stopped, and there is no brain
     Error,
+    /// The brain was reset, and there is none until one is loaded
+    Missing,
 }
 
 fn genome_state(summary: &BrainSummary) -> GenomeState {
     match summary.access {
         BrainAccess::Checking | BrainAccess::Replacing => GenomeState::Loading,
+        BrainAccess::NoBrain if summary.was_reset => GenomeState::Missing,
         BrainAccess::NoBrain => GenomeState::Error,
         BrainAccess::Running if summary.is_saving => GenomeState::Saving,
         BrainAccess::Running => GenomeState::Loaded,
@@ -42,6 +45,7 @@ fn state_name(state: GenomeState) -> &'static str {
         GenomeState::Loaded => "loaded",
         GenomeState::Saving => "saving",
         GenomeState::Error => "error",
+        GenomeState::Missing => "missing",
     }
 }
 
@@ -198,6 +202,7 @@ mod tests {
             is_saving: false,
             engine: Some(DesignerGenomeState::Running),
             brains_run: 1,
+            was_reset: false,
             brain: Some(brain),
         }
     }
@@ -253,7 +258,7 @@ mod tests {
             (NoBrain, false, None, 0, ("error", "paused", Some(0))),
             (NoBrain, false, None, 3, ("error", "paused", Some(3))),
         ] {
-            let summary = BrainSummary { access, is_saving, engine, brains_run, brain: None };
+            let summary = BrainSummary { access, is_saving, engine, brains_run, was_reset: false, brain: None };
             let said = (state_name(genome_state(&summary)), engine_state_name(&summary), genome_num(&summary));
             assert_eq!(said, words, "{access:?} {is_saving} {brains_run}");
         }

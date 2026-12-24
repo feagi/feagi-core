@@ -70,6 +70,8 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     state: BrainAccess,
     /// Where that is told to the REST server
     state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
+    /// Where it is told to the genome file worker
+    file_state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
     /// Whether a genome file is being written, as last told
     is_saving: bool,
     /// How many brains have run
@@ -78,6 +80,8 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     /// The old brain waits to be dropped, until whoever connects bodies heard that its areas are gone
     replacing: Option<Replacing>,
+    /// There is no brain because it was reset, and not because of a failure
+    was_reset: bool,
 }
 
 /// How far dropping the old brain is
@@ -89,6 +93,9 @@ struct Replacing {
 impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
     fn set_state(&mut self, state: BrainAccess) {
         self.state = state;
+        if let Some(signal) = &self.file_state_signal {
+            signal.notify(state);
+        }
         if let Some(signal) = &self.state_signal {
             signal.notify(state);
         }
@@ -116,6 +123,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                 self.replacing = Some(Replacing { told: false });
             }
             LoadStep::Built(None) => self.no_brain(),
+            LoadStep::Reset => {
+                self.was_reset = true;
+                self.brain = None;
+                self.set_state(BrainAccess::NoBrain);
+            }
             LoadStep::Built(Some(mut designer)) => {
                 // Its own clone, used for nothing else
                 let burst_metrics = BurstMetricsAsker::new(self.connectome.clone());
@@ -134,6 +146,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
     }
 
     fn no_brain(&mut self) {
+        self.was_reset = false;
         self.brain = None;
         self.set_state(BrainAccess::NoBrain);
     }
@@ -150,8 +163,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                 return false;
             }
         }
-        self.replacing = None;
         self.brain = None;
+        self.replacing = None;
         true
     }
 
@@ -176,6 +189,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
             is_saving: self.is_saving,
             engine: brain.map(|brain| *brain.designer.get_current_state()),
             brains_run: self.genome_num,
+            was_reset: self.was_reset,
             brain: brain.map(|brain| brain_numbers(&brain.designer, &brain.burst_metrics, brain.loaded_at)),
         }
     }
@@ -194,6 +208,7 @@ pub(crate) struct GenomeManagerStart<FIQ: FeagiIndexQuantization> {
     pub brain_summary: Option<BrainSummaryResponder>,
     pub genome_copies: Option<GenomeCopyResponder<FIQ>>,
     pub state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
+    pub file_state_signal: Option<FeagiSignalNotifierStd<BrainAccess>>,
     /// True while a genome file is being written from a copy
     pub saving_signal: Option<FeagiSignalListenerStd<bool>>,
     /// The steps of a load, and the signal that the old brain is gone
@@ -208,8 +223,8 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     start: GenomeManagerStart<FIQ>,
 )
 {
-    let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, mut saving_signal, load_steps } = start;
-    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, is_saving: false, genome_num: 0, connectome: connectome.clone(), replacing: None };
+    let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, file_state_signal, mut saving_signal, load_steps } = start;
+    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, file_state_signal, is_saving: false, genome_num: 0, connectome: connectome.clone(), replacing: None, was_reset: false };
     manager.set_state(BrainAccess::Replacing);
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let burst_metrics = BurstMetricsAsker::new(connectome.clone());
