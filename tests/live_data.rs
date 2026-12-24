@@ -154,10 +154,15 @@ fn old_core_values() -> Vec<OldCoreValue> {
 
 fn next_burst(agent: &mut FeagiAgent) -> BurstReport {
     let start = Instant::now();
+    let mut is_silent = false;
     loop {
         match agent.next_event(LIMIT) {
             AgentEvent::Burst(report) => return report,
+            // The agent says this after a few bursts without a frame, which a busy computer reaches. It keeps the
+            // connection, in case the brain was only busy. A brain that is gone makes it connect again
+            AgentEvent::Lost(LostReason::Silence) => is_silent = true,
             AgentEvent::Lost(reason) => panic!("lost the brain: {reason:?}"),
+            AgentEvent::Connected if is_silent => panic!("lost the brain: it stayed silent"),
             other => assert!(start.elapsed() < LIMIT, "no burst, but {other:?}"),
         }
     }
