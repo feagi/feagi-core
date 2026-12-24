@@ -1,5 +1,6 @@
 //! Repeats a change recorded on another brain. Each goes through the function its own call uses, with the IDs rolled there
 
+use crate::genome_worker::genome_server::requests::unit_codes;
 use super::region::{find_region, region_entries};
 use super::{burst_engine, cortical_area, cortical_mapping, modulator, morphology, region_recording};
 use crate::basis::brain_region_ports::{PortSignal, PortSignalSource};
@@ -439,7 +440,7 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                 cortical_dimensions: first.dimensions,
                 coordinates_3d: first.position,
                 coordinates_2d,
-                brain_region_id: first.region_id.clone(),
+                brain_region_id: first.region_id.clone().ok_or(ApplyChangeError::Refused)?,
                 cortical_sub_group: made.and_then(|area| area.cortical_sub_group.clone()),
                 sub_group_id: is_memory.then(|| MEMORY_SUB_GROUP.to_string()),
                 cortical_group: None,
@@ -461,7 +462,7 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                 new_name: first.name.clone(),
                 coordinates_3d: first.position,
                 coordinates_2d: first.position_2d,
-                parent_region_id: Some(first.region_id.clone()),
+                parent_region_id: first.region_id.clone(),
                 // They are changes of their own
                 clone_cortical_mapping: false,
             };
@@ -497,9 +498,14 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                     sizes.insert(*subunit, *size);
                 }
             }
+            let unit = unit_codes::sensors()
+                .chain(unit_codes::motors())
+                .find(|&unit| unit_codes::unit_key(unit) == *unit_key)
+                .ok_or(ApplyChangeError::Refused)?;
             let request = CreateCorticalAreaFeagiRequestMessage {
                 cortical_id: unit_key.clone(),
-                cortical_type: first.area_type.clone(),
+                // Only read where a program's request arrives, to find the unit
+                cortical_type: String::new(),
                 device_count: WrittenNumber(*device_count),
                 coordinates_3d: *unit_position,
                 coordinates_2d,
@@ -514,7 +520,7 @@ async fn create_areas<FIQ: FeagiIndexQuantization>(
                 psp_uniform_distribution: is_uniform,
                 neuron_psp_uniform_distribution: None,
             };
-            cortical_area::create_unit_areas(graph, changes, &request, Some(&ids))
+            cortical_area::create_unit_areas(graph, changes, unit, &request, Some(&ids))
                 .await
                 .map(drop)
                 .map_err(refused)

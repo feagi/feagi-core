@@ -294,7 +294,10 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaResponses::CreateMultiCorticalAreaProperties(Ok(CreateMultiCorticalAreaPropertiesFeagiRequestMessageResponse { areas }))
                 }
                 CorticalAreaRequests::CreateCorticalArea(m) => {
-                    CorticalAreaResponses::CreateCorticalArea(create_unit_areas(graph, changes, m, None).await)
+                    CorticalAreaResponses::CreateCorticalArea(match named_unit(m) {
+                        Ok(unit) => create_unit_areas(graph, changes, unit, m, None).await,
+                        Err(error) => Err(error),
+                    })
                 }
                 CorticalAreaRequests::CreateCustomCorticalArea(m) => {
                     CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, changes, m, None).await)
@@ -530,6 +533,7 @@ fn unit_size<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_
 pub(super) async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
+    unit: Unit,
     request: &CreateCorticalAreaFeagiRequestMessage,
     ids: Option<&[(u8, CorticalIdentifier)]>,
 ) -> Result<CreateCorticalAreaFeagiRequestMessageResponse, CreateCorticalAreaFeagiRequestMessageError> {
@@ -538,7 +542,7 @@ pub(super) async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
     let mut sizes: Vec<(CorticalIdentifier, UnitSize, CorticalAreaInfo)> =
         before.iter().filter_map(|id| Some((*id, unit_size(graph, id)?, cortical_area_info(graph, id)?))).collect();
     sizes.sort_by_cached_key(|(id, _, _)| id.to_base_64().as_str().to_string());
-    let result = make_unit_areas(graph, request, ids).await;
+    let result = make_unit_areas(graph, unit, request, ids).await;
     let areas = new_areas(graph, &before);
     // Those that got another size, also if the call failed after that
     sizes.retain(|(id, size, _)| unit_size(graph, id).is_some_and(|now| now != *size));
@@ -582,12 +586,13 @@ pub(super) async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
 /// Makes the areas of a sensor or motor unit in the root region
 async fn make_unit_areas<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
+    unit: Unit,
     request: &CreateCorticalAreaFeagiRequestMessage,
     ids: Option<&[(u8, CorticalIdentifier)]>,
 ) -> Result<CreateCorticalAreaFeagiRequestMessageResponse, CreateCorticalAreaFeagiRequestMessageError> {
     use CreateCorticalAreaFeagiRequestMessageError as Error;
 
-    let spawn_request = unit_request(request)?;
+    let spawn_request = unit_request(unit, request)?;
     let place = NewUnitPlace {
         parent_region: *graph.root_brain_region.0.get_root_id(),
         anchor: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
@@ -638,8 +643,8 @@ async fn make_unit_areas<FIQ: FeagiIndexQuantization>(
     })
 }
 
-/// What a request for a unit asks for. The sizes and frames are checked later, by the table of units
-fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<CorticalUnitSpawnRequest, CreateCorticalAreaFeagiRequestMessageError> {
+/// The unit a request names by its type and key
+fn named_unit(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Unit, CreateCorticalAreaFeagiRequestMessageError> {
     use CreateCorticalAreaFeagiRequestMessageError as Error;
 
     let unit = match request.cortical_type.as_str() {
@@ -648,6 +653,13 @@ fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Corti
         _ => return Err(Error::InvalidCorticalType),
     }
     .ok_or(Error::UnknownUnit)?;
+    Ok(unit)
+}
+
+/// What a request for a unit asks for. The sizes and frames are checked later, by the table of units
+fn unit_request(unit: Unit, request: &CreateCorticalAreaFeagiRequestMessage) -> Result<CorticalUnitSpawnRequest, CreateCorticalAreaFeagiRequestMessageError> {
+    use CreateCorticalAreaFeagiRequestMessageError as Error;
+
     let channels = channel_count(request.device_count.0).ok_or(Error::InvalidDeviceCount)?;
     if request.neurons_per_voxel.is_some_and(|density| density != 1) {
         return Err(Error::DensityNotSupported);

@@ -328,7 +328,7 @@ stub_errors::LegacyStubError::MissingShock 400 {"code":400,"message":"Missing 's
 stub_errors::LegacyStubError::MissingConfig 400 {"code":400,"message":"Missing 'config' field"}
 stub_errors::LegacyStubError::RewardStrengthRetired 400 {"code":400,"message":"Reward strength is each Reward modulator's magnitude_percent; update the modulator"}
 stub_errors::LegacyStubError::PunishmentStrengthRetired 400 {"code":400,"message":"Punishment strength is each Reward modulator's magnitude_percent; update the modulator"}
-stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"Not yet implemented"}
+stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"This isn't available yet"}
 stub_errors::LegacyStubError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 FeagiUnexpectedError::UnexpectedError 500 {"code":500,"message":"Unexpected Error"}
 FeagiUnexpectedError::NotImplemented 501 {"code":501,"message":"This request is not implemented"}

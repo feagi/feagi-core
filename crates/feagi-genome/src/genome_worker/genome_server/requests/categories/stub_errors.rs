@@ -13,7 +13,7 @@ pub enum LegacyStubError {
     RewardStrengthRetired,
     #[error("Punishment strength is each Reward modulator's magnitude_percent; update the modulator")]
     PunishmentStrengthRetired,
-    #[error("Not yet implemented")]
+    #[error("This isn't available yet")]
     NotYetImplemented,
     #[error("This isn't available yet")]
     NotImplemented,

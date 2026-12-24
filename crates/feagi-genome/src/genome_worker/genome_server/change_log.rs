@@ -309,16 +309,16 @@ impl ChangeLog {
         self.entries.iter().any(|stored| stored.change.change_id == change_id)
     }
 
-    /// The number of the newest change, 0 if none was recorded
-    pub fn latest(&self) -> u32 {
+    /// The number of the newest change, `None` if no change was recorded
+    pub fn latest(&self) -> Option<u32> {
         self.latest_sequence
     }
 
     /// Marks what was recorded after `latest` as the repeat of a change made on another brain, and gives the number of the
     /// entry that now has its ID. A change made only in part has its entries under new IDs, so it isn't taken as held
-    pub fn mark_replayed(&mut self, latest: u32, change_id: GenomeChangeID, group_id: GenomeChangeID, made: SystemTime, whole: bool) -> Option<u32> {
+    pub fn mark_replayed(&mut self, latest: Option<u32>, change_id: GenomeChangeID, group_id: GenomeChangeID, made: SystemTime, whole: bool) -> Option<u32> {
         let mut first = None;
-        for stored in self.entries.iter_mut().filter(|stored| stored.change.sequence > latest) {
+        for stored in self.entries.iter_mut().filter(|stored| Some(stored.change.sequence) > latest) {
             let change = &mut stored.change;
             if whole && first.is_none() {
                 change.change_id = change_id;
