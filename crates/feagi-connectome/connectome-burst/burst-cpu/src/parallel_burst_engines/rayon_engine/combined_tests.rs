@@ -16,8 +16,9 @@ use connectome_basis::leak_regulation::{
     LeakTarget, SilentNeurons,
 };
 use connectome_basis::modulation::{
-    ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
+    ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
+use crate::modulator_dynamics::ModulatedStrength;
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;

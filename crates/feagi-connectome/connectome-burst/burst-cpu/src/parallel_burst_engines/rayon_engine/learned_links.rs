@@ -18,7 +18,8 @@ use crate::synapse_cpu_parallel_dynamics::plasticity::{
     LearningSynapseCPUParallelDynamics, Punished, Rewarded, TracesOnly,
 };
 use burst_basis::connectome_editing::LearnedMappingReport;
-use connectome_basis::modulation::{ModulatedStrength, ModulatorListIndex};
+use connectome_basis::modulation::ModulatorListIndex;
+use crate::modulator_dynamics::ModulatedStrength;
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryNeuron;

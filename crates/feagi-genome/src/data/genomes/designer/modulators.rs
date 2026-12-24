@@ -11,11 +11,11 @@ use crate::basis::modulator::ModulatorID;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::containers::modulator::{check_modulator_list, ModulatorContainer, ModulatorListError};
 use crate::data::containers::GenomeObjectMetadata;
-use crate::data::genomes::genome_builder::modulator_target_of_area;
+use crate::data::genomes::genome_builder::modulator_kinds_of_area;
 use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorTarget};
+use feagi_connectome::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
@@ -195,14 +195,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     //region Checks
 
-    pub(super) fn check_list(&self, list: &[ModulatorID], target: Option<ModulatorTarget>) -> Result<(), ModulatorListError> {
-        check_modulator_list(list, target, |id| self.modulators.get(id).map(|modulator| modulator.settings.kind()))
+    pub(super) fn check_list(&self, list: &[ModulatorID], takes: impl Fn(ModulatorKind) -> bool) -> Result<(), ModulatorListError> {
+        check_modulator_list(list, takes, |id| self.modulators.get(id).map(|modulator| modulator.settings.kind()))
     }
 
     /// Whether any kind of modulator acts on the area
     pub(crate) fn can_have_modulators(&self, area: &CorticalIdentifier) -> bool {
         self.get_editable_cortical_properties(area)
-            .is_some_and(|properties| modulator_target_of_area(area, &properties).is_some())
+            .is_some_and(|properties| !modulator_kinds_of_area(area, &properties).is_empty())
     }
 
     /// Whether these modulators can act on the area
@@ -210,7 +210,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let properties = self
             .get_editable_cortical_properties(area)
             .ok_or(EditModulatorError::CorticalAreaNotFound(*area))?;
-        self.check_list(list, modulator_target_of_area(area, &properties))
+        let kinds = modulator_kinds_of_area(area, &properties);
+        self.check_list(list, |kind| kinds.contains(&kind))
             .map_err(EditModulatorError::List)
     }
 

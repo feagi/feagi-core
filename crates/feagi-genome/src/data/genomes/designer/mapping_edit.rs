@@ -11,7 +11,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxel
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::modulator::ModulatorListError;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
+use crate::data::containers::modulator::acts_on_mappings;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -777,7 +777,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
                 }
             };
-            self.check_list(&new.modulators, Some(ModulatorTarget::Mapping)).map_err(Error::Modulators)?;
+            self.check_list(&new.modulators, acts_on_mappings).map_err(Error::Modulators)?;
             prepared.push((new.clone(), data));
         }
         Ok(prepared)

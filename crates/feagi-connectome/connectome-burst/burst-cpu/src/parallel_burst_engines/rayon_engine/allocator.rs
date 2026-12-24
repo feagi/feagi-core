@@ -7,6 +7,7 @@ use burst_basis::connectome_editing::{
 };
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
@@ -421,7 +422,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
 
-        element.scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
+        element.scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
         element.cortical_level_psp = new.universal_properties.cortical_level_psp;
         element.properties = new.cortical_properties;
         element.variance = new.cortical_variance;
@@ -458,6 +459,7 @@ mod reshaping {
     };
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
     use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+    use connectome_basis::neuron_models::model_basis::NeuronModel;
     use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
         EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
     };
@@ -562,6 +564,10 @@ mod reshaping {
                     self.cortical_areas.push(Some(details));
                 }
             }
+            data.phase_1_cortical_dynamics
+                .cortical_indexes_dynamics
+                .push(new_cortical_index)
+                .map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
 
             if let NMKind::FeagiLegacyMemory(memory) = kind {
                 let add = match memory {
@@ -708,6 +714,8 @@ mod reshaping {
                 if !self.has_free_model_area_slot(kind) {
                     needed = needed.bytes(core::mem::size_of::<RayonDataCorticalModelElement<NM>>());
                 }
+                // Its place in the list of the areas that run their cortical level dynamics
+                needed = needed.bytes(core::mem::size_of::<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>());
                 needed.check::<FIQ>(self.most_bytes())?;
             }
             let cortical_variance = method.get_model_cortical_variance().clone();
@@ -743,11 +751,12 @@ mod reshaping {
             // Cortical level data
             let spike_train_bursts = NM::spike_train_bursts(method.get_model_cortical_properties());
             let (properties, internal) = method.into_model_cortical_data();
-            let scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &properties, &internal);
+            let scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &properties, &internal);
             let element = RayonDataCorticalModelElement {
                 properties,
                 internal,
                 scratch,
+                engine_state: Default::default(),
                 variance: cortical_variance,
                 cortical_level_psp: universal_properties.cortical_level_psp,
             };

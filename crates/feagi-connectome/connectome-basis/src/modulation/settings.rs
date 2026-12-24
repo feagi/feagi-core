@@ -158,17 +158,4 @@ impl ModulatorSettings {
     pub const fn timing(&self) -> ModulatorTiming {
         self.timing
     }
-
-    /// The signal of one burst: the magnitude as a fraction, times the strength. 0 without an effect.
-    /// `potential` is the charge the driver fired with and only matters if graded
-    pub fn signal(&self, is_in_effect: bool, potential: f32) -> f32 {
-        if !is_in_effect {
-            return 0.0;
-        }
-        let strength = match self.strength {
-            ModulatorStrength::Fixed => 1.0,
-            ModulatorStrength::Graded { full_scale } => (potential / full_scale).min(1.0),
-        };
-        (self.magnitude_percent / 100.0) * strength
-    }
 }

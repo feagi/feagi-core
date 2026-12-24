@@ -2,6 +2,7 @@
 //! The firing rules of the legacy model on the real engine: a fire limit, negative input, and firing only with input.
 //! The one-burst overrides are checked on a single neuron, as the engine has no way to set them yet
 
+use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::NeuronModel;
@@ -37,6 +38,7 @@ use connectome_burst::burst_basis::connectome_reshaping::{
 };
 use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use connectome_burst::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
+use connectome_burst::burst_cpu::modulator_dynamics::ModulationLevels;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, SeededRandom, CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, PerNeuronUbiquitousFlags};
 use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -286,7 +288,9 @@ impl Neuron {
         };
         let mut neuron_variance = Nm::generate_neuron_variance::<FIQ>(&self.index, &self.layout, &cortical_variance);
         let mut cortical_scratch = Default::default();
-        <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_model_cortical_area_properties(&self.properties, &mut cortical_scratch);
+        let no_modulators = ModulationLevels::new(&[], &[0, 0], &[]).list(ModulatorListIndex::NONE);
+        let mut area_state = Default::default();
+        <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_model_cortical_area_dynamics(&self.layout, no_modulators, &self.properties, &mut Default::default(), &mut cortical_scratch, &mut area_state);
         <Dynamics as NeuronCPUParallelDynamics<FIQ, Nm>>::process_neuron_dynamics_for_psp(
             &mut buffer,
             &BurstIndex::default(),
@@ -296,6 +300,7 @@ impl Neuron {
             &self.properties,
             &Default::default(),
             &cortical_scratch,
+            &area_state,
             &mut self.internal,
             &mut self.scratch,
             &mut neuron_variance,
