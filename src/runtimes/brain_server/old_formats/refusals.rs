@@ -48,6 +48,8 @@ impl WriteRefusal<RegisterAgentError> for OldFormats {
     fn write(error: &RegisterAgentError) -> Refusal {
         match error {
             RegisterAgentError::SizeDiffers(conflicts) => refusal(409, error, Some(conflicts)),
+            // The request is fine, the fault is FEAGI's
+            RegisterAgentError::NotKept | RegisterAgentError::Stopped => refusal(503, error, None::<()>),
             _ => refusal(400, error, None::<()>),
         }
     }
