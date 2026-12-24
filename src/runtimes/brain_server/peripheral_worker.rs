@@ -296,7 +296,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let agents = self.agents.agents();
         let list = self.questions.registered_agents.try_process_next(async |request| match request {
             RegisteredAgentsRequests::ReadList(_) => RegisteredAgentsResponses::ReadList(Ok(ReadListFeagiRequestMessageResponse {
-                agent_ids: agents.iter().map(|agent| agent.id().map_or("", |name| name.as_str()).to_owned()).collect(),
+                agent_ids: agents.iter().filter_map(|agent| Some(agent.id()?.as_str().to_owned())).collect(),
             })),
             RegisteredAgentsRequests::Nothing => RegisteredAgentsRequestCategory::not_implemented_response(&request),
         });
@@ -849,7 +849,7 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
 
 fn frame_stats<Link>(agent: &RegisteredAgent<Link>) -> AgentFrameStats {
     AgentFrameStats {
-        source_id: agent.id().map_or("", |name| name.as_str()).to_owned(),
+        source_id: agent.id().map(|name| name.as_str().to_owned()),
         frames_received: agent.frames_received(),
         sequential_frames_received: 0,
     }
