@@ -1,10 +1,11 @@
 //! Runs random brains on the engine of the ESP32-S3 and on `burst-cpu`, burst by burst with the same input and edits. The same
 //! neurons have to fire, with the same charge
 
-use super::connectome::{S3ConnectomeError, S3SynapsesShape};
+use super::connectome::{S3Connectome, S3ConnectomeError, S3SynapsesShape};
 use super::engine::S3BurstEngine;
 use super::neuron_block::NeuronMask;
 use super::on_computer::{S3ConnectomeFiller, S3FillingError};
+use super::saving::{S3ConnectomeMemory, S3NeuronModelMemory};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
     AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditCorticalAreaProperties,
@@ -68,6 +69,7 @@ use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use heapless::Vec as FixedVec;
 
 type Fiq = FeagiIndexQuantizationLow;
 type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -335,6 +337,40 @@ impl Both {
         self.s3.add_neuron_input(area(index), signals).unwrap();
     }
 
+    /// The engine of the ESP32-S3 starts from a saved brain, as on the chip
+    fn save_and_load(&mut self, run_seed: u64) {
+        #[repr(align(16))]
+        struct Aligned<T>(T);
+        fn forever<V>(value: V) -> &'static mut V {
+            &mut vec![value].leak()[0]
+        }
+        let mut saved = vec![0; 1 << 20];
+        let used = self.s3.connectome.save(&mut saved).unwrap();
+        let in_flash = &mut forever(Aligned([0; 1 << 17])).0[..used];
+        in_flash.copy_from_slice(&saved[..used]);
+        let memory = S3ConnectomeMemory {
+            table_cortical: forever(FixedVec::<_, 8>::new()),
+            exclusive_power_float_32: S3NeuronModelMemory {
+                areas: forever(FixedVec::<_, 8>::new()),
+                internal: forever(FixedVec::<_, 0>::new()),
+                variance: forever(FixedVec::<_, 0>::new()),
+            },
+            feagi_legacy_32_bit: S3NeuronModelMemory {
+                areas: forever(FixedVec::<_, 8>::new()),
+                internal: forever(FixedVec::<_, 1024>::new()),
+                variance: forever(FixedVec::<_, 1024>::new()),
+            },
+            potentials: &mut forever(Aligned([Potential::new(9.0); 2048])).0,
+            shares: forever(FixedVec::<_, 1024>::new()),
+            spike_trains: forever(FixedVec::<_, 4096>::new()),
+            masks: forever(FixedVec::<_, 128>::new()),
+            table_axon_bundle: forever(FixedVec::<_, 16>::new()),
+            parts: forever(FixedVec::<_, 1024>::new()),
+        };
+        let connectome = S3Connectome::load(in_flash, memory).unwrap();
+        self.s3 = S3Engine::new(connectome, run_seed, BurstEngineIndex(run_seed as u8 % 3)).unwrap();
+    }
+
     /// Gives if the ESP32-S3 engine had a place for the new ones. If not, neither engine gets them
     fn edit(&mut self, index: usize, properties: &NeuronModelEditableCorticalProperties<Legacy>) -> bool {
         let edit = || ConnectomeEditCorticalAreaProperties {
@@ -453,9 +489,13 @@ fn random_brains_fire_as_on_burst_cpu() {
                 mappings.push((source, destination, rule, multiplier));
             }
         }
-        let mut both = Both::new(&areas, &mappings, random.next());
+        let run_seed = random.next();
+        let mut both = Both::new(&areas, &mappings, run_seed);
         seen.count_shapes(&both.s3);
 
+        if case % 20 == 0 {
+            both.save_and_load(run_seed);
+        }
         for burst in 0..BURSTS {
             for (index, neurons) in both.neurons.clone().into_iter().enumerate() {
                 if random.chance(30) {

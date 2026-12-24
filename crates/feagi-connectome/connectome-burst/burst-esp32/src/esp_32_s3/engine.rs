@@ -5,7 +5,10 @@ use super::connectome::{Potential, S3Connectome, S3ConnectomeError, S3NeuronMode
 use super::edits::S3ConnectomeAllocator;
 use super::neuron_block::{mark_neuron, NeuronMask};
 use super::neuron_model_dynamics::NeuronS3Dynamics;
+use super::saving::S3ConnectomeMemory;
 use super::seeded_random::SeededRandom;
+#[cfg(all(target_os = "none", not(feature = "allow-reshape-edits")))]
+use burst_basis::burst_engine::BurstEngine;
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -66,6 +69,40 @@ impl<FIQ: FeagiIndexQuantization> S3BurstEngine<FIQ> {
             NM::Dynamics::process_model_block_inputs(&mut potentials[neuron..=neuron], &mut [potential], NeuronMask::first(1), properties);
         }
         Ok(())
+    }
+}
+
+pub struct S3BurstEngineInitParameters<FIQ: FeagiIndexQuantization> {
+    /// Decides everything that is left to chance while running, as in every other engine
+    pub run_seed: u64,
+    /// As [`S3Connectome::save`] wrote it
+    pub saved_brain: &'static [u8],
+    pub memory: S3ConnectomeMemory<FIQ>,
+}
+
+// Only on the chip, for the reason given at `ConnectomeAllocator`
+#[cfg(all(target_os = "none", not(feature = "allow-reshape-edits")))]
+impl<FIQ: FeagiIndexQuantization> BurstEngine<FIQ, ()> for S3BurstEngine<FIQ> {
+    type InitParameters = S3BurstEngineInitParameters<FIQ>;
+    type InitError = super::saving::S3LoadingError;
+    type ConnectomeData = S3Connectome<FIQ>;
+    type ConnectomeAllocator = S3ConnectomeAllocator;
+
+    async fn init_burst_engine(
+        parameters: Self::InitParameters,
+        engine_index: BurstEngineIndex,
+        _visualization_transmitter: (),
+    ) -> Result<Self, Self::InitError> {
+        let connectome = S3Connectome::load(parameters.saved_brain, parameters.memory)?;
+        Ok(Self::new(connectome, parameters.run_seed, engine_index)?)
+    }
+
+    fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
+        (&mut self.connectome_allocator, &mut self.connectome)
+    }
+
+    async fn run_burst(&mut self, _send_visualization: bool) {
+        self.run_a_burst();
     }
 }
 

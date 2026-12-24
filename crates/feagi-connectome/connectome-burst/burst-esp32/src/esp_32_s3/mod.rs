@@ -13,6 +13,9 @@ mod engine_matches_burst_cpu_tests;
 #[cfg(all(feature = "alloc", not(target_os = "none")))]
 pub mod on_computer;
 pub mod potential_loops;
+#[cfg(all(test, feature = "alloc"))]
+mod saved_brains_tests;
+pub mod saving;
 pub mod seeded_random;
 pub mod spike_train;
 pub mod synapse_dynamics;

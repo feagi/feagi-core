@@ -263,10 +263,12 @@ dependencies = [
  "burst-cpu",
  "burst-esp32",
  "connectome-basis",
+ "crc32fast",
  "feagi-basis",
  "half",
  "heapless 0.9.3",
  "paste",
+ "postcard",
  "serde",
  "thiserror 2.0.21",
 ]
