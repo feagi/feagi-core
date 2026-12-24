@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 /// What one registered agent does
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentSummary {
-    /// Empty if the agent has none
-    pub agent_name: String,
+    /// None if the agent gave none
+    pub agent_name: Option<String>,
     /// Whether it registered a sensor
     pub has_sensors: bool,
     /// Whether it registered a motor
@@ -28,8 +28,8 @@ pub struct AgentsWith {
 /// What one agent has sent since it registered
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentFrameStats {
-    /// The name the agent registered with
-    pub source_id: String,
+    /// The name the agent registered with. None if it gave none
+    pub source_id: Option<String>,
     /// Frames of values that were taken. Refused ones don't count, and it starts from 0 when the agent registers again
     pub frames_received: u64,
     /// Frames that go to the brain one after another, and not newest first. Always 0, as there are none

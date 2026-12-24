@@ -198,7 +198,7 @@ impl<'a> OldSummary<'a> {
         let sends = agent.has_sensors.then_some(["send_sensor_data", "sensory"]);
         let receives = agent.has_motors.then_some(["receive_motor_data", "motor"]);
         Self {
-            agent_name: &agent.agent_name,
+            agent_name: agent.agent_name.as_deref().unwrap_or(""),
             capabilities: sends.into_iter().chain(receives).flatten().map(|word| (word, true)).collect(),
             device_registrations: agent.units.as_ref().map(|units| LegacyRegistration::from_requests(units).registration),
         }

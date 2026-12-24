@@ -27,8 +27,7 @@ impl AgentKey {
 
 pub(super) struct StoredAgent {
     pub(super) key: AgentKey,
-    /// Empty if the agent has none
-    pub(super) name: String,
+    pub(super) name: Option<String>,
     pub(super) units: Vec<CorticalUnitSpawnRequest>,
 }
 
@@ -63,7 +62,7 @@ mod tests {
     fn agent(key: usize) -> StoredAgent {
         StoredAgent {
             key: AgentKey(key.to_string()),
-            name: key.to_string(),
+            name: Some(key.to_string()),
             units: Vec::new(),
         }
     }
