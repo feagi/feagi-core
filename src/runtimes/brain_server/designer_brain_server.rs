@@ -8,6 +8,7 @@ use feagi_genome::genome_worker::genome_file_worker::GenomeLoading;
 use feagi_genome::genome_worker::genome_load::{create_load_step_channels, BuiltInGenomes};
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::rest_registration::RestRegistration;
+use crate::runtimes::brain_server::request_network::{connection_info, AdvertisedAddresses, ReadConnectionInfoFeagiRequestMessageResponse, NetworkRequestCategory, NetworkRequests, NetworkResponses};
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
     ReadBeaconSubscribersFeagiRequestMessageResponse, ReadCorticalAreaTypesFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
@@ -75,7 +76,8 @@ type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, 
 
 /// The request categories the REST server serves: genome files and uploads, which the file worker answers, the old edit calls of cortical areas,
 /// the genome manager's, system, which the brain server worker answers itself as it does the old edit calls, and those about agents,
-/// which the worker for connected bodies answers.
+/// which the worker for connected bodies answers,
+/// and network, which the brain server worker answers itself.
 ///
 /// Order matters: the first category that has a path answers it. So the old edit calls stand before the genome manager's, and genome
 /// files and uploads do too, as they share paths such as `v1/genome/download` and `v1/genome/upload`, and the genome manager's reply is declared as the genome in a JSON value, not
@@ -87,6 +89,7 @@ type RestGroup = (
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
     FeagiCategoryRequester<AgentRegistrationRequestCategory, ChannelBackend>,
+    FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
 );
 
 /// [`RestGroup`] without the old edit calls, whose paths are those of the genome manager's edit, which describes them
@@ -97,6 +100,7 @@ type DocumentedGroup = (
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
     FeagiCategoryRequester<AgentRegistrationRequestCategory, ChannelBackend>,
+    FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
 );
 
 /// OpenAPI document of `DocumentedGroup`, written at compile time
@@ -142,6 +146,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     /// Whether an agent that registers gets the areas the genome lacks. On unless turned off
     pub auto_create_missing_cortical_areas: bool,
     pub zenoh_configuration: ZenohConfiguration,
+    /// Where others reach the REST server and Zenoh, told to the programs that ask
+    pub advertised_addresses: AdvertisedAddresses,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
     /// Decides everything left to chance while the genome runs. The same one at every start makes runs
@@ -241,6 +247,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             keeper: agent_questions.add_keeper(),
             creates_missing_areas: self.auto_create_missing_cortical_areas,
         };
+        let (network_requester, network_responder) = NetworkRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
+        let connection_info = connection_info(&self.advertised_addresses, self.zenoh_configuration.ws_server_bind().is_some());
 
         // The REST server gets the requesters, as a group. None of the categories have
         // configurables yet. If it fails to start, the genome manager is dropped here, which
@@ -258,6 +266,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
                 AgentInputRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent input declares no configurables"),
             ),
             AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent registration declares no configurables"),
+            NetworkRequestCategory::EMPTY_CONFIGURABLES.expect("the network category declares no configurables"),
         );
         #[allow(unused_mut)]
         let mut rest_server_builder = StdRestServerBuilder::<RestGroup, OldFormats>::new(self.rest_server_socket);
@@ -269,7 +278,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         }
         let (rest_server, ()) = rest_server_builder
             .with_refusals(BrainRefusals::new(state_listener))
-            .build_worker(spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester), configurables))
+            .build_worker(spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -303,7 +312,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             peripherals,
             zenoh,
         };
-        let slow_calls = SlowCalls { old_edits: old_edit_responder, cortical_areas, registration: rest_registration, system: system_responder, health };
+        let slow_calls = SlowCalls { old_edits: old_edit_responder, cortical_areas, registration: rest_registration, system: system_responder, health, network: network_responder, connection_info };
         let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler, slow_calls))?;
         Ok((FeagiWorker::new(command_requester, handle), ()))
     }
@@ -384,6 +393,9 @@ struct SlowCalls {
     system: FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>,
     /// The health check waits for the worker for connected bodies
     health: HealthReporter,
+    network: FeagiCategoryResponder<NetworkRequestCategory, ChannelBackend>,
+    /// The addresses don't change while the brain server runs
+    connection_info: ReadConnectionInfoFeagiRequestMessageResponse,
 }
 
 /// Answers the calls that wait on another worker. It is polled beside the rest of this worker's work, so the health check and
@@ -391,7 +403,7 @@ struct SlowCalls {
 /// one request after another with `async_process_next` and then pends. `polled_beside` joins several. None of them is dropped before
 /// the worker stops, so no request is received and then dropped
 async fn answer_slow_calls(calls: SlowCalls) -> Infallible {
-    let SlowCalls { old_edits, cortical_areas, mut registration, system, mut health } = calls;
+    let SlowCalls { old_edits, cortical_areas, mut registration, system, mut health, network, connection_info } = calls;
     // Each loop ends only when its channel is closed, and then nothing more comes
     let registrations = pin!(async {
         while registration.answer_next().await {}
@@ -402,7 +414,19 @@ async fn answer_slow_calls(calls: SlowCalls) -> Infallible {
         while system.async_process_next(async |request| system_response(&request, &mut health).await).await.is_ok() {}
         pending::<Infallible>().await
     };
-    polled_beside(system_requests, edits_and_registrations).await
+    let network_requests = pin!(async {
+        while network
+            .async_process_next(async |request| match request {
+                NetworkRequests::ReadConnectionInfo(_) => NetworkResponses::ReadConnectionInfo(Ok(connection_info.clone())),
+                _ => NetworkRequestCategory::not_implemented_response(&request),
+            })
+            .await
+            .is_ok()
+        {}
+        pending::<Infallible>().await
+    });
+    let others = pin!(polled_beside(edits_and_registrations, network_requests));
+    polled_beside(system_requests, others).await
 }
 
 /// The loop of the old edit calls

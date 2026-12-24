@@ -43,7 +43,7 @@ pub mod interop {
         pub mod zenoh {
             #[cfg(feature = "std")]
             pub use feagi_interop::transport::zenoh::zenoh_worker_builder;
-            pub use feagi_interop::transport::zenoh::{zenoh_configuration, zenoh_liveliness_path, zenoh_visualization_key};
+            pub use feagi_interop::transport::zenoh::{zenoh_configuration, zenoh_liveliness_path, zenoh_reached_at, zenoh_visualization_key};
         }
 
         #[cfg(feature = "rest_server")]

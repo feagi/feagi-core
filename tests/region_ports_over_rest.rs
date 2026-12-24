@@ -63,6 +63,7 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
         data_folder: None,

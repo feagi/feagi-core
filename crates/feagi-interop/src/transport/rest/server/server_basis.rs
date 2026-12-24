@@ -258,7 +258,6 @@ pub(crate) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRout
             // TODO CDN link on our cloud for deployments where we cannot fit the above data in the library
 
             const SWAGGER_FOLDER_PATH: &str = "/swagger-ui/";
-            const SWAGGER_HTML_PATH: &str = "/swagger-ui/feagi-server.html";
             const SWAGGER_CSS_PATH: &str = "/swagger-ui/swagger-ui.css";
             const SWAGGER_JS_PATH: &str = "/swagger-ui/swagger-ui-bundle.js";
 
@@ -276,6 +275,10 @@ pub(crate) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRout
 
     router
 }
+
+/// Where the server shows its API documentation page
+#[cfg(feature = "swagger_web_ui")]
+pub const SWAGGER_HTML_PATH: &str = "/swagger-ui/feagi-server.html";
 
 /// Answers with the OpenAPI document it holds, or 404 if it holds none
 #[cfg(feature = "open_api_endpoint")]

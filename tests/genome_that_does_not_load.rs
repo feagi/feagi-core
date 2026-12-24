@@ -110,6 +110,7 @@ fn a_genome_the_engine_refuses_gives_errors_instead_of_waiting_forever() {
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: genome_with_an_area_that_is_too_large(),
         run_seed: 0,
         data_folder: None, built_in_genomes: Default::default(),

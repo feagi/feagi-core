@@ -7,6 +7,7 @@ mod area_words;
 mod body_and_query;
 mod changes;
 mod circuit_size;
+mod connection_info;
 mod form;
 mod genome_file;
 mod genome_upload;

@@ -3,6 +3,7 @@
 
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::SystemRequestCategory;
+use crate::runtimes::brain_server::request_network::NetworkRequestCategory;
 use crate::runtimes::brain_server::old_formats::OldAreaEditRequestCategory;
 use core::cell::{Cell, RefCell};
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
@@ -121,6 +122,7 @@ macro_rules! refuses_nothing {
 }
 
 refuses_nothing!(
+    NetworkRequestCategory,
     EvolutionRequestCategory,
     FeagiGenomeRequestCategory,
     NeuroplasticityRequestCategory,

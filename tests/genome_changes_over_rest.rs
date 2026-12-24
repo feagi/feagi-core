@@ -70,6 +70,7 @@ fn start_server(genome: StorageGenome) -> (DesignerBrainServerWorker, SocketAddr
     let mut zenoh = ZenohConfigurationBuilder::new();
     zenoh.set_ws_server_bind(free_address());
     let builder = DesignerBrainServerWorkerBuilder {
+        advertised_addresses: Default::default(),
         rest_server_socket: address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh.build().unwrap(),

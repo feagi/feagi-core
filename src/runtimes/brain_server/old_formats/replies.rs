@@ -1,6 +1,8 @@
 //! The replies the old interface wrote differently from the messages: many as the value of their one field alone (a
 //! bare list, number, text or map), two without a body, and one without the fields that are null
 
+use super::connection_info::OldConnectionInfo;
+use crate::runtimes::brain_server::request_network::{NetworkRequestCategory, NetworkResponses};
 use super::circuit_size::circuit_size;
 use super::registration::LegacyRegistration;
 use super::{area_words, as_sent, OldAreaEditRequestCategory, OldCalls};
@@ -33,6 +35,15 @@ impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
 impl OldCalls for TrainingRequestCategory {}
+impl OldCalls for NetworkRequestCategory {
+    fn write(response: NetworkResponses) -> RestReply<NetworkResponses> {
+        let body = match &response {
+            NetworkResponses::ReadConnectionInfo(Ok(reply)) => bare(&OldConnectionInfo::from(reply)),
+            _ => None,
+        };
+        written(body, response)
+    }
+}
 
 // The replies about a waiting block, which gave its size where the messages give its port areas
 

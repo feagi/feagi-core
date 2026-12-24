@@ -102,6 +102,7 @@ fn start_brain_that(
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: creates_missing_areas,
         zenoh_configuration: zenoh_configuration.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome,
         run_seed: 0,
         data_folder: None, built_in_genomes: Default::default(),

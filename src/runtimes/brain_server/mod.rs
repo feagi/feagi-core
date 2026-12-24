@@ -11,6 +11,7 @@ pub mod old_formats;
 #[cfg(feature = "std")]
 pub mod peripheral_worker;
 pub mod request_agents;
+pub mod request_network;
 pub mod request_system;
 #[cfg(feature = "std")]
 mod rest_refusals;
