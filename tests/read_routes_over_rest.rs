@@ -151,7 +151,7 @@ fn connection_info_names_no_address_it_was_not_given() {
         json!({
             "api": {"enabled": true, "base_url": null, "host": null, "port": null},
             "zenoh": {"enabled": true, "host": null, "port": null, "endpoint": null,
-                "note": "FEAGI Core was not told the address where other programs reach it"},
+                "note": "Programs can't find FEAGI's live data. Its address wasn't set when FEAGI started"},
         })
     );
 }

@@ -147,6 +147,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     pub auto_create_missing_cortical_areas: bool,
     pub zenoh_configuration: ZenohConfiguration,
     /// Where others reach the REST server and Zenoh, told to the programs that ask
+    ///
+    /// Set `zenoh` to the address and port where other programs reach FEAGI's live data. Without it, they can't find it.
     pub advertised_addresses: AdvertisedAddresses,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
