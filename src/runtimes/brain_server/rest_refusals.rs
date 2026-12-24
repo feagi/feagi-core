@@ -18,7 +18,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::training::
 use crate::runtimes::brain_server::old_formats::{GenomeUploadRequestCategory, GenomeUploadRequests};
 use feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
-const FILES_BUSY: &str = r#"{"error":"FilesBusy","message":"Other brain file requests are running. Try again when they are done. The brain is unchanged"}"#;
+const FILES_BUSY: &str = r#"{"error":"FilesBusy","message":"FEAGI is busy with other files. Try again in a moment. The brain is unchanged"}"#;
 const LOADING: &str = r#"{"error":"GenomeLoading","message":"A brain is being loaded. Try again when it is done"}"#;
 const NO_BRAIN: &str = r#"{"error":"NoGenome","message":"There is no brain. Load a brain"}"#;
 

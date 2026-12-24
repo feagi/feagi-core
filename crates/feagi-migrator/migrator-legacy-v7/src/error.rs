@@ -9,6 +9,8 @@ use feagi_genome::data::genomes::genome_builder::GenomeBuilderError;
 pub enum MigrateError {
     #[error("the file is not valid JSON: {0}")]
     NotJson(#[source] serde_json::Error),
+    #[error("the file is not a genome: it has no version, genome_schema_version or blueprint")]
+    NotAGenome,
     #[error("the old chain refused the genome: {0}")]
     Chain(String),
     #[error("the old chain ended at schema {found}, expected {expected}")]

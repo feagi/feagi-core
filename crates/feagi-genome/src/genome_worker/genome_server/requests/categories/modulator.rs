@@ -83,7 +83,7 @@ pub enum WriteModulatorError {
     EngineDamaged,
     #[error("The connectome refused the change. Everything is as it was")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -105,7 +105,7 @@ pub enum DeleteModulatorError {
     EngineDamaged,
     #[error("The connectome refused the change. Everything is as it was")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -118,7 +118,7 @@ impl FeagiMessageError for DeleteModulatorError {
 pub enum ReadModulatorFeagiRequestMessageError {
     #[error("No modulator has that name")]
     ModulatorNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -131,7 +131,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum ReadModulatorUsageFeagiRequestMessageError {
     #[error("No modulator has that name")]
     ModulatorNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -148,7 +148,7 @@ pub enum EditModulatorRenameFeagiRequestMessageError {
     ModulatorNameTaken,
     #[error("The new name is blank")]
     BlankName,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

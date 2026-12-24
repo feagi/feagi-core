@@ -161,7 +161,7 @@ pub(crate) async fn build<FIQ: FeagiIndexQuantization>(
     match GenomeDesigner::new_from_lite_or_full(genome, connectome.clone()).await {
         Ok(designer) => Ok(designer),
         Err(error) => {
-            feagi_error!(component::GENOME, "The brain could not be built. {error}");
+            feagi_error!(component::GENOME, "The brain could not be built, at the step `{}`. {error}", part_of(&error));
             // No half built brain is left
             let _ = clear(&mut connectome).await;
             Err(match memory_limit_of(&error) {

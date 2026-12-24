@@ -358,7 +358,7 @@ pub enum UnsupportedRegionField {
 /// Why a brain region could not be made, changed, moved or deleted. Written by hand, as all of these calls share it
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditRegionError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("The title is blank")]
     BlankTitle,
@@ -425,7 +425,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum ReadRegionFeagiRequestMessageError {
     #[error("No brain region has that ID")]
     RegionNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

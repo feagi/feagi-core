@@ -30,7 +30,7 @@ pub type CreateResumeFeagiRequestMessageError = BurstNotRespondingError;
 pub enum BurstNotRespondingError {
     #[error("The connectome did not confirm the change")]
     ConnectomeNotResponding,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -45,7 +45,7 @@ pub enum CreateSimulationTimestepFeagiRequestMessageError {
     InvalidTimestep,
     #[error("The connectome did not confirm the change, so nothing was changed")]
     ConnectomeNotResponding,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -60,7 +60,7 @@ pub enum EditConfigFeagiRequestMessageError {
     InvalidFrequency,
     #[error("The connectome did not confirm the change, so nothing was changed")]
     ConnectomeNotResponding,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

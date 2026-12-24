@@ -17,17 +17,17 @@ pub enum GenomeFileError {
     CannotSave,
     #[error("The file can't be written. Choose another folder. The brain is unchanged")]
     CannotWriteFile,
-    #[error("A genome file has to end in .genome. The brain is unchanged")]
+    #[error("The file name must end in .genome. Nothing was saved")]
     FileNameNotAllowed,
-    #[error("The path holds something other than a new genome file, which is left as it is. Choose another name")]
+    #[error("This name is already used by another file, which was not changed. Choose another name")]
     WouldOverwriteAnotherFile,
-    #[error("FEAGI has no data folder to save to. Name a path. The brain is unchanged")]
+    #[error("FEAGI doesn't know where to save. Choose a folder. The brain is unchanged")]
     NoDataFolder,
-    #[error("Name the region with region_id. The brain is unchanged")]
+    #[error("Choose a brain region to download. The brain is unchanged")]
     RegionIdMissing,
-    #[error("The brain has no region with this region_id. The brain is unchanged")]
+    #[error("This brain region doesn't exist. Choose another one. The brain is unchanged")]
     UnknownRegion,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -63,9 +63,9 @@ pub enum GenomeLoadError {
     NotAGenome,
     #[error("The file is damaged. Download or copy it again, or convert the original again. The brain is unchanged")]
     FileDamaged,
-    #[error("The file has layout {found} and this FEAGI reads {expected}. Update FEAGI, or convert the original again. The brain is unchanged")]
+    #[error("This file was made by a different version of FEAGI. Update FEAGI, or convert the original again. The brain is unchanged")]
     UnsupportedVersion { found: u16, expected: u16 },
-    #[error("The file was made for index size {found} and this FEAGI uses {expected}. Convert the original again. The brain is unchanged")]
+    #[error("This file was made for a FEAGI with a different brain size limit. Convert the original again. The brain is unchanged")]
     WrongIndexSize { found: u8, expected: u8 },
     #[error("There is no brain. Load a brain")]
     NoGenome,
@@ -73,7 +73,7 @@ pub enum GenomeLoadError {
     GenomeLoading,
     #[error("Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged")]
     AmalgamationAlreadyPending,
-    #[error("This is a Genome+ file, which can't be loaded yet. The brain is unchanged")]
+    #[error("Files that hold learned data (Genome+) can't be loaded yet. The brain is unchanged")]
     IsAGenomePlus,
     #[error("The file has no cortical areas. Choose another file. The brain is unchanged")]
     GenomeWithoutCorticalAreas,
@@ -83,11 +83,11 @@ pub enum GenomeLoadError {
     BuiltInGenomeMissing,
     #[error("The brain is too big: it needs more than the {limit_mb} MB of memory it may use. No brain is running now. Load a smaller brain")]
     BrainTooLarge { limit_mb: u64 },
-    #[error("The brain could not be built, at the step `{part}`. There is no brain now. Load another brain. The log has the reason")]
+    #[error("The brain could not be built. There is no brain now. Load another brain. The log has the reason")]
     BuildFailed { part: GenomePart },
     #[error("The neural engine doesn't answer any more, so there is no brain. Restart FEAGI")]
     EngineGone,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -160,7 +160,7 @@ define_request_message_category! {
                 message: String,
             },
             error: {
-                TransitionInProgress: "Another genome transition is in progress",
+                TransitionInProgress: "A brain is being loaded. Try again when it is done",
                 EngineGone: "The neural engine doesn't answer any more, so there is no brain. Restart FEAGI",
             },
         },
