@@ -125,7 +125,6 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
             name: None,
             units: units.to_vec(),
             as_sent: as_sent.clone(),
-            hash: 0,
         };
         // Answered once it is kept, so that a read right after this call sees it
         match self.keeper.make_request(KeptRegistration(Some(agent))).await {

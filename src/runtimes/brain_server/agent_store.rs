@@ -42,14 +42,24 @@ pub(super) struct StoredAgent {
     pub(super) units: Vec<CorticalUnitSpawnRequest>,
     /// The registration a program sent over REST. The oldest are let go when they take too much room
     pub(super) as_sent: Option<String>,
-    /// Of the fields above, worked out once when it is kept: the health check only adds these up
-    pub(super) hash: u64,
+}
+
+struct Kept {
+    agent: StoredAgent,
+    /// Of what is kept of the agent, so that the health check only adds these up
+    hash: u64,
+}
+
+fn hash_of(agent: &StoredAgent) -> u64 {
+    let mut hash = PartHash::default();
+    hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.as_sent));
+    hash.finish()
 }
 
 /// Oldest first
 #[derive(Default)]
 pub(super) struct AgentStore {
-    agents: Vec<StoredAgent>,
+    agents: Vec<Kept>,
 }
 
 impl AgentStore {
@@ -59,36 +69,45 @@ impl AgentStore {
         if agent.name.is_none() {
             agent.name = self.find(agent.key.as_str()).and_then(|kept| kept.name.clone());
         }
-        let mut hash = PartHash::default();
-        hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.as_sent));
-        agent.hash = hash.finish();
-        self.agents.retain(|kept| kept.key != agent.key);
+        self.agents.retain(|kept| kept.agent.key != agent.key);
         if self.agents.len() >= MAX_STORED_AGENTS {
-            if let Some(oldest) = self.agents.iter().position(|kept| !is_there(&kept.key)) {
+            if let Some(oldest) = self.agents.iter().position(|kept| !is_there(&kept.agent.key)) {
                 self.agents.remove(oldest);
             }
         }
-        self.agents.push(agent);
+        self.agents.push(Kept {
+            hash: hash_of(&agent),
+            agent,
+        });
         self.let_go_of_old_texts(is_there);
     }
 
     /// Of agents that left before those of agents that are there, never that of the last one
     fn let_go_of_old_texts(&mut self, is_there: impl Fn(&AgentKey) -> bool) {
-        let mut bytes: usize = self.agents.iter().filter_map(|agent| agent.as_sent.as_ref()).map(String::len).sum();
+        let mut bytes: usize = self.agents.iter().filter_map(|kept| kept.agent.as_sent.as_ref()).map(String::len).sum();
         let older = self.agents.len() - 1;
         while bytes > MAX_STORED_TEXT_BYTES {
-            let with_text = || self.agents[..older].iter().enumerate().filter(|(_, agent)| agent.as_sent.is_some());
-            let Some((place, _)) = with_text().find(|(_, agent)| !is_there(&agent.key)).or_else(|| with_text().next()) else { break };
-            bytes -= self.agents[place].as_sent.take().map_or(0, |text| text.len());
+            let with_text = || self.agents[..older].iter().enumerate().filter(|(_, kept)| kept.agent.as_sent.is_some());
+            let Some((place, _)) = with_text().find(|(_, kept)| !is_there(&kept.agent.key)).or_else(|| with_text().next()) else {
+                break;
+            };
+            let kept = &mut self.agents[place];
+            bytes -= kept.agent.as_sent.take().map_or(0, |text| text.len());
+            kept.hash = hash_of(&kept.agent);
         }
     }
 
     pub(super) fn all(&self) -> impl Iterator<Item = &StoredAgent> {
-        self.agents.iter()
+        self.agents.iter().map(|kept| &kept.agent)
+    }
+
+    /// Each agent's key with the hash of what is kept of it
+    pub(super) fn hashes(&self) -> impl Iterator<Item = (&AgentKey, u64)> {
+        self.agents.iter().map(|kept| (&kept.agent.key, kept.hash))
     }
 
     pub(super) fn find(&self, key: &str) -> Option<&StoredAgent> {
-        self.agents.iter().find(|agent| agent.key.as_str() == key)
+        self.all().find(|agent| agent.key.as_str() == key)
     }
 }
 
@@ -103,7 +122,6 @@ mod tests {
             name: Some(key.to_string()),
             units: Vec::new(),
             as_sent: None,
-            hash: 0,
         }
     }
 

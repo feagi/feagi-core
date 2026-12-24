@@ -679,7 +679,6 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
             units: request.units.to_vec(),
             as_sent: None,
-            hash: 0,
         };
         let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
@@ -918,9 +917,9 @@ fn has_strengths(unit_area: &UnitArea) -> bool {
 /// be read
 fn agent_hash<Link>(there: &[RegisteredAgent<Link>], stored: &AgentStore) -> u64 {
     let mut hash = PartHash::default();
-    for agent in stored.all() {
-        if there.iter().any(|other| key_of(other) == agent.key) {
-            hash.add(&agent.hash);
+    for (key, kept) in stored.hashes() {
+        if there.iter().any(|other| key_of(other) == *key) {
+            hash.add(&kept);
         }
     }
     hash.finish()
