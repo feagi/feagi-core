@@ -333,6 +333,7 @@ genome::ApplyChangeError::NotImplemented 501 {"code":501,"message":"This isn't a
 genome::ApplyChangeError::NotFound 409 {"code":409,"message":"This change history entry can't be repeated, because something it needs is not in this brain. The brain is unchanged"}
 genome::ApplyChangeError::Taken 409 {"code":409,"message":"This change history entry can't be repeated, because this brain already has something with the same name or ID. The brain is unchanged"}
 genome::ApplyChangeError::Refused 409 {"code":409,"message":"This change history entry can't be repeated in this brain. The brain is unchanged"}
+genome::ApplyChangeError::FieldsNotSupported 409 {"code":409,"message":"These can't be changed by editing an area, or are not known: a\/b, \"c\"","error_data":{"FieldsNotSupported":"a\/b, \"c\""}}
 genome::ApplyChangeError::NothingToChange 409 {"code":409,"message":"This change history entry changes nothing in this brain. The brain is unchanged"}
 genome::ApplyChangeError::PartlyMade 500 {"code":500,"message":"This change history entry was only partly repeated. Look at the brain to see what changed. If it doesn't run, load it again"}
 genome::ApplyChangeError::EngineFailed 500 {"code":500,"message":"This change history entry could not be repeated. Look at the brain to see whether anything changed. If it doesn't run, load it again"}

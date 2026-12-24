@@ -20,14 +20,14 @@ use feagi_genome::genome_worker::genome_server::requests::categories::burst_engi
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    FeagiGenomeRequestCategory, GenomePathMatch, GenomeRequestCategory, GenomeRequests, GenomeResponses,
+    FeagiGenomeRequestCategory, GenomeRequestCategory, GenomeResponses,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityResponses;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CorticalMappingRequestCategory, CorticalMappingResponses, ModulatorRequestCategory, ModulatorResponses,
     MorphologyResponses, RegionRequestCategory, RegionResponses,
 };
-use feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply, SentRequest};
+use feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -227,18 +227,8 @@ impl OldCalls for CorticalMappingRequestCategory {
 }
 
 impl OldCalls for GenomeRequestCategory {
-    fn read(call: GenomePathMatch, sent: SentRequest<'_>) -> Result<GenomeRequests, ReadError<GenomeResponses>> {
-        // A change as the list gives it
-        match call {
-            GenomePathMatch::CreateChangesApply(_) => {
-                sent.body_as().and_then(super::changes::sent).map(Into::into).ok_or(ReadError::Unreadable)
-            }
-            _ => as_sent::<Self>(call, sent),
-        }
-    }
-
-    fn write(response: GenomeResponses) -> RestReply<GenomeResponses> {
-        let body = match &response {
+    fn write(mut response: GenomeResponses) -> RestReply<GenomeResponses> {
+        let body = match &mut response {
             GenomeResponses::ReadCircuits(Ok(reply)) => bare(&reply.circuits),
             GenomeResponses::CreateAmalgamationDestination(Ok(reply)) => bare(&OldPlaced { reply, imported_classifier_count: 0 }),
             GenomeResponses::ReadChanges(Ok(reply)) => super::changes::page(reply),

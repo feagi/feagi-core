@@ -1,6 +1,7 @@
 //! What the brain server reads and writes as the old interface did, so that its programs go on working: how the REST server reads and
 //! answers, as [`OldFormats`] says, the two old edit calls of cortical areas, which the brain server worker turns into the genome's
-//! edit, and the old names of connectivity rules, which it turns into the current ones. Nothing else depends on it
+//! edit, and the old names of connectivity rules, which it turns into the current ones, also in a change that is to be repeated. Nothing
+//! else depends on it
 
 mod area_edits;
 mod area_words;
@@ -17,6 +18,7 @@ mod old_rule_names;
 mod own_calls;
 mod refusals;
 pub mod registration;
+mod repeated_changes;
 mod replies;
 mod requests;
 

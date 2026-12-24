@@ -412,7 +412,29 @@ pub async fn answer(genome: &mut CorticalAreas, request: OldAreaEditRequests) ->
 }
 
 async fn edit_area(genome: &mut CorticalAreas, sent: SentAreaEdit) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
-    let SentAreaEdit { cortical_id, rate_modulated_leak, mut changes, others } = sent;
+    let SentAreaEdit { cortical_id, rate_modulated_leak, changes, others } = sent;
+    let (own, is_readable) = for_genome(genome, cortical_id, SentOwnChanges { rate_modulated_leak, changes, others }).await;
+    if !is_readable && own.others.0.is_empty() {
+        return Err(EditCorticalAreaFeagiRequestMessageError::InvalidInput);
+    }
+    let edit = CorticalAreaEdit { cortical_id, changes: own.changes, others: own.others };
+    // The request only fails if the genome's worker is gone
+    let response = genome.request(GenomeAreaEdit::new(edit)).await.map_err(|_| EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)?;
+    response.map(|response| response.result)
+}
+
+/// The recorded edit of an area, to be repeated. The genome refuses an old leak that can't be read by its name
+pub(super) async fn to_repeat(genome: &mut CorticalAreas, cortical_id: CorticalIdentifierBase64, sent: OldOwnChanges) -> OwnCorticalAreaChanges {
+    let (mut own, is_readable) = for_genome(genome, cortical_id, sent.0).await;
+    if !is_readable {
+        own.others.0.insert(OLD_LEAK.to_string(), Unread::Given);
+    }
+    own
+}
+
+/// The changes to one area in the genome's words. False if the old leak can't be read
+async fn for_genome(genome: &mut CorticalAreas, cortical_id: CorticalIdentifierBase64, sent: SentOwnChanges) -> (OwnCorticalAreaChanges, bool) {
+    let SentOwnChanges { rate_modulated_leak, mut changes, others } = sent;
     // The area is only read if something may have to be left out. If it can't be read, the edit goes on as sent, and the genome says why
     let read = others.iter().any(|(key, value)| !asks_nothing(key, value)) || gives_setting_of_some_kinds(&changes) || matches!(rate_modulated_leak, Some(Some(_)));
     let mut info = if read {
@@ -430,13 +452,8 @@ async fn edit_area(genome: &mut CorticalAreas, sent: SentAreaEdit) -> Result<Cor
     }
     let mut others = refused_keys(others.iter(), info.as_ref().as_slice());
     let blocks: Vec<_> = rate_modulated_leak.iter().collect();
-    if !take_old_leak(&blocks, info.as_ref(), None, &mut changes, &mut others) && others.0.is_empty() {
-        return Err(EditCorticalAreaFeagiRequestMessageError::InvalidInput);
-    }
-    let edit = CorticalAreaEdit { cortical_id, changes, others };
-    // The request only fails if the genome's worker is gone
-    let response = genome.request(GenomeAreaEdit::new(edit)).await.map_err(|_| EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)?;
-    response.map(|response| response.result)
+    let is_readable = take_old_leak(&blocks, info.as_ref(), None, &mut changes, &mut others);
+    (OwnCorticalAreaChanges { changes, others }, is_readable)
 }
 
 async fn edit_areas(genome: &mut CorticalAreas, sent: SentMultiAreaEdit) -> Result<MultiCorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {

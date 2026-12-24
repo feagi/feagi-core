@@ -1,7 +1,7 @@
 //! The record of genome changes: every successful edit, oldest dropped first
 
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalAreaInfo, GroupMove};
+use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, GroupMove, OwnCorticalAreaChanges};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::categories::region::RegionType;
 use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
@@ -115,10 +115,10 @@ pub enum GenomeChangeOperation {
     CreateCorticalAreas {
         params: Vec<CreatedAreaParams>,
     },
-    /// Only what was asked for is written
+    /// Only what was asked for is written. A repeat with keys that are not known is refused
     UpdateCorticalArea {
         cortical_id: CorticalIdentifierBase64,
-        changes: CorticalAreaChanges,
+        changes: OwnCorticalAreaChanges,
     },
     DeleteCorticalArea {
         cortical_id: CorticalIdentifierBase64,

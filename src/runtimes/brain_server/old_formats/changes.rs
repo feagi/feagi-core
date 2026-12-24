@@ -1,22 +1,21 @@
-//! The list of genome changes as programs of the old interface read it, and a change as they send it to be repeated
+//! The list of genome changes as programs of the old interface read it
 
 use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::genome_worker::genome_server::change_log::{
-    AreaWithIncoming, ChangeOrigin, ChangeSnapshot, CreatedAreaParams, GenomeChange, GenomeChangeID, GenomeChangeOperation as Operation,
+    ChangeOrigin, ChangeSnapshot, CreatedAreaParams, GenomeChange, GenomeChangeOperation as Operation,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    CreateChangesApplyFeagiRequestMessage, ReadChangesFeagiRequestMessageResponse,
-};
+use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     MappingRule, ModulatorInfo, MorphologyDefinition, RegionMembersEntry,
 };
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::area_words;
+use super::old_leak::AreaWithOldLeak;
 
 #[derive(Serialize)]
 struct Page<'a> {
@@ -82,18 +81,21 @@ fn area_type(id: &CorticalIdentifierBase64) -> &'static str {
     }
 }
 
-/// The old interface wrote what was there without saying of what kind
+/// The old interface wrote what was there without saying of what kind. An area is written as reading it gives it
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Snapshot<'a> {
     Timestep(f64),
     Rules(&'a [MappingRule]),
-    AreaWithIncoming(&'a AreaWithIncoming),
-    Area(&'a CorticalAreaInfo),
+    AreaWithIncoming {
+        area: AreaWithOldLeak<'a>,
+        incoming_mappings: &'a BTreeMap<String, Vec<MappingRule>>,
+    },
+    Area(AreaWithOldLeak<'a>),
     Region(&'a RegionMembersEntry),
     Morphology(&'a MorphologyDefinition),
     Modulator(&'a ModulatorInfo),
-    Areas(&'a BTreeMap<String, CorticalAreaInfo>),
+    Areas(BTreeMap<&'a str, AreaWithOldLeak<'a>>),
 }
 
 /// One thing a change touched. For a rename, `id` is the old name and `related_id` the new one
@@ -164,12 +166,15 @@ fn snapshot(snapshot: &ChangeSnapshot) -> Snapshot<'_> {
     match snapshot {
         ChangeSnapshot::Timestep(seconds) => Snapshot::Timestep(*seconds),
         ChangeSnapshot::Rules(rules) => Snapshot::Rules(rules),
-        ChangeSnapshot::AreaWithIncoming(area) => Snapshot::AreaWithIncoming(area),
-        ChangeSnapshot::Area(area) => Snapshot::Area(area),
+        ChangeSnapshot::AreaWithIncoming(deleted) => Snapshot::AreaWithIncoming {
+            area: AreaWithOldLeak(&deleted.area),
+            incoming_mappings: &deleted.incoming_mappings,
+        },
+        ChangeSnapshot::Area(area) => Snapshot::Area(AreaWithOldLeak(area)),
         ChangeSnapshot::Region(region) => Snapshot::Region(region),
         ChangeSnapshot::Morphology(definition) => Snapshot::Morphology(definition),
         ChangeSnapshot::Modulator(modulator) => Snapshot::Modulator(modulator),
-        ChangeSnapshot::Areas(areas) => Snapshot::Areas(areas),
+        ChangeSnapshot::Areas(areas) => Snapshot::Areas(areas.iter().map(|(id, area)| (id.as_str(), AreaWithOldLeak(area))).collect()),
     }
 }
 
@@ -199,42 +204,20 @@ fn change(entry: &GenomeChange) -> Change<'_> {
     }
 }
 
-/// An entry of the list, sent back to be repeated. Its other fields, and who made it, are not read
-#[derive(Deserialize)]
-pub(super) struct SentChange {
-    change_id: String,
-    group_id: String,
-    timestamp_ms: u64,
-    operation: Operation,
-    after: Option<SentAfter>,
+/// The areas of a snapshot in the old words
+fn in_old_words(snapshot: &mut ChangeSnapshot) {
+    match snapshot {
+        ChangeSnapshot::AreaWithIncoming(deleted) => area_words::of_area(&mut deleted.area),
+        ChangeSnapshot::Area(area) => area_words::of_area(area),
+        ChangeSnapshot::Areas(areas) => areas.values_mut().for_each(area_words::of_area),
+        _ => {}
+    }
 }
 
-/// Only the settings of made areas are read back
-#[derive(Deserialize)]
-#[serde(untagged)]
-#[allow(clippy::large_enum_variant)]
-enum SentAfter {
-    Area(CorticalAreaInfo),
-    Areas(BTreeMap<String, CorticalAreaInfo>),
-    Other(IgnoredAny),
-}
-
-pub(super) fn sent(change: SentChange) -> Option<CreateChangesApplyFeagiRequestMessage> {
-    let after = match change.after {
-        Some(SentAfter::Area(area)) => Some(ChangeSnapshot::Area(area)),
-        Some(SentAfter::Areas(areas)) => Some(ChangeSnapshot::Areas(areas)),
-        Some(SentAfter::Other(_)) | None => None,
-    };
-    Some(CreateChangesApplyFeagiRequestMessage::new(
-        GenomeChangeID::try_from_uuid_str(&change.change_id).ok()?,
-        GenomeChangeID::try_from_uuid_str(&change.group_id).ok()?,
-        UNIX_EPOCH.checked_add(Duration::from_millis(change.timestamp_ms))?,
-        change.operation,
-        after,
-    ))
-}
-
-pub(super) fn page(reply: &ReadChangesFeagiRequestMessageResponse) -> Option<String> {
+pub(super) fn page(reply: &mut ReadChangesFeagiRequestMessageResponse) -> Option<String> {
+    for entry in &mut reply.changes {
+        entry.before.iter_mut().chain(&mut entry.after).for_each(in_old_words);
+    }
     serde_json::to_string(&Page {
         changes: reply.changes.iter().map(change).collect(),
         latest_sequence: reply.latest_sequence.unwrap_or(0),

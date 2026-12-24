@@ -583,7 +583,7 @@ pub(super) async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
             forget_memories: wanted.forget_memories,
             ..CorticalAreaChanges::default()
         };
-        let operation = GenomeChangeOperation::UpdateCorticalArea { cortical_id: cortical_id.to_base_64(), changes: resize };
+        let operation = GenomeChangeOperation::UpdateCorticalArea { cortical_id: cortical_id.to_base_64(), changes: resize.into() };
         let after = cortical_area_info(graph, &cortical_id).map(ChangeSnapshot::Area);
         changes.record_in(group, operation, Some(ChangeSnapshot::Area(was)), after);
     }
@@ -1193,12 +1193,12 @@ fn gives(changes: &CorticalAreaChanges, key: &str) -> bool {
 }
 
 /// The keys that are not known and not null
-fn given_keys(unknown: &UnknownKeys) -> impl Iterator<Item = &str> {
+pub(super) fn given_keys(unknown: &UnknownKeys) -> impl Iterator<Item = &str> {
     unknown.0.iter().filter(|(_, value)| **value == Unread::Given).map(|(key, _)| key.as_str())
 }
 
 /// Refuses keys that can't be changed, naming them: `unknown`, and those of `changes` that this kind of area doesn't have
-fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
+pub(super) fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
@@ -1514,7 +1514,7 @@ pub(super) async fn change_and_record<FIQ: FeagiIndexQuantization>(
     // Moves have entries of their own
     made.group_id = None;
     if !made.asks_nothing() {
-        let operation = GenomeChangeOperation::UpdateCorticalArea { cortical_id: cortical_id.to_base_64(), changes: made };
+        let operation = GenomeChangeOperation::UpdateCorticalArea { cortical_id: cortical_id.to_base_64(), changes: made.into() };
         let after = cortical_area_info(graph, cortical_id);
         log.record_in(group_id, operation, before.map(ChangeSnapshot::Area), after.map(ChangeSnapshot::Area));
     }
