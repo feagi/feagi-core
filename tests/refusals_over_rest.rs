@@ -486,6 +486,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t52", "genome::ApplyChangeError::NotFound", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NotFound)));
     add("t52", "genome::ApplyChangeError::Taken", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::Taken)));
     add("t52", "genome::ApplyChangeError::Refused", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::Refused)));
+    add("t52", "genome::ApplyChangeError::FieldsNotSupported", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::FieldsNotSupported(names()))));
     add("t52", "genome::ApplyChangeError::NothingToChange", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NothingToChange)));
     add("t52", "genome::ApplyChangeError::PartlyMade", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::PartlyMade)));
     add("t52", "genome::ApplyChangeError::EngineFailed", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::EngineFailed)));

@@ -13,8 +13,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     CorticalAreaIdOnly, CreateCorticalAreaPropertiesFeagiRequestMessage,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
-    CorticalMappingRequestCategory, CorticalMappingRequests, CorticalMappingResponses, EditMappingPropertiesFeagiRequestMessage,
-    MorphologyRequestCategory, MorphologyRequests, MorphologyResponses, ReadInfoFeagiRequestMessage, ReadInfoFeagiRequestMessageError,
+    CorticalMappingRequestCategory, CorticalMappingRequests, CorticalMappingResponses, MappingRule, MorphologyRequestCategory, MorphologyRequests, MorphologyResponses, ReadInfoFeagiRequestMessage, ReadInfoFeagiRequestMessageError,
 };
 
 use super::area_edits::CorticalAreas;
@@ -58,23 +57,24 @@ pub(super) async fn answer_mapping(
     mut request: CorticalMappingRequests,
 ) -> Option<CorticalMappingResponses> {
     if let CorticalMappingRequests::EditMappingProperties(edit) = &mut request {
-        take_old_names(rules, areas, edit).await;
+        take_old_names(rules, areas, [&edit.src_cortical_area, &edit.dst_cortical_area], &mut edit.mapping_string).await;
     }
     mappings.make_request(request).await.ok()
 }
 
-async fn take_old_names(rules: &mut Rules, areas: &mut CorticalAreas, edit: &mut EditMappingPropertiesFeagiRequestMessage) {
+/// `between` are the source and the destination of the mapping
+pub(super) async fn take_old_names(rules: &mut Rules, areas: &mut CorticalAreas, between: [&CorticalIdentifierBase64; 2], mapping: &mut [MappingRule]) {
     // Both areas are the same for every rule, so they are read once
     let mut sizes = None;
-    for asked in &mut edit.mapping_string {
+    for asked in mapping {
         let Some(rule) = renamed_rule(rules, &asked.morphology_id).await else {
             continue;
         };
-        let between = match sizes {
+        let (source, destination) = match sizes {
             Some(sizes) => sizes,
-            None => *sizes.insert((size_of(areas, &edit.src_cortical_area).await, size_of(areas, &edit.dst_cortical_area).await)),
+            None => *sizes.insert((size_of(areas, between[0]).await, size_of(areas, between[1]).await)),
         };
-        if let (Some(source), Some(destination)) = between {
+        if let (Some(source), Some(destination)) = (source, destination) {
             if connects_as_before(rule, source, destination) {
                 asked.morphology_id = rule.now.to_string();
             }
@@ -100,12 +100,7 @@ pub(super) async fn answer_rule(rules: &mut Rules, mut request: MorphologyReques
         // A new rule can't have an old name. The genome refuses the current one, as it has that rule
         MorphologyRequests::CreateMorphology(message) => _ = take_old_name(rules, &mut message.morphology_name).await,
         MorphologyRequests::EditRename(message) => {
-            take_old_name(rules, &mut message.old_morphology_id).await;
-            // The genome leaves out the space around a new name
-            let mut new_name = message.new_morphology_id.trim().to_string();
-            if take_old_name(rules, &mut new_name).await.is_some() {
-                message.new_morphology_id = new_name;
-            }
+            take_old_names_of_rename(rules, &mut message.old_morphology_id, &mut message.new_morphology_id).await
         }
         _ => {}
     }
@@ -120,8 +115,17 @@ pub(super) async fn answer_rule(rules: &mut Rules, mut request: MorphologyReques
     Some(response)
 }
 
+pub(super) async fn take_old_names_of_rename(rules: &mut Rules, from: &mut String, to: &mut String) {
+    take_old_name(rules, from).await;
+    // The genome leaves out the space around a new name
+    let mut new_name = to.trim().to_string();
+    if take_old_name(rules, &mut new_name).await.is_some() {
+        *to = new_name;
+    }
+}
+
 /// Turns the name into the current one if it is an old one. Then gives the old one
-async fn take_old_name(rules: &mut Rules, name: &mut String) -> Option<String> {
+pub(super) async fn take_old_name(rules: &mut Rules, name: &mut String) -> Option<String> {
     let rule = renamed_rule(rules, name).await?;
     Some(core::mem::replace(name, rule.now.to_string()))
 }

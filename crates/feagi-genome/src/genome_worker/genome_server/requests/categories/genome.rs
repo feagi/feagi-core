@@ -4,6 +4,7 @@
 
 use crate::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation};
 use crate::basis::brain_region_ports::PortSizes;
+use super::cortical_area::FieldNames;
 use super::region::PortEncodingEntry;
 use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
@@ -124,7 +125,7 @@ pub enum ChangeApplyStatus {
 }
 
 /// Why a change was not replayed, or not all of it
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum ApplyChangeError {
     #[error("This isn't available yet")]
     NotImplemented,
@@ -134,6 +135,9 @@ pub enum ApplyChangeError {
     Taken,
     #[error("This change history entry can't be repeated in this brain. The brain is unchanged")]
     Refused,
+    /// As an edit of the area is refused
+    #[error("These can't be changed by editing an area, or are not known: {0}")]
+    FieldsNotSupported(FieldNames),
     #[error("This change history entry changes nothing in this brain. The brain is unchanged")]
     NothingToChange,
     #[error("This change history entry was only partly repeated. Look at the brain to see what changed. If it doesn't run, load it again")]

@@ -577,18 +577,20 @@ mod tests {
         create_old_calls_to, OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses,
     };
     use core::task::Poll;
+    use feagi_genome::genome_worker::genome_server::requests::categories::genome::GenomeRequestCategory;
     use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
         CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory, ReadInfoFeagiRequestMessage,
         ReadMappingListFeagiRequestMessage,
     };
 
-    /// The old calls that are sent on to these areas. Nothing answers about mappings and rules
+    /// The old calls that are sent on to these areas. Nothing answers about mappings, rules and the change history
     fn old_calls_to(
         cortical_areas: FeagiCategoryRequester<CorticalAreaRequestCategory, ChannelBackend>,
     ) -> (FeagiCategoryRequester<OldAreaEditRequestCategory, ChannelBackend>, OldCallsWork) {
         let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
-        let ((old_edits, _, _), work) = create_old_calls_to(cortical_areas, mappings, rules);
+        let (genome, _) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((old_edits, ..), work) = create_old_calls_to(cortical_areas, mappings, rules, genome);
         (old_edits, work)
     }
 
@@ -672,7 +674,8 @@ mod tests {
         let (cortical_areas, _) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
-        let ((_, mut mapping_calls, mut rule_calls), work) = create_old_calls_to(cortical_areas, mappings, rules);
+        let (genome, _) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((_, mut mapping_calls, mut rule_calls, _), work) = create_old_calls_to(cortical_areas, mappings, rules, genome);
         let mut slow_calls = pin!(work.answer());
         block_on_thread(polled_beside(
             async {

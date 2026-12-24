@@ -239,7 +239,7 @@ pub(super) fn relocate_and_record<FIQ: FeagiIndexQuantization>(
             };
             let operation = GenomeChangeOperation::UpdateCorticalArea {
                 cortical_id: after.cortical_id,
-                changes: placed,
+                changes: placed.into(),
             };
             let was = areas_before.get(id).cloned().map(ChangeSnapshot::Area);
             changes.record_in(Some(group), operation, was, Some(ChangeSnapshot::Area(after)));

@@ -627,3 +627,90 @@ fn the_recorded_edits_repeat_on_a_copy_of_the_brain() {
     again["change_id"] = json!("another");
     assert_eq!(apply(&again).0, 400);
 }
+
+/// An entry of an older FEAGI names a leak and rules in the old words. Such an entry is made as those words mean, and one with a setting
+/// nobody knows is refused, not made without it
+#[cfg(feature = "old-formats")]
+#[test]
+fn an_entry_in_the_old_words_is_repeated_and_unknown_settings_are_refused() {
+    let (_server, address) = start_server(start_genome());
+    let root = loop {
+        let health = call(address, "GET", "/v1/system/health_check", None, None).1;
+        if !health["brain_regions_root"].is_null() {
+            break health["brain_regions_root"].clone();
+        }
+    };
+    let ok = |method: &str, path: &str, body: Value| -> Value {
+        let (status, reply) = call(address, method, path, Some(&body), None);
+        assert_eq!(status, 200, "{method} {path} {body} {reply}");
+        reply
+    };
+    let region = json!({"title": "P", "parent_region_id": root, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]});
+    let holder = ok("POST", "/v1/region/region", region)["region_id"].clone();
+    let new_area = |name: &str, x: i32| {
+        let body = json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [x, 0, 0], "brain_region_id": holder});
+        ok("POST", "/v1/cortical_area/custom_cortical_area", body)["cortical_id"].clone()
+    };
+    let (a, b) = (new_area("A", 0), new_area("B", 20));
+    let read = || ok("POST", "/v1/cortical_area/cortical_area_properties", json!({"cortical_id": a}));
+    let newest = || {
+        let page = call(address, "GET", "/v1/genome/changes?since=0", None, None).1;
+        page["changes"].as_array().expect("a page").last().expect("an entry").clone()
+    };
+    let apply = |id: u8, operation: &Value| {
+        let entry = json!({
+            "change_id": format!("00000000-0000-7000-8000-0000000000{id:02}"),
+            "group_id": "00000000-0000-7000-8000-000000000001",
+            "timestamp_ms": 1_700_000_000_000_u64,
+            "operation": operation,
+        });
+        call(address, "POST", "/v1/genome/changes/apply", Some(&entry), None)
+    };
+    let edit = |changes: Value| json!({"kind": "update_cortical_area", "cortical_id": a, "changes": changes});
+
+    // The block, beside a setting under its old name. What the block leaves out gets the old default
+    let leak = edit(json!({"rate_modulated_leak": {"enabled": true, "gain": 0.5}, "firing_threshold": 3.0}));
+    let (status, reply) = apply(10, &leak);
+    assert_eq!((status, &reply["status"]), (200, &json!("applied")), "{reply}");
+    let area = read();
+    assert_eq!((&area["neuron_leak_homeostat"]["gain"], &area["neuron_leak_homeostat"]["arm_bursts"]), (&json!(0.5), &json!(500)), "{area}");
+    assert_eq!((&area["neuron_leak_homeostat"]["rule"], &area["neuron_fire_threshold"]), (&json!("Proportional"), &json!(3.0)), "{area}");
+    // Recorded in the current words, with the area as reading it gives it
+    let entry = newest();
+    let changes = &entry["operation"]["changes"];
+    assert_eq!((&changes["neuron_leak_homeostat"]["gain"], &changes["neuron_fire_threshold"]), (&json!(0.5), &json!(3.0)), "{entry}");
+    assert!(changes.get("rate_modulated_leak").is_none(), "{entry}");
+    assert_eq!(entry["after"], area, "{entry}");
+    assert_eq!(apply(10, &leak).1["status"], "already_applied");
+
+    // A name nobody knows, in the entry or in the block, a word that is none, and a setting only a memory area has.
+    let refusals = [
+        (json!({"colour": 1, "neuron_fire_threshold": 5.0}), "colour"),
+        (json!({"rate_modulated_leak": {"enabled": true, "zebra": 1}}), "rate_modulated_leak.zebra"),
+        (json!({"rate_modulated_leak": {"enabled": true, "update_rule": "none"}}), "rate_modulated_leak"),
+        (json!({"rate_modulated_leak": "on"}), "rate_modulated_leak"),
+        (json!({"temporal_depth": 7}), "temporal_depth"),
+    ];
+    for (id, (changes, names)) in (20..).zip(refusals) {
+        let (status, reply) = apply(id, &edit(changes));
+        let message = format!("These can't be changed by editing an area, or are not known: {names}");
+        assert_eq!((status, &reply["message"]), (409, &json!(message)), "{reply}");
+        assert_eq!(reply["error_data"], json!({"FieldsNotSupported": names}), "{reply}");
+    }
+    assert_eq!((read(), newest()), (area, entry.clone()), "nothing was made of them");
+    // An entry that is held already is not looked into
+    assert_eq!(apply(10, &edit(json!({"colour": 1}))).1["status"], "already_applied");
+
+    // Null takes the leak away
+    assert_eq!(apply(11, &edit(json!({"rate_modulated_leak": null}))).0, 200);
+    assert!(read()["neuron_leak_homeostat"].is_null(), "{}", read());
+
+    let rule = json!({"morphology_id": "projector", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false});
+    let mapping = json!({"kind": "update_cortical_mapping", "src_area_id": a, "dst_area_id": b, "mapping_data": [rule]});
+    let (status, reply) = apply(12, &mapping);
+    assert_eq!((status, &reply["status"]), (200, &json!("applied")), "{reply}");
+    assert_eq!(newest()["operation"]["mapping_data"][0]["morphology_id"], "Projector", "{}", newest());
+    // The genome has that rule
+    let made = json!({"kind": "create_morphology", "morphology_id": "projector", "morphology": {"type": "vectors", "parameters": [[1, 0, 0]]}});
+    assert_eq!(apply(13, &made).0, 409);
+}

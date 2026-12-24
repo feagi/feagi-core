@@ -65,7 +65,11 @@ async fn replay<FIQ: FeagiIndexQuantization>(
         Op::CreateCorticalAreas { params } => create_areas(graph, changes, params, after).await,
         Op::UpdateCorticalArea { cortical_id, changes: asked } => {
             let id = existing(graph, cortical_id)?;
-            cortical_area::change_and_record(graph, changes, None, &id, asked)
+            cortical_area::refuse_other_fields(graph, &id, &asked.changes, cortical_area::given_keys(&asked.others)).map_err(|error| match error {
+                EditCorticalAreaFeagiRequestMessageError::FieldsNotSupported(names) => ApplyChangeError::FieldsNotSupported(names),
+                other => refused(other),
+            })?;
+            cortical_area::change_and_record(graph, changes, None, &id, &asked.changes)
                 .await
                 .map(drop)
                 .map_err(refused)

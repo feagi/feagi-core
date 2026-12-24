@@ -3,7 +3,7 @@
 
 use crate::runtimes::brain_server::circuit_size::circuit_size;
 use super::old_leak::AreaWithOldLeak;
-use super::{area_words, as_sent, OldAreaEditRequestCategory, OldCalls};
+use super::{area_words, OldAreaEditRequestCategory, OldCalls};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     AmalgamationHistoryEntry, AmalgamationPendingSummary, CreateAmalgamationDestinationFeagiRequestMessageResponse,
 };
@@ -15,7 +15,7 @@ use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
 use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    FeagiGenomeRequestCategory, GenomePathMatch, GenomeRequestCategory, GenomeRequests, GenomeResponses,
+    FeagiGenomeRequestCategory, GenomeRequestCategory, GenomeResponses,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityResponses;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
@@ -23,7 +23,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     MorphologyResponses, RegionRequestCategory, RegionResponses,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
-use feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply, SentRequest};
+use feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -218,18 +218,8 @@ impl OldCalls for CorticalMappingRequestCategory {
 }
 
 impl OldCalls for GenomeRequestCategory {
-    fn read(call: GenomePathMatch, sent: SentRequest<'_>) -> Result<GenomeRequests, ReadError<GenomeResponses>> {
-        // A change as the list gives it
-        match call {
-            GenomePathMatch::CreateChangesApply(_) => {
-                sent.body_as().and_then(super::changes::sent).map(Into::into).ok_or(ReadError::Unreadable)
-            }
-            _ => as_sent::<Self>(call, sent),
-        }
-    }
-
-    fn write(response: GenomeResponses) -> RestReply<GenomeResponses> {
-        let body = match &response {
+    fn write(mut response: GenomeResponses) -> RestReply<GenomeResponses> {
+        let body = match &mut response {
             GenomeResponses::ReadCircuits(Ok(reply)) => bare(&reply.circuits),
             GenomeResponses::CreateAmalgamationDestination(Ok(reply)) => bare(&OldPlaced { reply, imported_classifier_count: 0 }),
             GenomeResponses::ReadChanges(Ok(reply)) => super::changes::page(reply),

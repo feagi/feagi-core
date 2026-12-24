@@ -827,7 +827,7 @@ pub struct CorticalAreaEdit {
     pub others: UnknownKeys,
 }
 
-/// The changes to only one area of a [`MultiCorticalAreaEdit`]
+/// The changes to one area, without its ID: those to only it of a [`MultiCorticalAreaEdit`], and those the record of changes holds
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnCorticalAreaChanges {
     #[serde(flatten)]
@@ -835,6 +835,12 @@ pub struct OwnCorticalAreaChanges {
     /// As in [`CorticalAreaEdit`]
     #[serde(flatten)]
     pub others: UnknownKeys,
+}
+
+impl From<CorticalAreaChanges> for OwnCorticalAreaChanges {
+    fn from(changes: CorticalAreaChanges) -> Self {
+        Self { changes, others: UnknownKeys::default() }
+    }
 }
 
 /// The outcome of a `CorticalAreaEdit`

@@ -291,13 +291,18 @@ enum SizeData<'a, Error: Serialize> {
 
 impl WriteRefusal<ApplyChangeError> for OldFormats {
     fn write(error: &ApplyChangeError) -> Refusal {
+        // The names of the settings that are not known, as for the edit of an area
+        let names = match error {
+            ApplyChangeError::FieldsNotSupported(_) => Some(error),
+            _ => None,
+        };
         let status = match error {
-            ApplyChangeError::NotFound | ApplyChangeError::Taken | ApplyChangeError::Refused | ApplyChangeError::NothingToChange => 409,
+            ApplyChangeError::FieldsNotSupported(_) | ApplyChangeError::NotFound | ApplyChangeError::Taken | ApplyChangeError::Refused | ApplyChangeError::NothingToChange => 409,
             // Not a conflict, as programs take one to mean that nothing was done
             ApplyChangeError::PartlyMade | ApplyChangeError::EngineFailed => 500,
             ApplyChangeError::NotImplemented => 501,
         };
-        refusal(status, error, None::<&ApplyChangeError>)
+        refusal(status, error, names)
     }
 }
 
