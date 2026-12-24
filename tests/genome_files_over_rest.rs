@@ -789,8 +789,9 @@ fn queue(address: SocketAddr, path: &str, body: &[u8]) -> (u16, Value) {
 /// Places what waits below the root, and gives the ID of the new region
 fn place(address: SocketAddr, queued: &Value) -> String {
     let id = queued["amalgamation_id"].as_str().unwrap();
+    // Old programs send how to rewire, which nothing reads; they are not refused for it
     let path = format!(
-        "/v1/genome/amalgamation_destination?circuit_origin_x=40&circuit_origin_y=0&circuit_origin_z=0&amalgamation_id={id}&rewire_mode=rewire_all"
+        "/v1/genome/amalgamation_destination?circuit_origin_x=40&circuit_origin_y=0&circuit_origin_z=0&amalgamation_id={id}&rewire_mode=no_rewiring"
     );
     ok(address, "POST", &path, Some(json!({"brain_region_id": root_region(address)})));
     id.to_string()
