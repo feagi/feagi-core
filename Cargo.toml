@@ -114,6 +114,8 @@ serde_json = {workspace = true, optional = true, default-features = false}
 
 [dev-dependencies]
 flate2 = "1.1.10"
+# The agent's way for async programs is tried on a real runtime
+tokio = { version = "1.53", features = ["rt", "time"] }
 
 [[example]]
 name = "designer_brain_server"

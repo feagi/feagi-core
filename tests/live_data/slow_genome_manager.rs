@@ -194,3 +194,52 @@ fn an_agent_registers_again_when_the_areas_changed() {
     assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), asked[1].number);
     stand.stop();
 }
+
+/// The program drops the wait during an attempt while the genome manager is busy, on a runtime with one thread. Its
+/// node stays, so only the next attempt says that the one before it was given up
+#[test]
+fn a_dropped_attempt_leaves_nothing_behind() {
+    let stand = Stand::start(8);
+    let address = stand.address;
+    let program = std::thread::spawn(move || {
+        let mut agent = FeagiAgent::new(network(address), id("impatient"), &[count_motor()], SafeStop::LeftToController).unwrap();
+        agent.open_network().expect("the network");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("a runtime");
+        let event = runtime.block_on(async {
+            for _ in 0..2 {
+                let attempt = agent.next_event_until(LIMIT, tokio::time::sleep);
+                assert!(tokio::time::timeout(Duration::from_millis(700), attempt).await.is_err());
+            }
+            agent.next_event_until(LIMIT, tokio::time::sleep).await
+        });
+        agent.stop();
+        event
+    });
+    let (mut asked, mut released) = (Vec::new(), Vec::new());
+    while asked.len() < 3 || released.len() < 2 {
+        let question = stand.next_question();
+        match question.kind {
+            UnitAreasQuestionKind::Find => asked.push(question.number),
+            UnitAreasQuestionKind::Release => released.push(question.number),
+            kind => panic!("{kind:?}"),
+        }
+    }
+    assert_eq!(released, asked[..2]);
+    let answer = UnitAreasAnswer {
+        number: asked[2],
+        kind: UnitAreasAnswerKind::Find,
+        areas: Vec::new(),
+        stimulated_areas: Vec::new(),
+        death_signal: None,
+        bursts_per_second: 1000.0,
+        refused: None,
+        size_conflicts: Vec::new(),
+        created: Vec::new(),
+        stimuli: Stimuli::default(),
+    };
+    FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().unwrap();
+    let event = program.join().unwrap();
+    assert!(matches!(event, AgentEvent::Connected), "{event:?}");
+    assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), asked[2]);
+    stand.stop();
+}

@@ -489,6 +489,49 @@ fn the_link_can_break_and_come_back() {
     stop_brain(brain);
 }
 
+/// The same through [`FeagiAgent::next_event_until`], on a runtime with one thread
+#[test]
+fn the_link_can_break_and_come_back_without_blocking() {
+    let address = free_address();
+    let brain = start_brain(address);
+    let relay = Relay::start(address);
+    let mut agent = new_agent(relay.address, "unlucky");
+    agent.open_network().expect("the network");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        for round in 0..ROUNDS {
+            let start = Instant::now();
+            loop {
+                match agent.next_event_until(LIMIT, tokio::time::sleep).await {
+                    AgentEvent::Burst(_) => break,
+                    _ => assert!(start.elapsed() < LIMIT, "round {round}: no burst"),
+                }
+            }
+            // Sends from the runtime's thread
+            agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).expect("a value");
+            assert!(agent.send().is_some(), "round {round}");
+
+            relay.cut();
+            let start = Instant::now();
+            while !matches!(
+                agent.next_event_until(LIMIT, tokio::time::sleep).await,
+                AgentEvent::Lost(LostReason::Silence)
+            ) {
+                assert!(start.elapsed() < LIMIT, "round {round}: the loss was not noticed");
+            }
+            // Although each wait is far longer: the agent asked for a sleep that ends when the silence is long enough
+            let noticed = start.elapsed();
+            assert!(noticed < Duration::from_secs(1), "round {round}: only noticed after {noticed:?}");
+            relay.mend();
+        }
+    });
+    agent.stop();
+    stop_brain(brain);
+}
+
 //endregion
 
 //region Wrong messages
