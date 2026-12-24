@@ -351,7 +351,7 @@ pub enum RequiredRegionField {
 /// A property of regions of the old core that the genome can't hold
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum UnsupportedRegionField {
-    #[error("A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")]
+    #[error("A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")]
     Other,
 }
 
@@ -362,28 +362,28 @@ pub enum EditRegionError {
     NotImplemented,
     #[error("The title is blank")]
     BlankTitle,
-    #[error("The given region_id is not a valid region ID")]
+    #[error("`region_id` is not a valid circuit ID")]
     InvalidRegionId,
-    #[error("There is a brain region with that region_id already")]
+    #[error("A circuit with this `region_id` already exists")]
     RegionIdTaken,
     #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     RegionNotFound,
     /// As `RegionNotFound`, of a call that deletes, which the old core answered otherwise
     #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     NoRegionToDelete,
-    #[error("No brain region has the ID given as parent_region_id")]
+    #[error("The circuit in `parent_region_id` doesn't exist")]
     ParentRegionNotFound,
-    #[error("The root region can't be moved or deleted")]
+    #[error("The main circuit can't be moved or deleted")]
     RootRegion,
-    #[error("A cortical area does not exist")]
+    #[error("One of the cortical areas doesn't exist")]
     CorticalAreaNotFound,
-    #[error("No brain region or cortical area has one of the IDs")]
+    #[error("One of the circuits or cortical areas doesn't exist")]
     MemberNotFound,
-    #[error("Cortical area {0} can't be in the root region. Move it to another region first, or delete the region with its members")]
+    #[error("Cortical area {0} can't be in the main circuit. Move it to another circuit first, or delete the circuit with everything in it")]
     AreaNotAllowedInRoot(CorticalIdentifierBase64),
-    #[error("Cortical area {0} can only be in the root region")]
+    #[error("Cortical area {0} can only be in the main circuit")]
     AreaOnlyAllowedInRoot(CorticalIdentifierBase64),
-    #[error("A region would be inside itself")]
+    #[error("A circuit can't be inside itself")]
     RegionInsideItself,
     /// The words of the board rule, which name the connections
     #[error("{0}")]
@@ -396,23 +396,23 @@ pub enum EditRegionError {
     PortRefused(ErrorWords),
     #[error("{0} required")]
     FieldRequired(RequiredRegionField),
-    #[error("Request cannot be empty")]
+    #[error("The request is empty")]
     EmptyRequest,
     #[error("An entry has none of parent_region_id, coordinate_2d and coordinate_3d")]
     NothingToChange,
-    #[error("The genome can't hold this yet: {0}")]
+    #[error("{0}")]
     FieldNotSupported(UnsupportedRegionField),
-    #[error("An area of the region plays back a memory area outside of it")]
+    #[error("A cortical area of this circuit is the replay twin of a memory area outside of it. Delete that memory area first")]
     TwinBelongsToMemory,
-    #[error("Cortical area {area} was made by a modulator to start it, and {users} others outside of the region use that modulator")]
+    #[error("Cortical area {area} belongs to a modulator that is also used outside of this circuit, in {users} places. Remove those uses first")]
     ModulatorUsedOutside { area: CorticalIdentifierBase64, users: u32 },
-    #[error("Something connected to the brain uses an area of the region")]
+    #[error("An agent is using a cortical area of this circuit. Disconnect the agent first")]
     AreaUsedByAgent,
-    #[error("The connectome refuses to remove an area of the region")]
+    #[error("A cortical area of this circuit can't be deleted")]
     EngineRefusedRemoval,
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("The connectome failed while it deleted the areas of the region")]
+    #[error("Deleting the circuit failed. Some of its cortical areas may be gone already. Look at the brain to see what changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
 }
 

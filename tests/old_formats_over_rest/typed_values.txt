@@ -21,7 +21,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":["x"]}
 PUT /v1/region/region {"region_id":"<region>","region_type":"x"}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":"x"}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":"a/b \"c\""}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind \"a\/b \\\"c\\\"\" is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind \"a\/b \\\"c\\\"\" is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":"a/b \"c\""}}}
@@ -45,7 +45,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":["a/b \"c\""]
 PUT /v1/region/region {"region_id":"<region>","region_type":"a/b \"c\""}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":"a/b \"c\""}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":7}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 7 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 7 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":7}}}
@@ -69,7 +69,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[7]}
 PUT /v1/region/region {"region_id":"<region>","region_type":7}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":7}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":-7}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind -7 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind -7 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":-7}}}
@@ -93,7 +93,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[-7]}
 PUT /v1/region/region {"region_id":"<region>","region_type":-7}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":-7}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":1.5}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 1.5 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 1.5 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":1.5}}}
@@ -117,7 +117,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[1.5]}
 PUT /v1/region/region {"region_id":"<region>","region_type":1.5}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":1.5}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":1.0}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 1.0 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 1.0 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":1.0}}}
@@ -141,7 +141,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[1.0]}
 PUT /v1/region/region {"region_id":"<region>","region_type":1.0}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":1.0}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":-0.0}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind -0.0 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind -0.0 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":-0.0}}}
@@ -165,7 +165,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[-0.0]}
 PUT /v1/region/region {"region_id":"<region>","region_type":-0.0}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":-0.0}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":1e20}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 1e+20 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 1e+20 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":1e20}}}
@@ -189,7 +189,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[1e20]}
 PUT /v1/region/region {"region_id":"<region>","region_type":1e20}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":1e20}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":18446744073709551615}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 18446744073709551615 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind 18446744073709551615 is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":18446744073709551615}}}
@@ -213,7 +213,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[184467440737
 PUT /v1/region/region {"region_id":"<region>","region_type":18446744073709551615}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":18446744073709551615}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":true}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind true is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind true is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":true}}}
@@ -237,7 +237,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[true]}
 PUT /v1/region/region {"region_id":"<region>","region_type":true}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":true}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":null}}}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":null}}}
@@ -285,7 +285,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[[1]]}
 PUT /v1/region/region {"region_id":"<region>","region_type":[1]}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":[1]}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":[]}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind (a list or an object) is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind (a list or an object) is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":[]}}}
@@ -309,7 +309,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[[]]}
 PUT /v1/region/region {"region_id":"<region>","region_type":[]}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":[]}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"kind":{"a":1}}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind (a list or an object) is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding kind (a list or an object) is not one of: Boolean, Percentage, Percentage2D, Percentage3D, Percentage4D, SignedPercentage, SignedPercentage2D, SignedPercentage3D, SignedPercentage4D, CartesianPlane, Misc, PoseEstimation"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"signed":{"a":1}}}}
@@ -333,7 +333,7 @@ PUT /v1/region/region {"region_id":"<region>","designated_outputs":[{"a":1}]}
 PUT /v1/region/region {"region_id":"<region>","region_type":{"a":1}}
   200 application/json {"message":"Brain region updated","region_id":"<region>"}
 PUT /v1/region/region {"region_id":"<region>","colour":{"a":1}}
-  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
+  400 application/json {"code":400,"error_data":{"FieldNotSupported":"Other"},"message":"A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type"}
 PUT /v1/region/region {"region_id":"<region>","port_encoding":{"<fed>":{"zebra":null,"colour":1}}}
   400 application/json {"code":400,"error_data":{"InvalidPorts":"port_encoding entry for <fed>: Bad Parameters: port_encoding entry has unknown field 'colour' (allowed: kind, signed, frame, positioning)"},"message":"port_encoding entry for <fed>: Bad Parameters: port_encoding entry has unknown field 'colour' (allowed: kind, signed, frame, positioning)"}
 POST /v1/region/region {"title":"New","coordinate_2d":[0,0],"coordinate_3d":[0,0,0],"port_encoding":{"<fed>":{"zebra":null,"colour":1}}}
@@ -717,67 +717,67 @@ POST /v1/morphology/morphology_properties {"morphology_name":"All to All"}
 GET /v1/morphology/info/All%20to%20All 
   200 application/json {"class":"core","morphology_name":"All to All","parameters":{"functions":[]},"source":"genome","type":"functions"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":"x"}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":"x"}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":"a/b \"c\""}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":"a/b \"c\""}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":7}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":7}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":-7}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":-7}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":1.5}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":1.5}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":1.0}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":1.0}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":-0.0}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":-0.0}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":1e20}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":1e20}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":18446744073709551615}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":18446744073709551615}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":true}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":true}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":null}
   200 application/json {"cortical_id":"<fed>","message":"Cortical area updated","previous_cortical_id":"<fed>"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":null}}
   200 application/json {"cortical_id":"<fed>","message":"Cortical area updated","previous_cortical_id":"<fed>"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":[1]}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":[1]}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":[]}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":[]}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","cortical_dimensions":{"a":1}}
-  400 application/json {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
+  400 application/json {"code":400,"message":"A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"arm_epoch":{"a":1}}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.arm_epoch"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.arm_epoch"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.arm_epoch"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","rate_modulated_leak":{"zebra":1,"colour":2,"none":null}}
-  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.colour, rate_modulated_leak.zebra"},"message":"These can't be changed by editing an area, or are not known: rate_modulated_leak.colour, rate_modulated_leak.zebra"}
+  400 application/json {"code":400,"error_data":{"FieldsNotSupported":"rate_modulated_leak.colour, rate_modulated_leak.zebra"},"message":"These settings can't be changed here, or don't exist: rate_modulated_leak.colour, rate_modulated_leak.zebra"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","neuron_leak_coefficient":2.0}
-  400 application/json {"code":400,"error_data":{"OutOfRange":"neuron_leak_coefficient"},"message":"Outside the limits that parameter_schema gives: neuron_leak_coefficient"}
+  400 application/json {"code":400,"error_data":{"OutOfRange":"neuron_leak_coefficient"},"message":"These values are outside their allowed range: neuron_leak_coefficient. `parameter_schema` lists the ranges"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","neuron_excitability":-1,"neuron_refractory_period":20000000,"neuron_consecutive_fire_count":70000,"neuron_snooze_period":20000000}
-  400 application/json {"code":400,"error_data":{"OutOfRange":"neuron_excitability, neuron_refractory_period, neuron_consecutive_fire_count and 1 more"},"message":"Outside the limits that parameter_schema gives: neuron_excitability, neuron_refractory_period, neuron_consecutive_fire_count and 1 more"}
+  400 application/json {"code":400,"error_data":{"OutOfRange":"neuron_excitability, neuron_refractory_period, neuron_consecutive_fire_count and 1 more"},"message":"These values are outside their allowed range: neuron_excitability, neuron_refractory_period, neuron_consecutive_fire_count and 1 more. `parameter_schema` lists the ranges"}
 PUT /v1/cortical_area/cortical_area {"cortical_id":"<fed>","neuron_leak_coefficient":0.1,"neuron_fire_threshold":1.1,"neuron_post_synaptic_potential":0.3,"cortical_sub_group":"a/b","neuron_fire_threshold_increment":[0.1,0.2,0.3]}
   200 application/json {"cortical_id":"<fed>","message":"Cortical area updated","previous_cortical_id":"<fed>"}
 POST /v1/modulator/modulator?modulator_id=Gate {"type":"neuro.leak","magnitude_percent":100.0,"effect_duration_bursts":3,"rest_bursts":0,"graded":false,"driver_cortical_id":"X19fcG93ZXI="}

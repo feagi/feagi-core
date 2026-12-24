@@ -966,17 +966,17 @@ pub struct CorticalAreaIdList {
 pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
     #[error("This isn't available yet")]
     NotImplemented,
-    #[error("A required field is missing or malformed, a dimension is zero, or there are too many neurons")]
+    #[error("The cortical area can't be created. Check that all required fields are filled in, that every size is above 0, and that the area is not too large")]
     InvalidInput,
-    #[error("The brain region does not exist")]
+    #[error("This circuit doesn't exist")]
     RegionNotFound,
-    #[error("Custom cortical areas can't be placed in the root brain region")]
+    #[error("Custom cortical areas can't be placed in the main circuit. Choose another circuit")]
     RegionNotAllowed,
     #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("The cortical area could not be added to the connectome")]
+    #[error("Adding the cortical area failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     CreationFailed,
 }
 
@@ -999,14 +999,14 @@ pub enum CreateCloneFeagiRequestMessageError {
     MemoryInputNotCloneable,
     #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
-    #[error("The connectome refused the mappings of the clone, so it was not made")]
+    #[error("The cortical area could not be cloned with its connections. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     MappingsRefused,
     /// The words of the board rule, which name the connections. The clone was not made
     #[error("{0}")]
     BoardRule(ErrorWords),
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("The cortical area could not be added to the connectome")]
+    #[error("Adding the cortical area failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     CreationFailed,
 }
 
@@ -1041,13 +1041,13 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     NotImplemented,
     #[error("The cortical area does not exist")]
     CorticalAreaNotFound,
-    #[error("A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons")]
+    #[error("A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range")]
     InvalidInput,
-    #[error("These can't be changed by editing an area, or are not known: {0}")]
+    #[error("These settings can't be changed here, or don't exist: {0}")]
     FieldsNotSupported(FieldNames),
-    #[error("The dimensions of the area are not those of a channel times the number of channels")]
+    #[error("The width of the area must be the width of one channel times the number of channels. Height and depth must be the same as for one channel")]
     SizesDisagree,
-    #[error("Neural parameters can only be changed on Feagi Legacy and memory areas for now")]
+    #[error("The neuron settings of this kind of cortical area can't be changed yet")]
     UnsupportedNeuronModel,
     #[error("Changing the temporal depth would erase all memories in {} memory areas. The brain is unchanged. To erase them, send the request again with forget_memories", memory_areas.len() + *not_listed as usize)]
     TemporalDepthForgetsMemories {
@@ -1065,7 +1065,7 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     ResizeTakenBack,
     #[error("Core areas can't be resized")]
     CoreAreaNotResizable,
-    #[error("Memory areas have no size, and a twin gets the size of its source")]
+    #[error("Memory areas and replay twins can't be resized. A replay twin always has the size of its source area")]
     ResizeAreaFeedsMemory,
     #[error("Changing the size would erase all memories in {} memory areas. The brain is unchanged. To erase them, send the request again with forget_memories", memory_areas.len() + *not_listed as usize)]
     ResizeForgetsMemories {
@@ -1088,7 +1088,7 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     ChannelsDontDivideWidth { width: u32, channels: u16 },
     #[error("The unit of the area can't have this size: {0}")]
     UnitRefused(RequestError),
-    #[error("Something connected to the brain uses the area")]
+    #[error("An agent is using this cortical area. Disconnect the agent first")]
     AreaUsedByAgent,
     #[error("Only one neuron per voxel is supported")]
     DensityNotSupported,
@@ -1098,11 +1098,11 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("Outside the limits that parameter_schema gives: {0}")]
+    #[error("These values are outside their allowed range: {0}. `parameter_schema` lists the ranges")]
     OutOfRange(FieldNames),
-    #[error("The area was made by a modulator to start it, so it stays one neuron, and its duration and pause are set on the modulator")]
+    #[error("This cortical area belongs to a modulator and always has one neuron. Change the duration and the pause on the modulator")]
     AreaBelongsToModulator,
-    #[error("The genome has no modulator of one of the names")]
+    #[error("One of the modulators doesn't exist in this brain")]
     UnknownModulator,
     #[error("A modulator is named twice, or does not act on this kind of area")]
     InvalidModulators,
@@ -1110,7 +1110,7 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     NotOfAUnit,
     #[error("An area is listed more than once")]
     ListedTwice,
-    #[error("Another area of the same kind has one of the groups")]
+    #[error("One of the groups is already used by another cortical area of the same kind")]
     GroupTaken,
 }
 
@@ -1150,7 +1150,7 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("An area of the unit could not be added to the connectome")]
+    #[error("Adding the cortical area failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     CreationFailed,
 }
 
@@ -1185,17 +1185,17 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
     CorticalAreaNotFound,
     #[error("Core areas can't be deleted")]
     CoreAreaNotDeletable,
-    #[error("The area plays back a memory area, and goes with it")]
+    #[error("This cortical area is the replay twin of a memory area. Delete the memory area instead")]
     TwinBelongsToMemory,
-    #[error("The area was made by a modulator to start it, and goes with that")]
+    #[error("This cortical area belongs to a modulator. Delete the modulator instead")]
     AreaBelongsToModulator,
-    #[error("Something connected to the brain uses the area")]
+    #[error("An agent is using this cortical area. Disconnect the agent first")]
     AreaUsedByAgent,
-    #[error("The connectome refuses to remove the area")]
+    #[error("The cortical area can't be deleted")]
     EngineRefusedRemoval,
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("The connectome could not remove the area")]
+    #[error("Deleting the cortical area failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -1210,21 +1210,21 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
     #[error("The list is empty")]
     InvalidInput,
-    #[error("No cortical area has one of the IDs")]
+    #[error("One of the cortical areas doesn't exist")]
     CorticalAreaNotFound,
     #[error("Core areas can't be deleted")]
     CoreAreaNotDeletable,
-    #[error("An area plays back a memory area that is not in the list, and goes with it")]
+    #[error("One of the cortical areas is the replay twin of a memory area. Add that memory area to the list too")]
     TwinBelongsToMemory,
-    #[error("One of the areas was made by a modulator to start it, and goes with that")]
+    #[error("One of the cortical areas belongs to a modulator. Delete the modulator instead")]
     AreaBelongsToModulator,
-    #[error("Something connected to the brain uses one of the areas")]
+    #[error("An agent is using one of the cortical areas. Disconnect the agent first")]
     AreaUsedByAgent,
-    #[error("The connectome refuses to remove one of the areas")]
+    #[error("One of the cortical areas can't be deleted")]
     EngineRefusedRemoval,
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("The connectome could not remove an area")]
+    #[error("Deleting the cortical areas failed. Some may be gone already. Look at the brain to see what changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -1239,15 +1239,15 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum CreateMoveGroupsFeagiRequestMessageError {
     #[error("The list is empty")]
     InvalidInput,
-    #[error("No cortical area has one of the IDs")]
+    #[error("One of the cortical areas doesn't exist")]
     CorticalAreaNotFound,
     #[error("One of the areas is not of a sensor or motor unit")]
     NotOfAUnit,
     #[error("One of the areas is listed more than once")]
     ListedTwice,
-    #[error("Another area of the same kind has one of the groups")]
+    #[error("One of the groups is already used by another cortical area of the same kind")]
     GroupTaken,
-    #[error("Something connected to the brain uses one of the areas")]
+    #[error("An agent is using one of the cortical areas. Disconnect the agent first")]
     AreaUsedByAgent,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -1279,11 +1279,11 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Errors of resetting the weights of areas. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum EditResetWeightsFeagiRequestMessageError {
-    #[error("No cortical area has one of the IDs. Nothing was reset")]
+    #[error("One of the cortical areas doesn't exist. Nothing was reset")]
     CorticalAreaNotFound,
     #[error("area_list is empty")]
     EmptyAreaList,
-    #[error("The connectome did not take the change")]
+    #[error("Resetting the weights failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,

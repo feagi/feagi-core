@@ -85,31 +85,31 @@ PUT /v1/neuroplasticity/plasticity_queue_depth?depth=8 9
 PUT /v1/neuroplasticity/plasticity_queue_depth?depth=8 
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/morphology/rename {"old_morphology_name":"none","new_morphology_name":"other"}
-  404 application/json {"code":404,"message":"No morphology has the old name"}
+  404 application/json {"code":404,"message":"No connectivity rule has the old name"}
 PUT /v1/morphology/rename {"old_morphology_id":"none","new_morphology_id":"other"}
-  404 application/json {"code":404,"message":"No morphology has the old name"}
+  404 application/json {"code":404,"message":"No connectivity rule has the old name"}
 PUT /v1/morphology/rename {"old_morphology_name":"All to All","new_morphology_id":"other"}
-  400 application/json {"code":400,"message":"The morphology is built in and can't be renamed"}
+  400 application/json {"code":400,"message":"This connectivity rule is built in and can't be renamed"}
 PUT /v1/morphology/rename {"old_morphology_id":"none","old_morphology_name":"All to All","new_morphology_name":"other"}
-  404 application/json {"code":404,"message":"No morphology has the old name"}
+  404 application/json {"code":404,"message":"No connectivity rule has the old name"}
 PUT /v1/morphology/rename {"old_morphology_id":"All to All","old_morphology_name":"none","new_morphology_name":"other","new_morphology_id":"Projector"}
-  400 application/json {"code":400,"message":"The morphology is built in and can't be renamed"}
+  400 application/json {"code":400,"message":"This connectivity rule is built in and can't be renamed"}
 PUT /v1/morphology/rename {"old_morphology_id":null,"old_morphology_name":"none","new_morphology_name":"other"}
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/morphology/rename {"old_morphology_name":"none","new_morphology_name":"other","unknown":1}
-  404 application/json {"code":404,"message":"No morphology has the old name"}
+  404 application/json {"code":404,"message":"No connectivity rule has the old name"}
 PUT /v1/morphology/rename {"old_morphology_name":1,"new_morphology_name":"other"}
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/morphology/rename {"old_morphology_name":"none"}
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/morphology/rename ["none","other"]
-  404 application/json {"code":404,"message":"No morphology has the old name"}
+  404 application/json {"code":404,"message":"No connectivity rule has the old name"}
 PUT /v1/morphology/rename {}
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/morphology/rename junk
   400 text/plain; charset=utf-8 Request payload could not be parsed
 PUT /v1/morphology/rename?new_morphology_id=other {"old_morphology_id":"none"}
-  404 application/json {"code":404,"message":"No morphology has the old name"}
+  404 application/json {"code":404,"message":"No connectivity rule has the old name"}
 PUT /v1/morphology/rename?new_morphology_id=other {"old_morphology_name":"none"}
   400 text/plain; charset=utf-8 Request payload could not be parsed
 POST /v1/burst_engine/hold {}

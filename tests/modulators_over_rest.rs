@@ -267,7 +267,7 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
         brain.refused("PUT", door, Some(settings(json!({"driver_cortical_id": polo})))),
         (
             400,
-            "The modulator has a driver, which can't be another one. Make a new modulator".to_string()
+            "The cortical area that starts a modulator can't be changed. Make a new modulator instead".to_string()
         )
     );
     assert_eq!(

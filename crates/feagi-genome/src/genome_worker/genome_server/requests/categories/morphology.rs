@@ -85,7 +85,7 @@ pub enum CreateMorphologyFeagiRequestMessageError {
     UnreadablePattern(PatternTextError),
     #[error("The patterns have to be written as {{\"patterns\": [[[x, y, z], [x, y, z]], ...]}}, each pair as source and destination")]
     PatternsWrongShape,
-    #[error("A morphology with that name already exists")]
+    #[error("A connectivity rule with this name already exists")]
     MorphologyNameTaken,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -98,9 +98,9 @@ impl FeagiMessageError for CreateMorphologyFeagiRequestMessageError {
 /// Errors that changing a morphology can respond with. Written by hand, as the generated errors cannot say where exactly something was wrong
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum EditMorphologyFeagiRequestMessageError {
-    #[error("No morphology has that name")]
+    #[error("No connectivity rule has this name")]
     MorphologyNotFound,
-    #[error("The morphology is built in and can't be changed")]
+    #[error("This connectivity rule is built in and can't be changed")]
     MorphologyBuiltIn,
     #[error("morphology_type is not a known type")]
     UnknownMorphologyType,
@@ -110,9 +110,9 @@ pub enum EditMorphologyFeagiRequestMessageError {
     UnreadablePattern(PatternTextError),
     #[error("The patterns have to be written as {{\"patterns\": [[[x, y, z], [x, y, z]], ...]}}, each pair as source and destination")]
     PatternsWrongShape,
-    #[error("The areas of a mapping that uses the morphology can't be connected this way")]
+    #[error("This change doesn't fit a connection that already uses the connectivity rule")]
     DoesNotFitMapping,
-    #[error("The connectome refused the change. The morphology is as it was")]
+    #[error("The change to the connectivity rule failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     MappingConflict,
     /// The words of the board rule, which name the connections
     #[error("{0}")]
@@ -128,7 +128,7 @@ impl FeagiMessageError for EditMorphologyFeagiRequestMessageError {
 /// Errors of reading a morphology by path. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ReadInfoFeagiRequestMessageError {
-    #[error("No morphology has that name")]
+    #[error("No connectivity rule has this name")]
     MorphologyNotFound,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -141,7 +141,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Errors of reading a morphology. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum CreateMorphologyPropertiesFeagiRequestMessageError {
-    #[error("No morphology has that name")]
+    #[error("No connectivity rule has this name")]
     MorphologyNotFound,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -154,11 +154,11 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Errors of renaming a morphology. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum EditRenameFeagiRequestMessageError {
-    #[error("No morphology has the old name")]
+    #[error("No connectivity rule has the old name")]
     MorphologyNotFound,
-    #[error("The morphology is built in and can't be renamed")]
+    #[error("This connectivity rule is built in and can't be renamed")]
     MorphologyBuiltIn,
-    #[error("A morphology with the new name already exists")]
+    #[error("A connectivity rule with the new name already exists")]
     MorphologyIdTaken,
     #[error("The new name is blank")]
     BlankName,
@@ -173,11 +173,11 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Errors of deleting a morphology. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum DeleteMorphologyFeagiRequestMessageError {
-    #[error("No morphology has that name")]
+    #[error("No connectivity rule has this name")]
     MorphologyNotFound,
-    #[error("The morphology is built in and can't be deleted")]
+    #[error("This connectivity rule is built in and can't be deleted")]
     MorphologyBuiltIn,
-    #[error("A mapping uses the morphology")]
+    #[error("A connection uses this connectivity rule. Remove the connection first")]
     MorphologyInUse,
     #[error("This isn't available yet")]
     NotImplemented,

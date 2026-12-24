@@ -66,22 +66,22 @@ pub enum WriteModulatorError {
     InvalidEffectDuration,
     #[error("A graded modulator needs a full_scale_potential above 0")]
     InvalidFullScale,
-    #[error("No cortical area has the ID of driver_cortical_id")]
+    #[error("The cortical area in `driver_cortical_id` doesn't exist")]
     DriverNotFound,
     #[error("The area of driver_cortical_id starts another modulator")]
     DriverTaken,
-    #[error("The modulator has a driver, which can't be another one. Make a new modulator")]
+    #[error("The cortical area that starts a modulator can't be changed. Make a new modulator instead")]
     DriverCannotChange,
     /// `usage` gives all its users
     #[error("The type can't change while {users} areas or connections use the modulator")]
     TypeInUse { users: u32, first_user: ModulatorUserInfo },
-    #[error("Something learns into the area of driver_cortical_id, so a brain could learn to reward itself")]
+    #[error("The area in `driver_cortical_id` can't trigger a reward, because a learning connection leads into it. The brain could learn to reward itself")]
     LearningIntoRewardDriver,
-    #[error("The connectome can't hold more modulators")]
+    #[error("This brain can't hold more modulators")]
     TooManyModulators,
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("The connectome refused the change. Everything is as it was")]
+    #[error("The change to the modulator failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -99,11 +99,11 @@ pub enum DeleteModulatorError {
     /// `usage` gives all its users
     #[error("{users} areas or connections use the modulator. Take it off them first")]
     ModulatorInUse { users: u32, first_user: ModulatorUserInfo },
-    #[error("Something connected to the brain uses the area the modulator made")]
+    #[error("An agent is using the cortical area of this modulator. Disconnect the agent first")]
     AreaUsedByAgent,
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("The connectome refused the change. Everything is as it was")]
+    #[error("The change to the modulator failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,

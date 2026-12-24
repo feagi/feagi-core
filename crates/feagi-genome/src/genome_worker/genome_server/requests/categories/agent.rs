@@ -10,7 +10,7 @@ pub enum CreateManualStimulationFeagiRequestMessageError {
     InvalidMode,
     #[error("potential must be a number above 0, or left out for 100")]
     InvalidPotential,
-    #[error("The burst engine is too busy to take the stimulation, so nothing was stimulated. Try again")]
+    #[error("The neural engine is too busy, so nothing was stimulated. Try again")]
     NotHandedOver,
     #[error("This isn't available yet")]
     NotImplemented,

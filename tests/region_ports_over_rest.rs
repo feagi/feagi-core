@@ -305,7 +305,7 @@ fn change_cortical_area_region_moves_and_refuses_added_violations() {
         (json!({"cortical_id": b, "region_id": " "}), "region_id required"),
         (
             json!({"cortical_id": UNKNOWN_AREA, "region_id": sibling}),
-            "A cortical area does not exist",
+            "One of the cortical areas doesn't exist",
         ),
     ] {
         let (status, reply) = call(brain.address, "PUT", path, Some(&body));
@@ -349,7 +349,7 @@ fn relocate_members_with_parent_region_id_moves_regions_and_areas() {
         (json!({"region_id": inner}), "parent_region_id required"),
         (
             json!({"region_id": brain.root, "parent_region_id": inner}),
-            "The root region can't be moved or deleted",
+            "The main circuit can't be moved or deleted",
         ),
     ] {
         let (status, reply) = call(brain.address, "PUT", path, Some(&body));

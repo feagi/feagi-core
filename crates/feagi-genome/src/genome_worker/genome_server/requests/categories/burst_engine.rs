@@ -28,7 +28,7 @@ pub type CreateResumeFeagiRequestMessageError = BurstNotRespondingError;
 /// Errors of letting the bursts run or stand still. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum BurstNotRespondingError {
-    #[error("The connectome did not confirm the change")]
+    #[error("The neural engine did not confirm this, so it is not known whether the brain is running. Make sure the body is stopped, then load the brain again. If that fails, restart FEAGI")]
     ConnectomeNotResponding,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -43,7 +43,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum CreateSimulationTimestepFeagiRequestMessageError {
     #[error("The timestep must be greater than zero and at most 24 hours")]
     InvalidTimestep,
-    #[error("The connectome did not confirm the change, so nothing was changed")]
+    #[error("The neural engine did not confirm the change, so it is not known whether the FEAGI refresh rate changed. Load the brain again. If that fails, restart FEAGI")]
     ConnectomeNotResponding,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -56,9 +56,9 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Errors of changing the burst engine configuration. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum EditConfigFeagiRequestMessageError {
-    #[error("The frequency must be greater than zero, with at most 24 hours between bursts")]
+    #[error("The FEAGI refresh rate must be above 0 Hz, with at least one refresh every 24 hours")]
     InvalidFrequency,
-    #[error("The connectome did not confirm the change, so nothing was changed")]
+    #[error("The neural engine did not confirm the change, so it is not known whether the FEAGI refresh rate changed. Load the brain again. If that fails, restart FEAGI")]
     ConnectomeNotResponding,
     #[error("This isn't available yet")]
     NotImplemented,

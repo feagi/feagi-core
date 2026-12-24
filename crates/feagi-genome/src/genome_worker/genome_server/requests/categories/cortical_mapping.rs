@@ -149,13 +149,13 @@ pub enum MappingApplyMode {
 /// Errors of resetting the weights of a connection. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum EditResetMappingWeightsFeagiRequestMessageError {
-    #[error("A cortical area does not exist")]
+    #[error("One of the cortical areas doesn't exist")]
     CorticalAreaNotFound,
     #[error("There is no connection between the areas")]
     MappingNotFound,
     #[error("A connection that feeds a memory area, or plays it back, has no weights")]
     MemoryInputHasNoWeights,
-    #[error("The connectome did not take the change")]
+    #[error("Resetting the weights failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
     #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
@@ -171,9 +171,9 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// errors can't carry the words of the board rule
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum EditMappingPropertiesFeagiRequestMessageError {
-    #[error("A cortical area does not exist")]
+    #[error("One of the cortical areas doesn't exist")]
     CorticalAreaNotFound,
-    #[error("The mapping rules are invalid")]
+    #[error("These connection settings can't be used between these two cortical areas. Check the connectivity rule and its values")]
     InvalidMapping,
     #[error("a connection that feeds a memory area is the one rule episodic_memory, with postSynapticCurrent_multiplier 1, synaptic_delay_bursts 1 and no learning or modulators")]
     MemoryInputTakesNoSettings,
@@ -183,7 +183,7 @@ pub enum EditMappingPropertiesFeagiRequestMessageError {
     LearnedConnectionMustLearn,
     #[error("a connection with the rule episodic_memory between the same two areas must be sent as it is when the one with the rule associative_memory is changed, and can't be added or removed in the same call")]
     MemoryConnectionsOneAtATime,
-    #[error("The mapping conflicts with the current connectome")]
+    #[error("The connection could not be changed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     MappingConflict,
     #[error("synaptic_delay_bursts must be from 1 to 255")]
     UnsupportedSynapticDelay,
@@ -193,7 +193,7 @@ pub enum EditMappingPropertiesFeagiRequestMessageError {
     UnknownModulator,
     #[error("modulators has a name twice, or that of a modulator that acts on areas and not on connections")]
     InvalidModulators,
-    #[error("A connection that learns can't go into an area that starts a reward for something that learns, as the brain could learn to reward itself")]
+    #[error("A learning connection can't lead into this cortical area, because the area triggers a reward. The brain could learn to reward itself")]
     LearningIntoRewardDriver,
     #[error("plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning")]
     UnsupportedPlasticity,

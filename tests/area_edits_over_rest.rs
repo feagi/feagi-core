@@ -176,8 +176,8 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     for (method, path, body, wanted) in [
         ("DELETE", "/v1/cortical_area/cortical_area", json!({"cortical_id": unknown}), "No cortical area has that ID"),
         ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": []}), "The list is empty"),
-        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [id, unknown]}), "No cortical area has one of the IDs"),
-        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [0, 1, 1]}), "A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"),
+        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [id, unknown]}), "One of the cortical areas doesn't exist"),
+        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [0, 1, 1]}), "A value is not allowed. Check that every size is a whole number above 0, that the area is not too large, and that the other values are in their allowed range"),
         ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [3, 3, 3], "neurons_per_voxel": 2}), "Only one neuron per voxel is supported"),
     ] {
         let (status, error) = call(address, method, path, Some(&body));
@@ -218,7 +218,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     // The keys Studio sends to resize, where the size of the area comes along with that of a channel
     let studio = |total: [u32; 3]| json!({"cortical_id": motor, "dimensions": total, "cortical_dimensions_per_device": [1, 1, 11], "dev_count": 4});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([5, 1, 11])));
-    assert_eq!((status, refused), (400, refusal(400, "The dimensions of the area are not those of a channel times the number of channels")));
+    assert_eq!((status, refused), (400, refusal(400, "The width of the area must be the width of one channel times the number of channels. Height and depth must be the same as for one channel")));
     let (status, resized) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([4, 1, 11])));
     assert_eq!(status, 200, "{resized}");
     assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([4, 1, 11]));
@@ -236,7 +236,7 @@ fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
     let memory = json!({"cortical_id": motor, "cortical_name": "Renamed", "neuron_init_lifespan": 9, "temporal_depth": 3});
     let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&memory));
     println!("PUT cortical_area (memory settings) {status} {refused}");
-    let mut wanted = refusal(400, "These can't be changed by editing an area, or are not known: neuron_init_lifespan, temporal_depth");
+    let mut wanted = refusal(400, "These settings can't be changed here, or don't exist: neuron_init_lifespan, temporal_depth");
     wanted["error_data"] = json!({"FieldsNotSupported": "neuron_init_lifespan, temporal_depth"});
     assert_eq!((status, refused), (400, wanted));
     assert_ne!(geometry(address)[&motor]["cortical_name"], "Renamed");
@@ -443,7 +443,7 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
         (json!({"plasticity_flag": true, "plasticity_mode": "fancy"}), "plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning"),
         (json!({"plasticity_mode": "rstdp"}), "plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet"),
         (json!({"reward_source_area": POWER}), "reward_source_area, punishment_source_area and classifier_instance_reward must be absent: they are not applied at runtime"),
-        (json!({"morphology_id": "no such rule"}), "The mapping rules are invalid"),
+        (json!({"morphology_id": "no such rule"}), "These connection settings can't be used between these two cortical areas. Check the connectivity rule and its values"),
     ] {
         let refused = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule(changes.clone())]});
         let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&refused));
@@ -454,7 +454,7 @@ fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold
     // An unknown area
     let unknown = "AQDIAAMEBcg=";
     let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": unknown, "dst_cortical_area": to, "mapping_string": [rule(json!({}))]})));
-    assert_eq!((status, &error), (400, &refusal(400, "A cortical area does not exist")));
+    assert_eq!((status, &error), (400, &refusal(400, "One of the cortical areas doesn't exist")));
 
     // An empty list takes the mapping away
     let (status, emptied) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": []})));
@@ -706,22 +706,22 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
     let unknown = "01890000-0000-7000-8000-000000000000";
     for (method, path, body, wanted) in [
         ("POST", "region", json!({"title": " ", "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "The title is blank")),
-        ("POST", "region", json!({"title": "X", "region_id": inner, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "There is a brain region with that region_id already")),
-        ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "No brain region has the ID given as parent_region_id")),
-        ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "A region would be inside itself")),
+        ("POST", "region", json!({"title": "X", "region_id": inner, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "A circuit with this `region_id` already exists")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "The circuit in `parent_region_id` doesn't exist")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "A circuit can't be inside itself")),
         ("PUT", "region", json!({"region_id": unknown, "title": "X"}), refusal(400, "This circuit doesn't exist. Choose another one. The brain is unchanged")),
-        ("PUT", "region", json!({"region_id": inner, "title": "X", "colour": "red"}), refusal(400, "The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")),
-        ("PUT", "relocate_members", json!({}), refusal(400, "Request cannot be empty")),
+        ("PUT", "region", json!({"region_id": inner, "title": "X", "colour": "red"}), refusal(400, "A brain can't store this setting of a circuit yet. It can store: title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")),
+        ("PUT", "relocate_members", json!({}), refusal(400, "The request is empty")),
         ("PUT", "relocate_members", json!({&inner: {}}), refusal(400, "An entry has none of parent_region_id, coordinate_2d and coordinate_3d")),
-        ("PUT", "relocate_members", json!({unknown: {"coordinate_2d": [0, 0]}}), refusal(400, "No brain region or cortical area has one of the IDs")),
-        ("PUT", "relocate_members", json!({&root: {"parent_region_id": inner}}), refusal(400, "The root region can't be moved or deleted")),
-        ("PUT", "relocate_members", json!({&moved: {"parent_region_id": root}}), refusal(400, &format!("Cortical area {moved} can't be in the root region. Move it to another region first, or delete the region with its members"))),
+        ("PUT", "relocate_members", json!({unknown: {"coordinate_2d": [0, 0]}}), refusal(400, "One of the circuits or cortical areas doesn't exist")),
+        ("PUT", "relocate_members", json!({&root: {"parent_region_id": inner}}), refusal(400, "The main circuit can't be moved or deleted")),
+        ("PUT", "relocate_members", json!({&moved: {"parent_region_id": root}}), refusal(400, &format!("Cortical area {moved} can't be in the main circuit. Move it to another circuit first, or delete the circuit with everything in it"))),
         // Each is fine alone, but not both
-        ("PUT", "relocate_members", json!({&inner: {"parent_region_id": outer}, &outer: {"parent_region_id": inner}}), refusal(400, "A region would be inside itself")),
+        ("PUT", "relocate_members", json!({&inner: {"parent_region_id": outer}, &outer: {"parent_region_id": inner}}), refusal(400, "A circuit can't be inside itself")),
         // The area would have to go to the root region
-        ("DELETE", "region", json!({"region_id": outer}), refusal(400, &format!("Cortical area {moved} can't be in the root region. Move it to another region first, or delete the region with its members"))),
-        ("DELETE", "region", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
-        ("DELETE", "region_and_members", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
+        ("DELETE", "region", json!({"region_id": outer}), refusal(400, &format!("Cortical area {moved} can't be in the main circuit. Move it to another circuit first, or delete the circuit with everything in it"))),
+        ("DELETE", "region", json!({"region_id": root}), refusal(400, "The main circuit can't be moved or deleted")),
+        ("DELETE", "region_and_members", json!({"region_id": root}), refusal(400, "The main circuit can't be moved or deleted")),
         ("DELETE", "region_and_members", json!({"region_id": unknown}), refusal(404, "This circuit doesn't exist. Choose another one. The brain is unchanged")),
     ] {
         let (status, error) = call(address, method, &format!("/v1/region/{path}"), Some(&body));
@@ -1310,7 +1310,7 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
     // Between 32 and 14 the old projector paired other voxels, and these have no built in rule
     let before = call(address, "GET", "/v1/connectome/synapse_count", None);
     for (to, name) in [(&smaller, "projector"), (&to, "block_to_block"), (&to, "randomizer"), (&to, "all_to_0-0-0")] {
-        assert_eq!(map(to, name), (400, refusal(400, "The mapping rules are invalid")), "{name}");
+        assert_eq!(map(to, name), (400, refusal(400, "These connection settings can't be used between these two cortical areas. Check the connectivity rule and its values")), "{name}");
     }
     assert_eq!(call(address, "GET", "/v1/connectome/synapse_count", None), before);
     // Under its own name the rule of the new core connects any sizes
@@ -1459,7 +1459,7 @@ fn mapped_names(address: SocketAddr, from: &str, to: &str) -> Vec<String> {
 fn every_old_rule_name_connects_as_its_rule_or_is_refused() {
     let (mut brain, address) = start_server();
     let [from, same, flat, turned, deep] = areas_of_sizes(address, [[32, 2, 1], [32, 2, 1], [14, 2, 1], [2, 14, 1], [1, 2, 14]]);
-    let invalid = (400, refusal(400, "The mapping rules are invalid"));
+    let invalid = (400, refusal(400, "These connection settings can't be used between these two cortical areas. Check the connectivity rule and its values"));
 
     for (old, now) in RULE_NAMES {
         let (status, by_old) = map_with(address, &from, &same, &[old]);
@@ -1494,7 +1494,7 @@ fn every_old_rule_name_connects_as_its_rule_or_is_refused() {
     let gone = json!({"cortical_id": deep});
     assert_eq!(call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&gone)).0, 200);
     let (status, refused) = map_with(address, &from, &deep, &["projector"]);
-    assert_eq!((status, refused), (400, refusal(400, "A cortical area does not exist")));
+    assert_eq!((status, refused), (400, refusal(400, "One of the cortical areas doesn't exist")));
 
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");
@@ -1597,7 +1597,7 @@ fn edit_area(address: SocketAddr, body: &Value) -> (u16, Value) {
 }
 
 fn not_supported(names: &str) -> Value {
-    let mut wanted = refusal(400, &format!("These can't be changed by editing an area, or are not known: {names}"));
+    let mut wanted = refusal(400, &format!("These settings can't be changed here, or don't exist: {names}"));
     wanted["error_data"] = json!({"FieldsNotSupported": names});
     wanted
 }
