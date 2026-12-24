@@ -5,7 +5,7 @@ use crate::parallel_burst_engines::rayon_engine::learned_links::LearnedNotes;
 use connectome_basis::modulation::ModulatedStrength;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::learned_link::LearnedLink;
+use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
 use connectome_basis::synapse_models::plasticity::PlasticityWindow;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
 
