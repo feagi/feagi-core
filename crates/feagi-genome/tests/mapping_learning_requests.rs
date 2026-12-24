@@ -413,6 +413,7 @@ fn every_refused_field_has_its_own_error_and_changes_nothing() {
         (json!({"ltp_multiplier": 1.5}), "InvalidLtpLtdMultiplier"),
         (json!({"plasticity_window": 0}), "InvalidPlasticityWindow"),
         (json!({"plasticity_window": 32768}), "InvalidPlasticityWindow"),
+        (json!({"plasticity_window": 70000}), "InvalidPlasticityWindow"),
         (json!({"plasticity_window": -1}), "InvalidPlasticityWindow"),
         (json!({"plasticity_window": 2.5}), "InvalidPlasticityWindow"),
         (json!({"plasticity_eta": 0.0}), "InvalidPlasticityEta"),
@@ -455,13 +456,14 @@ fn every_refused_field_has_its_own_error_and_changes_nothing() {
 
 //region File
 
-/// What the genome holds of a rule that learns survives a file: the properties the shared function makes of the numbers sent are put in a
+/// What the genome holds of a rule that learns survives a file: the properties a request makes of the numbers sent are put in a
 /// genome with a plastic mapping, saved, loaded and started again, and read back as the brain that took the request reads them
 #[test]
 fn the_rule_read_back_is_the_same_after_a_genome_with_those_properties_is_saved_and_loaded() {
-    use feagi_connectome::connectome_basis::synapse_models::plasticity::OneSidedFiring;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
-    use feagi_genome::data::genomes::legacy_plastic_bridge::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers};
+    use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+        PlasticityMode, SMV2VPlasticDataAxonBundleProperties,
+    };
     use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 
     let (mut brain, ids) = brain();
@@ -478,20 +480,23 @@ fn the_rule_read_back_is_the_same_after_a_genome_with_those_properties_is_saved_
         (json!(0.1), json!(0.1))
     );
     brain.stop();
-    // The shared function, given the same numbers
-    let properties = plastic_properties_from_legacy_numbers(&LegacyPlasticNumbers {
+    // What the request makes of those numbers
+    let properties = SMV2VPlasticDataAxonBundleProperties {
+        start_weight: 2.0,
+        is_inhibitory: true,
         mode: PlasticityMode::CoFiring,
-        multiplier: -2.0,
-        window: 3,
-        constant: 5,
-        ltp_multiplier: 2,
-        ltd_multiplier: 1,
-        eligibility_decay_bursts: 0,
-        eta: 0.1,
-        max_weight: Some(0.1),
-        one_sided_firing: OneSidedFiring::IsIgnored,
-    })
-    .unwrap();
+        rule: PlasticityRuleSettings {
+            window: PlasticityWindow::new(3).unwrap(),
+            constant: 5,
+            ltp_multiplier: 2,
+            ltd_multiplier: 1,
+            learning_rate: 0.1,
+            trace_decay_bursts: 0,
+            max_weight: Some(0.1),
+            one_sided_firing: OneSidedFiring::IsIgnored,
+            is_associative: false,
+        },
+    };
     let mut state = 11u64;
     let (saved, _) = common::real_brain::genome_with_learning(
         4,

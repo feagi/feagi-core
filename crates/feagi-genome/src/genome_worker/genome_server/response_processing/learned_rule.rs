@@ -97,7 +97,7 @@ pub(super) async fn edit_learned_mapping<FIQ: FeagiIndexQuantization>(
         })
 }
 
-/// Which field the model can't learn with. Found after the numbers passed the converter
+/// Which field the model can't learn with
 pub(super) fn settings_error(error: SMV2VPlasticPropertiesError) -> EditMappingPropertiesFeagiRequestMessageError {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     match error {
