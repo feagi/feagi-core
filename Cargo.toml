@@ -36,22 +36,34 @@ default = [
 
 std = [
     "alloc",
-    "thiserror/std", "serde/std", "serde_json/std",
-    "feagi-basis/std", "feagi-basis/rayon", "feagi-interop/std", "feagi-genome/std", "feagi-connectome/burst-cpu",
-    "feagi-migrator/std", "feagi-pns/std", "feagi-agent-loop/std"
+    "genome", "feagi-io-units",
+    "thiserror?/std", "serde?/std", "serde_json?/std",
+    "feagi-basis/std", "feagi-basis/rayon", "feagi-interop?/std", "feagi-genome?/std", "feagi-connectome/burst-cpu",
+    "feagi-migrator?/std", "feagi-pns?/std", "feagi-agent-loop?/std"
 ]
 
 alloc = [
-    "serde_json",
-    "serde/alloc", "serde/derive", "serde_json/alloc",
-    "feagi-basis/alloc", "feagi-interop/alloc",
-    "feagi-genome/alloc", "feagi-connectome/alloc", "feagi-migrator/alloc", "feagi-pns/alloc", "feagi-agent-loop/alloc"
+    "serde?/alloc", "serde?/derive", "serde_json?/alloc",
+    "feagi-basis/alloc", "feagi-interop?/alloc",
+    "feagi-genome?/alloc", "feagi-connectome/alloc", "feagi-migrator?/alloc", "feagi-pns?/alloc", "feagi-agent-loop?/alloc"
+]
+
+# Genomes, and what a program that serves or converts them needs. On with `std`, so only a program without it names this
+genome = [
+    "alloc",
+    "feagi-genome", "feagi-migrator", "feagi-pns", "feagi-agent-loop", "feagi-interop",
+    "serde_json", "thiserror", "serde", "postcard", "heapless"
+]
+
+# The ESP32 burst engine. Needs neither std nor alloc
+burst-esp32 = [
+    "feagi-connectome/burst-esp32"
 ]
 
 ### Runtimes are default implementations ###
 
 runtime_feagi_design_server = [
-    "rest_swagger_ui", "zenoh_ws", "log-tracing"
+    "genome", "feagi-io-units", "rest_swagger_ui", "zenoh_ws", "log-tracing"
 ]
 
 ### Extensions of functionality ###
@@ -62,6 +74,11 @@ log-tracing = [
 
 log-defmt = [
     "feagi-basis/log-defmt"
+]
+
+# Channels between Embassy tasks, for programs on a chip
+embassy = [
+    "feagi-basis/embassy"
 ]
 
 rest_server = [
@@ -88,6 +105,7 @@ old-formats = []
 # Reads genomes of the old FEAGI and converts them (the `migrate_genome` example)
 legacy-genomes = [
     "std",
+    "genome",
     "feagi-migrator/legacy-genomes"
 ]
 
@@ -97,23 +115,21 @@ legacy-genomes = [
 [dependencies]
 # FEAGI (Always)
 feagi-basis = {path = "crates/feagi-basis", default-features = false}
-feagi-interop = {path = "crates/feagi-interop"}
+feagi-connectome = {path = "crates/feagi-connectome", default-features = false}
 
 # Feagi (Sometimes)
-feagi-genome = {path = "crates/feagi-genome"}
-feagi-io-units = {path = "crates/feagi-io-units"}
-feagi-connectome = {path = "crates/feagi-connectome", default-features = false}
-feagi-migrator = {path = "crates/feagi-migrator"}
-feagi-pns = {path = "crates/feagi-pns", default-features = false}
-feagi-agent-loop = {path = "crates/feagi-agent-loop", default-features = false}
-
-# External (always)
-thiserror = {workspace = true}
-serde = {workspace = true, default-features = false}
-postcard = {workspace = true}
-heapless = {workspace = true}
+feagi-interop = {path = "crates/feagi-interop", optional = true}
+feagi-genome = {path = "crates/feagi-genome", optional = true}
+feagi-io-units = {path = "crates/feagi-io-units", optional = true}
+feagi-migrator = {path = "crates/feagi-migrator", optional = true}
+feagi-pns = {path = "crates/feagi-pns", default-features = false, optional = true}
+feagi-agent-loop = {path = "crates/feagi-agent-loop", default-features = false, optional = true}
 
 # External (sometimes)
+thiserror = {workspace = true, optional = true}
+serde = {workspace = true, default-features = false, optional = true}
+postcard = {workspace = true, optional = true}
+heapless = {workspace = true, optional = true}
 serde_json = {workspace = true, optional = true, default-features = false}
 
 [dev-dependencies]
@@ -257,6 +273,8 @@ crc32fast = {version = "1.5.2", default-features = false}
 zenoh = {version = "1.10.1", default-features = false}
 delegate = {version = "0.13.5"}
 libm = {version = "0.2.16", default-features = false}
+embassy-sync = {version = "0.9.0", default-features = false}
+critical-section = {version = "1.2.0"} # Tests only
 
 # Optional Feature Gated Crates
 tracing = { version = "0.1", default-features = false }  # Structured logging and diagnostics

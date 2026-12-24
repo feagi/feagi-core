@@ -30,6 +30,7 @@ allow-reshape-edits = [
     "alloc",
     "burst-basis/allow-reshape-edits",
     "burst-cpu?/allow-reshape-edits",
+    "burst-esp32?/allow-reshape-edits",
 ]
 
 # Multithreaded CPU engine (rayon)

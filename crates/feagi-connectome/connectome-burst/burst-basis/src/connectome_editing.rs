@@ -157,6 +157,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
+            Self::EditConnectomeStep(ConnectomeReshapeStepEnum::CheckRoom(_)) => false,
+            #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,
         }
     }
