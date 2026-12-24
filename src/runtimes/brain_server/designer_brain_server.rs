@@ -1,6 +1,6 @@
 use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
 use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::runtimes::brain_server::genome_old::convert;
+use crate::runtimes::brain_server::old_formats::{GenomeUploadRequestCategory, OldUploads};
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
 use feagi_genome::genome_worker::genome_file_worker::GenomeLoading;
@@ -68,13 +68,13 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
-/// The request categories the REST server serves: genome files, which the file worker answers, the genome manager's, system,
+/// The request categories the REST server serves: genome files and uploads, which the file worker answers, the genome manager's, system,
 /// which the brain server worker answers itself, and those about agents, which the worker for connected bodies answers.
 ///
-/// Order matters. Genome files and the genome category both have `v1/genome/download`, and the first of the group answers it:
-/// genome files has to stay before the genome manager's, whose reply is declared as the genome in a JSON value, not the file, and is not answered yet
+/// Order matters. Genome files and uploads share paths with the genome category, such as `v1/genome/download` and
+/// `v1/genome/upload`, and the first of the group answers: both have to stay before the genome manager's, whose reply is declared as the genome in a JSON value, not the file, and is not answered yet
 type RestGroup = (
-    FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>,
+    (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<GenomeUploadRequestCategory, ChannelBackend>),
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
@@ -172,7 +172,6 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             old_brain_gone: old_brain_gone_listener,
             connectome: connectome_requester.clone(),
             built_in_genomes: self.built_in_genomes,
-            converter: convert,
         };
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
             .with_genome_copies(genome_copy_responder)
@@ -188,10 +187,11 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // Genome files have a worker of their own, as writing one takes too long for the genome manager. It asks the
         // manager for a copy of the genome
-        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ>::new(self.data_folder).with_saving_signal(saving_notifier);
-        let (genome_file_requester, genome_file_responder) = genome_file_builder.spawn_related_channel_pairs();
+        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(self.data_folder).with_saving_signal(saving_notifier);
+        let ((genome_file_requester, genome_file_responder), (upload_requester, upload_responder)) =
+            genome_file_builder.spawn_related_channel_pairs();
         let (genome_files, ()) = genome_file_builder
-            .build_worker(spawner, (genome_file_responder, genome_copy_requester, loading))
+            .build_worker(spawner, (genome_file_responder, upload_responder, genome_copy_requester, loading))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // System requests are answered by the brain server worker itself, which keeps the responder
@@ -202,7 +202,10 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         // configurables yet. If it fails to start, the genome manager is dropped here, which
         // disconnects it so it exits on its own
         let configurables = (
-            GenomeFileRequestCategory::EMPTY_CONFIGURABLES.expect("the category of genome files declares no configurables"),
+            (
+                GenomeFileRequestCategory::EMPTY_CONFIGURABLES.expect("the category of genome files declares no configurables"),
+                GenomeUploadRequestCategory::EMPTY_CONFIGURABLES.expect("the category of uploads declares no configurables"),
+            ),
             GenomeManagerConfigurables::without_configurables(),
             SystemRequestCategory::EMPTY_CONFIGURABLES.expect("the system category declares no configurables"),
             (
@@ -220,7 +223,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         }
         let (rest_server, ()) = rest_server_builder
             .with_refusals(BrainRefusals::new(state_listener))
-            .build_worker(spawner, ((genome_file_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
+            .build_worker(spawner, (((genome_file_requester, upload_requester), genome_manager_requesters, system_requester, agent_question_requesters), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -406,7 +409,7 @@ mod file_worker_stop_tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// The server drops the requester of the file requests before it stops the file worker. The worker has to
+    /// The server drops the requesters of the file and upload requests before it stops the file worker. The worker has to
     /// wait for that `Stop`: one that ends by itself can miss it, and the server then waits forever
     #[test]
     fn the_file_worker_waits_for_stop_after_its_requesters_are_gone() {
@@ -422,13 +425,14 @@ mod file_worker_stop_tests {
             let (steps, _step_responder) = create_load_step_channels::<FIQ>();
             let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
             let (genome, _copies) = create_genome_copy_channels::<FIQ>();
-            let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None }, converter: convert };
-            let builder = GenomeFileWorkerBuilder::<FIQ>::new(None);
-            let (requester, responder) = builder.spawn_related_channel_pairs();
+            let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+            let builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
+            let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
             let (mut worker, ()) = builder
-                .build_worker(&FeagiStdThreadSpawner, (responder, genome, loading))
+                .build_worker(&FeagiStdThreadSpawner, (responder, upload_responder, genome, loading))
                 .expect("the file worker starts");
             drop(requester);
+            drop(upload_requester);
             // Long enough for a worker that ends by itself to have ended
             std::thread::sleep(Duration::from_millis(200));
             let _ = done.send(block_on_thread(worker.stop()).map_err(|error| format!("{error:?}")));

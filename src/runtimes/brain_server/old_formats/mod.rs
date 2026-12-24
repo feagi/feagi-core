@@ -3,6 +3,8 @@
 
 mod body_and_query;
 mod genome_file;
+mod genome_upload;
+mod old_genomes;
 mod refusals;
 mod replies;
 mod requests;
@@ -14,6 +16,8 @@ use serde::de::DeserializeOwned;
 
 /// The old forms of the REST server
 pub struct OldFormats;
+
+pub(crate) use genome_upload::{GenomeUploadRequestCategory, OldUploads};
 
 /// How the old interface read and wrote the calls of a category. As it is, a category takes requests in the old
 /// way, and writes replies as its messages say

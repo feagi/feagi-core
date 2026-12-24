@@ -5,7 +5,7 @@
 //! to start, then to replace the brain, waits for the manager's signal that the old one is gone, builds, and hands the new one over
 
 use crate::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LoadGenomeError};
-use crate::data::genomes::file::{GenomeFileLoadError, GENOME_FILE_MARKER};
+use crate::data::genomes::file::GenomeFileLoadError;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
 use feagi_basis::feagi_error;
@@ -30,36 +30,6 @@ pub const MAX_GENOME_FILE_BYTES: usize = 16 * 1024 * 1024;
 pub struct BuiltInGenomes {
     pub barebones: Option<&'static [u8]>,
     pub essential: Option<&'static [u8]>,
-}
-
-/// A genome of the old FEAGI, converted
-pub struct ConvertedGenome {
-    /// The bytes of a genome file
-    pub file: Vec<u8>,
-    pub summary: ConversionSummary,
-}
-
-/// What was converted of a genome of the old FEAGI and what was left out, in numbers
-// Counts of what an old genome file holds, which no index level of this brain bounds: fixed, in the types of the
-// converter's report
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ConversionSummary {
-    pub areas_converted: u32,
-    pub areas_total: u32,
-    pub connections_converted: u32,
-    pub connections_total: u32,
-    /// Each reason something was left out for, with how often
-    pub left_out: std::collections::BTreeMap<String, u64>,
-    /// The old FEAGI would have replaced the rules of the file with its own
-    pub core_rules_replaced: bool,
-}
-
-/// Converts a genome of the old FEAGI. The program that runs the server gives it, as the converter builds on this crate
-pub type GenomeConverter = fn(&[u8]) -> Result<ConvertedGenome, GenomeLoadError>;
-
-/// Refuses every old genome, for a server built without a converter
-pub fn no_genome_converter(_bytes: &[u8]) -> Result<ConvertedGenome, GenomeLoadError> {
-    Err(GenomeLoadError::OldGenomesNotSupported)
 }
 
 //region Between the file worker and the genome manager
@@ -110,7 +80,7 @@ pub fn create_load_step_channels<FIQ: FeagiIndexQuantization>() -> (LoadStepRequ
 
 /// Which genome to load
 pub(crate) enum GenomeSource {
-    /// The bytes of a genome file, or of a genome of the old FEAGI
+    /// The bytes of a genome file
     Upload(Vec<u8>),
     Barebones,
     Essential,
@@ -121,31 +91,22 @@ pub(crate) struct Checked<FIQ: FeagiIndexQuantization> {
     pub genome: GenomeStorageLiteOrFull<FIQ>,
     pub cortical_areas: u32,
     pub brain_regions: u32,
-    /// For a genome of the old FEAGI
-    pub conversion: Option<ConversionSummary>,
 }
 
 /// Everything that can be told before the old brain is touched
 pub(crate) fn check<FIQ: FeagiIndexQuantization>(
     source: GenomeSource,
     built_ins: &BuiltInGenomes,
-    convert: GenomeConverter,
 ) -> Result<Checked<FIQ>, GenomeLoadError> {
     let built_in = |genome: Option<&'static [u8]>| read_file::<FIQ>(genome.ok_or(GenomeLoadError::BuiltInGenomeMissing)?);
-    let mut conversion = None;
     let genome = match source {
         GenomeSource::Barebones => built_in(built_ins.barebones)?,
         GenomeSource::Essential => built_in(built_ins.essential)?,
-        GenomeSource::Upload(bytes) if bytes.starts_with(&GENOME_FILE_MARKER) => {
+        GenomeSource::Upload(bytes) => {
             if bytes.len() > MAX_GENOME_FILE_BYTES {
                 return Err(GenomeLoadError::FileTooLarge);
             }
             read_file(&bytes)?
-        }
-        GenomeSource::Upload(bytes) => {
-            let converted = convert(&bytes)?;
-            conversion = Some(converted.summary);
-            read_file(&converted.file)?
         }
     };
     if !genome.has_cortical_areas() {
@@ -157,7 +118,7 @@ pub(crate) fn check<FIQ: FeagiIndexQuantization>(
     };
     // u32 holds the area count of every index level, and regions have no quantization type
     let count = |number: usize| u32::try_from(number).map_err(|_| GenomeLoadError::FileTooLarge);
-    Ok(Checked { genome, cortical_areas: count(cortical_areas)?, brain_regions: count(brain_regions)?, conversion })
+    Ok(Checked { genome, cortical_areas: count(cortical_areas)?, brain_regions: count(brain_regions)? })
 }
 
 fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageLiteOrFull<FIQ>, GenomeLoadError> {

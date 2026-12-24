@@ -4,26 +4,27 @@
 //! (opt-level 1) converting it to file bytes takes 25 ms, growing with the brain, and then comes writing and syncing to disk,
 //! which a slow disk stalls for seconds. The genome manager answers every other request, one after the other, so a save in it
 //! would hold up all of them for that long. It only copies the genome (0.3 ms and 4.8 MB there), between two edits, and this
-//! worker does the rest on a thread of its own
+//! worker does the rest on a thread of its own.
+//!
+//! An upload may carry something other than a genome file. What a server takes is set at compile time by the type it gives
+//! the worker for `UploadCalls`, as `NeuronProcessorSingleEngineWorkerBuilder` is given its `Engine`
 
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::genome_worker::genome_load::{ConversionSummary,
-    build, check, BuiltInGenomes, GenomeConverter, GenomeSource, LoadStep, LoadStepRequester,
-};
+use crate::genome_worker::genome_load::{build, check, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
 use crate::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
 use crate::genome_worker::genome_server::requests::categories::genome_file::{
     CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, CreateUploadBarebonesFeagiRequestMessageResponse,
-    CreateUploadEssentialFeagiRequestMessageResponse, CreateUploadFeagiRequestMessageResponse, CreateUploadFileFeagiRequestMessageResponse,
+    CreateUploadEssentialFeagiRequestMessageResponse,
     GenomeFileError, GenomeLoadError, GenomeFileRequestCategory, GenomeFileRequests,
     GenomeFileResponses, ReadDownloadFeagiRequestMessageResponse, ReadFileNameFeagiRequestMessageResponse,
 };
-use core::future::{poll_fn, Future};
+use core::convert::Infallible;
 use core::marker::PhantomData;
-use core::pin::pin;
-use core::task::Poll;
+use core::ops::ControlFlow;
 use feagi_basis::feagi_error;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
+use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::observability::component;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalNotifierStd};
@@ -42,6 +43,9 @@ use std::path::{Path, PathBuf};
 
 type Channels = FeagiRequestResponseChannelsAllocBackend;
 type FileResponder = FeagiCategoryResponder<GenomeFileRequestCategory, Channels>;
+type UploadResponder<Uploads> = FeagiCategoryResponder<<Uploads as UploadCalls>::Category, Channels>;
+/// How long the worker sleeps when no command or request is waiting. Bounds how late one is taken while idle
+const IDLE_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(1);
 
 /// The end of the name of a genome file
 const GENOME_FILE_EXTENSION: &str = "genome";
@@ -58,28 +62,60 @@ pub struct GenomeLoading<FIQ: FeagiIndexQuantization> {
     pub old_brain_gone: FeagiSignalListenerStd<()>,
     pub connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     pub built_in_genomes: BuiltInGenomes,
-    pub converter: GenomeConverter,
 }
 
-/// What an upload gives back
-struct Loaded {
-    cortical_area_count: u32,
-    brain_region_count: u32,
-    conversion: Option<ConversionSummary>,
+/// The calls that upload a brain, which the server names: their category, and how what they carry becomes a genome file
+pub trait UploadCalls: 'static {
+    type Category: FeagiRequestCategory;
+    /// Which call it was, for the reply
+    type Call;
+    /// What the reply tells about the making of the genome file
+    type Report;
+    /// Why no genome file could be made
+    type Refusal;
+
+    /// None for the empty request
+    fn take(request: <Self::Category as FeagiRequestCategory>::RequestEnum) -> Option<(Self::Call, Upload)>;
+
+    /// The bytes of a genome file, of what was uploaded
+    fn to_genome_file(bytes: Vec<u8>) -> Result<(Vec<u8>, Self::Report), Self::Refusal>;
+
+    fn reply(call: Self::Call, result: Result<(Loaded, Self::Report), NotLoaded<Self::Refusal>>)
+        -> <Self::Category as FeagiRequestCategory>::ResponseEnum;
 }
 
-/// Starts the worker that answers the genome file category
-pub struct GenomeFileWorkerBuilder<FIQ: FeagiIndexQuantization> {
+/// What an upload carries
+pub struct Upload {
+    pub bytes: Vec<u8>,
+    /// What the sender calls the file
+    pub file_name: Option<String>,
+}
+
+/// What a brain that was loaded holds
+pub struct Loaded {
+    pub cortical_area_count: u32,
+    pub brain_region_count: u32,
+}
+
+/// Why an upload left no new brain
+pub enum NotLoaded<Refusal> {
+    /// No genome file could be made of it
+    Upload(Refusal),
+    Load(GenomeLoadError),
+}
+
+/// Starts the worker that answers the genome file category and the upload calls
+pub struct GenomeFileWorkerBuilder<FIQ: FeagiIndexQuantization, Uploads: UploadCalls> {
     /// Where `save` without a path writes to, below `cache/.genome`. Without one, a path has to be named
     pub data_folder: Option<PathBuf>,
     /// Told true while a genome file is being written
     saving_signal: Option<FeagiSignalNotifierStd<bool>>,
-    _quantization: PhantomData<fn() -> FIQ>,
+    _types: PhantomData<fn() -> (FIQ, Uploads)>,
 }
 
-impl<FIQ: FeagiIndexQuantization> GenomeFileWorkerBuilder<FIQ> {
+impl<FIQ: FeagiIndexQuantization, Uploads: UploadCalls> GenomeFileWorkerBuilder<FIQ, Uploads> {
     pub fn new(data_folder: Option<PathBuf>) -> Self {
-        Self { data_folder, saving_signal: None, _quantization: PhantomData }
+        Self { data_folder, saving_signal: None, _types: PhantomData }
     }
 
     /// Also tells when a genome file is being written
@@ -89,12 +125,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeFileWorkerBuilder<FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for GenomeFileWorkerBuilder<FIQ> {
+impl<FIQ: FeagiIndexQuantization, Uploads: UploadCalls> FeagiWorkerBuilder<FeagiStdThreadSpawner> for GenomeFileWorkerBuilder<FIQ, Uploads>
+where
+    <Uploads::Category as FeagiRequestCategory>::RequestEnum: Send + Sync + 'static,
+    <Uploads::Category as FeagiRequestCategory>::ResponseEnum: Send + Sync + 'static,
+{
     type ChannelBackend = Channels;
-    /// The responder from `spawn_related_channel_pairs`, and the requester of copies of the genome manager's genome
-    type BuildInputs = (FileResponder, GenomeCopyRequester<FIQ>, GenomeLoading<FIQ>);
+    /// The responders from `spawn_related_channel_pairs`, and the requester of copies of the genome manager's genome
+    type BuildInputs = (FileResponder, UploadResponder<Uploads>, GenomeCopyRequester<FIQ>, GenomeLoading<FIQ>);
     type BuildOutputs = ();
-    type RequiredChannelPairs = (FeagiCategoryRequester<GenomeFileRequestCategory, Channels>, FileResponder);
+    type RequiredChannelPairs = (
+        (FeagiCategoryRequester<GenomeFileRequestCategory, Channels>, FileResponder),
+        (FeagiCategoryRequester<Uploads::Category, Channels>, UploadResponder<Uploads>),
+    );
     type WorkerCommandHandler = GenomeFileCommandHandler;
     type WorkerStartError = FeagiWorkerSpawnError;
 
@@ -103,18 +146,21 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         spawner: &FeagiStdThreadSpawner,
         inputs: Self::BuildInputs,
     ) -> Result<(FeagiWorker<FeagiStdThreadSpawner, Channels, (), ()>, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
-        let (responder, genome, loading) = inputs;
+        let (responder, uploads, genome, loading) = inputs;
         let data_folder = self.data_folder;
         let saving_signal = self.saving_signal;
         let (requester, commands) = Channels::create_channels(COMMAND_QUEUE_CAPACITY);
         let handle = spawner
-            .spawn_worker(move || run_genome_file_worker::<FIQ>(commands, responder, genome, loading, data_folder, saving_signal))
+            .spawn_worker(move || run_genome_file_worker::<FIQ, Uploads>(commands, responder, uploads, genome, loading, data_folder, saving_signal))
             .map_err(WorkerStartError::WorkerError)?;
         Ok((FeagiWorker::new(requester, handle), ()))
     }
 
     fn spawn_related_channel_pairs(&self) -> Self::RequiredChannelPairs {
-        GenomeFileRequestCategory::spawn_alloc_requester_responser_pair(REQUEST_QUEUE_CAPACITY)
+        (
+            GenomeFileRequestCategory::spawn_alloc_requester_responser_pair(REQUEST_QUEUE_CAPACITY),
+            <Uploads::Category as FeagiRequestCategory>::spawn_alloc_requester_responser_pair(REQUEST_QUEUE_CAPACITY),
+        )
     }
 }
 
@@ -138,32 +184,29 @@ struct GenomeFiles<FIQ: FeagiIndexQuantization> {
     file_name: String,
 }
 
-async fn run_genome_file_worker<FIQ: FeagiIndexQuantization>(
+async fn run_genome_file_worker<FIQ: FeagiIndexQuantization, Uploads: UploadCalls>(
     commands: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     responder: FileResponder,
+    uploads: UploadResponder<Uploads>,
     genome: GenomeCopyRequester<FIQ>,
     loading: GenomeLoading<FIQ>,
     data_folder: Option<PathBuf>,
     saving_signal: Option<FeagiSignalNotifierStd<bool>>,
 ) {
-    let mut commands = pin!(FeagiWorkerCommandRouter::new(GenomeFileCommandHandler, commands).run_until_stopped());
+    let mut commands = FeagiWorkerCommandRouter::new(GenomeFileCommandHandler, commands);
     let mut files = GenomeFiles::<FIQ> { genome, loading, data_folder, saving_signal, file_name: String::new() };
-    let mut requests = pin!(async {
-        while responder.async_process_next(async |request: GenomeFileRequests| files.answer(request).await).await.is_ok() {}
-        // Only `Stop`, or the end of the command channel, ends the worker. A worker that ends because nobody can send requests
-        // any more can miss a `Stop` published while its command responder is dropped, and the sender then waits forever
-        // (the TODO at the top of `feagi_worker.rs`)
-        core::future::pending::<()>().await;
-    });
-    // The worker waits for a command or a request, whichever comes first, and the channel that has one wakes it
-    poll_fn(|context| {
-        if commands.as_mut().poll(context).is_ready() || requests.as_mut().poll(context).is_ready() {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
+    // One request at a time, from either category. It looks, as the genome manager does with its categories, since waiting on
+    // one channel would leave the other. It runs until it is told to stop, also once nobody can send requests any more
+    loop {
+        let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
+            break;
+        };
+        busy |= responder.try_process_next(async |request: GenomeFileRequests| files.answer(request).await).await.is_ok();
+        busy |= uploads.try_process_next(async |request| files.upload::<Uploads>(request).await).await.is_ok();
+        if !busy {
+            std::thread::sleep(IDLE_POLL_INTERVAL);
         }
-    })
-    .await;
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
@@ -176,32 +219,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
                 GenomeFileResponses::ReadFileName(Ok(ReadFileNameFeagiRequestMessageResponse { genome_file_name: self.file_name.clone() }))
             }
             GenomeFileRequests::CreateSave(request) => GenomeFileResponses::CreateSave(self.save(request).await),
-            GenomeFileRequests::CreateUpload(request) => GenomeFileResponses::CreateUpload(
-                self.load(GenomeSource::Upload(request.genome), request.file_name).await.map(|loaded| CreateUploadFeagiRequestMessageResponse {
-                    cortical_area_count: loaded.cortical_area_count,
-                    brain_region_count: loaded.brain_region_count,
-                    conversion: loaded.conversion,
-                }),
-            ),
-            GenomeFileRequests::CreateUploadFile(request) => GenomeFileResponses::CreateUploadFile(
-                self.load(GenomeSource::Upload(request.genome), request.file_name).await.map(|loaded| CreateUploadFileFeagiRequestMessageResponse {
-                    cortical_area_count: loaded.cortical_area_count,
-                    brain_region_count: loaded.brain_region_count,
-                    conversion: loaded.conversion,
-                }),
-            ),
             GenomeFileRequests::CreateUploadBarebones(_) => GenomeFileResponses::CreateUploadBarebones(
-                self.load(GenomeSource::Barebones, None).await.map(|loaded| CreateUploadBarebonesFeagiRequestMessageResponse {
+                self.load_built_in(GenomeSource::Barebones).await.map(|loaded| CreateUploadBarebonesFeagiRequestMessageResponse {
                     cortical_area_count: loaded.cortical_area_count,
                     brain_region_count: loaded.brain_region_count,
-                    conversion: loaded.conversion,
                 }),
             ),
             GenomeFileRequests::CreateUploadEssential(_) => GenomeFileResponses::CreateUploadEssential(
-                self.load(GenomeSource::Essential, None).await.map(|loaded| CreateUploadEssentialFeagiRequestMessageResponse {
+                self.load_built_in(GenomeSource::Essential).await.map(|loaded| CreateUploadEssentialFeagiRequestMessageResponse {
                     cortical_area_count: loaded.cortical_area_count,
                     brain_region_count: loaded.brain_region_count,
-                    conversion: loaded.conversion,
                 }),
             ),
             GenomeFileRequests::Nothing => GenomeFileResponses::Nothing,
@@ -220,31 +247,59 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
             })
     }
 
-    /// Checks the genome while the old brain runs, then has the manager drop it, and builds the new one
-    async fn load(&mut self, source: GenomeSource, file_name: Option<String>) -> Result<Loaded, GenomeLoadError> {
-        self.step(LoadStep::Start).await?;
-        let checked = match check::<FIQ>(source, &self.loading.built_in_genomes, self.loading.converter) {
+    async fn upload<Uploads: UploadCalls>(
+        &mut self,
+        request: <Uploads::Category as FeagiRequestCategory>::RequestEnum,
+    ) -> <Uploads::Category as FeagiRequestCategory>::ResponseEnum {
+        let Some((call, Upload { bytes, file_name })) = Uploads::take(request) else {
+            return Recyclable::new_for_recycler();
+        };
+        let read = || Uploads::to_genome_file(bytes).map(|(bytes, report)| (GenomeSource::Upload(bytes), report));
+        Uploads::reply(call, self.load(read, file_name).await)
+    }
+
+    async fn load_built_in(&mut self, source: GenomeSource) -> Result<Loaded, GenomeLoadError> {
+        match self.load(|| Ok::<_, Infallible>((source, ())), None).await {
+            Ok((loaded, ())) => Ok(loaded),
+            Err(NotLoaded::Load(error)) => Err(error),
+            Err(NotLoaded::Upload(never)) => match never {},
+        }
+    }
+
+    /// Reads and checks the genome while the old brain runs, then has the manager drop it, and builds the new one
+    async fn load<Report, Refusal>(
+        &mut self,
+        read: impl FnOnce() -> Result<(GenomeSource, Report), Refusal>,
+        file_name: Option<String>,
+    ) -> Result<(Loaded, Report), NotLoaded<Refusal>> {
+        self.step(LoadStep::Start).await.map_err(NotLoaded::Load)?;
+        let checked = read().map_err(NotLoaded::Upload).and_then(|(source, report)| {
+            let checked = check::<FIQ>(source, &self.loading.built_in_genomes).map_err(NotLoaded::Load)?;
+            Ok((checked, report))
+        });
+        let (checked, report) = match checked {
             Ok(checked) => checked,
-            Err(error) => {
-                self.step(LoadStep::Refused).await?;
-                return Err(error);
+            Err(refused) => {
+                self.step(LoadStep::Refused).await.map_err(NotLoaded::Load)?;
+                return Err(refused);
             }
         };
+        let loaded = Loaded { cortical_area_count: checked.cortical_areas, brain_region_count: checked.brain_regions };
+        self.replace_brain(checked.genome).await.map_err(NotLoaded::Load)?;
+        self.file_name = file_name.unwrap_or_default();
+        Ok((loaded, report))
+    }
+
+    async fn replace_brain(&mut self, genome: GenomeStorageLiteOrFull<FIQ>) -> Result<(), GenomeLoadError> {
         self.step(LoadStep::Replace).await?;
         self.loading.old_brain_gone.wait().await.map_err(|_| GenomeLoadError::EngineGone)?;
-        match build(checked.genome, self.loading.connectome.clone()).await {
-            Ok(designer) => self.step(LoadStep::Built(Some(designer))).await?,
+        match build(genome, self.loading.connectome.clone()).await {
+            Ok(designer) => self.step(LoadStep::Built(Some(designer))).await,
             Err(error) => {
                 self.step(LoadStep::Built(None)).await?;
-                return Err(error);
+                Err(error)
             }
         }
-        self.file_name = file_name.unwrap_or_default();
-        Ok(Loaded {
-            cortical_area_count: checked.cortical_areas,
-            brain_region_count: checked.brain_regions,
-            conversion: checked.conversion,
-        })
     }
 
     async fn step(&mut self, step: LoadStep<FIQ>) -> Result<(), GenomeLoadError> {

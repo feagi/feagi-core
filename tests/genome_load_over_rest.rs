@@ -321,6 +321,26 @@ fn an_upload_brings_a_brain_after_a_failed_start() {
     brain.stop();
 }
 
+/// A stop waits for the running load, and returns. `Brain::stop` holds the time limit
+#[test]
+fn stopping_during_an_upload_returns() {
+    let file = essentials().to_file_bytes().unwrap();
+    for delay in [0, 1, 5, 20] {
+        let brain = Brain::started();
+        let address = brain.address;
+        let file = file.clone();
+        let request = std::thread::spawn(move || {
+            let Ok(mut stream) = TcpStream::connect(address) else { return };
+            let _ = write!(stream, "POST /v1/genome/upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n", file.len());
+            let _ = stream.write_all(&file);
+            let _ = stream.read_to_end(&mut Vec::new());
+        });
+        std::thread::sleep(Duration::from_millis(delay));
+        brain.stop();
+        let _ = request.join();
+    }
+}
+
 /// While uploads run and wait, health answers, an edit is refused, and more uploads than one running and one waiting are
 /// refused at once. Stopping ends a load
 #[test]

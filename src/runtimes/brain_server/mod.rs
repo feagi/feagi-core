@@ -8,8 +8,6 @@ pub mod legacy_registration;
 pub mod old_formats;
 #[cfg(feature = "std")]
 pub mod peripheral_worker;
-#[cfg(feature = "std")]
-mod genome_old;
 pub mod request_agents;
 pub mod request_system;
 #[cfg(feature = "std")]

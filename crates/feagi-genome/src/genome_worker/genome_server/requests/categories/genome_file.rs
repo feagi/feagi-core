@@ -1,7 +1,6 @@
 //! The genome as a file: what a file needs beside the messages of the genome category. A genome file is binary, while the
 //! `Download` of that category is declared to carry the genome as a JSON value
 
-use crate::genome_worker::genome_load::ConversionSummary;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 
@@ -72,10 +71,6 @@ pub enum GenomeLoadError {
     FileTooLarge,
     #[error("This FEAGI has no such built-in brain. Upload a file instead. The brain is unchanged")]
     BuiltInGenomeMissing,
-    #[error("The old genome could not be converted, at the step `{step}`. Open it in the old FEAGI and save it again. The brain is unchanged")]
-    OldGenomeInvalid { step: ConversionStep },
-    #[error("This FEAGI was built without the converter of old genomes. The brain is unchanged")]
-    OldGenomesNotSupported,
     #[error("The brain is too big: it needs more than the {limit_mb} MB of memory it may use. No brain is running now. Load a smaller brain")]
     BrainTooLarge { limit_mb: u64 },
     #[error("The brain could not be built, at the step `{part}`. There is no brain now. Load another brain. The log has the reason")]
@@ -84,17 +79,6 @@ pub enum GenomeLoadError {
     EngineGone,
     #[error("This function is not implemented!")]
     NotImplemented,
-}
-
-/// The step of the converter that gave up
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
-pub enum ConversionStep {
-    #[error("upgrade")]
-    Upgrade,
-    #[error("build")]
-    Build,
-    #[error("write")]
-    Write,
 }
 
 impl FeagiMessageError for GenomeLoadError {
@@ -126,36 +110,6 @@ define_request_message_category! {
         },
     },
     create: {
-        "Upload": {
-            path: "upload",
-            description: "Load a brain in place of the running one",
-            alloc_only: true,
-            payload: {
-                genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
-                file_name: Option<String>, "What the sender calls the file",
-            },
-            response: {
-                cortical_area_count: u32,
-                brain_region_count: u32,
-                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
-            },
-            error: GenomeLoadError,
-        },
-        "UploadFile": {
-            path: "upload/file",
-            description: "Load a brain in place of the running one",
-            alloc_only: true,
-            payload: {
-                genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
-                file_name: Option<String>, "What the sender calls the file",
-            },
-            response: {
-                cortical_area_count: u32,
-                brain_region_count: u32,
-                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
-            },
-            error: GenomeLoadError,
-        },
         "UploadBarebones": {
             path: "upload/barebones",
             description: "Load the smallest built-in brain",
@@ -163,7 +117,6 @@ define_request_message_category! {
             response: {
                 cortical_area_count: u32,
                 brain_region_count: u32,
-                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
             },
             error: GenomeLoadError,
         },
@@ -174,7 +127,6 @@ define_request_message_category! {
             response: {
                 cortical_area_count: u32,
                 brain_region_count: u32,
-                conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
             },
             error: GenomeLoadError,
         },
