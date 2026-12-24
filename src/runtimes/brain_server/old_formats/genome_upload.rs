@@ -1,6 +1,7 @@
 //! The calls that upload a brain. The old interface took a genome of the old FEAGI there too, so their category is here,
 //! with what only such a genome needs: the numbers of its conversion, and why it failed
 
+use super::form::{file_of_form, is_form};
 use super::genome_file::file_refusal;
 use super::old_genomes::convert;
 use super::{OldCalls, OldFormats};
@@ -52,6 +53,10 @@ pub enum UploadError {
     OldGenomeInvalid { step: ConversionStep },
     #[error("This FEAGI was built without the converter of old genomes. The brain is unchanged")]
     OldGenomesNotSupported,
+    #[error("An upload must hold one brain file and nothing else. The brain is unchanged")]
+    FormNotSupported,
+    #[error("The upload was damaged or cut off. Send the file again. The brain is unchanged")]
+    FormBroken,
 }
 
 impl FeagiMessageError for UploadError {
@@ -80,7 +85,7 @@ define_request_message_category! {
         },
         "UploadFile": {
             path: "upload/file",
-            description: "Load a brain in place of the running one",
+            description: "Load a brain in place of the running one. The file is the body, or the only field of a form, named `file`",
             alloc_only: true,
             payload: {
                 genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
@@ -153,13 +158,24 @@ impl UploadCalls for OldUploads {
 
 impl OldCalls for GenomeUploadRequestCategory {
     fn read(call: GenomeUploadPathMatch, sent: SentRequest<'_>) -> Result<GenomeUploadRequests, ReadError<GenomeUploadResponses>> {
-        // The body of an upload is the file itself
-        let file_name = sent.query_as::<UploadQuery>().unwrap_or_default().file_name;
-        let genome = sent.body.map(<[u8]>::to_vec).unwrap_or_default();
-        Ok(match call {
-            GenomeUploadPathMatch::CreateUpload(_) => CreateUploadFeagiRequestMessage::new(genome, file_name).into(),
-            GenomeUploadPathMatch::CreateUploadFile(_) => CreateUploadFileFeagiRequestMessage::new(genome, file_name).into(),
-        })
+        // The body of an upload is the file itself, and for `upload/file` also a web form, as the old FEAGI takes
+        // it from Studio and the Brain Visualizer
+        let body = sent.body.unwrap_or_default();
+        let file_name = || sent.query_as::<UploadQuery>().unwrap_or_default().file_name;
+        match call {
+            GenomeUploadPathMatch::CreateUpload(_) if is_form(sent.content_type) => {
+                Err(ReadError::Refused(GenomeUploadResponses::CreateUpload(Err(UploadError::FormNotSupported))))
+            }
+            GenomeUploadPathMatch::CreateUpload(_) => Ok(CreateUploadFeagiRequestMessage::new(body.to_vec(), file_name()).into()),
+            GenomeUploadPathMatch::CreateUploadFile(_) => {
+                let file = match sent.content_type {
+                    Some(content_type) if is_form(sent.content_type) => file_of_form(content_type, body)
+                        .map_err(|error| ReadError::Refused(GenomeUploadResponses::CreateUploadFile(Err(error))))?,
+                    _ => body,
+                };
+                Ok(CreateUploadFileFeagiRequestMessage::new(file.to_vec(), file_name()).into())
+            }
+        }
     }
 
     fn write(response: GenomeUploadResponses) -> RestReply<GenomeUploadResponses> {
@@ -217,6 +233,8 @@ impl WriteRefusal<UploadError> for OldFormats {
             UploadError::Load(load) => <OldFormats as WriteRefusal<GenomeLoadError>>::write(load),
             UploadError::OldGenomeInvalid { .. } => file_refusal(400, "OldGenomeInvalid", error.to_string()),
             UploadError::OldGenomesNotSupported => file_refusal(400, "OldGenomesNotSupported", error.to_string()),
+            UploadError::FormNotSupported => file_refusal(415, "FormNotSupported", error.to_string()),
+            UploadError::FormBroken => file_refusal(400, "FormBroken", error.to_string()),
         }
     }
 }
