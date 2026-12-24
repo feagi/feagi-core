@@ -31,7 +31,7 @@ pub struct RecordPool<'a, R: PoolRecord> {
 
 impl<'a, R: PoolRecord> RecordPool<'a, R> {
     /// The highest number marks no record
-    const MOST_RECORDS: usize = <R::Link as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE;
+    const MAX_RECORDS: usize = <R::Link as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE;
 
     fn link(place: usize) -> R::Link {
         <R::Link as QuantizedUnsignedIntegerTrait>::quant_from_usize_unchecked(place)
@@ -46,7 +46,7 @@ impl<'a, R: PoolRecord> RecordPool<'a, R> {
     /// slice (the old length). Records before `from` are not touched. The first of the new records is the first to be taken
     pub fn link_new_records(&mut self, from: usize) {
         // A link is an index, so a pool can't have more records than that
-        let end = self.records.len().min(Self::MOST_RECORDS);
+        let end = self.records.len().min(Self::MAX_RECORDS);
         for place in from..end {
             self.records[place] = R::EMPTY;
             let next = if place + 1 < end { Self::link(place + 1) } else { *self.first_free };
