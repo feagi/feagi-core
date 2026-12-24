@@ -88,20 +88,7 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                     }))
                 }
                 BurstEngineRequests::CreateSimulationTimestep(m) => {
-                    let before = timestep_of(graph);
-                    let result = match TargetFrequency::new_from_time_between_ticks(m.simulation_timestep) {
-                        Err(_) => Err(CreateSimulationTimestepFeagiRequestMessageError::InvalidTimestep),
-                        Ok(frequency) => match graph.set_target_frequency(frequency).await {
-                            Err(_) => Err(CreateSimulationTimestepFeagiRequestMessageError::ConnectomeNotResponding),
-                            Ok(()) => Ok(CreateSimulationTimestepFeagiRequestMessageResponse {
-                                message: format!("Simulation timestep set to {} seconds", m.simulation_timestep),
-                            }),
-                        },
-                    };
-                    if result.is_ok() {
-                        record_timestep(graph, changes, before);
-                    }
-                    BurstEngineResponses::CreateSimulationTimestep(result)
+                    BurstEngineResponses::CreateSimulationTimestep(set_timestep_and_record(graph, changes, m).await)
                 }
                 BurstEngineRequests::CreateControl(m) => {
                     let done = set_bursting(graph, m.action).await;
@@ -158,6 +145,21 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
             }
         }
     ).await.is_ok()
+}
+
+pub(super) async fn set_timestep_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &CreateSimulationTimestepFeagiRequestMessage,
+) -> Result<CreateSimulationTimestepFeagiRequestMessageResponse, CreateSimulationTimestepFeagiRequestMessageError> {
+    use CreateSimulationTimestepFeagiRequestMessageError as Error;
+    let before = timestep_of(graph);
+    let frequency = TargetFrequency::new_from_time_between_ticks(request.simulation_timestep).map_err(|_| Error::InvalidTimestep)?;
+    graph.set_target_frequency(frequency).await.map_err(|_| Error::ConnectomeNotResponding)?;
+    record_timestep(graph, changes, before);
+    Ok(CreateSimulationTimestepFeagiRequestMessageResponse {
+        message: format!("Simulation timestep set to {} seconds", request.simulation_timestep),
+    })
 }
 
 fn timestep_of<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> f64 {

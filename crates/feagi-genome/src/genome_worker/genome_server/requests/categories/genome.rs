@@ -2,10 +2,11 @@
 //!
 //! Converted from the old `genome` endpoints.
 
-use crate::genome_worker::genome_server::change_log::GenomeChange;
+use crate::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation};
 use crate::basis::brain_region_ports::PortSizes;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
+use std::time::SystemTime;
 
 /// Summary of an amalgamation that is waiting for a destination
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -85,6 +86,36 @@ pub struct CorticalTemplate {
 }
 
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+
+/// What replaying a change did
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeApplyStatus {
+    Applied,
+    /// A change of this ID is held, so nothing was done
+    AlreadyApplied,
+}
+
+/// Why a change was not replayed, or not all of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum ApplyChangeError {
+    #[error("This function is not implemented!")]
+    NotImplemented,
+    #[error("Nothing was changed: something this change needs is not in this brain")]
+    NotFound,
+    #[error("Nothing was changed: this brain already has something with the same name or ID")]
+    Taken,
+    #[error("Nothing was changed: this change can't be made on this brain")]
+    Refused,
+    #[error("Nothing was changed: this change leaves this brain as it is")]
+    NothingToChange,
+    #[error("Only part of this change was made. Read the brain again to see what changed")]
+    PartlyMade,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ApplyChangeError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
 
 define_request_message_category! {
     category_name: "Genome",
@@ -204,6 +235,23 @@ define_request_message_category! {
         },
     },
     create: {
+        "ChangesApply": {
+            path: "changes/apply",
+            description: "Repeat a change that was recorded on another brain, under the same IDs",
+            alloc_only: true,
+            payload: {
+                change_id: GenomeChangeID, "ID of the change. One that is in the change history already does nothing",
+                group_id: GenomeChangeID, "What the changes of one request share",
+                time: SystemTime, "When it was made",
+                operation: GenomeChangeOperation, "What was done",
+                after: Option<ChangeSnapshot>, "What it was afterwards, for settings the operation doesn't hold",
+            },
+            response: {
+                status: ChangeApplyStatus, "applied or already_applied",
+                sequence: Option<u32>, "The number of its change history entry here, if it was made now",
+            },
+            error: ApplyChangeError,
+        },
         "AmalgamationDestination": {
             path: "amalgamation_destination",
             description: "Confirm the pending amalgamation by placing it into a new brain region at the given origin",

@@ -1,15 +1,20 @@
-//! The list of genome changes as programs of the old interface read it
+//! The list of genome changes as programs of the old interface read it, and a change as they send it to be repeated
 
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_genome::genome_worker::genome_server::change_log::{AreaWithIncoming, ChangeSnapshot, GenomeChange, GenomeChangeOperation as Operation};
+use feagi_genome::genome_worker::genome_server::change_log::{
+    AreaWithIncoming, ChangeOrigin, ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation as Operation,
+};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
+    CreateChangesApplyFeagiRequestMessage, ReadChangesFeagiRequestMessageResponse,
+};
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     MappingRule, ModulatorInfo, MorphologyDefinition, RegionMembersEntry,
 };
-use serde::Serialize;
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize)]
 struct Page<'a> {
@@ -131,16 +136,22 @@ fn snapshot(snapshot: &ChangeSnapshot) -> Snapshot<'_> {
     }
 }
 
+fn milliseconds(time: SystemTime) -> u128 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis())
+}
+
 fn change(entry: &GenomeChange) -> Change<'_> {
-    let change_id = entry.change_id.to_string();
-    let time_ms = entry.time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis());
+    let (origin, made) = match entry.origin {
+        ChangeOrigin::Local => ("local", entry.time),
+        ChangeOrigin::Replayed { made } => ("replayed", made),
+    };
     Change {
         sequence: entry.sequence,
+        change_id: entry.change_id.to_string(),
         group_id: entry.group_id.to_string(),
-        change_id,
-        timestamp_ms: time_ms,
-        recorded_at_ms: time_ms,
-        origin: "local",
+        timestamp_ms: milliseconds(made),
+        recorded_at_ms: milliseconds(entry.time),
+        origin,
         source: "request",
         replayable: true,
         targets: targets(&entry.operation),
@@ -149,6 +160,41 @@ fn change(entry: &GenomeChange) -> Change<'_> {
         after: entry.after.as_ref().map(snapshot),
         snapshot_omitted: entry.snapshot_omitted,
     }
+}
+
+/// An entry of the list, sent back to be repeated. Its other fields, and who made it, are not read
+#[derive(Deserialize)]
+pub(super) struct SentChange {
+    change_id: String,
+    group_id: String,
+    timestamp_ms: u64,
+    operation: Operation,
+    after: Option<SentAfter>,
+}
+
+/// Only the settings of made areas are read back
+#[derive(Deserialize)]
+#[serde(untagged)]
+#[allow(clippy::large_enum_variant)]
+enum SentAfter {
+    Area(CorticalAreaInfo),
+    Areas(BTreeMap<String, CorticalAreaInfo>),
+    Other(IgnoredAny),
+}
+
+pub(super) fn sent(change: SentChange) -> Option<CreateChangesApplyFeagiRequestMessage> {
+    let after = match change.after {
+        Some(SentAfter::Area(area)) => Some(ChangeSnapshot::Area(area)),
+        Some(SentAfter::Areas(areas)) => Some(ChangeSnapshot::Areas(areas)),
+        Some(SentAfter::Other(_)) | None => None,
+    };
+    Some(CreateChangesApplyFeagiRequestMessage::new(
+        GenomeChangeID::try_from_uuid_str(&change.change_id).ok()?,
+        GenomeChangeID::try_from_uuid_str(&change.group_id).ok()?,
+        UNIX_EPOCH.checked_add(Duration::from_millis(change.timestamp_ms))?,
+        change.operation,
+        after,
+    ))
 }
 
 pub(super) fn page(reply: &ReadChangesFeagiRequestMessageResponse) -> Option<String> {
