@@ -164,7 +164,7 @@ impl Slot {
 
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum MotorGateError {
-    #[error("A top speed is at most {highest} of the range per second")]
+    #[error("A top speed is more than 0 and at most {highest} of the range per second")]
     TopSpeedRefused { highest: f32 },
     #[error("The unit has no such motor value")]
     NoSuchMotor,
@@ -198,15 +198,17 @@ where
     }
 
     /// `per_second` is the joint's real top speed as a fraction of the range. The limit is then what that speed covers
-    /// in a quarter of a second, which is returned. A speed above the highest is refused; 0 or less takes it back
-    pub fn set_top_speed(&mut self, slot: usize, per_second: f32) -> Result<f32, MotorGateError> {
+    /// in a quarter of a second, which is returned. None takes it back
+    pub fn set_top_speed(&mut self, slot: usize, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
         let slot = self.slots.as_mut().get_mut(slot).ok_or(MotorGateError::NoSuchMotor)?;
-        if per_second.is_nan() || per_second > MOST_DECLARED_SPEED {
+        let per_second = per_second.into();
+        // A NaN is in no range
+        if per_second.is_some_and(|speed| !(speed > 0.0 && speed <= MOST_DECLARED_SPEED)) {
             return Err(MotorGateError::TopSpeedRefused {
                 highest: MOST_DECLARED_SPEED,
             });
         }
-        slot.top_speed = (per_second > 0.0).then_some(per_second);
+        slot.top_speed = per_second;
         Ok(slot.limit(DEFAULT_MAX_MOVE))
     }
 
@@ -517,7 +519,7 @@ mod tests {
     /// ms on, and stops at `stop`. Reads every 10 ms, reports every `every` ms. Returns when the servo was held
     fn run_joint(speed: f32, real: f32, start: u64, stop: u64, every: u64, until: u64) -> Option<u64> {
         let mut gate = gate();
-        gate.set_top_speed(0, speed).unwrap();
+        gate.set_top_speed(0, (speed > 0.0).then_some(speed)).unwrap();
         gate.add(0, Command::Absolute(1.0));
         let (mut joint, mut given) = (0.5_f32, 0.5_f32);
         for at in 1..=until {
@@ -539,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_joint_that_follows_at_its_speed_is_never_held() {
-        for speed in [0.0, 0.08, 2.0, 10.0, 20.0] {
+        for speed in [None, Some(0.08), Some(2.0), Some(10.0), Some(20.0)] {
             for every in [1, 10, 50, 200, 1000] {
                 let mut gate = gate();
                 let real = match gate.set_top_speed(0, speed) {
@@ -553,7 +555,7 @@ mod tests {
                         gate.add(0, Command::Absolute(if at % 6000 == 1 { 1.0 } else { 0.0 }));
                     }
                     if at % every == 0 {
-                        given = value(&mut gate, 0, at).unwrap_or_else(|| panic!("held at {at} ms, {speed} every {every}"));
+                        given = value(&mut gate, 0, at).unwrap_or_else(|| panic!("held at {at} ms, {speed:?} every {every}"));
                     }
                     joint += (given - joint).clamp(-real / 1000.0, real / 1000.0);
                     if at % 5 == 0 {
@@ -689,14 +691,14 @@ mod tests {
             gate.report_position(0, 0.3, ms(at)).unwrap();
         }
         assert!(gate.is_held(0));
-        for speed in [20.1, f32::INFINITY, f32::NAN] {
+        for speed in [20.1, f32::INFINITY, f32::NAN, 0.0, -1.0] {
             assert_eq!(
                 gate.set_top_speed(0, speed),
                 Err(MotorGateError::TopSpeedRefused { highest: 20.0 }),
                 "{speed}"
             );
         }
-        assert!(close(gate.set_top_speed(0, 0.0).ok(), DEFAULT_MAX_MOVE));
+        assert!(close(gate.set_top_speed(0, None).ok(), DEFAULT_MAX_MOVE));
     }
 
     /// Xorshift, so that a failure comes back
