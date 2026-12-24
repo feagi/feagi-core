@@ -20,16 +20,16 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 type PlaceError = CreateAmalgamationDestinationFeagiRequestMessageError;
 type CloneError = CreateCloneFeagiRequestMessageError;
 
-const OTHER_WAITS: &str = "A different circuit is waiting now. Try again. The brain is unchanged";
+const OTHER_WAITS: &str = "Another circuit is waiting now, not the one you chose. The brain is unchanged. Add or cancel that one, then choose yours again";
 const NO_PARENT: &str = "The circuit you want to add this to doesn't exist. Add this circuit again and choose another place. The brain is unchanged";
 const ALREADY_THERE: &str = "This circuit is already in the brain. The brain is unchanged";
 const OUT_OF_RANGE: &str = "The circuit doesn't fit at this position. Add it again at another position. The brain is unchanged";
 const TOO_LARGE: &str = "The brain would be too large with this circuit. The brain is unchanged";
-const REWARD: &str = "This circuit would change how the brain is rewarded, so it can't be added. The brain is unchanged";
-const UNFIT: &str = "This circuit can't be added to this brain. The brain is unchanged";
+const REWARD: &str = "With this circuit the brain could learn to reward itself, so it can't be added. The brain is unchanged";
+const UNFIT: &str = "This circuit can't be added to this brain. The brain is unchanged. The FEAGI log has the reason";
 const TAKEN_OUT: &str = "The circuit could not be added. The brain is unchanged. The log has the reason";
-const PARTLY: &str = "The circuit was only partly added. Remove the new circuit, or load your brain again. The log has the reason";
-const NOT_STARTED: &str = "The circuit was added, but the brain did not start again. Restart FEAGI. The log has the reason";
+const PARTLY: &str = "The circuit was only partly added, and the brain may be paused. Load the brain again. The FEAGI log has the reason";
+const NOT_STARTED: &str = "The circuit was added, but the brain is not running and doesn't control the body. Save the brain, then restart FEAGI. The FEAGI log has the reason";
 
 /// The history keeps the newest entries, as each holds the sizes of all ports of its block
 const MAX_HISTORY_ENTRIES: usize = 100;

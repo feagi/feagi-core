@@ -808,7 +808,7 @@ fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
     let pending_text = "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged";
     assert_eq!((status, &reply["message"]), (400, &json!(pending_text)));
     let (status, reply) = brain.confirm("other", &brain.root);
-    let mismatch = "A different circuit is waiting now. Try again. The brain is unchanged";
+    let mismatch = "Another circuit is waiting now, not the one you chose. The brain is unchanged. Add or cancel that one, then choose yours again";
     assert_eq!((status, &reply["message"]), (400, &json!(mismatch)));
     assert_eq!(brain.waiting()["amalgamation_id"], id);
 
