@@ -1,10 +1,12 @@
 //! The list of genome changes as programs of the old interface read it
 
-use feagi_genome::genome_worker::genome_server::change_log::{ChangeSnapshot, AreaWithIncoming, GenomeChange, GenomeChangeOperation as Operation};
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use feagi_genome::genome_worker::genome_server::change_log::{AreaWithIncoming, ChangeSnapshot, GenomeChange, GenomeChangeOperation as Operation};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{MappingRule, ModulatorInfo, MorphologyDefinition, RegionMembersEntry};
+use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+    MappingRule, ModulatorInfo, MorphologyDefinition, RegionMembersEntry,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::time::UNIX_EPOCH;
@@ -66,7 +68,11 @@ fn one<'a>(kind: &'static str, id: &'a str) -> Target<'a> {
 }
 
 fn two<'a>(kind: &'static str, id: &'a str, related_id: &'a str) -> Target<'a> {
-    Target { kind, id, related_id: Some(related_id) }
+    Target {
+        kind,
+        id,
+        related_id: Some(related_id),
+    }
 }
 
 fn area(id: &CorticalIdentifierBase64) -> Target<'_> {
@@ -78,36 +84,38 @@ fn region(id: &str) -> Target<'_> {
 }
 
 fn targets(operation: &Operation) -> Vec<Target<'_>> {
-            match operation {
-            Operation::CreateCorticalAreas { params } => params.iter().map(|params| area(&params.cortical_id)).collect(),
-            Operation::UpdateCorticalArea { cortical_id, .. } | Operation::DeleteCorticalArea { cortical_id } => vec![area(cortical_id)],
-            Operation::MoveIoGroups { moves } => moves.iter().map(|moved| area(&moved.cortical_id)).collect(),
-            Operation::CreateBrainRegion { params } => vec![region(&params.region_id)],
-            Operation::UpdateBrainRegion { region_id, .. } | Operation::DeleteBrainRegion { region_id } | Operation::DeleteBrainRegionRaiseMembers { region_id } => {
-                vec![region(region_id)]
-            }
-            Operation::ChangeRegionMembership { areas, regions, to_region } => areas
-                .iter()
-                .map(area)
-                .chain(regions.iter().map(|id| region(id)))
-                .chain([region(to_region)])
-                .collect(),
-            Operation::UpdateCorticalMapping {
-                src_area_id, dst_area_id, ..
-            } => vec![two("cortical_mapping", src_area_id.as_str(), dst_area_id.as_str())],
-            Operation::CreateMorphology { morphology_id, .. }
-            | Operation::UpdateMorphology { morphology_id, .. }
-            | Operation::DeleteMorphology { morphology_id } => vec![one("morphology", morphology_id)],
-            Operation::RenameMorphology { old_id, new_id } => vec![two("morphology", old_id, new_id)],
-            Operation::CreateModulator {
-                modulator_id,
-                driver_cortical_id,
-                ..
-            } => vec![one("modulator", modulator_id), area(driver_cortical_id)],
-            Operation::UpdateModulator { modulator_id, .. } | Operation::DeleteModulator { modulator_id, .. } => vec![one("modulator", modulator_id)],
-            Operation::RenameModulator { old_id, new_id } => vec![two("modulator", old_id, new_id)],
-            Operation::SetSimulationTimestep { .. } => vec![one("genome", "simulation_timestep")],
+    match operation {
+        Operation::CreateCorticalAreas { params } => params.iter().map(|params| area(&params.cortical_id)).collect(),
+        Operation::UpdateCorticalArea { cortical_id, .. } | Operation::DeleteCorticalArea { cortical_id } => vec![area(cortical_id)],
+        Operation::MoveIoGroups { moves } => moves.iter().map(|moved| area(&moved.cortical_id)).collect(),
+        Operation::CreateBrainRegion { params } => vec![region(&params.region_id)],
+        Operation::UpdateBrainRegion { region_id, .. }
+        | Operation::DeleteBrainRegion { region_id }
+        | Operation::DeleteBrainRegionRaiseMembers { region_id } => {
+            vec![region(region_id)]
         }
+        Operation::ChangeRegionMembership { areas, regions, to_region } => areas
+            .iter()
+            .map(area)
+            .chain(regions.iter().map(|id| region(id)))
+            .chain([region(to_region)])
+            .collect(),
+        Operation::UpdateCorticalMapping {
+            src_area_id, dst_area_id, ..
+        } => vec![two("cortical_mapping", src_area_id.as_str(), dst_area_id.as_str())],
+        Operation::CreateMorphology { morphology_id, .. }
+        | Operation::UpdateMorphology { morphology_id, .. }
+        | Operation::DeleteMorphology { morphology_id } => vec![one("morphology", morphology_id)],
+        Operation::RenameMorphology { old_id, new_id } => vec![two("morphology", old_id, new_id)],
+        Operation::CreateModulator {
+            modulator_id,
+            driver_cortical_id,
+            ..
+        } => vec![one("modulator", modulator_id), area(driver_cortical_id)],
+        Operation::UpdateModulator { modulator_id, .. } | Operation::DeleteModulator { modulator_id, .. } => vec![one("modulator", modulator_id)],
+        Operation::RenameModulator { old_id, new_id } => vec![two("modulator", old_id, new_id)],
+        Operation::SetSimulationTimestep { .. } => vec![one("genome", "simulation_timestep")],
+    }
 }
 
 fn snapshot(snapshot: &ChangeSnapshot) -> Snapshot<'_> {

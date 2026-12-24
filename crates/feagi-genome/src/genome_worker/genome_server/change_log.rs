@@ -1,9 +1,9 @@
 //! The record of genome changes: every successful edit, oldest dropped first
 
-use crate::genome_worker::genome_server::requests::categories::region::RegionType;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalAreaInfo, GroupMove};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::genome_worker::genome_server::requests::categories::region::RegionType;
 use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
 use feagi_basis::feagi_error;
 use feagi_basis::feagi_id::feagi_id;
@@ -110,7 +110,7 @@ pub enum RecordedRule {
 /// One edit, tagged by `kind`
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-// Held for one edit, so the size of the largest kind doesn't matter
+// The kinds are held inline, so every entry takes the size of the largest one, whatever its kind
 #[allow(clippy::large_enum_variant)]
 pub enum GenomeChangeOperation {
     CreateCorticalAreas {
@@ -341,7 +341,11 @@ impl ChangeLog {
     pub fn since(&self, since: u32, limit: u32) -> ChangesSince {
         let oldest_available_sequence = self.entries.front().map(|stored| stored.change.sequence);
         let first_held = oldest_available_sequence.unwrap_or(self.latest_sequence.saturating_add(1));
-        let mut rest = self.entries.iter().map(|stored| &stored.change).skip_while(|change| change.sequence <= since);
+        let mut rest = self
+            .entries
+            .iter()
+            .map(|stored| &stored.change)
+            .skip_while(|change| change.sequence <= since);
         let changes = rest.by_ref().take(limit as usize).cloned().collect();
         ChangesSince {
             changes,
@@ -362,7 +366,9 @@ mod tests {
     use crate::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinitionParameters;
 
     fn deleted() -> GenomeChangeOperation {
-        GenomeChangeOperation::DeleteMorphology { morphology_id: "v".to_string() }
+        GenomeChangeOperation::DeleteMorphology {
+            morphology_id: "v".to_string(),
+        }
     }
 
     fn vectors(count: usize) -> RecordedRule {
@@ -405,7 +411,10 @@ mod tests {
 
         // About 1.6 MB each as an operation, which is held whole: two fit, a third pushes out the first
         for _ in 0..3 {
-            let operation = GenomeChangeOperation::CreateMorphology { morphology_id: "v".to_string(), morphology: vectors(200_000) };
+            let operation = GenomeChangeOperation::CreateMorphology {
+                morphology_id: "v".to_string(),
+                morphology: vectors(200_000),
+            };
             log.record(operation, None, None);
         }
         let held: Vec<u32> = log.since(0, MAX_ENTRIES).changes.iter().map(|change| change.sequence).collect();

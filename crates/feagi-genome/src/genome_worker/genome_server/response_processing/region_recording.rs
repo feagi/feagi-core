@@ -10,8 +10,10 @@ use super::region::{
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::basis::modulator::ModulatorID;
-use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, CreatedRegionParams, GenomeChangeID, GenomeChangeOperation, RegionProperties};
 use crate::data::genomes::designer::GenomeDesigner;
+use crate::genome_worker::genome_server::change_log::{
+    ChangeLog, ChangeSnapshot, CreatedRegionParams, GenomeChangeID, GenomeChangeOperation, RegionProperties,
+};
 use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalPosition3d};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -45,7 +47,8 @@ pub(super) fn create_and_record<FIQ: FeagiIndexQuantization>(
         designated_outputs: entry.designated_outputs.clone(),
         port_encoding: entry.port_encoding.clone(),
     };
-    changes.record(GenomeChangeOperation::CreateBrainRegion { params },
+    changes.record(
+        GenomeChangeOperation::CreateBrainRegion { params },
         None,
         Some(ChangeSnapshot::Region(entry)),
     );
@@ -83,10 +86,7 @@ pub(super) fn edit_and_record<FIQ: FeagiIndexQuantization>(
         && properties.port_encoding.is_none();
     if !asks_nothing {
         let operation = GenomeChangeOperation::UpdateBrainRegion { region_id, properties };
-        changes.record(operation,
-            Some(ChangeSnapshot::Region(before)),
-            Some(ChangeSnapshot::Region(after)),
-        );
+        changes.record(operation, Some(ChangeSnapshot::Region(before)), Some(ChangeSnapshot::Region(after)));
     }
     Ok(changed)
 }
