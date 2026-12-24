@@ -4,10 +4,9 @@
 
 pub mod brain_summary;
 pub mod change_hashes;
+pub mod brain_access;
 pub mod change_log;
-pub mod genome_file;
-pub(crate) mod genome_file_answers;
-pub mod genome_load;
+pub mod genome_copy;
 pub(crate) mod burst_metrics;
 pub(crate) mod learned_mapping_log;
 pub mod requests;

@@ -45,12 +45,6 @@ where
         allocator.handle_connectome_edit_enum(edit, data).await
     }
 
-    /// Drops the whole connectome, so another brain loads as into a new engine. The seed of chance and the limits stay,
-    /// the visualization structure number rises by one. False, and nothing changed, if this engine can't
-    fn clear(&mut self) -> bool {
-        false
-    }
-
     /// Run a full burst, from neuron firing to neurons getting their inputs combined. If
     /// `send_visualization`, the burst's visualization is written into a claimed slot of the
     /// visualization transmitter. If no slot is free (or nothing is listening) it is skipped, a

@@ -1,6 +1,9 @@
 //! Samples through a real brain server on free ports with the remote runtime: Count Input voxels drive Count Output one to one.
 
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
+#[path = "../../../tests/common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -62,11 +65,6 @@ use feagi_trainer::run_config::{
     SUPPORTED_NONE_REWARD_ID,
 };
 use serde_json::json;
-
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
 
 type Fiq = FeagiIndexQuantizationLegacy;
 
@@ -158,10 +156,6 @@ fn genome() -> GenomeStorageLiteOrFull<Fiq> {
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).unwrap()
-}
-
 fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {
     start_brain_with_rest(address, free_address())
 }
@@ -181,7 +175,6 @@ fn start_brain_of(genome: GenomeStorageLiteOrFull<Fiq>, address: SocketAddr, res
         run_seed: 0,
         data_folder: None,
         built_in_genomes: Default::default(),
-        genome_gate: new_gate(),
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }

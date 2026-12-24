@@ -7,8 +7,6 @@ pub mod error;
 pub mod server_basis;
 pub mod web_page_access;
 
-#[cfg(feature = "std")]
-pub mod file_routes;
 #[cfg(feature = "open_api_endpoint")]
 pub mod open_api_builder;
 #[cfg(feature = "std")]

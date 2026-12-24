@@ -156,11 +156,6 @@ pub fn load(migrated: Migrated) -> Result<Brain, String> {
             let mut resumed = false;
             let answered = block_on_thread(connectome_responder.async_process_next(async |request| match request {
                 NeuralProcessingUnitRequest::Nothing => NeuralProcessingUnitResultant::Nothing,
-                NeuralProcessingUnitRequest::Clear => {
-                    assert!(BurstEngine::<FIQ, Visualization>::clear(&mut engine));
-                    added.clear();
-                    NeuralProcessingUnitResultant::Cleared
-                }
                 NeuralProcessingUnitRequest::BurstRate(_) => NeuralProcessingUnitResultant::BurstRate,
                 NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
                 NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,
@@ -176,6 +171,9 @@ pub fn load(migrated: Migrated) -> Result<Brain, String> {
                         _ => None,
                     };
                     let result = engine.run_connectome_edit(edit).await;
+                    if matches!(&result, Ok(done) if done.is_clear()) {
+                        added.clear();
+                    }
                     match (&result, layout) {
                         (Err(error), _) => refused = Some(format!("the engine refused an edit: {error:?}")),
                         (

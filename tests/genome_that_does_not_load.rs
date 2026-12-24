@@ -2,6 +2,10 @@
 //! Calls get an error instead of waiting forever, the health check says so, and the server can be stopped
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -19,18 +23,12 @@ use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::mpsc::channel;
 use std::time::Instant;
-
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
 
 type FIQ = FeagiIndexQuantizationLegacy;
 
@@ -40,17 +38,20 @@ const TOO_LARGE: [usize; 4] = [2000, 2000, 100, 1];
 /// How long to wait for anything before the test fails. Only reached if something is broken
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
-
 /// Sends one HTTP request, and gives the status and the body of the reply
 fn get(address: SocketAddr, path: &str) -> (u16, String) {
+    send(address, "GET", path, "")
+}
+
+fn send(address: SocketAddr, method: &str, path: &str, sent: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(address).expect("server accepts connections");
     stream.set_read_timeout(Some(WAIT_LIMIT)).unwrap();
-    write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sent}",
+        sent.len()
+    )
+    .unwrap();
     let mut response = String::new();
     stream
         .read_to_string(&mut response)
@@ -110,9 +111,7 @@ fn a_genome_the_engine_refuses_gives_errors_instead_of_waiting_forever() {
         zenoh_configuration: zenoh.build().unwrap(),
         initial_genome: genome_with_an_area_that_is_too_large(),
         run_seed: 0,
-        data_folder: None,
-        built_in_genomes: Default::default(),
-        genome_gate: new_gate(),
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let (mut brain, ()) = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts");
 
@@ -138,6 +137,10 @@ fn a_genome_the_engine_refuses_gives_errors_instead_of_waiting_forever() {
         println!("GET {path} {status} {body}");
         assert!(status == 409 && body.contains("\"NoGenome\""), "{path} answered {status}: {body}");
     }
+
+    // A write of another category under a base path that another worker shares
+    let (status, body) = send(address, "POST", "/v1/agent/manual_stimulation", r#"{"stimulation_payload":{}}"#);
+    assert!(status == 409 && body.contains("\"NoGenome\""), "manual stimulation answered {status}: {body}");
 
     // On another thread, so that a stop that never ends fails the test instead of holding it up
     let (stopped, has_stopped) = channel();

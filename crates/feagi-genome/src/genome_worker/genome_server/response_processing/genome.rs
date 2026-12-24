@@ -4,9 +4,12 @@ use crate::basis::cortical_unit::{AreaCoding, Frames, Unit};
 use crate::genome_worker::genome_server::change_log::{ChangeLog, MAX_ENTRIES};
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::requests::categories::genome::CreateCloneFeagiRequestMessageResponse;
+use crate::genome_worker::genome_server::requests::categories::genome::{
+    CreateCloneFeagiRequestMessageResponse, ReadNameFeagiRequestMessageResponse,
+};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
+use crate::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -14,9 +17,8 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     designer: &GenomeDesigner<FIQ>,
-    // Of the last upload or save, empty before one
-    file_name: &str,
     changes: &ChangeLog,
+    amalgamations: &mut Amalgamations,
 ) -> bool {
     responder
         .try_process_next(async |request: GenomeRequests| match &request {
@@ -46,20 +48,31 @@ pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
             GenomeRequests::CreateAppendFile(_) => GenomeResponses::CreateAppendFile(Ok(CreateAppendFileFeagiRequestMessageResponse {
                 message: "Not yet implemented".to_string(),
             })),
-            GenomeRequests::ReadFileName(_) => GenomeResponses::ReadFileName(Ok(ReadFileNameFeagiRequestMessageResponse {
-                genome_file_name: file_name.to_string(),
-            })),
             GenomeRequests::ReadName(_) => GenomeResponses::ReadName(Ok(ReadNameFeagiRequestMessageResponse {
                 name: designer.get_root_brain_region().0.get_metadata().name.clone(),
             })),
+            GenomeRequests::ReadAmalgamation(_) => GenomeResponses::ReadAmalgamation(Ok(ReadAmalgamationFeagiRequestMessageResponse {
+                pending: amalgamations.waiting().cloned(),
+            })),
+            GenomeRequests::ReadAmalgamationHistory(_) => {
+                GenomeResponses::ReadAmalgamationHistory(Ok(ReadAmalgamationHistoryFeagiRequestMessageResponse {
+                    history: amalgamations.history().to_vec(),
+                }))
+            }
+            GenomeRequests::DeleteAmalgamationCancellation(_) => {
+                amalgamations.cancel();
+                GenomeResponses::DeleteAmalgamationCancellation(Ok(DeleteAmalgamationCancellationFeagiRequestMessageResponse {
+                    message: "Amalgamation cancelled".to_string(),
+                }))
+            }
             _ => GenomeRequestCategory::not_implemented_response(&request),
         })
         .await
         .is_ok()
 }
 
-fn changes_after(changes: &ChangeLog, since: u64, limit: Option<u32>) -> Result<ReadChangesFeagiRequestMessageResponse, ReadChangesFeagiRequestMessageError> {
-    let limit = limit.map_or(Ok(MAX_ENTRIES), usize::try_from).unwrap_or(0);
+fn changes_after(changes: &ChangeLog, since: u32, limit: Option<u32>) -> Result<ReadChangesFeagiRequestMessageResponse, ReadChangesFeagiRequestMessageError> {
+    let limit = limit.unwrap_or(MAX_ENTRIES);
     if !(1..=MAX_ENTRIES).contains(&limit) {
         return Err(ReadChangesFeagiRequestMessageError::InvalidLimit);
     }

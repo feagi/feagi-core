@@ -1,15 +1,15 @@
 prelude::CreateManualStimulationFeagiRequestMessageError::InvalidMode 400 {"code":400,"message":"mode must be force_fire or candidate, or left out for force_fire"}
 prelude::CreateManualStimulationFeagiRequestMessageError::InvalidPotential 400 {"code":400,"message":"potential must be a number above 0, or left out for 100"}
 prelude::CreateManualStimulationFeagiRequestMessageError::NotHandedOver 500 {"code":500,"message":"The burst engine is too busy to take the stimulation, so nothing was stimulated. Try again"}
-prelude::CreateManualStimulationFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::CreateManualStimulationFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 burst_engine::BurstNotRespondingError::ConnectomeNotResponding 500 {"code":500,"message":"The connectome did not confirm the change"}
-burst_engine::BurstNotRespondingError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+burst_engine::BurstNotRespondingError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 burst_engine::CreateSimulationTimestepFeagiRequestMessageError::InvalidTimestep 400 {"code":400,"message":"The timestep must be greater than zero and at most 24 hours"}
 burst_engine::CreateSimulationTimestepFeagiRequestMessageError::ConnectomeNotResponding 500 {"code":500,"message":"The connectome did not confirm the change, so nothing was changed"}
-burst_engine::CreateSimulationTimestepFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+burst_engine::CreateSimulationTimestepFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 burst_engine::EditConfigFeagiRequestMessageError::InvalidFrequency 400 {"code":400,"message":"The frequency must be greater than zero, with at most 24 hours between bursts"}
 burst_engine::EditConfigFeagiRequestMessageError::ConnectomeNotResponding 500 {"code":500,"message":"The connectome did not confirm the change, so nothing was changed"}
-burst_engine::EditConfigFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+burst_engine::EditConfigFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 connectome::ReadMemoryNeuronFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has that ID"}
 connectome::ReadMemoryNeuronFeagiRequestMessageError::NotAMemoryArea 400 {"code":400,"message":"The cortical area is not a memory area"}
 connectome::ReadMemoryNeuronFeagiRequestMessageError::MemoryForgotten 400 {"code":400,"message":"The area formed that memory and has forgotten it since. Its number is not used again"}
@@ -20,14 +20,14 @@ connectome::ReadLearningFrozenFeagiRequestMessageError::IntrospectionUnavailable
 connectome::ReadLearningFrozenFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 connectome::CreateUploadFeagiRequestMessageError::InvalidSnapshot 400 {"code":400,"message":"The data is not a valid connectome snapshot"}
 connectome::CreateUploadFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::InvalidInput 400 {"code":400,"message":"A required field is missing or malformed, a dimension is zero, or there are too many neurons"}
 cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::RegionNotFound 500 {"code":500,"message":"The brain region does not exist"}
 cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::RegionNotAllowed 500 {"code":500,"message":"Custom cortical areas can't be placed in the root brain region"}
 cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"The connectome can't be edited any more, as an earlier edit left it in an unknown state"}
 cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::CreationFailed 500 {"code":500,"message":"The cortical area could not be added to the connectome"}
 cortical_area::CreateCustomCorticalAreaFeagiRequestMessageError::BrainTooLarge 400 {"code":400,"message":"The brain would need 18446744073709551615 MB, and the most is 2 MB","error_data":{"BrainTooLarge":{"limit_mb":2,"needs_mb":18446744073709551615}}}
-cortical_area::CreateCloneFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::CreateCloneFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::CreateCloneFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has the source ID"}
 cortical_area::CreateCloneFeagiRequestMessageError::NotCustomArea 400 {"code":400,"message":"Only custom and memory cortical areas can be cloned"}
 cortical_area::CreateCloneFeagiRequestMessageError::RegionMismatch 400 {"code":400,"message":"parent_region_id is not the region of the source area, where the clone goes"}
@@ -37,7 +37,7 @@ cortical_area::CreateCloneFeagiRequestMessageError::EngineDamaged 500 {"code":50
 cortical_area::CreateCloneFeagiRequestMessageError::CreationFailed 500 {"code":500,"message":"The cortical area could not be added to the connectome"}
 cortical_area::CreateCloneFeagiRequestMessageError::BrainTooLarge 400 {"code":400,"message":"The brain would need 18446744073709551615 MB, and the most is 2 MB","error_data":{"BrainTooLarge":{"limit_mb":2,"needs_mb":18446744073709551615}}}
 cortical_area::CreateCloneFeagiRequestMessageError::BoardRule 409 {"code":409,"message":"a\/b \"c\" d\\e\n\t\r\b\f\u0001 é … <&>","error_data":{"BoardRule":"a\/b \"c\" d\\e\n\t\r\b\f\u0001 é … <&>"}}
-cortical_area::EditCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::EditCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"The cortical area does not exist"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::InvalidInput 400 {"code":400,"message":"A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::SizesDisagree 400 {"code":400,"message":"The dimensions of the area are not those of a channel times the number of channels"}
@@ -77,7 +77,7 @@ cortical_area::EditCorticalAreaFeagiRequestMessageError::UnitRefused 400 {"code"
 cortical_area::EditCorticalAreaFeagiRequestMessageError::UnitRefused 400 {"code":400,"message":"The unit of the area can't have this size: a motor does not hold a last frame","error_data":{"UnitRefused":"HoldLastFrameOnMotor"}}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::BrainTooLarge 400 {"code":400,"message":"The brain would need 18446744073709551615 MB, and the most is 2 MB","error_data":{"BrainTooLarge":{"limit_mb":2,"needs_mb":18446744073709551615}}}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::OutOfRange 400 {"code":400,"message":"Outside the limits that parameter_schema gives: a\/b, \"c\"","error_data":{"OutOfRange":"a\/b, \"c\""}}
-cortical_area::CreateCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::CreateCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::InvalidCorticalType 400 {"code":400,"message":"cortical_type must be IPU or OPU"}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::UnknownUnit 400 {"code":400,"message":"cortical_id is not the key of a unit of this cortical_type. ipu\/types and opu\/types list them"}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::InvalidDeviceCount 400 {"code":400,"message":"device_count has to be 1 to 65535"}
@@ -113,7 +113,7 @@ cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaUsedByAgent 409 {
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval 500 {"code":500,"message":"The connectome refuses to remove the area"}
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"The connectome can't be edited any more, as an earlier edit left it in an unknown state"}
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed 500 {"code":500,"message":"The connectome could not remove the area"}
-cortical_area::DeleteCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::DeleteCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::InvalidInput 400 {"code":400,"message":"The list is empty"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has one of the IDs"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::CoreAreaNotDeletable 500 {"code":500,"message":"Core areas can't be deleted"}
@@ -123,19 +123,19 @@ cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaUsedByAgent 
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval 500 {"code":500,"message":"The connectome refuses to remove one of the areas"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"The connectome can't be edited any more, as an earlier edit left it in an unknown state"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed 500 {"code":500,"message":"The connectome could not remove an area"}
-cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::InvalidInput 400 {"code":400,"message":"The list is empty"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has one of the IDs"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::NotOfAUnit 409 {"code":409,"message":"One of the areas is not of a sensor or motor unit"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::ListedTwice 409 {"code":409,"message":"One of the areas is listed more than once"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::GroupTaken 409 {"code":409,"message":"Another area of the same kind has one of the groups"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaUsedByAgent 409 {"code":409,"message":"Something connected to the brain uses one of the areas"}
-cortical_area::CreateMoveGroupsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::CreateMoveGroupsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::EditResetWeightsFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has one of the IDs. Nothing was reset"}
 cortical_area::EditResetWeightsFeagiRequestMessageError::EmptyAreaList 400 {"code":400,"message":"area_list is empty"}
 cortical_area::EditResetWeightsFeagiRequestMessageError::ConnectomeEditFailed 500 {"code":500,"message":"The connectome did not take the change"}
 cortical_area::EditResetWeightsFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"The connectome can't be edited any more, as an earlier edit left it in an unknown state"}
-cortical_area::EditResetWeightsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+cortical_area::EditResetWeightsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::ReadParameterSchemaFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"The cortical area does not exist"}
 cortical_area::ReadParameterSchemaFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 cortical_area::ReadVoxelNeuronsFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has that ID"}
@@ -166,7 +166,7 @@ prelude::EditResetMappingWeightsFeagiRequestMessageError::MappingNotFound 404 {"
 prelude::EditResetMappingWeightsFeagiRequestMessageError::MemoryInputHasNoWeights 400 {"code":400,"message":"A connection that feeds a memory area, or plays it back, has no weights"}
 prelude::EditResetMappingWeightsFeagiRequestMessageError::ConnectomeEditFailed 500 {"code":500,"message":"The connectome did not take the change"}
 prelude::EditResetMappingWeightsFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"The connectome can't be edited any more, as an earlier edit left it in an unknown state"}
-prelude::EditResetMappingWeightsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::EditResetMappingWeightsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::EditMappingPropertiesFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"A cortical area does not exist"}
 prelude::EditMappingPropertiesFeagiRequestMessageError::InvalidMapping 400 {"code":400,"message":"The mapping rules are invalid"}
 prelude::EditMappingPropertiesFeagiRequestMessageError::MemoryInputTakesNoSettings 400 {"code":400,"message":"a connection that feeds a memory area is the one rule episodic_memory, with postSynapticCurrent_multiplier 1, synaptic_delay_bursts 1 and no learning or modulators"}
@@ -193,7 +193,7 @@ prelude::EditMappingPropertiesFeagiRequestMessageError::InvalidPlasticityEta 400
 prelude::EditMappingPropertiesFeagiRequestMessageError::InvalidMaxWeight 400 {"code":400,"message":"max_weight must be a number above 0 that a 32 bit float and the weights hold"}
 prelude::EditMappingPropertiesFeagiRequestMessageError::InvalidEligibilityDecay 400 {"code":400,"message":"eligibility_decay_bursts must be 0 or absent: it needs rstdp, which the genome can't hold yet"}
 prelude::EditMappingPropertiesFeagiRequestMessageError::InvalidOneSidedFiring 400 {"code":400,"message":"one_sided_firing must be decrement or ignore, in any case"}
-prelude::EditMappingPropertiesFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::EditMappingPropertiesFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::EditMappingPropertiesFeagiRequestMessageError::BoardRule 409 {"code":409,"message":"a\/b \"c\" d\\e\n\t\r\b\f\u0001 é … <&>","error_data":{"BoardRule":"a\/b \"c\" d\\e\n\t\r\b\f\u0001 é … <&>"}}
 prelude::ReadMappingFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"The source cortical area does not exist"}
 prelude::ReadMappingFeagiRequestMessageError::InvalidStoredRule 400 {"code":400,"message":"A stored rule is malformed"}
@@ -220,8 +220,9 @@ prelude::DeleteMappingFeagiRequestMessageError::NotImplemented 400 {"code":400,"
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending 400 {"code":400,"message":"No amalgamation is pending"}
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch 400 {"code":400,"message":"The amalgamation ID does not match the pending amalgamation"}
 genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-genome::CreateResetFeagiRequestMessageError::TransitionInProgress 400 {"code":400,"message":"Another genome transition is in progress"}
-genome::CreateResetFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress 400 {"code":400,"message":"A brain is being loaded. Try again when it is done"}
+genome_file::CreateResetFeagiRequestMessageError::EngineGone 500 {"code":500,"message":"The neural engine doesn't answer any more, so there is no brain. Restart FEAGI"}
+genome_file::CreateResetFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName 400 {"code":400,"message":"Not an embedded genome; use AmalgamationByPayload instead"}
 genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 prelude::WriteModulatorError::ModulatorNotFound 404 {"code":404,"message":"No modulator has that name"}
@@ -240,29 +241,29 @@ prelude::WriteModulatorError::LearningIntoRewardDriver 400 {"code":400,"message"
 prelude::WriteModulatorError::TooManyModulators 400 {"code":400,"message":"The connectome can't hold more modulators"}
 prelude::WriteModulatorError::EngineDamaged 500 {"code":500,"message":"The connectome can't be edited any more, as an earlier edit left it in an unknown state"}
 prelude::WriteModulatorError::ConnectomeEditFailed 500 {"code":500,"message":"The connectome refused the change. Everything is as it was"}
-prelude::WriteModulatorError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::WriteModulatorError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::WriteModulatorError::TypeInUse 409 {"code":409,"message":"The type can't change while 2 areas or connections use the modulator","error_data":{"TypeInUse":{"first_user":{"cortical_area":"X19fcG93ZXI="},"users":2}}}
 prelude::WriteModulatorError::TypeInUse 409 {"code":409,"message":"The type can't change while 2 areas or connections use the modulator","error_data":{"TypeInUse":{"first_user":{"dst_cortical_area":"X19fZGVhdGg=","src_cortical_area":"X19fcG93ZXI="},"users":2}}}
 prelude::DeleteModulatorError::ModulatorNotFound 404 {"code":404,"message":"No modulator has that name"}
 prelude::DeleteModulatorError::AreaUsedByAgent 409 {"code":409,"message":"Something connected to the brain uses the area the modulator made"}
 prelude::DeleteModulatorError::EngineDamaged 500 {"code":500,"message":"The connectome can't be edited any more, as an earlier edit left it in an unknown state"}
 prelude::DeleteModulatorError::ConnectomeEditFailed 500 {"code":500,"message":"The connectome refused the change. Everything is as it was"}
-prelude::DeleteModulatorError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::DeleteModulatorError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::DeleteModulatorError::ModulatorInUse 409 {"code":409,"message":"2 areas or connections use the modulator. Take it off them first","error_data":{"ModulatorInUse":{"first_user":{"cortical_area":"X19fcG93ZXI="},"users":2}}}
 prelude::DeleteModulatorError::ModulatorInUse 409 {"code":409,"message":"2 areas or connections use the modulator. Take it off them first","error_data":{"ModulatorInUse":{"first_user":{"dst_cortical_area":"X19fZGVhdGg=","src_cortical_area":"X19fcG93ZXI="},"users":2}}}
 prelude::ReadModulatorFeagiRequestMessageError::ModulatorNotFound 404 {"code":404,"message":"No modulator has that name"}
-prelude::ReadModulatorFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::ReadModulatorFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::ReadModulatorUsageFeagiRequestMessageError::ModulatorNotFound 404 {"code":404,"message":"No modulator has that name"}
-prelude::ReadModulatorUsageFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::ReadModulatorUsageFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::EditModulatorRenameFeagiRequestMessageError::ModulatorNotFound 404 {"code":404,"message":"No modulator has the old name"}
 prelude::EditModulatorRenameFeagiRequestMessageError::ModulatorNameTaken 409 {"code":409,"message":"A modulator has the new name already"}
 prelude::EditModulatorRenameFeagiRequestMessageError::BlankName 400 {"code":400,"message":"The new name is blank"}
-prelude::EditModulatorRenameFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::EditModulatorRenameFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::CreateMorphologyFeagiRequestMessageError::UnknownMorphologyType 400 {"code":400,"message":"morphology_type is not a known type"}
 prelude::CreateMorphologyFeagiRequestMessageError::InvalidParameters 400 {"code":400,"message":"morphology_parameters do not match the type"}
 prelude::CreateMorphologyFeagiRequestMessageError::PatternsWrongShape 400 {"code":400,"message":"The patterns have to be written as {\"patterns\": [[[x, y, z], [x, y, z]], ...]}, each pair as source and destination"}
 prelude::CreateMorphologyFeagiRequestMessageError::MorphologyNameTaken 409 {"code":409,"message":"A morphology with that name already exists"}
-prelude::CreateMorphologyFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::CreateMorphologyFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::CreateMorphologyFeagiRequestMessageError::UnreadablePattern 400 {"code":400,"message":"The source X of pattern pair 1 is not a pattern value. Use a whole number, or one of the texts *, ?, !, ?+, ?-, ?+=, ?-=, ?+N, ?-N, ?-N:?+M, N..M","error_data":{"UnreadablePattern":{"axis":"X","pair":1,"reason":"Unreadable","side":"Source"}}}
 prelude::CreateMorphologyFeagiRequestMessageError::UnreadablePattern 400 {"code":400,"message":"The destination Y of pattern pair 2 is negative, which is not a position","error_data":{"UnreadablePattern":{"axis":"Y","pair":2,"reason":"Negative","side":"Destination"}}}
 prelude::CreateMorphologyFeagiRequestMessageError::UnreadablePattern 400 {"code":400,"message":"The source Z of pattern pair 3 is too large for a position","error_data":{"UnreadablePattern":{"axis":"Z","pair":3,"reason":"TooLarge","side":"Source"}}}
@@ -273,25 +274,25 @@ prelude::EditMorphologyFeagiRequestMessageError::InvalidParameters 400 {"code":4
 prelude::EditMorphologyFeagiRequestMessageError::PatternsWrongShape 400 {"code":400,"message":"The patterns have to be written as {\"patterns\": [[[x, y, z], [x, y, z]], ...]}, each pair as source and destination"}
 prelude::EditMorphologyFeagiRequestMessageError::DoesNotFitMapping 400 {"code":400,"message":"The areas of a mapping that uses the morphology can't be connected this way"}
 prelude::EditMorphologyFeagiRequestMessageError::MappingConflict 400 {"code":400,"message":"The connectome refused the change. The morphology is as it was"}
-prelude::EditMorphologyFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::EditMorphologyFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::EditMorphologyFeagiRequestMessageError::UnreadablePattern 400 {"code":400,"message":"The source X of pattern pair 1 is not a pattern value. Use a whole number, or one of the texts *, ?, !, ?+, ?-, ?+=, ?-=, ?+N, ?-N, ?-N:?+M, N..M","error_data":{"UnreadablePattern":{"axis":"X","pair":1,"reason":"Unreadable","side":"Source"}}}
 prelude::EditMorphologyFeagiRequestMessageError::UnreadablePattern 400 {"code":400,"message":"The destination Y of pattern pair 2 is negative, which is not a position","error_data":{"UnreadablePattern":{"axis":"Y","pair":2,"reason":"Negative","side":"Destination"}}}
 prelude::EditMorphologyFeagiRequestMessageError::UnreadablePattern 400 {"code":400,"message":"The source Z of pattern pair 3 is too large for a position","error_data":{"UnreadablePattern":{"axis":"Z","pair":3,"reason":"TooLarge","side":"Source"}}}
 prelude::EditMorphologyFeagiRequestMessageError::BoardRule 409 {"code":409,"message":"a\/b \"c\" d\\e\n\t\r\b\f\u0001 é … <&>","error_data":{"BoardRule":"a\/b \"c\" d\\e\n\t\r\b\f\u0001 é … <&>"}}
 prelude::ReadInfoFeagiRequestMessageError::MorphologyNotFound 404 {"code":404,"message":"No morphology has that name"}
-prelude::ReadInfoFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::ReadInfoFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::CreateMorphologyPropertiesFeagiRequestMessageError::MorphologyNotFound 404 {"code":404,"message":"No morphology has that name"}
-prelude::CreateMorphologyPropertiesFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::CreateMorphologyPropertiesFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::EditRenameFeagiRequestMessageError::MorphologyNotFound 404 {"code":404,"message":"No morphology has the old name"}
 prelude::EditRenameFeagiRequestMessageError::MorphologyBuiltIn 400 {"code":400,"message":"The morphology is built in and can't be renamed"}
 prelude::EditRenameFeagiRequestMessageError::MorphologyIdTaken 409 {"code":409,"message":"A morphology with the new name already exists"}
 prelude::EditRenameFeagiRequestMessageError::BlankName 400 {"code":400,"message":"The new name is blank"}
-prelude::EditRenameFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::EditRenameFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 prelude::DeleteMorphologyFeagiRequestMessageError::MorphologyNotFound 404 {"code":404,"message":"No morphology has that name"}
 prelude::DeleteMorphologyFeagiRequestMessageError::MorphologyBuiltIn 400 {"code":400,"message":"The morphology is built in and can't be deleted"}
 prelude::DeleteMorphologyFeagiRequestMessageError::MorphologyInUse 400 {"code":400,"message":"A mapping uses the morphology"}
-prelude::DeleteMorphologyFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-region::EditRegionError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+prelude::DeleteMorphologyFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
+region::EditRegionError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 region::EditRegionError::BlankTitle 400 {"code":400,"message":"The title is blank"}
 region::EditRegionError::InvalidRegionId 400 {"code":400,"message":"The given region_id is not a valid region ID"}
 region::EditRegionError::RegionIdTaken 400 {"code":400,"message":"There is a brain region with that region_id already"}
@@ -318,9 +319,9 @@ region::EditRegionError::FieldRequired 400 {"code":400,"message":"cortical_area_
 region::EditRegionError::FieldNotSupported 400 {"code":400,"message":"The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type","error_data":{"FieldNotSupported":"Other"}}
 region::EditRegionError::ModulatorUsedOutside 400 {"code":400,"message":"Cortical area X19fcG93ZXI= was made by a modulator to start it, and 2 others outside of the region use that modulator","error_data":{"ModulatorUsedOutside":{"area":"X19fcG93ZXI=","users":2}}}
 region::ReadRegionFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"No brain region has that ID"}
-region::ReadRegionFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-region::CreateCloneFeagiRequestMessageError::RegionNotFound 400 {"code":400,"message":"No brain region has that ID"}
-region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 400 {"code":400,"message":"The root region cannot be cloned"}
+region::ReadRegionFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
+region::CreateCloneFeagiRequestMessageError::RegionNotFound 404 {"code":404,"message":"No brain region has that ID"}
+region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable 403 {"code":403,"message":"The root region cannot be cloned"}
 region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending 400 {"code":400,"message":"An amalgamation is already pending; cancel it first"}
 region::CreateCloneFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 stub_errors::LegacyStubError::MissingShock 400 {"code":400,"message":"Missing 'shock' field"}
@@ -328,6 +329,6 @@ stub_errors::LegacyStubError::MissingConfig 400 {"code":400,"message":"Missing '
 stub_errors::LegacyStubError::RewardStrengthRetired 400 {"code":400,"message":"Reward strength is each Reward modulator's magnitude_percent; update the modulator"}
 stub_errors::LegacyStubError::PunishmentStrengthRetired 400 {"code":400,"message":"Punishment strength is each Reward modulator's magnitude_percent; update the modulator"}
 stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"Not yet implemented"}
-stub_errors::LegacyStubError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
+stub_errors::LegacyStubError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 FeagiUnexpectedError::UnexpectedError 500 {"code":500,"message":"Unexpected Error"}
 FeagiUnexpectedError::NotImplemented 501 {"code":501,"message":"This request is not implemented"}

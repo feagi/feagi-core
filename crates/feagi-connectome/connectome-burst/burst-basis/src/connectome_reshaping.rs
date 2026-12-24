@@ -116,6 +116,7 @@ create_step_and_result_enums! {
     CorticalAreaAdd: ConnectomeReshapeStepCorticalAreaAdd<FIQ> => ConnectomeReshapeResultantCorticalAreaAdd<FIQ>,
     VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
+    Clear: ConnectomeReshapeStepClear => ConnectomeReshapeResultantClear,
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
     MemoryInputRemove: ConnectomeReshapeStepMemoryInputRemove<FIQ> => ConnectomeReshapeResultantMemoryInputRemove,
     MemoryTemporalDepthSet: ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ> => ConnectomeReshapeResultantMemoryTemporalDepthSet<FIQ>,
@@ -332,6 +333,17 @@ pub struct ConnectomeReshapeStepMemoryInputRemove<FIQ: FeagiIndexQuantization> {
 
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantMemoryInputRemove;
+
+//endregion
+
+//region Clear
+
+/// Drops the whole connectome, so another brain loads as into a new engine. The seed of chance and the limits stay, and the
+/// visualization structure number rises by one
+pub struct ConnectomeReshapeStepClear;
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantClear;
 
 //endregion
 

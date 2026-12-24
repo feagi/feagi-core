@@ -21,9 +21,9 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     ReadVoxelNeuronsFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError, CreateResetFeagiRequestMessageError,
-    ReadChangesFeagiRequestMessageError,
+    CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError, ReadChangesFeagiRequestMessageError,
 };
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::CreateResetFeagiRequestMessageError;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CreateAfferentsFeagiRequestMessageError, CreateEfferentsFeagiRequestMessageError, CreateManualStimulationFeagiRequestMessageError,
     CreateMappingPropertiesFeagiRequestMessageError, CreateMorphologyFeagiRequestMessageError, CreateMorphologyPropertiesFeagiRequestMessageError,
@@ -185,7 +185,9 @@ without_data! {
     // Genome
     ReadChangesFeagiRequestMessageError {}
     CreateAmalgamationDestinationFeagiRequestMessageError {}
-    CreateResetFeagiRequestMessageError {}
+    CreateResetFeagiRequestMessageError {
+        CreateResetFeagiRequestMessageError::EngineGone => 500,
+    }
     CreateAmalgamationByFilenameFeagiRequestMessageError {}
     // Modulators
     ReadModulatorFeagiRequestMessageError {
@@ -213,7 +215,7 @@ without_data! {
         DeleteMorphologyFeagiRequestMessageError::MorphologyNotFound => 404,
     }
     // Brain regions
-    CreateRegionCloneError {}
+    CreateRegionCloneError { CreateRegionCloneError::RegionNotFound => 404, CreateRegionCloneError::RootRegionNotCloneable => 403, }
     ReadRegionFeagiRequestMessageError {
         ReadRegionFeagiRequestMessageError::RegionNotFound => 404,
     }

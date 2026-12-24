@@ -23,6 +23,10 @@ mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]
 mod stimulation;
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
@@ -31,7 +35,6 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
@@ -49,11 +52,6 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::Instant;
 
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
-
 const BURSTS_PER_SECOND: f64 = 30.0;
 const PROXIMITY: usize = 0;
 const SERVO: usize = 1;
@@ -66,12 +64,6 @@ const DELAY: u32 = 1;
 const LIMIT: Duration = Duration::from_secs(15);
 
 //region Set up
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 fn start_brain(zenoh_address: SocketAddr) -> DesignerBrainServerWorker {
     start_brain_with_rest(zenoh_address, free_address())
@@ -94,9 +86,7 @@ fn start_brain_with_genome(
         zenoh_configuration: zenoh_configuration.build().unwrap(),
         initial_genome,
         run_seed: 0,
-        data_folder: None,
-        built_in_genomes: Default::default(),
-        genome_gate: new_gate(),
+        data_folder: None, built_in_genomes: Default::default(),
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }

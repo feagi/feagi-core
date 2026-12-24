@@ -47,6 +47,7 @@ mod board;
 mod clone;
 mod delete;
 mod export;
+mod insert_parts;
 mod learned_mapping_edit;
 mod learning_edit;
 mod mapping_edit;
@@ -65,6 +66,7 @@ mod units;
 pub(crate) use board::{BoardRuleError, NamedViolation};
 pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
+use insert_parts::InsertParts;
 pub(crate) use learned_mapping_edit::SetLearnedMappingError;
 pub(crate) use learning_edit::LearningEditError;
 pub(crate) use memory_edit::CreateMemoryInputError;
@@ -148,7 +150,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             mappings_voxel_to_voxel: HashMap::new(),
             memory_inputs: HashMap::new(),
             learned_mappings: HashMap::new(),
-            modulators,
+            modulators: HashMap::new(),
             modulator_places: HashMap::new(),
             is_engine_damaged: false,
             areas_used_by_agents: HashMap::new(),
@@ -158,70 +160,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         // the genome still loads, and later requests that need the connectome report it
         let _ = designer.set_target_frequency(designer.target_frequency).await;
 
-        //TODO for connectivity_rule in storage.
-
-        // Parents first, as a region can only be added below a region that is already there
-        let root_id = &designer.root_brain_region.0.hierarchy.root_id;
-        let listed = inner_brain_regions.iter().map(|(id, region)| ((), id, region)).collect();
-        let places: HashMap<BrainRegionID, usize> = match GenomeStorage::<FIQ, Density>::inner_regions_parents_first(root_id, listed) {
-            Ok(ordered) => ordered.into_iter().enumerate().map(|(place, (_, id, _))| (*id, place)).collect(),
-            Err(region_id) => return Err(LoadGenomeError::UnreachableRegion(region_id)),
+        let parts = InsertParts::<FIQ, Density> {
+            inner_brain_regions,
+            connectivity_rules,
+            cortical_areas,
+            mappings_voxel_to_voxel,
+            memory_inputs,
+            learned_mappings,
+            modulators,
         };
-        let mut regions: Vec<(BrainRegionID, _)> = inner_brain_regions.into_iter().collect();
-        regions.sort_by_key(|(region_id, _)| places[region_id]);
-        for (region_id, region) in regions {
-            designer.insert_inner_brain_region(region_id, region);
-        }
-
-        for (connectivity_rule_id, rule) in connectivity_rules {
-            designer.connectivity_rules.insert(connectivity_rule_id, (rule, Default::default()));
-        }
-        
-        // TODO vectorize
-        // In the order of their IDs, so that the neurons of a genome are numbered the same way at every start. Which of
-        // them fire by chance depends on that number
-        let mut cortical_areas: Vec<(CorticalIdentifier, _)> = cortical_areas.into_iter().collect();
-        cortical_areas.sort_by_key(|(cortical_id, _)| cortical_id.to_bytes());
-        for (cortical_id, area) in cortical_areas {
-            // A genome missing areas isn't usable, as mappings refer to them
-            let name = area.metadata.name.clone();
-            designer.insert_cortical_area(cortical_id, area).await.map_err(|error| LoadGenomeError::CorticalArea { name, error })?;
-        }
-        // Must be after the cortical areas and connectivity rules, as mappings refer to them. In the order of their IDs, as
-        // a neuron adds up its inputs in the order its axon bundles were added, and the order of a sum of floats changes it
-        let mut mappings_voxel_to_voxel: Vec<(CorticalMappingVoxelToVoxelIdentifier, _)> = mappings_voxel_to_voxel.into_iter().collect();
-        mappings_voxel_to_voxel.sort_by_key(|(mapping_id, _)| (mapping_id.source.to_bytes(), mapping_id.destination.to_bytes()));
-        for (mapping_id, mapping) in mappings_voxel_to_voxel {
-            let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_storage_or_generator);
-            let (source_name, destination_name) = (designer.area_name(&mapping_id.source), designer.area_name(&mapping_id.destination));
-            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.map_err(|error| LoadGenomeError::Mapping { source_name, destination_name, error })?;
-        }
-
-        // After the cortical areas they name. In the order of their encoded IDs, which is the order of
-        // the file, so a loaded brain always numbers its twins the same way
-        let mut memory_inputs: Vec<(Vec<u8>, CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput)> = memory_inputs
-            .into_iter()
-            .map(|(id, input)| (id.sort_key().expect("Two cortical IDs can always be encoded"), id, input))
-            .collect();
-        memory_inputs.sort_by(|left, right| left.0.cmp(&right.0));
-        for (_, input_id, input) in memory_inputs {
-            designer.insert_memory_input(input_id, input).await.map_err(LoadGenomeError::MemoryInput)?;
-        }
-
-        // After the memory inputs, in the order of the file. A learned mapping needs its two areas, and its source is a memory area
-        let mut learned_mappings: Vec<(Vec<u8>, CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping)> = learned_mappings
-            .into_iter()
-            .map(|(id, learned)| (id.sort_key().expect("Two cortical IDs can always be encoded"), id, learned))
-            .collect();
-        learned_mappings.sort_by(|left, right| left.0.cmp(&right.0));
-        for (_, learned_id, learned) in learned_mappings {
-            designer.insert_learned_mapping(learned_id, learned).await.map_err(LoadGenomeError::LearnedMapping)?;
-        }
-
-        // After everything that can list one, and before the first burst, so that a gate is closed from the start
-        if !designer.modulators.is_empty() {
-            designer.send_modulators().await.map_err(LoadGenomeError::Modulators)?;
-        }
+        designer.insert_parts(parts).await?;
 
         // Every edit above pauses the connectome. Whoever loads resumes it
         designer.refresh_ports();
@@ -619,12 +567,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     // TODO add checks
-    // TODO if the connectome fails an entry, those before it stay in the connectome but not in the
-    //  genome. It can't remove mappings yet
     /// Adds every entry of a mapping to the connectome, then the mapping to the genome, updating the
     /// contexts of the cortical areas and connectivity rules it uses. The connectome gets the
     /// synaptogenesis as is (so including any stored synapse data), while the genome only keeps it as a
-    /// generator
+    /// generator. A refused entry takes the bundles added before it away again
     ///
     /// This pauses the connectome, so call `resume_connectome` once done with all edits
     pub(crate) async fn insert_mapping_voxel_to_voxel(
@@ -653,7 +599,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let modulators = entry.modulators().to_vec();
             let synaptogenesis = entry.into_synapse_model_parameters();
             let generator = synaptogenesis.copy_as_generator();
-            let axon_bundle_index = self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis, delay).await?;
+            let axon_bundle_index = match self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis, delay).await {
+                Ok(index) => index,
+                Err(error) => {
+                    for bundle in context.axon_bundle_indexes.values() {
+                        if self.remove_axon_bundle(*bundle).await.is_err() {
+                            self.is_engine_damaged = true;
+                        }
+                    }
+                    return Err(error);
+                }
+            };
             context.axon_bundle_indexes.insert(entry_id.clone(), axon_bundle_index);
             genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator, delay, modulators));
         }
@@ -1013,6 +969,7 @@ pub struct CorticalAreaDesignerContext<FIQ: FeagiIndexQuantization> {
 
 
 /// Akin to NPU state, but we keep this local for rapid lookups and responses
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum DesignerGenomeState {
     Paused,

@@ -1,7 +1,5 @@
 #[cfg(feature = "std")]
 pub mod designer_brain_server;
-mod genome_files;
-mod genome_old;
 #[cfg(feature = "std")]
 mod health;
 #[cfg(feature = "std")]
@@ -12,5 +10,7 @@ pub mod old_formats;
 pub mod peripheral_worker;
 pub mod request_agents;
 pub mod request_system;
+#[cfg(feature = "std")]
+mod rest_refusals;
 #[cfg(feature = "std")]
 mod waiting_input;

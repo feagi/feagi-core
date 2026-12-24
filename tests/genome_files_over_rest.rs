@@ -2,47 +2,32 @@
 //! outside the repository: `FEAGI_REFERENCE_SET` names it, with `genomes/`. `FEAGI_LARGE_GENOME` names one large genome
 #![cfg(all(feature = "runtime_feagi_design_server", feature = "legacy-genomes"))]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
-use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
+use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_migrator::migrate_genome;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
-
 type FIQ = FeagiIndexQuantizationLegacy;
 type Genome = GenomeStorageLiteOrFull<FIQ>;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one request, and gives the status, the head and the body of the reply
 fn raw(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
@@ -105,9 +90,10 @@ impl Brain {
             zenoh_configuration: zenoh.build().unwrap(),
             initial_genome: genome,
             run_seed: 0,
-            data_folder,
-            built_in_genomes: Default::default(),
-            genome_gate: new_gate(),
+            data_folder, built_in_genomes: BuiltInGenomes {
+                barebones: None,
+                essential: Some(essentials().to_file_bytes().unwrap().leak()),
+            },
         };
         let worker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
         let start = Instant::now();
@@ -367,6 +353,56 @@ fn edit_everything(address: SocketAddr) -> usize {
     edits
 }
 
+/// Two categories have `genome/download`: genome files, whose reply is the file, and the genome category, which declares
+/// a JSON value and does not answer it yet. The order of the REST group picks genome files, and this fails if it is changed
+#[test]
+fn a_download_gives_the_binary_file() {
+    let brain = Brain::start(essentials(), None);
+    // Checks the content type too
+    let bytes = brain.download();
+    brain.stop();
+    assert!(serde_json::from_slice::<Value>(&bytes).is_err(), "the download is JSON");
+    read_genome(&bytes);
+}
+
+/// Opening a pipe or a device can wait forever, so neither is opened
+#[cfg(unix)]
+#[test]
+fn saving_refuses_at_once_what_is_not_a_normal_file() {
+    let folder = std::env::temp_dir().join(format!("feagi-not-a-file-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let pipe = folder.join("pipe.genome");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let device = folder.join("device.genome");
+    std::os::unix::fs::symlink("/dev/null", &device).unwrap();
+    let notes = folder.join("notes.genome");
+    std::fs::write(&notes, "my notes").unwrap();
+    let notes_link = folder.join("notes-link.genome");
+    std::os::unix::fs::symlink(&notes, &notes_link).unwrap();
+    let real = folder.join("real.genome");
+    let real_link = folder.join("real-link.genome");
+
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    let save = move |target: PathBuf| {
+        let (reply, replied) = std::sync::mpsc::channel();
+        std::thread::spawn(move || reply.send(call(address, "POST", "/v1/genome/save", Some(&json!({ "file_path": target.to_str().unwrap() })))));
+        replied.recv_timeout(Duration::from_secs(10)).expect("the save did not answer")
+    };
+    for target in [&pipe, &device, &notes, &notes_link] {
+        let (status, reply) = save(target.clone());
+        assert_eq!((status, &reply["error"]), (400, &json!("WouldOverwriteAnotherFile")), "{} {reply}", target.display());
+    }
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "my notes");
+
+    // The file worker goes on, and a link to a genome file is saved through
+    assert_eq!(save(real.clone()).0, 200);
+    std::os::unix::fs::symlink(&real, &real_link).unwrap();
+    assert_eq!(save(real_link).0, 200);
+    brain.stop();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn a_downloaded_genome_holds_every_edit() {
     let brain = Brain::start(essentials(), None);
@@ -397,66 +433,140 @@ fn a_downloaded_genome_holds_every_edit() {
     assert_eq!(bytes, again);
 }
 
-/// The essentials with one area of 200 million neurons, which the engine can't hold
-fn essentials_with_200_million_neurons() -> Genome {
-    let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(100.0).unwrap());
-    let root = *builder.get_root_region_id();
-    let region = builder
-        .add_brain_region(
-            GenomeObjectMetadata::new("Inner".to_string(), String::new()),
-            Default::default(),
-            root,
-            BrainRegionIDBuilder::default(),
-        )
-        .unwrap();
-    let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
-        FIQ,
-        <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
-    >();
-    generator.neuron_layout =
-        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
-            2000, 1000, 100, 1,
-        ]));
-    let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<
-        NMNeurogenesisGeneratorTag<FIQ>,
-    >(generator);
-    let request = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
-    builder
-        .add_cortical_area_with_spawning_request(
-            GenomeObjectMetadata::new("Too large".to_string(), String::new()),
-            Default::default(),
-            region,
-            request,
-        )
-        .unwrap();
-    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+const DOWNLOAD_REGION: &str = "/v1/genome/download_region";
+/// A region ID that no brain holds
+const UNKNOWN_REGION: &str = "01890000-0000-7000-8000-000000000000";
+
+fn region_file(address: SocketAddr, region: &str) -> Vec<u8> {
+    let (status, head, body) = raw(address, "GET", &format!("{DOWNLOAD_REGION}?region_id={region}"), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let head = head.to_ascii_lowercase();
+    assert!(head.contains("content-type: application/vnd.feagi.genome"), "{head}");
+    assert!(
+        head.contains("content-disposition: attachment; filename=\"feagi_region.genome\""),
+        "{head}"
+    );
+    body
+}
+
+fn root_region(address: SocketAddr) -> String {
+    let regions = ok(address, "GET", "/v1/region/regions_members", None);
+    let mut all = regions.as_object().unwrap().iter();
+    all.find(|(_, region)| region["parent_region_id"].is_null()).unwrap().0.clone()
+}
+
+/// The areas, the mappings and the properties of the given areas, and the region without its parent
+fn region_report(address: SocketAddr, region: &str, areas: &[&str]) -> Vec<Value> {
+    let mut members = ok(address, "GET", "/v1/region/regions_members", None)[region].clone();
+    members.as_object_mut().unwrap().remove("parent_region_id");
+    let map = ok(address, "GET", "/v1/cortical_area/cortical_map_detailed", None);
+    let mut report = vec![members];
+    for area in areas {
+        report.push(map[area].clone());
+        report.push(ok(
+            address,
+            "POST",
+            "/v1/cortical_area/cortical_area_properties",
+            Some(json!({"cortical_id": area})),
+        ));
+    }
+    report.iter_mut().for_each(|value| {
+        without_places(value);
+        ordered(value);
+    });
+    report
 }
 
 #[test]
-fn a_brain_too_large_is_named_and_the_one_before_loads_again() {
+fn a_downloaded_region_starts_a_brain_of_its_own() {
     let brain = Brain::start(essentials(), None);
-    let before = brain.download();
-    // Listed in no particular order
-    let ids = || {
-        let mut ids: Vec<String> =
-            serde_json::from_value(ok(brain.address, "GET", "/v1/cortical_area/cortical_area_id_list", None)["cortical_ids"].clone()).unwrap();
-        ids.sort();
-        ids
+    let address = brain.address;
+    let root = root_region(address);
+    let make_region = |title: &str| {
+        let body = json!({"title": title, "parent_region_id": root, "coordinate_2d": [1, 2], "coordinate_3d": [3, 4, 5]});
+        ok(address, "POST", "/v1/region/region", Some(body))["region_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
     };
-    let areas = ids();
+    let (region, elsewhere) = (make_region("Kept"), make_region("Elsewhere"));
+    let area = |name: &str, parent: &str, place: i32| {
+        let body = json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [place, 0, 0], "brain_region_id": parent});
+        let made = ok(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(body));
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let port = area("Port", &region, 20);
+    let inside = area("Inside", &region, 30);
+    let outside = area("Outside", &elsewhere, 40);
+    let encoding = json!({&port: {"kind": "Boolean", "signed": false}});
+    ok(
+        address,
+        "PUT",
+        "/v1/region/region",
+        Some(json!({"region_id": region, "designated_inputs": [port], "port_encoding": encoding})),
+    );
+    ok(
+        address,
+        "PUT",
+        "/v1/region/region",
+        Some(json!({"region_id": elsewhere, "designated_outputs": [outside]})),
+    );
+    let map = |from: &str, to: &str| {
+        let rule = json!({"morphology_id": "projector", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0,
+            "plasticity_flag": false, "plasticity_constant": 1.0, "ltp_multiplier": 1.0, "ltd_multiplier": 1.0});
+        let body = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule]});
+        ok(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(body));
+    };
+    ok(
+        address,
+        "PUT",
+        "/v1/cortical_area/cortical_area",
+        Some(json!({"cortical_id": inside, "visible": false, "cortical_sub_group": "eyes"})),
+    );
+    map(&port, &inside);
+    map(&outside, &port);
+    let kept = [port.as_str(), inside.as_str()];
+    let mut before = region_report(address, &region, &kept);
+    assert_eq!(before[0]["inputs"], json!([port]), "{}", before[0]);
+    assert_eq!(before[0]["port_encoding"][&port]["kind"], json!("Boolean"), "{}", before[0]);
 
-    let file = essentials_with_200_million_neurons().to_file_bytes().unwrap();
-    let (status, _, reply) = raw(brain.address, "POST", "/v1/genome/upload", &file);
-    let reply = String::from_utf8_lossy(&reply);
-    assert_eq!(status, 400, "{reply}");
-    assert!(
-        reply.contains("BrainTooLarge") && reply.contains("too big") && reply.contains("No brain is running now"),
-        "{reply}"
+    assert_eq!(before[3], Value::Null);
+    assert_eq!(
+        (&before[4]["visible"], &before[4]["cortical_sub_group"]),
+        (&json!(false), &json!("eyes")),
+        "{}",
+        before[4]
     );
 
-    let (status, _, reply) = raw(brain.address, "POST", "/v1/genome/upload", &before);
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
-    assert_eq!(ids(), areas);
+    // The whole brain under the ID of its root
+    assert_eq!(region_file(address, &root), brain.download());
+    let bytes = region_file(address, &region);
+
+    for (query, error) in [
+        (String::new(), "RegionIdMissing"),
+        ("?region_id=".into(), "RegionIdMissing"),
+        ("?region_id=kept".into(), "UnknownRegion"),
+        (format!("?region_id={UNKNOWN_REGION}"), "UnknownRegion"),
+    ] {
+        let (status, reply) = call(address, "GET", &format!("{DOWNLOAD_REGION}{query}"), None);
+        assert_eq!((status, &reply["error"]), (400, &json!(error)), "{query} {reply}");
+    }
+    let bursts = burst_count(address);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(burst_count(address) > bursts);
+    brain.stop();
+
+    // Without the outside nothing crosses the edge into the port, and it takes in no synapses. The port list stays
+    assert_eq!(before[2]["incoming_synapse_count"], json!(4), "{}", before[2]);
+    before[0]["inputs"] = json!([]);
+    before[2]["incoming_synapse_count"] = json!(0);
+    let brain = Brain::start(read_genome(&bytes), None);
+    assert_eq!(region_report(brain.address, &region, &kept), before);
+    let regions = ok(brain.address, "GET", "/v1/region/regions_members", None);
+    assert_eq!(regions.as_object().unwrap().len(), 2, "{regions}");
+    let areas = ok(brain.address, "GET", "/v1/cortical_area/cortical_area/geometry", None);
+    let areas: Vec<&String> = areas.as_object().unwrap().keys().collect();
+    assert!(areas.len() == 2 && !areas.contains(&&outside), "{areas:?}");
     brain.stop();
 }
 
@@ -510,6 +620,11 @@ fn saving_writes_a_genome_file_and_leaves_other_files_alone() {
         (json!({"file_path": locked.join("mine.genome")}), 500, "CannotWriteFile"),
         (
             json!({"file_path": folder.join("id.genome"), "genome_id": "x"}),
+            400,
+            "GenomeIdNotSupported",
+        ),
+        (
+            json!({"file_path": folder.join("id.genome"), "genome_id": 7}),
             400,
             "GenomeIdNotSupported",
         ),
@@ -654,3 +769,94 @@ fn a_large_genome_is_saved_in_time_while_other_requests_are_answered() {
     assert!(taken < Duration::from_secs(1), "{taken:?}");
     assert!(slowest < Duration::from_millis(50), "{slowest:?}");
 }
+
+//region Waiting block
+
+const BY_PAYLOAD: &str = "/v1/genome/amalgamation_by_payload";
+const BY_FILE_NAME: &str = "/v1/genome/amalgamation_by_filename";
+
+fn waiting(address: SocketAddr) -> Value {
+    ok(address, "GET", "/v1/system/health_check", None)["amalgamation_pending"].clone()
+}
+
+/// Queues the body, and gives the status and the reply
+fn queue(address: SocketAddr, path: &str, body: &[u8]) -> (u16, Value) {
+    let (status, _, reply) = raw(address, "POST", path, body);
+    let text = String::from_utf8_lossy(&reply).into_owned();
+    (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+#[test]
+fn a_downloaded_region_waits_in_another_brain() {
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    let body = json!({"title": "Block", "parent_region_id": root_region(address), "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]});
+    let region = ok(address, "POST", "/v1/region/region", Some(body))["region_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let area = json!({"cortical_name": "In", "cortical_dimensions": [2, 2, 1], "coordinates_3d": [20, 0, 0], "brain_region_id": region});
+    ok(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(area));
+    let file = region_file(address, &region);
+    brain.stop();
+
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    let before = brain.download();
+    let (status, reply) = queue(address, BY_PAYLOAD, &file[..file.len() / 2]);
+    assert_eq!((status, &reply["error"]), (400, &json!("FileDamaged")), "{reply}");
+    assert_eq!((waiting(address), brain.download()), (Value::Null, before.clone()));
+
+    // The form that the Brain Visualizer sends (FEAGIRequests.gd, request_amalgamation_by_upload)
+    let boundary = "----FeagiBoundary1766440000.1232851379";
+    let head = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"feagi_region.genome\"\r\nContent-Type: application/vnd.feagi.genome+json\r\n\r\n");
+    let form = [head.as_bytes(), &file, format!("\r\n--{boundary}--\r\n").as_bytes()].concat();
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(stream, "POST /v1/genome/amalgamation_by_upload HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {}\r\n\r\n", form.len()).unwrap();
+    stream.write_all(&form).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{reply}");
+    let queued: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(queued["message"], "Amalgamation queued", "{queued}");
+    let pending = waiting(address);
+    assert_eq!(
+        (&pending["amalgamation_id"], &pending["genome_title"]),
+        (&queued["amalgamation_id"], &json!("Block")),
+        "{pending}"
+    );
+    let (status, reply) = queue(address, "/v1/genome/amalgamation_by_upload", &file);
+    let text = "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged";
+    assert_eq!((status, &reply["message"]), (400, &json!(text)), "{reply}");
+    assert_eq!((waiting(address), brain.download()), (pending, before));
+    brain.stop();
+}
+
+#[test]
+fn a_block_waits_by_file_name_or_as_an_old_genome() {
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+    // Only the built-in brains have a name, and this server has no barebones one
+    for body in [json!({"file_name": "test"}), json!({}), json!({"file_name": "barebones"})] {
+        let (status, reply) = call(address, "POST", BY_FILE_NAME, Some(&body));
+        assert_eq!((status, &reply["error"]), (400, &json!("BuiltInGenomeMissing")), "{body} {reply}");
+    }
+    assert_eq!(waiting(address), Value::Null);
+    let queued = ok(address, "POST", BY_FILE_NAME, Some(json!({"genome_file_name": "essential"})));
+    assert_eq!(waiting(address)["amalgamation_id"], queued["amalgamation_id"]);
+    ok(address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
+
+    let (status, queued) = queue(address, BY_PAYLOAD, include_bytes!("replay_recordings/circuit/circuit.genome"));
+    assert_eq!(status, 200, "{queued}");
+    assert_eq!(waiting(address)["amalgamation_id"], queued["amalgamation_id"]);
+    // An old genome says what was converted, a genome file has nothing to say
+    assert!(queued["conversion"].is_object(), "{queued}");
+    ok(address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
+    let (status, queued) = queue(address, BY_PAYLOAD, &essentials().to_file_bytes().unwrap());
+    assert_eq!(status, 200, "{queued}");
+    assert_eq!(queued["conversion"], Value::Null, "{queued}");
+    brain.stop();
+}
+
+//endregion

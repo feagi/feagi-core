@@ -11,11 +11,8 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBu
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerLaunchError, DesignerBrainServerWorkerBuilder};
 use feagi_genome::data::genomes::file::GenomeFileSaveError;
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
-
-static GENOME_GATE: GenomeGate = GenomeGate::new();
 
 const BURSTS_PER_SECOND: f64 = 30.0;
 
@@ -49,9 +46,7 @@ fn main() -> Result<(), ExampleError> {
         zenoh_configuration: zenoh_configuration.build()?,
         initial_genome: genome,
         run_seed: 0,
-        data_folder: None,
-        built_in_genomes: Default::default(),
-        genome_gate: &GENOME_GATE,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     // Kept so that the brain server keeps running
     let (_brain_server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ())?;

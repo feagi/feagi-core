@@ -87,7 +87,7 @@ pub enum CreateMorphologyFeagiRequestMessageError {
     PatternsWrongShape,
     #[error("A morphology with that name already exists")]
     MorphologyNameTaken,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -117,7 +117,7 @@ pub enum EditMorphologyFeagiRequestMessageError {
     /// The words of the board rule, which name the connections
     #[error("{0}")]
     BoardRule(ErrorWords),
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -130,7 +130,7 @@ impl FeagiMessageError for EditMorphologyFeagiRequestMessageError {
 pub enum ReadInfoFeagiRequestMessageError {
     #[error("No morphology has that name")]
     MorphologyNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -143,7 +143,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum CreateMorphologyPropertiesFeagiRequestMessageError {
     #[error("No morphology has that name")]
     MorphologyNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -162,7 +162,7 @@ pub enum EditRenameFeagiRequestMessageError {
     MorphologyIdTaken,
     #[error("The new name is blank")]
     BlankName,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -179,7 +179,7 @@ pub enum DeleteMorphologyFeagiRequestMessageError {
     MorphologyBuiltIn,
     #[error("A mapping uses the morphology")]
     MorphologyInUse,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

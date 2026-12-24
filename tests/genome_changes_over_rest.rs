@@ -1,6 +1,10 @@
 //! The record of genome changes over HTTP against the real designer brain server
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -20,18 +24,11 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
-use feagi_genome::genome_worker::genome_server::genome_load::GenomeGate;
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type StorageGenome = GenomeStorageLiteOrFull<FIQ>;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>, agent: Option<&str>) -> (u16, Value) {
@@ -67,11 +64,6 @@ fn start_genome() -> StorageGenome {
     GenomeStorageLiteOrFull::Lite(GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite())
 }
 
-/// Its own gate for each server, kept for as long as the tests run
-fn new_gate() -> &'static GenomeGate {
-    &vec![GenomeGate::new()].leak()[0]
-}
-
 /// The server and its address
 fn start_server(genome: StorageGenome) -> (DesignerBrainServerWorker, SocketAddr) {
     let address = free_address();
@@ -85,7 +77,6 @@ fn start_server(genome: StorageGenome) -> (DesignerBrainServerWorker, SocketAddr
         run_seed: 0,
         data_folder: None,
         built_in_genomes: Default::default(),
-        genome_gate: new_gate(),
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     // Until the first brain is in place
@@ -99,13 +90,20 @@ fn start_server(genome: StorageGenome) -> (DesignerBrainServerWorker, SocketAddr
 #[test]
 fn a_morphology_edit_is_listed_with_its_shape() {
     let (_server, address) = start_server(start_genome());
-    let made = json!({"morphology_name": "v", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[0, 0, 0]]}});
-    let (status, reply) = call(address, "POST", "/v1/morphology/morphology", Some(&made), None);
+    let made = json!({"morphology_name": "v", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[0, 0, 0]]}, "agent_id": "old"});
+    // A program that still says who it is, is not refused, and nothing of it is kept
+    let (status, reply) = call(address, "POST", "/v1/morphology/morphology", Some(&made), Some("old"));
     assert_eq!(status, 200, "{reply}");
     let (status, page) = call(address, "GET", "/v1/genome/changes?since=0", None, None);
     assert_eq!(status, 200, "{page}");
     assert_eq!(page["latest_sequence"], 1, "{page}");
-    assert_eq!(page["changes"][0]["operation"]["kind"], "create_morphology", "{page}");
+    let change = &page["changes"][0];
+    assert_eq!(change["operation"]["kind"], "create_morphology", "{page}");
+    assert_eq!((&change["origin"], &change["source"], &change["replayable"]), (&json!("local"), &json!("request"), &json!(true)), "{page}");
+    assert_eq!(change["targets"], json!([{"kind": "morphology", "id": "v"}]), "{page}");
+    assert_eq!(change["change_id"], change["group_id"], "{page}");
+    assert!(change["timestamp_ms"].as_u64().is_some_and(|time| time > 1_700_000_000_000), "{page}");
+    assert!(change["after"]["name"] == "v" && change.get("agent_id").is_none(), "{page}");
 }
 
 /// A server with one recorded change, and its start genome as a file
@@ -179,40 +177,31 @@ fn a_load_that_fails_after_the_old_brain_stopped_leaves_no_record() {
 
     let (status, reply) = send(address, "POST", "/v1/genome/upload", &genome, None);
     assert_eq!(status, 200, "{reply}");
-    // Only that a genome was loaded is left, and a reader of the old record is told it missed some
+    // Nothing is left of the old record, and a reader of it is told it missed some
     let page = read_since(address, 1);
-    println!("{page}");
-    let changes = page["changes"].as_array().expect("a page");
-    let found = (changes.len(), &changes[0]["operation"]["kind"], &changes[0]["sequence"], &page["gap"]);
-    assert_eq!(found, (1, &json!("genome_loaded"), &json!(3), &json!(true)), "{page}");
+    assert_eq!((page["changes"].as_array().map(Vec::len), &page["gap"]), (Some(0), &json!(true)), "{page}");
 }
 
 #[test]
-fn a_load_leaves_only_that_a_genome_was_loaded() {
+fn a_load_leaves_a_gap_and_no_entry() {
     let (_server, address, genome) = server_with_one_change();
-    let (status, reply) = send(address, "POST", "/v1/genome/upload?file_name=next", &genome, None);
+    let (status, reply) = send(address, "POST", "/v1/genome/upload", &genome, None);
     assert_eq!(status, 200, "{reply}");
-    // A reader that had all of the old brain sees the load
+    // A reader that had all of the old brain is told all the same
+    for since in [0, 1] {
+        let page = read_since(address, since);
+        assert_eq!((page["changes"].as_array().map(Vec::len), &page["gap"]), (Some(0), &json!(true)), "{page}");
+    }
+    assert_eq!(read_since(address, 2)["gap"], json!(false));
+}
+
+#[test]
+fn a_reset_clears_the_record() {
+    let (_server, address, genome) = server_with_one_change();
+    let (status, reply) = call(address, "POST", "/v1/genome/reset", None, None);
+    assert_eq!(status, 200, "{reply}");
+    let (status, reply) = send(address, "POST", "/v1/genome/upload", &genome, None);
+    assert_eq!(status, 200, "{reply}");
     let page = read_since(address, 1);
-    let changes = page["changes"].as_array().expect("a page");
-    assert_eq!((changes.len(), &page["gap"]), (1, &json!(false)), "{page}");
-    let marker = (
-        &changes[0]["operation"],
-        &changes[0]["targets"],
-        &changes[0]["sequence"],
-        &changes[0]["replayable"],
-    );
-    let operation = json!({"kind": "genome_loaded", "genome_id": "", "genome_title": "next"});
-    assert_eq!(
-        marker,
-        (&operation, &json!([{"kind": "genome", "id": ""}]), &json!(2), &json!(false)),
-        "{page}"
-    );
-    // One that had less is told it missed some, and the old entry is gone
-    let page = read_since(address, 0);
-    assert_eq!(
-        (page["changes"].as_array().map(Vec::len), &page["gap"]),
-        (Some(1), &json!(true)),
-        "{page}"
-    );
+    assert_eq!((page["changes"].as_array().map(Vec::len), &page["gap"]), (Some(0), &json!(true)), "{page}");
 }

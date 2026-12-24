@@ -3,18 +3,18 @@
 //! Converted from the old `genome` endpoints.
 
 use crate::genome_worker::genome_server::change_log::GenomeChange;
+use crate::basis::brain_region_ports::PortSizes;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Summary of an amalgamation that is waiting for a destination
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AmalgamationPendingSummary {
     /// ID of the pending amalgamation
     pub amalgamation_id: String,
     /// Title of the genome being amalgamated
     pub genome_title: String,
-    /// Dimensions of the imported circuit bounding box (x, y, z)
-    pub circuit_size: [i32; 3],
+    pub port_sizes: PortSizes,
 }
 
 /// One entry of the amalgamation history
@@ -22,8 +22,7 @@ pub struct AmalgamationPendingSummary {
 pub struct AmalgamationHistoryEntry {
     pub amalgamation_id: String,
     pub genome_title: String,
-    /// Dimensions of the imported circuit bounding box (x, y, z)
-    pub circuit_size: [i32; 3],
+    pub port_sizes: PortSizes,
     /// "pending" | "confirmed" | "cancelled" | "replaced"
     pub status: String,
     /// Unix time in milliseconds
@@ -94,16 +93,16 @@ define_request_message_category! {
     read: {
         "Changes": {
             path: "changes",
-            description: "List the changes made to the brain after a given point, oldest first, with who made each",
+            description: "List the changes made to the brain after a given point, oldest first",
             alloc_only: true,
             payload: {
-                since: u64, "Sequence of the newest change already read, 0 for all that are held",
+                since: u32, "Sequence of the newest change already read, 0 for all that are held",
                 limit: Option<u32>, "Most changes to return, 1 to 10000, which is the default",
             },
             response: {
                 changes: Vec<GenomeChange>,
-                latest_sequence: u64, "Of the newest change made, 0 if there is none",
-                oldest_available_sequence: Option<u64>, "Of the oldest change still held",
+                latest_sequence: u32, "Of the newest change made, 0 if there is none",
+                oldest_available_sequence: Option<u32>, "Of the oldest change still held",
                 gap: bool, "Changes after `since` were dropped, so the genome has to be read in full",
                 has_more: bool, "There are changes after those returned",
             },
@@ -296,17 +295,6 @@ define_request_message_category! {
             alloc_only: true,
             response: {
                 message: String,
-            },
-        },
-        "Reset": {
-            path: "reset",
-            description: "Reset the genome to its default state, clearing all cortical areas and brain regions",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-            error: {
-                TransitionInProgress: "Another genome transition is in progress",
             },
         },
         "AmalgamationByFilename": {

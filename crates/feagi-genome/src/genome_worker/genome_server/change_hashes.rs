@@ -53,9 +53,9 @@ impl ChangeHashes {
                 area.dev_count.take(),
             );
             brain_geometry.add(&(&area.cortical_id, coordinates, sizes));
-            // These follow from the size, the mappings and the regions
             // The number the engine here holds it under, which another brain with the same genome need not share
             area.cortical_idx = Default::default();
+            // These follow from the size, the mappings and the regions
             area.neuron_count = 0;
             area.synapse_count = 0;
             area.incoming_synapse_count = 0;

@@ -345,7 +345,7 @@ define_request_message_category! {
                 message: String,
             },
             error: {
-                TransitionInProgress: "Another genome transition is in progress",
+                TransitionInProgress: "A brain is being loaded. Try again when it is done",
             },
         },
         "Merge": {
