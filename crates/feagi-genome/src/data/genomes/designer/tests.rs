@@ -35,7 +35,7 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
@@ -321,7 +321,7 @@ fn builder_without_mappings(with_x: bool, skipped: &[usize]) -> (GenomeBuilder<F
             Default::default(),
             region,
             id::<CSTProcessingMemory>(8),
-            CSTProcessingMemory::new_default_spawning_request_for::<F, NMMemoryFireHashingQuantStandard32Bit>(()).export_internal_neurogenesis(),
+            CSTProcessingMemory::new_default_spawning_request_for::<F, NMFeagiLegacyMemoryQuantStandard32Bit>(()).export_internal_neurogenesis(),
         )
         .unwrap();
     builder.add_memory_input(s, memory, Some(twin)).unwrap();
@@ -1062,7 +1062,7 @@ fn a_source_is_resized_with_all_its_twins_and_every_memory_area_that_hangs_on_it
     let add = |builder: &mut GenomeBuilder<F>, name: &str, id, neurogenesis| {
         builder.add_cortical_area_with_neurogenesis_and_specific_id(GenomeObjectMetadata::new(name.to_string(), String::new()), Default::default(), ids.region, id, neurogenesis).unwrap()
     };
-    let memory = || CSTProcessingMemory::new_default_spawning_request_for::<F, NMMemoryFireHashingQuantStandard32Bit>(()).export_internal_neurogenesis();
+    let memory = || CSTProcessingMemory::new_default_spawning_request_for::<F, NMFeagiLegacyMemoryQuantStandard32Bit>(()).export_internal_neurogenesis();
     let of_twin = add(&mut builder, "Of the twin", id::<CSTProcessingMemory>(20), memory());
     let of_memory = add(&mut builder, "Of the memory", id::<CSTProcessingMemory>(21), memory());
     let apart = add(&mut builder, "Apart", id::<CSTProcessingMemory>(22), memory());

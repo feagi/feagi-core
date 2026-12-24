@@ -1,8 +1,6 @@
-//! Finds the memory neuron of a pattern. A fixed open-addressing table over a borrowed slice, not a hash map, so it works without heap
-//!
-//! An entry is the slot of a neuron, in the neuron index type. The pattern of a slot comes from a closure that the caller gives, because the
-//! neuron already holds it.
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
+//! Finds the memory neuron of a pattern: a fixed open-addressing table of neuron slots over a borrowed slice, without heap.
+//! The caller gives the pattern of a slot through a closure, as the neuron already holds it
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 

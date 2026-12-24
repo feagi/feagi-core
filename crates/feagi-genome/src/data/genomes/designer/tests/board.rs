@@ -73,7 +73,7 @@ fn board_genome(wires: &[(char, char)], ports: &[(char, &str, &str)]) -> (Genome
             Default::default(),
             r2,
             id::<CSTProcessingMemory>(6),
-            CSTProcessingMemory::new_default_spawning_request_for::<F, NMMemoryFireHashingQuantStandard32Bit>(()).export_internal_neurogenesis(),
+            CSTProcessingMemory::new_default_spawning_request_for::<F, NMFeagiLegacyMemoryQuantStandard32Bit>(()).export_internal_neurogenesis(),
         )
         .unwrap();
     let area = |letter: char| match letter {

@@ -1,6 +1,6 @@
 //! Answers what each memory of a memory area is, what it saw and what it is linked to, between bursts. Changes nothing
 
-use crate::neuron_model_dynamics::memory_fire_hashing::replay::ReplayPool;
+use crate::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayPool;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::learned_pieces::LearnedPiece;
@@ -13,11 +13,11 @@ use burst_basis::memory_inspection::{
     MemoryNeuronsPage, MemoryPatternNeuron, MemoryReport, MOST_PER_MEMORY_PAGE,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::neuron_model_dynamics::memory_fire_hashing::learned_links::{LearnedLinkStore, LearnedLinkVisit};
+use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkStore, LearnedLinkVisit};
 use core::cmp::{Ordering, Reverse};
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
@@ -110,7 +110,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: RayonMemoryModel> Memories<'a, FIQ, NM
 fn with_memory<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ>, birth_number: u32) -> MemoryAnswer<u32> {
     match data.memory_areas.kind_of(area) {
         None => MemoryAnswer::NotMemoryArea,
-        Some(NMMemoryFireHashingQuantKind::Standard32Bit(_)) => slot_of::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(data, area, birth_number),
+        Some(NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => slot_of::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(data, area, birth_number),
     }
 }
 
@@ -126,8 +126,8 @@ fn slot_of<FIQ: FeagiIndexQuantization, NM: RayonMemoryModel>(data: &RayonConnec
 /// The birth number of the memory in a slot of a memory area, if it holds one
 fn birth_in_slot<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ>, slot: u32) -> Option<u32> {
     match data.memory_areas.kind_of(area)? {
-        NMMemoryFireHashingQuantKind::Standard32Bit(_) => {
-            let memories = Memories::<FIQ, NMMemoryFireHashingQuantStandard32Bit>::of(data, area)?;
+        NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
+            let memories = Memories::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>::of(data, area)?;
             memories.in_slot(slot).map(|memory| memory.birth_number)
         }
     }
@@ -137,7 +137,7 @@ fn birth_in_slot<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area:
 fn births<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ>) -> Vec<(u32, u32)> {
     match data.memory_areas.kind_of(area) {
         None => Vec::new(),
-        Some(NMMemoryFireHashingQuantKind::Standard32Bit(_)) => Memories::<FIQ, NMMemoryFireHashingQuantStandard32Bit>::of(data, area)
+        Some(NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => Memories::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>::of(data, area)
             .map(|memories| memories.all().map(|(slot, memory)| (slot, memory.birth_number)).collect())
             .unwrap_or_default(),
     }
@@ -195,7 +195,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
     ) -> Result<<ConnectomeEditQueryMemories<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
         let page = match data.memory_areas.kind_of(edit.area) {
             None => None,
-            Some(NMMemoryFireHashingQuantKind::Standard32Bit(_)) => page_of_memories::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(data, &edit),
+            Some(NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => page_of_memories::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(data, &edit),
         };
         Ok(ConnectomeEditResultantQueryMemories(page))
     }
@@ -209,7 +209,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
     ) -> Result<<ConnectomeEditQueryMemory<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
         let answer = match data.memory_areas.kind_of(edit.area) {
             None => MemoryAnswer::NotMemoryArea,
-            Some(NMMemoryFireHashingQuantKind::Standard32Bit(_)) => report_of::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(data, &edit),
+            Some(NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => report_of::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(data, &edit),
         };
         Ok(ConnectomeEditResultantQueryMemory(answer))
     }

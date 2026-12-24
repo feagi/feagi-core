@@ -15,7 +15,7 @@ use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizatio
 use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
@@ -185,7 +185,7 @@ struct NeuronModelCorticalQuantFreeSlots<FIQ: FeagiIndexQuantization> {
     pub feagi_simple_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
     pub feagi_advanced_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
     pub feagi_legacy_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
-    pub memory_fire_hashing_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    pub feagi_legacy_memory_32_bit: Vec<NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
 pub(super) struct CorticalAreaDetails<FIQ: FeagiIndexQuantization> {
@@ -351,7 +351,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
                     .map(|()| leak_regulation::after_property_edit(data, &self.cortical_areas))
             }
             NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
-            NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(p)) => {
+            NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(p)) => {
                 let temporal_depth = p.cortical_properties.temporal_depth;
                 self.set_cortical_properties(&edit.engine_cortical_index, p, data)
                     .map(|()| data.memory_areas.after_property_edit(&mut data.firing, edit.engine_cortical_index, temporal_depth))
@@ -442,8 +442,8 @@ mod reshaping {
     use super::free_list_for;
     use super::CorticalAreaDetails;
     use super::RayonConnectomeAllocator;
-    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-    use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
     use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
     use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
     use crate::parallel_burst_engines::rayon_engine::connectome::{
@@ -563,9 +563,9 @@ mod reshaping {
                 }
             }
 
-            if let NMKind::MemoryFireHashing(memory) = kind {
+            if let NMKind::FeagiLegacyMemory(memory) = kind {
                 let add = match memory {
-                    NMMemoryFireHashingQuantKind::Standard32Bit(_) => Self::add_memory_area::<NMMemoryFireHashingQuantStandard32Bit>,
+                    NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => Self::add_memory_area::<NMFeagiLegacyMemoryQuantStandard32Bit>,
                 };
                 add(
                     self,
@@ -638,7 +638,7 @@ mod reshaping {
         /// What the visualization shows of an area of this neuron model
         pub(in crate::parallel_burst_engines::rayon_engine) fn visualization_kind(kind: NMKind) -> RayonVisualizedAreaKind {
             match kind {
-                NMKind::MemoryFireHashing(_) => RayonVisualizedAreaKind::AnyNeuron,
+                NMKind::FeagiLegacyMemory(_) => RayonVisualizedAreaKind::AnyNeuron,
                 _ => RayonVisualizedAreaKind::EveryNeuron,
             }
         }

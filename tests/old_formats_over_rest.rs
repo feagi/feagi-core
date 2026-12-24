@@ -15,7 +15,7 @@ use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::brain_region_ports::RegionPorts;
@@ -62,7 +62,7 @@ fn genome() -> (GenomeStorageLite<FIQ>, [String; 3], String) {
             .unwrap()
     };
     let (fed, feeding) = (interconnect("Fed"), interconnect("Feeding"));
-    let memory_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(());
+    let memory_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(());
     let memory = builder
         .add_cortical_area_with_spawning_request(named("memory"), Default::default(), region, memory_request)
         .unwrap();

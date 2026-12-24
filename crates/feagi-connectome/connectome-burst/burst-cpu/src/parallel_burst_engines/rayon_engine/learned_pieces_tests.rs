@@ -547,7 +547,7 @@ fn an_ordinary_destination_resized_across_a_piece_boundary_gets_the_pieces_its_s
 fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of_threads() {
     use super::memory::{ByPlace, RayonMemorySource};
     use super::plastic_synapses_tests::Fiq;
-    use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
+    use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
     use crate::shared_structs::PerNeuronUbiquitousFlags;
     use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 

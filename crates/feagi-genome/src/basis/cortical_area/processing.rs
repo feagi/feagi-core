@@ -585,10 +585,10 @@ pub mod memory {
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-        wrapped, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingTrait,
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::{NMFeagiLegacyMemoryQuantEnum, NMFeagiLegacyMemoryQuantKind};
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+        wrapped, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryTrait,
     };
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -616,15 +616,15 @@ pub mod memory {
     /// potential) and its memory settings (depth 1, lifespan 9, growth 1, long-term threshold 100,
     /// no cap, makes room, firing potential 1.5, recall threshold 1, the rest 0)
     pub fn default_memory_settings() -> (
-        NeuronModelUniversalCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>,
-        NMMemoryFireHashingDataCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>,
+        NeuronModelUniversalCorticalProperties<NMFeagiLegacyMemoryQuantStandard32Bit>,
+        NMFeagiLegacyMemoryDataCorticalProperties<NMFeagiLegacyMemoryQuantStandard32Bit>,
     ) {
         let universal = NeuronModelUniversalCorticalProperties {
             cortical_level_psp: Potential::QUANT_ONE,
             is_psp_uniform: false,
             is_psp_using_neuron_potential: false,
         };
-        let properties = NMMemoryFireHashingDataCorticalProperties::new(
+        let properties = NMFeagiLegacyMemoryDataCorticalProperties::new(
             DEFAULT_TEMPORAL_DEPTH,
             DEFAULT_INITIAL_LIFESPAN,
             DEFAULT_LIFESPAN_GROWTH,
@@ -647,7 +647,7 @@ pub mod memory {
     /// quantization) supported by this cortical subtype
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum CSTProcessingMemory {
-        MemoryFireHashing(NMMemoryFireHashingQuantKind),
+        FeagiLegacyMemory(NMFeagiLegacyMemoryQuantKind),
     }
 
     impl CorticalSubType for CSTProcessingMemory {
@@ -683,8 +683,8 @@ pub mod memory {
             mapper: M,
         ) -> CSTProcessingMemoryNMEnum<Q> {
             match data {
-                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => CSTProcessingMemoryNMEnum::MemoryFireHashing(match quant_enum {
-                    NMMemoryFireHashingQuantEnum::Standard32Bit(v) => NMMemoryFireHashingQuantEnum::Standard32Bit(mapper.map::<NMMemoryFireHashingQuantStandard32Bit>(v)),
+                CSTProcessingMemoryNMEnum::FeagiLegacyMemory(quant_enum) => CSTProcessingMemoryNMEnum::FeagiLegacyMemory(match quant_enum {
+                    NMFeagiLegacyMemoryQuantEnum::Standard32Bit(v) => NMFeagiLegacyMemoryQuantEnum::Standard32Bit(mapper.map::<NMFeagiLegacyMemoryQuantStandard32Bit>(v)),
                 }),
             }
         }
@@ -694,9 +694,9 @@ pub mod memory {
             mapper: M,
         ) -> CSTProcessingMemoryNMEnum<Q> {
             match data {
-                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => CSTProcessingMemoryNMEnum::MemoryFireHashing(match quant_enum {
-                    NMMemoryFireHashingQuantEnum::Standard32Bit(v) => {
-                        NMMemoryFireHashingQuantEnum::Standard32Bit(mapper.map_ref::<NMMemoryFireHashingQuantStandard32Bit>(v))
+                CSTProcessingMemoryNMEnum::FeagiLegacyMemory(quant_enum) => CSTProcessingMemoryNMEnum::FeagiLegacyMemory(match quant_enum {
+                    NMFeagiLegacyMemoryQuantEnum::Standard32Bit(v) => {
+                        NMFeagiLegacyMemoryQuantEnum::Standard32Bit(mapper.map_ref::<NMFeagiLegacyMemoryQuantStandard32Bit>(v))
                     }
                 }),
             }
@@ -706,15 +706,15 @@ pub mod memory {
             data: &CSTProcessingMemoryNMEnum<P>,
         ) -> CorticalLayoutContextEnum<FIQ> {
             match data {
-                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => quant_enum.get_layout_cortical_context(),
+                CSTProcessingMemoryNMEnum::FeagiLegacyMemory(quant_enum) => quant_enum.get_layout_cortical_context(),
             }
         }
 
         fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTProcessingMemoryNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
             match self {
-                CSTProcessingMemory::MemoryFireHashing(kind) => match kind {
-                    NMMemoryFireHashingQuantKind::Standard32Bit(_) => {
-                        <NMMemoryFireHashingQuantStandard32Bit as CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>()
+                CSTProcessingMemory::FeagiLegacyMemory(kind) => match kind {
+                    NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
+                        <NMFeagiLegacyMemoryQuantStandard32Bit as CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>()
                     }
                 },
             }
@@ -728,7 +728,7 @@ pub mod memory {
     impl From<CSTProcessingMemory> for NMKind {
         fn from(value: CSTProcessingMemory) -> Self {
             match value {
-                CSTProcessingMemory::MemoryFireHashing(m) => NMKind::MemoryFireHashing(m),
+                CSTProcessingMemory::FeagiLegacyMemory(m) => NMKind::FeagiLegacyMemory(m),
             }
         }
     }
@@ -741,40 +741,40 @@ pub mod memory {
     /// supports
     #[derive(Serialize, Deserialize)]
     #[serde(bound(
-        serialize = "NMMemoryFireHashingQuantEnum<P>: Serialize",
-        deserialize = "NMMemoryFireHashingQuantEnum<P>: Deserialize<'de>"
+        serialize = "NMFeagiLegacyMemoryQuantEnum<P>: Serialize",
+        deserialize = "NMFeagiLegacyMemoryQuantEnum<P>: Deserialize<'de>"
     ))]
     pub enum CSTProcessingMemoryNMEnum<P: NMPayloadTag> {
-        MemoryFireHashing(NMMemoryFireHashingQuantEnum<P>),
+        FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum<P>),
     }
 
     impl<P: NMPayloadTag> CSTProcessingMemoryNMEnum<P> {
         /// The subtype, with the neuron model / quant of the data held
         pub const fn kind(&self) -> CSTProcessingMemory {
             match self {
-                Self::MemoryFireHashing(quant_enum) => CSTProcessingMemory::MemoryFireHashing(quant_enum.quant_kind()),
+                Self::FeagiLegacyMemory(quant_enum) => CSTProcessingMemory::FeagiLegacyMemory(quant_enum.quant_kind()),
             }
         }
     }
 
     impl<P: NMPayloadTag> Clone for CSTProcessingMemoryNMEnum<P>
     where
-        NMMemoryFireHashingQuantEnum<P>: Clone,
+        NMFeagiLegacyMemoryQuantEnum<P>: Clone,
     {
         fn clone(&self) -> Self {
             match self {
-                Self::MemoryFireHashing(quant_enum) => Self::MemoryFireHashing(quant_enum.clone()),
+                Self::FeagiLegacyMemory(quant_enum) => Self::FeagiLegacyMemory(quant_enum.clone()),
             }
         }
     }
 
     impl<P: NMPayloadTag> core::fmt::Debug for CSTProcessingMemoryNMEnum<P>
     where
-        NMMemoryFireHashingQuantEnum<P>: core::fmt::Debug,
+        NMFeagiLegacyMemoryQuantEnum<P>: core::fmt::Debug,
     {
         fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
             match self {
-                Self::MemoryFireHashing(quant_enum) => f.debug_tuple("MemoryFireHashing").field(quant_enum).finish(),
+                Self::FeagiLegacyMemory(quant_enum) => f.debug_tuple("FeagiLegacyMemory").field(quant_enum).finish(),
             }
         }
     }
@@ -782,14 +782,14 @@ pub mod memory {
     impl<P: NMPayloadTag> From<CSTProcessingMemoryNMEnum<P>> for NMEnum<P> {
         fn from(value: CSTProcessingMemoryNMEnum<P>) -> Self {
             match value {
-                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => NMEnum::MemoryFireHashing(quant_enum),
+                CSTProcessingMemoryNMEnum::FeagiLegacyMemory(quant_enum) => NMEnum::FeagiLegacyMemory(quant_enum),
             }
         }
     }
 
-    impl<P: NMPayloadTag> From<NMMemoryFireHashingQuantEnum<P>> for CSTProcessingMemoryNMEnum<P> {
-        fn from(value: NMMemoryFireHashingQuantEnum<P>) -> Self {
-            CSTProcessingMemoryNMEnum::MemoryFireHashing(value)
+    impl<P: NMPayloadTag> From<NMFeagiLegacyMemoryQuantEnum<P>> for CSTProcessingMemoryNMEnum<P> {
+        fn from(value: NMFeagiLegacyMemoryQuantEnum<P>) -> Self {
+            CSTProcessingMemoryNMEnum::FeagiLegacyMemory(value)
         }
     }
 
@@ -797,7 +797,7 @@ pub mod memory {
 
     //region Supported Neuron Models
 
-    impl CorticalSubTypeNM<CSTProcessingMemory> for NMMemoryFireHashingQuantStandard32Bit {
+    impl CorticalSubTypeNM<CSTProcessingMemory> for NMFeagiLegacyMemoryQuantStandard32Bit {
         fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>>() -> Self::NeurogenesisByGenerator<FIQ> {
             let (universal_properties, cortical_properties) = default_memory_settings();
             Self::NeurogenesisByGenerator {
@@ -805,13 +805,13 @@ pub mod memory {
                 neuron_layout: Def::default_neuron_layout(),
                 cortical_properties,
                 cortical_internal: Default::default(),
-                cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
+                cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
                 neuron_internal: Default::default(),
             }
         }
 
         fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTProcessingMemoryNMEnum<P> {
-            CSTProcessingMemoryNMEnum::MemoryFireHashing(<Self as NeuronModel>::wrap::<P>(data))
+            CSTProcessingMemoryNMEnum::FeagiLegacyMemory(<Self as NeuronModel>::wrap::<P>(data))
         }
 
         /// Storage is converted using this cortical subtype's default neuron internal data
@@ -855,16 +855,16 @@ pub mod memory {
         };
         // Both are matched in full, so that another model or quantization is checked before it compiles
         match model {
-            CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)) => {
-                prepare_fire_hashing::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(method)
+            CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(method)) => {
+                prepare_legacy_memory::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(method)
             }
         }
     }
 
     #[cfg(feature = "alloc")]
-    fn prepare_fire_hashing<FIQ: FeagiIndexQuantization, NM>(method: &mut NeurogenesisStorageOrGenerator<FIQ, NM>) -> Result<(), MemoryAreaProblem>
+    fn prepare_legacy_memory<FIQ: FeagiIndexQuantization, NM>(method: &mut NeurogenesisStorageOrGenerator<FIQ, NM>) -> Result<(), MemoryAreaProblem>
     where
-        NM: NMMemoryFireHashingTrait + NeuronModel<NeurogenesisByGenerator<FIQ> = NeurogenesisGeneratorUniformDefault<FIQ, NM>>,
+        NM: NMFeagiLegacyMemoryTrait + NeuronModel<NeurogenesisByGenerator<FIQ> = NeurogenesisGeneratorUniformDefault<FIQ, NM>>,
     {
         match method {
             NeurogenesisStorageOrGenerator::Storage(storage) => check_memory_area::<FIQ, NM, _>(storage)?,
@@ -878,7 +878,7 @@ pub mod memory {
     }
 
     #[cfg(feature = "alloc")]
-    fn check_memory_area<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, M: NeurogenesisMethod<FIQ, NM>>(
+    fn check_memory_area<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, M: NeurogenesisMethod<FIQ, NM>>(
         method: &M,
     ) -> Result<(), MemoryAreaProblem> {
         let slots = method.get_neuron_layout().get_number_neurons_to_allocate_for();

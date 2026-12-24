@@ -77,10 +77,12 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
     ) -> (CorticalAreaNeuronPotential<Q>, bool) {
         let area = self.areas.get(area).unwrap();
         let slots = Q::input_slots(slots);
-        let ring_start = neuron * area.ring_length;
+        // Read once: in the loop they would be read again for every place
+        let (now, ring_length) = (area.now, area.ring_length);
+        let ring_start = neuron * ring_length;
         // `bursts` from now, where 1 arrives now. Never more than the ring is long, so none is in two bursts at once
         let place = |bursts: usize| {
-            NeuronInputSlotIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(ring_start + (area.now + bursts) % area.ring_length)
+            NeuronInputSlotIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(ring_start + (now + bursts) % ring_length)
         };
         // SAFETY: every neuron has places of its own
         let at = |place| unsafe { (Q::input_slots(&area.pending).get_mut_par(place), area.has_pending.get_mut_par(place)) };

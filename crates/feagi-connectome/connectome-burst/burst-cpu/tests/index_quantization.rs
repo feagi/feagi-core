@@ -23,12 +23,12 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Perio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties,
-    NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties,
+    NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -119,14 +119,14 @@ fn legacy<FIQ: FeagiIndexQuantization>(dimensions: [usize; 4], threshold: f32) -
 
 fn memory<FIQ: FeagiIndexQuantization>() -> Neurogenesis<FIQ> {
     let one = CorticalAreaNeuronPotential::QUANT_ONE;
-    let generator = NeurogenesisGeneratorUniformDefault::<FIQ, NMMemoryFireHashingQuantStandard32Bit> {
+    let generator = NeurogenesisGeneratorUniformDefault::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit> {
         universal_properties: NeuronModelUniversalCorticalProperties {
             cortical_level_psp: one,
             is_psp_uniform: true,
             is_psp_using_neuron_potential: false,
         },
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(MEMORY_SLOTS)),
-        cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
+        cortical_properties: NMFeagiLegacyMemoryDataCorticalProperties::new(
             NonZeroU16::new(2).unwrap(),
             memory_wrapped::Period::new(1_000.0),
             memory_wrapped::Period::new(1.0),
@@ -140,11 +140,11 @@ fn memory<FIQ: FeagiIndexQuantization>() -> Neurogenesis<FIQ> {
             0,
             memory_wrapped::Period::QUANT_ZERO,
         ),
-        cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-        neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+        cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+        neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
     };
-    NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
+    NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
 }
 
 /// The birth numbers of the memories formed or recalled in the last burst. Neuron IO does not offer the firing of memory areas

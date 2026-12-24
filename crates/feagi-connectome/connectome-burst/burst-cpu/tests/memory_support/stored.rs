@@ -1,8 +1,8 @@
 //! Helpers the memory tests share. Not a test of its own, because it is in a folder
 #![allow(dead_code)]
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::{PatternId, SourceKey};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::{PatternId, SourceKey};
 
 /// The key of the one source most tests use
 pub const SOURCE_KEY: SourceKey = SourceKey::new(0x5EED_0001);

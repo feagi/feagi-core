@@ -326,7 +326,7 @@ fn the_modulators_of_a_loaded_genome_act_as_worked_out_by_hand() {
 fn the_connectome_gets_every_modulator_and_every_list() {
     let mut scene = scene();
     let (builder, region) = (&mut scene.builder, scene.region);
-    let memory = CSTProcessingMemory::new_default_spawning_request_for::<F, NMMemoryFireHashingQuantStandard32Bit>(());
+    let memory = CSTProcessingMemory::new_default_spawning_request_for::<F, NMFeagiLegacyMemoryQuantStandard32Bit>(());
     let memory = builder
         .add_cortical_area_with_spawning_request(
             GenomeObjectMetadata::new("Memory".to_string(), String::new()),

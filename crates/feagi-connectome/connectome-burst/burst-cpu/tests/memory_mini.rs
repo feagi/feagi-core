@@ -1,9 +1,9 @@
 //! A small memory area whose neurons are indexed by 16 bits: patterns are made, found again, given up for room and replayed
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate, MemoryStepOutcome};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::MemoryCounters;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryGate, MemoryStepOutcome};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationMini as Mini;
 
 mod memory_support;

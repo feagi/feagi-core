@@ -5,8 +5,8 @@ use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModu
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::modulator::ModulatorListError;
 use crate::data::genomes::genome_builder::has_no_timing_of_its_own;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA;
 use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole};
@@ -38,7 +38,7 @@ use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait}
 use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
@@ -368,7 +368,7 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     let metadata = GenomeObjectMetadata::new(request.cortical_name.clone(), String::new());
 
     let created = if request.sub_group_id.as_deref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP)) {
-        let spawning_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(());
+        let spawning_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(());
         graph.create_cortical_area(metadata, positioning, parent_region, spawning_request).await
     } else {
         let dimensions = voxel_dimensions::<FIQ>(request.cortical_dimensions).ok_or(Error::InvalidInput)?;
@@ -772,7 +772,7 @@ fn edited_neural_properties<FIQ: FeagiIndexQuantization>(
         }
         let (area, _) = graph.get_cortical_area(cortical_id).ok_or(Error::CorticalAreaNotFound)?;
         apply_memory_changes(&mut properties, changes, memory_slots(area))?;
-        return Ok(Some(NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties))));
+        return Ok(Some(NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties))));
     }
     if !has_neural_changes(changes) {
         return Ok(None);
@@ -1424,7 +1424,7 @@ fn memory_slots<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, N
 /// Writes the settings given over those of a memory area with room for `slots` memories. What a memory area doesn't have is left out, as
 /// [`refuse_other_fields`] found it to ask for nothing
 fn apply_memory_changes(
-    properties: &mut NeuronModelEditableCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>,
+    properties: &mut NeuronModelEditableCorticalProperties<NMFeagiLegacyMemoryQuantStandard32Bit>,
     changes: &CorticalAreaChanges,
     slots: u32,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
@@ -1619,9 +1619,9 @@ fn legacy_properties<FIQ: FeagiIndexQuantization>(
 fn memory_properties<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
-) -> Option<NeuronModelEditableCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>> {
+) -> Option<NeuronModelEditableCorticalProperties<NMFeagiLegacyMemoryQuantStandard32Bit>> {
     match graph.get_editable_cortical_properties(cortical_id)? {
-        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties)) => Some(properties),
+        NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)) => Some(properties),
         _ => None,
     }
 }

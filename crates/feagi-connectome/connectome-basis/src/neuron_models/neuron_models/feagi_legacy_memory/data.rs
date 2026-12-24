@@ -1,5 +1,5 @@
-use crate::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{requantize_lifespan, MemoryCounters, MemoryNeuron, MemorySettings};
-use crate::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use crate::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{requantize_lifespan, MemoryCounters, MemoryNeuron, MemorySettings};
+use crate::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 use core::num::NonZeroU16;
 use feagi_basis::prelude::QuantizedElementBase;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -19,7 +19,7 @@ pub mod wrapped {
 /// has no defaults), the second is how a neuron that learned connections fires when they recall it
 // TODO excitability is not a property yet. It needs a draw, and only matters once learned connections can recall a neuron. A recalled neuron always fires, if it is within its window
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
-pub struct NMMemoryFireHashingDataCorticalProperties<NM: NMMemoryFireHashingTrait> {
+pub struct NMFeagiLegacyMemoryDataCorticalProperties<NM: NMFeagiLegacyMemoryTrait> {
     #[doc = " How many bursts a pattern lasts. The window of the area is this long"]
     pub temporal_depth: NonZeroU16,
 
@@ -57,7 +57,7 @@ pub struct NMMemoryFireHashingDataCorticalProperties<NM: NMMemoryFireHashingTrai
     pub snooze_period: wrapped::Period<NM::Period>,
 }
 
-impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalProperties<NM> {
     #[allow(clippy::too_many_arguments)] // one argument per property, as in the other models
     pub const fn new(
         temporal_depth: NonZeroU16,
@@ -102,12 +102,12 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM>
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN, or a lifespan is above what `To` counts"]
-    pub fn requantize<To: NMMemoryFireHashingTrait>(
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMMemoryFireHashingDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
     {
         use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-        Ok(NMMemoryFireHashingDataCorticalProperties::new(
+        Ok(NMFeagiLegacyMemoryDataCorticalProperties::new(
             self.temporal_depth,
             requantize_lifespan::<NM, To>(self.initial_lifespan)?,
             requantize_lifespan::<NM, To>(self.lifespan_growth)?,
@@ -127,8 +127,8 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalProperties<NM>
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
-    for NMMemoryFireHashingDataCorticalProperties<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
+    for NMFeagiLegacyMemoryDataCorticalProperties<NM>
 {
 }
 
@@ -138,7 +138,7 @@ impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data
 
 /// What the engine keeps for a memory area between bursts, and saves with the brain
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
-pub struct NMMemoryFireHashingDataCorticalInternal<NM: NMMemoryFireHashingTrait> {
+pub struct NMFeagiLegacyMemoryDataCorticalInternal<NM: NMFeagiLegacyMemoryTrait> {
     /// Birth numbers, the area's own clock, and how many neurons it holds, with its totals
     pub counters: MemoryCounters,
 
@@ -151,7 +151,7 @@ pub struct NMMemoryFireHashingDataCorticalInternal<NM: NMMemoryFireHashingTrait>
     pub _p: ::core::marker::PhantomData<NM>,
 }
 
-impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalInternal<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalInternal<NM> {
     pub fn new(counters: MemoryCounters, is_learning_frozen: bool) -> Self {
         Self {
             counters,
@@ -162,22 +162,22 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalInternal<NM> {
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN"]
-    pub fn requantize<To: NMMemoryFireHashingTrait>(
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMMemoryFireHashingDataCorticalInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
     {
-        Ok(NMMemoryFireHashingDataCorticalInternal::new(self.counters, self.is_learning_frozen))
+        Ok(NMFeagiLegacyMemoryDataCorticalInternal::new(self.counters, self.is_learning_frozen))
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> Default for NMMemoryFireHashingDataCorticalInternal<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> Default for NMFeagiLegacyMemoryDataCorticalInternal<NM> {
     fn default() -> Self {
         Self::new(MemoryCounters::default(), false)
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
-    for NMMemoryFireHashingDataCorticalInternal<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
+    for NMFeagiLegacyMemoryDataCorticalInternal<NM>
 {
 }
 
@@ -186,13 +186,13 @@ impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data
 //region Cortical Scratch
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
-pub struct NMMemoryFireHashingDataCorticalScratch<NM: NMMemoryFireHashingTrait> {
+pub struct NMFeagiLegacyMemoryDataCorticalScratch<NM: NMFeagiLegacyMemoryTrait> {
     #[serde(skip)]
     #[doc = r" Public so that this struct may be written out with its fields named"]
     pub _p: ::core::marker::PhantomData<NM>,
 }
 
-impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalScratch<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalScratch<NM> {
     pub const fn new() -> Self {
         Self {
             _p: ::core::marker::PhantomData,
@@ -201,16 +201,16 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalScratch<NM> {
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN"]
-    pub fn requantize<To: NMMemoryFireHashingTrait>(
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMMemoryFireHashingDataCorticalScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
     {
-        Ok(NMMemoryFireHashingDataCorticalScratch::new())
+        Ok(NMFeagiLegacyMemoryDataCorticalScratch::new())
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
-    for NMMemoryFireHashingDataCorticalScratch<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
+    for NMFeagiLegacyMemoryDataCorticalScratch<NM>
 {
 }
 
@@ -219,13 +219,13 @@ impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data
 //region Cortical Variance
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
-pub struct NMMemoryFireHashingDataCorticalVariance<NM: NMMemoryFireHashingTrait> {
+pub struct NMFeagiLegacyMemoryDataCorticalVariance<NM: NMFeagiLegacyMemoryTrait> {
     #[serde(skip)]
     #[doc = r" Public so that this struct may be written out with its fields named"]
     pub _p: ::core::marker::PhantomData<NM>,
 }
 
-impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalVariance<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalVariance<NM> {
     pub const fn new() -> Self {
         Self {
             _p: ::core::marker::PhantomData,
@@ -234,11 +234,11 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalVariance<NM> {
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN"]
-    pub fn requantize<To: NMMemoryFireHashingTrait>(
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMMemoryFireHashingDataCorticalVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
     {
-        Ok(NMMemoryFireHashingDataCorticalVariance::new())
+        Ok(NMFeagiLegacyMemoryDataCorticalVariance::new())
     }
 }
 
@@ -249,7 +249,7 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataCorticalVariance<NM> {
 /// A memory neuron: what it remembers, and the state of its recall. 56 bytes with `f32`
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 #[serde(bound = "")] // only the number types of `NM` are written
-pub struct NMMemoryFireHashingDataNeuronInternal<NM: NMMemoryFireHashingTrait> {
+pub struct NMFeagiLegacyMemoryDataNeuronInternal<NM: NMFeagiLegacyMemoryTrait> {
     #[doc = " The pattern it stands for and its life. A slot without a neuron holds the default"]
     pub memory: MemoryNeuron<NM>,
 
@@ -263,7 +263,7 @@ pub struct NMMemoryFireHashingDataNeuronInternal<NM: NMMemoryFireHashingTrait> {
     pub consecutive_fires: NM::FireCount,
 }
 
-impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataNeuronInternal<NM> {
     pub const fn new(
         memory: MemoryNeuron<NM>,
         charge: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
@@ -280,11 +280,11 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN"]
-    pub fn requantize<To: NMMemoryFireHashingTrait>(
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMMemoryFireHashingDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
         use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-        Ok(NMMemoryFireHashingDataNeuronInternal::new(
+        Ok(NMFeagiLegacyMemoryDataNeuronInternal::new(
             self.memory.requantize()?,
             QuantizedDecimalTrait::try_to_quantization(self.charge)?,
             QuantizedDecimalTrait::try_to_quantization(self.refractory_countdown)?,
@@ -293,7 +293,7 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronInternal<NM> {
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> Default for NMMemoryFireHashingDataNeuronInternal<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> Default for NMFeagiLegacyMemoryDataNeuronInternal<NM> {
     /// A slot without a neuron
     fn default() -> Self {
         Self::new(
@@ -305,8 +305,8 @@ impl<NM: NMMemoryFireHashingTrait> Default for NMMemoryFireHashingDataNeuronInte
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
-    for NMMemoryFireHashingDataNeuronInternal<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
+    for NMFeagiLegacyMemoryDataNeuronInternal<NM>
 {
 }
 
@@ -315,13 +315,13 @@ impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data
 //region Neuron Scratch
 
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
-pub struct NMMemoryFireHashingDataNeuronScratch<NM: NMMemoryFireHashingTrait> {
+pub struct NMFeagiLegacyMemoryDataNeuronScratch<NM: NMFeagiLegacyMemoryTrait> {
     #[serde(skip)]
     #[doc = r" Public so that this struct may be written out with its fields named"]
     pub _p: ::core::marker::PhantomData<NM>,
 }
 
-impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronScratch<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataNeuronScratch<NM> {
     pub const fn new() -> Self {
         Self {
             _p: ::core::marker::PhantomData,
@@ -330,15 +330,15 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronScratch<NM> {
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN"]
-    pub fn requantize<To: NMMemoryFireHashingTrait>(
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMMemoryFireHashingDataNeuronScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        Ok(NMMemoryFireHashingDataNeuronScratch::new())
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+        Ok(NMFeagiLegacyMemoryDataNeuronScratch::new())
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
-    for NMMemoryFireHashingDataNeuronScratch<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
+    for NMFeagiLegacyMemoryDataNeuronScratch<NM>
 {
 }
 
@@ -347,12 +347,12 @@ impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data
 //region Neuron Variance
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct NMMemoryFireHashingDataNeuronVariance<NM: NMMemoryFireHashingTrait> {
+pub struct NMFeagiLegacyMemoryDataNeuronVariance<NM: NMFeagiLegacyMemoryTrait> {
     #[doc = r" Public so that this struct may be written out with its fields named"]
     pub _p: ::core::marker::PhantomData<NM>,
 }
 
-impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronVariance<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataNeuronVariance<NM> {
     pub const fn new() -> Self {
         Self {
             _p: ::core::marker::PhantomData,
@@ -361,15 +361,15 @@ impl<NM: NMMemoryFireHashingTrait> NMMemoryFireHashingDataNeuronVariance<NM> {
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
     #[doc = r" infinite or NaN"]
-    pub fn requantize<To: NMMemoryFireHashingTrait>(
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMMemoryFireHashingDataNeuronVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        Ok(NMMemoryFireHashingDataNeuronVariance::new())
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+        Ok(NMFeagiLegacyMemoryDataNeuronVariance::new())
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> crate::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
-    for NMMemoryFireHashingDataNeuronVariance<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
+    for NMFeagiLegacyMemoryDataNeuronVariance<NM>
 {
 }
 

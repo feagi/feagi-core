@@ -12,20 +12,20 @@ use super::memory::{
     RayonMemorySource, RayonMemoryVector,
 };
 use super::modulation::RayonModulation;
-use crate::neuron_model_dynamics::memory_fire_hashing::pattern::FiringFingerprint;
+use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
 use connectome_basis::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::NeuronLayoutEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    wrapped, NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalScratch,
-    NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingDataNeuronScratch,
-    NMMemoryFireHashingDataNeuronVariance, NMMemoryFireHashingTrait,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    wrapped, NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalScratch,
+    NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryDataNeuronScratch,
+    NMFeagiLegacyMemoryDataNeuronVariance, NMFeagiLegacyMemoryTrait,
 };
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationMini;
@@ -40,7 +40,7 @@ use feagi_basis::BurstDelta;
 mod small;
 
 type Fiq = FeagiIndexQuantizationMini;
-type Model = NMMemoryFireHashingQuantStandard32Bit;
+type Model = NMFeagiLegacyMemoryQuantStandard32Bit;
 
 /// Neurons of the watched area, which also are the memory area's slots
 const NEURONS: usize = 8;
@@ -50,9 +50,9 @@ fn area_index(area: usize) -> connectome_basis::neuron_models::model_basis::wrap
     QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(area)
 }
 
-fn properties<NM: NMMemoryFireHashingTrait>() -> NMMemoryFireHashingDataCorticalProperties<NM> {
+fn properties<NM: NMFeagiLegacyMemoryTrait>() -> NMFeagiLegacyMemoryDataCorticalProperties<NM> {
     let potential = CorticalAreaNeuronPotential::new;
-    let settings: NMMemoryFireHashingDataCorticalProperties<Model> = NMMemoryFireHashingDataCorticalProperties::new(
+    let settings: NMFeagiLegacyMemoryDataCorticalProperties<Model> = NMFeagiLegacyMemoryDataCorticalProperties::new(
         NonZeroU16::MIN,
         wrapped::Period::new(20.0),
         wrapped::Period::new(3.0),
@@ -72,19 +72,19 @@ fn properties<NM: NMMemoryFireHashingTrait>() -> NMMemoryFireHashingDataCortical
 /// Which memory neurons fired, burst by burst. The area watches another area and itself
 fn memory_fires<NM>() -> Vec<Vec<bool>>
 where
-    NM: NMMemoryFireHashingTrait,
+    NM: NMFeagiLegacyMemoryTrait,
     NM::MembranePotentialQuant: RayonInputSlotQuant,
     RayonDataNeuronModelElement<NM>: Send + Sync,
     RayonDataCorticalModelElement<NM>: Send + Sync,
 {
-    let kind = NMMemoryFireHashingQuantKind::Standard32Bit(NMMemoryFireHashingQuantStandard32Bit);
+    let kind = NMFeagiLegacyMemoryQuantKind::Standard32Bit(NMFeagiLegacyMemoryQuantStandard32Bit);
     let layout = NeuronLayoutLinear::<Fiq>::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(NEURONS));
     let neurons: MemoryNeuronData<Fiq, NM> = QuantIndexedVector::from_store(
         (0..NEURONS)
             .map(|_| RayonDataNeuronModelElement {
-                internal: NMMemoryFireHashingDataNeuronInternal::<NM>::default(),
-                scratch: NMMemoryFireHashingDataNeuronScratch::new(),
-                variance: NMMemoryFireHashingDataNeuronVariance::new(),
+                internal: NMFeagiLegacyMemoryDataNeuronInternal::<NM>::default(),
+                scratch: NMFeagiLegacyMemoryDataNeuronScratch::new(),
+                variance: NMFeagiLegacyMemoryDataNeuronVariance::new(),
                 inversed_outgoing_connection_count: InverseOutgoingConnectionCount::new_from_count::<Fiq>(1),
             })
             .collect(),
@@ -93,9 +93,9 @@ where
         QuantIndexedVector::from_store(vec![CorticalAreaNeuronPotential::new(QuantizedElementBase::QUANT_ZERO); NEURONS]);
     let cortical: MemoryCorticalData<Fiq, NM> = QuantIndexedVector::from_store(vec![RayonDataCorticalModelElement {
         properties: properties::<NM>(),
-        internal: NMMemoryFireHashingDataCorticalInternal::default(),
-        scratch: NMMemoryFireHashingDataCorticalScratch::new(),
-        variance: NMMemoryFireHashingDataCorticalVariance::new(),
+        internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        scratch: NMFeagiLegacyMemoryDataCorticalScratch::new(),
+        variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
         cortical_level_psp: CorticalAreaNeuronPotential::new(QuantizedElementBase::QUANT_ZERO),
     }]);
 
@@ -104,7 +104,7 @@ where
         engine_neuron_start: QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(area * NEURONS),
         model_neuron_quant_start: QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(0),
         model_cortical_quant_start: QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(0),
-        neuron_model_quant_identifier: NMKind::MemoryFireHashing(kind),
+        neuron_model_quant_identifier: NMKind::FeagiLegacyMemory(kind),
         cortical_flags: Default::default(),
         leak_regulation: LeakRegulationIndex::NONE,
         modulation: ModulatorListIndex::NONE,
@@ -186,7 +186,7 @@ where
                 if burst % 3 == 0 {
                     input = element.properties.pattern_firing_potential;
                 }
-                <CPUParallelNeuronDynamics<Fiq, NMMemoryFireHashingQuantKind> as NeuronCPUParallelDynamics<Fiq, NM>>::process_model_neuron_dynamics(
+                <CPUParallelNeuronDynamics<Fiq, NMFeagiLegacyMemoryQuantKind> as NeuronCPUParallelDynamics<Fiq, NM>>::process_model_neuron_dynamics(
                     &mut input,
                     &BurstDelta::default(),
                     &layout,
