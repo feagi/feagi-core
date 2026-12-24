@@ -35,7 +35,8 @@ pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_O
 pub struct AgentRegistrationRequest {
     /// Stays the first field in every version
     pub version: u8,
-    pub agent_id: FeagiAgentIdentifier,
+    /// None for an agent without a name
+    pub agent_id: Option<FeagiAgentIdentifier>,
     pub agent_node_id: FeagiNodeID,
     pub units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
     /// Areas of any kind that the agent wants to give extra charge now and then, like a reward. What several agents give
@@ -48,14 +49,14 @@ pub struct AgentRegistrationRequest {
 
 impl AgentRegistrationRequest {
     pub fn new(
-        agent_id: FeagiAgentIdentifier,
+        agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         agent_node_id: FeagiNodeID,
         units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: StimulatedAreas,
     ) -> Self {
         Self {
             version: FRAME_VERSION,
-            agent_id,
+            agent_id: agent_id.into(),
             agent_node_id,
             units,
             stimulated_areas,
@@ -181,6 +182,18 @@ impl AcceptedRegistration {
     }
 }
 
+/// How the agent that has a sensor is named to a person
+struct AgentInUse<'a>(Option<&'a FeagiAgentIdentifier>);
+
+impl core::fmt::Display for AgentInUse<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(name) => write!(formatter, "the agent \"{}\"", name.as_str()),
+            None => formatter.write_str("an agent without a name"),
+        }
+    }
+}
+
 /// A brain's reply to a registration request
 #[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the areas
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,15 +237,15 @@ impl core::fmt::Display for SizeConflicts {
 #[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the conflicts
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum RegistrationRefusal {
-    #[error("The brain supports version {supported} of the registration")]
+    #[error("This agent and this FEAGI were made for different versions. Update the older one (FEAGI uses registration version {supported})")]
     UnknownVersion { supported: u8 },
-    #[error("The request can't be read")]
+    #[error("FEAGI can't read what the agent sent. Check that the versions of the agent library and FEAGI belong together")]
     Unreadable,
     #[error("The request has neither units nor areas to stimulate")]
     NoUnits,
-    #[error("The brain is not ready yet")]
+    #[error("No brain is loaded yet, or FEAGI is busy. Load a brain, or try again in a moment")]
     BrainNotReady,
-    #[error("The motor rate must be above zero and at most the burst rate")]
+    #[error("The motor rate must be above zero and at most the FEAGI refresh rate")]
     MotorRateRefused,
     #[error("The brain has no room for another agent")]
     TooManyAgents,
@@ -242,15 +255,15 @@ pub enum RegistrationRefusal {
     TooManyVoxels,
     #[error("Unit {unit} asks for something its kind does not allow")]
     UnitRefused { unit: u8 },
-    #[error("The brain has no area {area} of unit {unit}")]
+    #[error("The brain has no area {area} for unit {unit} of this agent (both counted from 0). Add it to the brain, or remove the unit from the agent")]
     AreaMissing { unit: u8, area: u8 },
-    #[error("Areas have another size or number of channels in the brain: {0}")]
+    #[error("The brain has other sizes or numbers of channels than the agent asks for: {0}. Change one of them so that both match")]
     SizeDiffers(SizeConflicts),
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
-    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\"", used_by.as_str())]
-    SensorInUse { unit: u8, area: u8, used_by: FeagiAgentIdentifier },
+    #[error("Area {area} of unit {unit} is a sensor that already gets its values from {}. Disconnect that agent first", AgentInUse(used_by.as_ref()))]
+    SensorInUse { unit: u8, area: u8, used_by: Option<FeagiAgentIdentifier> },
     /// `place` is the place of the area in the request
     #[error("The brain has no area with the ID of stimulated area {place}")]
     StimulatedAreaMissing { place: u8 },

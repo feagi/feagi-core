@@ -20,7 +20,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentLoop;
@@ -86,18 +86,18 @@ pub enum FeagiAgentError {
     NotSupportedYet { unit: u8 },
     #[error("The agent has no such sensor")]
     NoSuchSensor,
-    #[error("The sensor takes the other kind of value: pictures as bytes, or numbers")]
+    #[error("This sensor takes another kind of value. Use `set_sensor_picture` for pictures and `set_sensor` for numbers")]
     OtherKindOfSensor,
-    #[error("The value can't be sent: {0:?}")]
+    #[error("The value can't be sent: {0}")]
     Value(CoderError),
 }
 
 /// Why a value that had to arrive did not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotConfirmed {
-    #[error("The connection was lost")]
+    #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
     Lost(LostReason),
-    #[error("The brain did not use the value in time")]
+    #[error("The brain did not confirm the value in time. It may be paused")]
     TimedOut,
 }
 
@@ -113,6 +113,8 @@ enum UnitState {
         was_set: bool,
     },
     Percentages {
+        /// If its values are steps, which an agent can't read yet
+        in_steps: bool,
         areas: Vec<MotorArea>,
         motors: Vec<PercentageMotor>,
         changed: Vec<bool>,
@@ -206,6 +208,7 @@ impl UnitState {
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Percentages {
+                    in_steps: request.frames() == Frames::Incremental,
                     areas: motor_areas(),
                     motors,
                     changed: vec![false; channels],
@@ -241,7 +244,7 @@ impl UnitState {
 
 pub struct FeagiAgent {
     zenoh_config: ZenohConfiguration,
-    agent_id: FeagiAgentIdentifier,
+    agent_id: Option<FeagiAgentIdentifier>,
     requests: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
     state: AgentLoop,
     /// Made at the first attempt, and again after it ended
@@ -253,7 +256,7 @@ impl FeagiAgent {
     /// body to a safe state when no brain controls it
     pub fn new(
         zenoh_config: ZenohConfiguration,
-        agent_id: FeagiAgentIdentifier,
+        agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         units: &[CorticalUnitSpawnRequest],
         safe_stop: SafeStop,
     ) -> Result<Self, FeagiAgentError> {
@@ -266,10 +269,10 @@ impl FeagiAgent {
             .enumerate()
             .map(|(unit, request)| UnitState::new(unit as u8, request))
             .collect::<Result<Vec<_>, _>>()?;
-        let (slots, motor_slots) = motors::gate_slots(&units, &requests);
+        let (slots, motor_slots) = motors::gate_slots(&units);
         Ok(Self {
             zenoh_config,
-            agent_id,
+            agent_id: agent_id.into(),
             requests,
             state: AgentLoop::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
             node: None,
@@ -293,12 +296,17 @@ impl FeagiAgent {
 
     /// Connects to the network now, if the agent isn't on it, and waits for that. It doesn't look for a brain.
     ///
-    /// A program that uses [`Self::next_event_until`] on a runtime with only one thread has to call this before the
-    /// runtime starts: Zenoh panics when it connects on such a thread. Others need not call it. After the network
-    /// ended by itself, the next attempt connects again, which panics on such a runtime too
+    /// A program that uses [`Self::next_event_async`] on a runtime with only one thread has to call this before the
+    /// runtime starts, and again until it succeeds: Zenoh panics when it connects on such a thread, and this fails while
+    /// no brain is running. Others need not call it. After the network ended by itself, the next attempt connects again,
+    /// which panics on such a runtime too
     pub fn open_network(&mut self) -> Result<(), ConnectionError> {
+        block_on_thread(self.open_node())
+    }
+
+    async fn open_node(&mut self) -> Result<(), ConnectionError> {
         if self.node.is_none() {
-            self.node = Some(Node::open(self.zenoh_config.clone())?);
+            self.node = Some(Node::open(self.zenoh_config.clone()).await?);
         }
         Ok(())
     }
@@ -329,7 +337,7 @@ impl FeagiAgent {
     ///
     /// The future may be dropped at any time: no brain frame is lost, and an attempt to connect starts anew.
     /// Connecting to the network still blocks, see [`Self::open_network`]
-    pub async fn next_event_until<Sleep, Wait>(&mut self, wait: Duration, mut sleep: Sleep) -> AgentEvent
+    pub async fn next_event_async<Sleep, Wait>(&mut self, wait: Duration, mut sleep: Sleep) -> AgentEvent
     where
         Sleep: FnMut(Duration) -> Wait,
         Wait: Future<Output = ()>,
@@ -410,7 +418,7 @@ impl FeagiAgent {
     }
 
     async fn connect_without_blocking(&mut self) -> AgentEvent {
-        if let Err(error) = self.open_network() {
+        if let Err(error) = self.open_node().await {
             return self.not_connected(error);
         }
         let outcome = self.register().await;
@@ -421,7 +429,7 @@ impl FeagiAgent {
         let node = self.node.as_mut().expect("the network was opened");
         // Old frames would take the room of the first new ones
         while FeagiChannelReceiver::try_recv_ref(node.brain_frames()).is_ok() {}
-        node.register(&self.agent_id, &self.requests, &StimulatedAreas::new(), self.state.motor_rate_hz)
+        node.register(self.agent_id.as_ref(), &self.requests, &StimulatedAreas::new(), self.state.motor_rate_hz)
             .await
     }
 
@@ -446,11 +454,19 @@ impl FeagiAgent {
         AgentEvent::NotConnected(error)
     }
 
-    /// Leaves the network, and waits until that is done
-    pub fn stop(mut self) {
+    /// Like [`Self::disconnect`], without blocking the thread. Dropping the agent leaves too, without saying when it is done
+    pub async fn disconnect_async(mut self) {
         self.state.disconnect(None);
         if let Some(node) = self.node.take() {
-            node.stop();
+            node.disconnect_async().await;
+        }
+    }
+
+    /// Leaves the network, and waits until that is done
+    pub fn disconnect(mut self) {
+        self.state.disconnect(None);
+        if let Some(node) = self.node.take() {
+            node.disconnect();
         }
     }
 }
@@ -465,7 +481,7 @@ mod tests {
     use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
     use feagi_io_units::{MotorUnit, SensorUnit};
 
-    /// [`FeagiAgent::next_event_until`] drops its wait for a frame when the sleep ends first
+    /// [`FeagiAgent::next_event_async`] drops its wait for a frame when the sleep ends first
     #[test]
     fn a_dropped_wait_for_a_frame_loses_none() {
         let (frames, received) = FeagiChannelAllocBuilder::<ZenohItem<ZenohSample>>::create_channels(2);
@@ -515,7 +531,7 @@ mod tests {
         let again = agent.next_event(wait);
         assert!(matches!(again, AgentEvent::NotConnected(ConnectionError::NoBrainFound)), "{again:?}");
         assert!(agent.node.is_some());
-        agent.stop();
+        agent.disconnect();
     }
 
     #[test]

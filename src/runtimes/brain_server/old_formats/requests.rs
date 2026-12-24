@@ -186,6 +186,10 @@ fn units_of(registration: &LegacyRegistration) -> Result<Vec<CorticalUnitSpawnRe
 impl OldCalls for AgentRequestCategory {}
 
 impl OldCalls for AgentRegistrationRequestCategory {
+    fn write(response: AgentRegistrationResponses) -> RestReply<AgentRegistrationResponses> {
+        replies::agent_registration(response)
+    }
+
     fn read(call: AgentRegistrationPathMatch, sent: SentRequest<'_>) -> Result<AgentRegistrationRequests, ReadError<AgentRegistrationResponses>> {
         match &call {
             AgentRegistrationPathMatch::CreateRegister(_) => {

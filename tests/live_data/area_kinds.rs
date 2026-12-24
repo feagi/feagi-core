@@ -138,7 +138,7 @@ fn a_second_program_is_refused_for_every_kind_of_sensor() {
     for unit in units {
         let refused = connection(address, "second", &[unit]).err().expect("the sensor is in use");
         assert!(
-            matches!(&refused, ConnectionError::Refused(RegistrationRefusal::SensorInUse { unit: 0, area: 0, used_by }) if *used_by == id("first")),
+            matches!(&refused, ConnectionError::Refused(RegistrationRefusal::SensorInUse { unit: 0, area: 0, used_by }) if *used_by == Some(id("first"))),
             "{refused}"
         );
     }

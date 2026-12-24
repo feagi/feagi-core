@@ -1,5 +1,5 @@
 //! Limits motor commands between a burst and a read: a speed limit, and a hold for a joint that is stuck. No
-//! clock, logging or heap: the caller passes the time since any fixed start and owns one [`Slot`] per motor value
+//! clock, logging or heap: the caller passes the time since any fixed start and owns one [`Slot`] per servo
 //!
 //! **Temporary.** This module, and the agent calls that use it, will be removed and replaced by pipeline stages.
 //! Add nothing here that a pipeline stage does
@@ -24,24 +24,14 @@ const LIMIT_WINDOW: Duration = Duration::from_millis(250);
 /// The most time one read counts. A longer pause is not saved up, so the first read after it can't jump
 const COUNTED: Duration = Duration::from_millis(50);
 
-/// What a slot's commands are
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlotKind {
-    /// Holds a position. Takes targets and steps, and is held until a position is known
-    Servo,
-    /// Only moves: a read gives the sum since the last one, as far as the limit allows
-    Step { signed: bool },
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command {
     Absolute(f32),
     Step(f32),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Slot {
-    kind: SlotKind,
     top_speed: Option<f32>,
     /// Where the commands have put a servo. None while it is held
     position: Option<f32>,
@@ -49,8 +39,6 @@ pub struct Slot {
     given: Option<f32>,
     given_at: Option<Duration>,
     target: Option<f32>,
-    /// The sum of the steps since the last read
-    total: f32,
     /// How far the joint has got towards the value given, when it got there, and whether that way is up
     progress: Option<(f32, Duration, bool)>,
     /// When the value given last changed
@@ -61,15 +49,13 @@ pub struct Slot {
 }
 
 impl Slot {
-    pub fn new(kind: SlotKind) -> Self {
+    pub fn new() -> Self {
         Self {
-            kind,
             top_speed: None,
             position: None,
             given: None,
             given_at: None,
             target: None,
-            total: 0.0,
             progress: None,
             changed_at: None,
             held_since: None,
@@ -87,21 +73,20 @@ impl Slot {
     }
 
     fn command(&mut self, command: Command) {
-        match (self.kind, command) {
-            (SlotKind::Servo, Command::Absolute(value)) if is_position(value) => {
+        match command {
+            Command::Absolute(value) if is_position(value) => {
                 // Not kept while held: it would be old by the time a position is known
                 if self.position.is_some() {
                     (self.position, self.target) = (self.given, Some(value));
                 }
             }
-            (SlotKind::Servo, Command::Step(step)) if step.is_finite() => {
+            Command::Step(step) if step.is_finite() => {
                 if let Some(position) = self.position {
                     // The newest command counts
                     self.target = None;
                     self.position = Some((position + step).clamp(0.0, 1.0));
                 }
             }
-            (SlotKind::Step { .. }, Command::Step(step)) if step.is_finite() => self.total += step,
             // No number, a target outside of the range, or a command the motor can't take: nothing moves on it
             _ => {}
         }
@@ -164,11 +149,11 @@ impl Slot {
 
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum MotorGateError {
-    #[error("A top speed is at most {highest} of the range per second")]
+    #[error("The top speed must be more than 0 and at most {highest} times the joint's full range per second")]
     TopSpeedRefused { highest: f32 },
-    #[error("The unit has no such motor value")]
+    #[error("There is no servo with this unit and channel number")]
     NoSuchMotor,
-    #[error("A position is a number from 0 to 1")]
+    #[error("The position must be from 0 to 1, as a part of the joint's range. It is not an angle")]
     NotAPosition,
 }
 
@@ -198,15 +183,17 @@ where
     }
 
     /// `per_second` is the joint's real top speed as a fraction of the range. The limit is then what that speed covers
-    /// in a quarter of a second, which is returned. A speed above the highest is refused; 0 or less takes it back
-    pub fn set_top_speed(&mut self, slot: usize, per_second: f32) -> Result<f32, MotorGateError> {
+    /// in a quarter of a second, which is returned. None takes it back
+    pub fn set_top_speed(&mut self, slot: usize, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
         let slot = self.slots.as_mut().get_mut(slot).ok_or(MotorGateError::NoSuchMotor)?;
-        if per_second.is_nan() || per_second > MOST_DECLARED_SPEED {
+        let per_second = per_second.into();
+        // A NaN is in no range
+        if per_second.is_some_and(|speed| !(speed > 0.0 && speed <= MOST_DECLARED_SPEED)) {
             return Err(MotorGateError::TopSpeedRefused {
                 highest: MOST_DECLARED_SPEED,
             });
         }
-        slot.top_speed = (per_second > 0.0).then_some(per_second);
+        slot.top_speed = per_second;
         Ok(slot.limit(DEFAULT_MAX_MOVE))
     }
 
@@ -221,22 +208,14 @@ where
     pub fn read(&mut self, slot: usize, now: Duration) -> Option<f32> {
         let slot = self.slots.as_mut().get_mut(slot)?;
         let limit = slot.limit(DEFAULT_MAX_MOVE);
-        match slot.kind {
-            SlotKind::Step { signed } => {
-                let allowed = slot.allowance(limit, now);
-                slot.given_at = Some(now);
-                let total = core::mem::replace(&mut slot.total, 0.0);
-                Some(total.clamp(if signed { -allowed } else { 0.0 }, allowed))
-            }
-            SlotKind::Servo => match slot.position {
-                Some(position) => Some(slot.advance(position, limit, now)),
-                None => slot.rest,
-            },
+        match slot.position {
+            Some(position) => Some(slot.advance(position, limit, now)),
+            None => slot.rest,
         }
     }
 
     fn servo(&mut self, slot: usize) -> Result<&mut Slot, MotorGateError> {
-        let slot = self.slots.as_mut().get_mut(slot).filter(|slot| slot.kind == SlotKind::Servo);
+        let slot = self.slots.as_mut().get_mut(slot);
         slot.ok_or(MotorGateError::NoSuchMotor)
     }
 
@@ -278,10 +257,7 @@ where
 
     /// A servo without a position: it must not move
     pub fn is_held(&self, slot: usize) -> bool {
-        self.slots
-            .as_ref()
-            .get(slot)
-            .is_none_or(|slot| slot.kind == SlotKind::Servo && slot.position.is_none())
+        self.slots.as_ref().get(slot).is_none_or(|slot| slot.position.is_none())
     }
 
     /// Ends every move towards a target, where it is: for when the brain stops driving, as in a pause
@@ -298,7 +274,7 @@ where
             *slot = Slot {
                 top_speed: slot.top_speed,
                 given_at: slot.given_at,
-                ..Slot::new(slot.kind)
+                ..Slot::new()
             };
         }
     }
@@ -314,18 +290,17 @@ mod tests {
     /// The most one read moves at the default limit: 50 ms of 0.10 per 300 ms
     const READ: f32 = 0.1 / 6.0;
 
-    type Gate = MotorGate<[Slot; 2]>;
+    type Gate = MotorGate<[Slot; 1]>;
 
     fn new_gate() -> Gate {
-        MotorGate::new([Slot::new(SlotKind::Servo), Slot::new(SlotKind::Step { signed: true })])
+        MotorGate::new([Slot::new()])
     }
 
-    /// Slot 0 is a servo at 0.5 that has been read, slot 1 a signed step motor
+    /// The servo at 0.5, read once
     fn gate() -> Gate {
         let mut gate = new_gate();
         gate.set_start_position(0, 0.5).unwrap();
         gate.read(0, ms(0));
-        gate.read(1, ms(0));
         gate
     }
 
@@ -440,17 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn a_step_motor_gets_the_sum_up_to_the_limit() {
-        let mut gate = gate();
-        steps(&mut gate, 1, 3);
-        assert!(close(value(&mut gate, 1, 30), 0.006));
-        assert!(close(value(&mut gate, 1, 31), 0.0));
-        steps(&mut gate, 1, 60);
-        assert!(close(value(&mut gate, 1, 100), READ));
-        assert!(close(value(&mut gate, 1, 200), 0.0));
-    }
-
-    #[test]
     fn a_command_that_is_no_position_moves_nothing() {
         for command in [
             Command::Absolute(f32::NAN),
@@ -462,9 +426,6 @@ mod tests {
             gate.add(0, command);
             assert!(close(value(&mut gate, 0, 100), 0.5), "{command:?}");
         }
-        let mut gate = gate();
-        gate.add(1, Command::Step(f32::INFINITY));
-        assert_eq!(value(&mut gate, 1, 100), Some(0.0));
     }
 
     #[test]
@@ -517,7 +478,7 @@ mod tests {
     /// ms on, and stops at `stop`. Reads every 10 ms, reports every `every` ms. Returns when the servo was held
     fn run_joint(speed: f32, real: f32, start: u64, stop: u64, every: u64, until: u64) -> Option<u64> {
         let mut gate = gate();
-        gate.set_top_speed(0, speed).unwrap();
+        gate.set_top_speed(0, (speed > 0.0).then_some(speed)).unwrap();
         gate.add(0, Command::Absolute(1.0));
         let (mut joint, mut given) = (0.5_f32, 0.5_f32);
         for at in 1..=until {
@@ -539,7 +500,7 @@ mod tests {
 
     #[test]
     fn a_joint_that_follows_at_its_speed_is_never_held() {
-        for speed in [0.0, 0.08, 2.0, 10.0, 20.0] {
+        for speed in [None, Some(0.08), Some(2.0), Some(10.0), Some(20.0)] {
             for every in [1, 10, 50, 200, 1000] {
                 let mut gate = gate();
                 let real = match gate.set_top_speed(0, speed) {
@@ -553,7 +514,7 @@ mod tests {
                         gate.add(0, Command::Absolute(if at % 6000 == 1 { 1.0 } else { 0.0 }));
                     }
                     if at % every == 0 {
-                        given = value(&mut gate, 0, at).unwrap_or_else(|| panic!("held at {at} ms, {speed} every {every}"));
+                        given = value(&mut gate, 0, at).unwrap_or_else(|| panic!("held at {at} ms, {speed:?} every {every}"));
                     }
                     joint += (given - joint).clamp(-real / 1000.0, real / 1000.0);
                     if at % 5 == 0 {
@@ -689,14 +650,14 @@ mod tests {
             gate.report_position(0, 0.3, ms(at)).unwrap();
         }
         assert!(gate.is_held(0));
-        for speed in [20.1, f32::INFINITY, f32::NAN] {
+        for speed in [20.1, f32::INFINITY, f32::NAN, 0.0, -1.0] {
             assert_eq!(
                 gate.set_top_speed(0, speed),
                 Err(MotorGateError::TopSpeedRefused { highest: 20.0 }),
                 "{speed}"
             );
         }
-        assert!(close(gate.set_top_speed(0, 0.0).ok(), DEFAULT_MAX_MOVE));
+        assert!(close(gate.set_top_speed(0, None).ok(), DEFAULT_MAX_MOVE));
     }
 
     /// Xorshift, so that a failure comes back
@@ -726,7 +687,7 @@ mod tests {
             }
             // The servo's last value, or where its joint was found since
             let mut base: Option<f32> = None;
-            let mut moves: [std::vec::Vec<(u64, f32)>; 2] = Default::default();
+            let mut moves: std::vec::Vec<(u64, f32)> = Default::default();
             let mut at = 0;
             for turn in 0..300 {
                 at += match random(&mut state, 10) {
@@ -746,7 +707,6 @@ mod tests {
                         let step = if up { step.abs() } else { step };
                         for _ in 0..random(&mut state, 8) {
                             gate.add(0, Command::Step(step));
-                            gate.add(1, Command::Step(step));
                         }
                     }
                     4..=5 if targets => gate.add(0, Command::Absolute(if up { 1.0 } else { number })),
@@ -768,10 +728,6 @@ mod tests {
                     }
                     _ => {
                         let context = std::format!("seed {seed}, turn {turn} at {at} ms");
-                        if let Some(by) = gate.read(1, ms(at)) {
-                            assert!(moved(&mut moves[1], at, by.abs(), DEFAULT_MAX_MOVE), "{context}: step motor");
-                            assert!(!up || by >= 0.0, "{context}: step motor down");
-                        }
                         // A held servo is given where its joint was found, which is no move of the gate
                         let held = gate.is_held(0);
                         let Some(given) = gate.read(0, ms(at)) else { continue };
@@ -779,7 +735,7 @@ mod tests {
                             continue;
                         }
                         if let Some(base) = base {
-                            assert!(moved(&mut moves[0], at, (given - base).abs(), limit), "{context}: {base} to {given}");
+                            assert!(moved(&mut moves, at, (given - base).abs(), limit), "{context}: {base} to {given}");
                             assert!(!up || given >= base - 1e-6, "{context}: down from {base} to {given}");
                         }
                         base = Some(given);

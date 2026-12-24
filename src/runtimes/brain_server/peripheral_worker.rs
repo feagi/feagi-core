@@ -403,7 +403,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
             RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
                 RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
-                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()).unwrap_or_default(),
+                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()),
                     as_sent: stored.find(&asked.agent_id).and_then(|agent| agent.as_sent.clone()),
                     agent_id: asked.agent_id.clone(),
                 }))
@@ -503,7 +503,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 .extract_if(.., |waiting| waiting.request.agent_node_id == request.agent_node_id);
             self.ended_sessions.extend(given_up.map(|waiting| waiting.session));
             let is_replaced =
-                |agent: &&RegisteredAgent<AreaLink<FIQ>>| agent.id().is_same_name(&request.agent_id) || agent.node_id() == request.agent_node_id;
+                |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id;
             let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent));
             let other_agents: Vec<u32> = others.map(|agent| agent.session().get()).collect();
             if other_agents.len() >= MAX_AGENTS {
@@ -576,7 +576,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                             used_by.map_or(RegistrationRefusal::BrainNotReady, |other| RegistrationRefusal::SensorInUse {
                                 unit,
                                 area,
-                                used_by: other.id().clone(),
+                                used_by: other.id().cloned(),
                             })
                         }
                         error => refusal_of(error, &answer.size_conflicts),
@@ -692,8 +692,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             .chain(death_link)
             .collect();
         let kept = StoredAgent {
-            key: AgentKey::new(&request.agent_id, request.agent_node_id),
-            name: request.agent_id.as_str().to_owned(),
+            key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
+            name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
             units: request.units.to_vec(),
             as_sent: None,
         };
@@ -722,7 +722,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 let id_text = id.to_base_64();
                 let id_text = id_text.as_str();
                 let name = &kept_name;
-                feagi_info!(component::GENOME, "Made area {area} of unit {unit} with {size:?} voxels for agent \"{name}\": {id_text}");
+                feagi_info!(component::GENOME, "Made area {area} of unit {unit} with {size:?} voxels for agent {name:?}: {id_text}");
                 // As long as the list of areas
                 let _ = created.push((place, id.to_bytes()));
             }
@@ -738,8 +738,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     /// The first sensor that another agent gives values to. One this registration replaces is not another
     fn find_sensor_in_use(&self, request: &AgentRegistrationRequest, found: &[FoundUnitArea<FIQ>]) -> Option<RegistrationRefusal> {
-        let is_other =
-            |agent: &&RegisteredAgent<AreaLink<FIQ>>| !agent.id().is_same_name(&request.agent_id) && agent.node_id() != request.agent_node_id;
+        let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_none() || agent.id() != request.agent_id.as_ref()) && agent.node_id() != request.agent_node_id;
         found
             .iter()
             .filter(|area| matches!(area.unit_area.role(), UnitAreaRole::Sensor { .. }))
@@ -752,7 +751,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 Some(RegistrationRefusal::SensorInUse {
                     unit: area.unit,
                     area: area.unit_area.area(),
-                    used_by: used_by.id().clone(),
+                    used_by: used_by.id().cloned(),
                 })
             })
     }
@@ -935,14 +934,15 @@ fn has_strengths(unit_area: &UnitArea) -> bool {
 /// be read
 fn agent_hash<Link>(there: &[RegisteredAgent<Link>], stored: &AgentStore) -> u64 {
     let mut hash = PartHash::default();
-    for agent in stored.all() {
-        if there.iter().any(|other| key_of(other) == agent.key) {
-            hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.as_sent));
+    for (key, kept) in stored.hashes() {
+        if there.iter().any(|other| key_of(other) == *key) {
+            hash.add(&kept);
         }
     }
     hash.finish()
 }
 
+/// The key an agent is listed and stored under
 fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
     AgentKey::new(agent.id(), agent.node_id())
 }
@@ -1075,7 +1075,7 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
 
 fn frame_stats<Link>(agent: &RegisteredAgent<Link>) -> AgentFrameStats {
     AgentFrameStats {
-        source_id: agent.id().as_str().to_owned(),
+        source_id: agent.id().map(|name| name.as_str().to_owned()),
         frames_received: agent.frames_received(),
         sequential_frames_received: 0,
     }

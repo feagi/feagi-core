@@ -76,6 +76,6 @@ fn no_motor_value_from_before_a_reconnect_is_given() {
         next_burst(&mut agent);
         assert_eq!(motors(&mut agent), at_the_start);
     }
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }

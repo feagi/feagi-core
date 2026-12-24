@@ -56,6 +56,17 @@ fn send_until_counted(brain: &Brain, sends: &Connection, sequence: u32, counted:
 }
 
 #[test]
+fn a_source_without_a_name_is_an_empty_text_over_rest() {
+    let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
+    let units = heapless::Vec::from_slice(&[proximity()]).unwrap();
+    let sends = Connection::open(network(brain.zenoh), None, &units, &heapless::Vec::new()).unwrap();
+    let expected = json!({ "frame_stats": [stats("", 1)] });
+    send_until(&sends, &sensor_frame(&sends, 1, 0, 0), || ask(&brain, INPUT) == expected);
+    drop(sends);
+    brain.stop();
+}
+
+#[test]
 fn programs_see_which_agents_are_there_and_what_they_sent() {
     let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
     assert_eq!(ask(&brain, LIST), json!([]));

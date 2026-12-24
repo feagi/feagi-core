@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 documentation.workspace = true
+publish = false
 description = "Our agent library for FEAGI brains, beside `feagi-pns`: registration, frames and the agent's loop"
 
 [features]
