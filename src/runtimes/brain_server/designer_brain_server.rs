@@ -408,6 +408,13 @@ pub enum DesignerBrainServerLaunchError {
 #[cfg(test)]
 mod file_worker_stop_tests {
     use super::*;
+    use crate::runtimes::brain_server::old_formats::{CreateUploadFeagiRequestMessage, GenomeUploadRequests};
+    use feagi_genome::genome_worker::genome_load::{LoadStep, LoadStepDone};
+    use feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
+    use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
+        GenomeFileRequests, GenomeLoadError, ReadDownloadFeagiRequestMessage,
+    };
+    use std::time::Instant;
     use feagi_basis::parallelism::block_on_thread;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -442,6 +449,76 @@ mod file_worker_stop_tests {
             let _ = done.send(block_on_thread(worker.stop()).map_err(|error| format!("{error:?}")));
         });
         let stopped = finished.recv_timeout(Duration::from_secs(10)).expect("stop returns");
+        assert_eq!(stopped, Ok(()));
+    }
+
+    /// File requests that keep coming must not keep an upload or `Stop` waiting. The test stands in for the genome manager, and
+    /// answers one question of the file worker at a time, so that the next file request is waiting whenever one is answered
+    #[test]
+    fn file_requests_that_keep_coming_leave_uploads_and_stop_their_turn() {
+        const LIMIT: Duration = Duration::from_secs(10);
+        let neural_processor = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
+            initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ).unwrap(),
+            initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ).unwrap(),
+            engine_init_parameters: CPURayonBurstEngineInitParameters { run_seed: 0, ..Default::default() },
+            neuron_io: None,
+        };
+        let (_, (connectome, _connectome_responder)) = neural_processor.spawn_related_channel_pairs();
+        let (steps, step_responder) = create_load_step_channels::<FIQ>();
+        let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
+        let (genome, copies) = create_genome_copy_channels::<FIQ>();
+        let (_access_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+        let builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
+        let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
+        let (mut worker, ()) = builder
+            .build_worker(&FeagiStdThreadSpawner, (responder, upload_responder, genome, loading))
+            .expect("the file worker starts");
+
+        // Two programs that keep downloading. Each ends once the worker is gone
+        for _ in 0..2 {
+            let mut requester = requester.clone();
+            std::thread::spawn(move || {
+                while block_on_thread(requester.make_request(GenomeFileRequests::ReadDownload(ReadDownloadFeagiRequestMessage {}))).is_ok() {}
+            });
+        }
+        // Answers one question of the file worker, after time for the other program to send its next request
+        let answer_one = |upload_taken: &mut bool| {
+            std::thread::sleep(Duration::from_millis(5));
+            let _ = block_on_thread(copies.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Err(BrainAccess::NoBrain) }));
+            let _ = block_on_thread(step_responder.try_process_next(async |_: LoadStep<FIQ>| {
+                *upload_taken = true;
+                LoadStepDone(Err(GenomeLoadError::EngineGone))
+            }));
+        };
+        let mut upload_taken = false;
+        for _ in 0..10 {
+            answer_one(&mut upload_taken);
+        }
+
+        let mut upload_requester = upload_requester.clone();
+        std::thread::spawn(move || {
+            let upload = CreateUploadFeagiRequestMessage { genome: Vec::new(), file_name: None };
+            let _ = block_on_thread(upload_requester.make_request(GenomeUploadRequests::CreateUpload(upload)));
+        });
+        let start = Instant::now();
+        while !upload_taken {
+            assert!(start.elapsed() < LIMIT, "the upload got no turn");
+            answer_one(&mut upload_taken);
+        }
+
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(block_on_thread(worker.stop()).map_err(|error| format!("{error:?}")));
+        });
+        let start = Instant::now();
+        let stopped = loop {
+            if let Ok(stopped) = finished.try_recv() {
+                break stopped;
+            }
+            assert!(start.elapsed() < LIMIT, "`Stop` got no turn");
+            answer_one(&mut upload_taken);
+        };
         assert_eq!(stopped, Ok(()));
     }
 }
