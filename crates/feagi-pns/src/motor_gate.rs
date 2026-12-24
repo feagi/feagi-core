@@ -1,5 +1,5 @@
 //! Limits motor commands between a burst and a read: a speed limit, and a hold for a joint that is stuck. No
-//! clock, logging or heap: the caller passes the time since any fixed start and owns one [`Slot`] per motor value
+//! clock, logging or heap: the caller passes the time since any fixed start and owns one [`Slot`] per servo
 //!
 //! **Temporary.** This module, and the agent calls that use it, will be removed and replaced by pipeline stages.
 //! Add nothing here that a pipeline stage does
