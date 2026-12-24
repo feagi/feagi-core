@@ -75,7 +75,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let (freed_start, freed_bytes) = self.cut_neurons(area, &details, data)?;
 
         //region The area's own places
-        crate::parallel_burst_engines::rayon_engine::leak_regulation::forget_area(data, &self.cortical_areas, area.quant_to_usize());
         let level = with_neuron_model!(
             kind,
             NM => <NM as MembranePotentialQuantization>::MEMBRANE_POTENTIAL_QUANT_LEVEL,

@@ -111,6 +111,8 @@ fn add_player_area(engine: &mut Engine, countdowns: Vec<f32>, areas_before: usiz
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: false,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     };
     let storage = NeurogenesisByStorage::<FIQ, NMFeagiLegacyQuantStandard32Bit>::new(
         voxel_layout([countdowns.len(), 1, 1]),
@@ -128,9 +130,7 @@ fn add_player_area(engine: &mut Engine, countdowns: Vec<f32>, areas_before: usiz
         },
         countdowns
             .into_iter()
-            .map(|countdown| NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::new(countdown),
-            })
+            .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(countdown)))
             .collect(),
     );
     add_area(

@@ -59,6 +59,8 @@ pub struct CountingEngineParameters {
     pub counts: Sender<(usize, usize)>,
     /// One for every step that changes the connectome that reaches the engine
     pub steps: Sender<()>,
+    /// For every edit of the properties of an area
+    pub property_edits: Sender<()>,
     /// For every burst, if any synapse learns: how many there are, and a checksum of every weight and trace before the burst and after it
     pub weights: Sender<WeightsOfBurst>,
 }
@@ -112,6 +114,9 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
     }
 
     async fn run_connectome_edit(&mut self, edit: ConnectomeEditEnum<FIQ>) -> Result<ConnectomeEditResultantEnum<FIQ>, ConnectomeEditError<FIQ>> {
+        if matches!(edit, ConnectomeEditEnum::CorticalAreaProperties(_)) {
+            let _ = self.parameters.property_edits.send(());
+        }
         if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(_)) {
             let _ = self.parameters.steps.send(());
             self.steps_run += 1;
@@ -252,6 +257,7 @@ pub struct RealBrain {
     counts: Receiver<(usize, usize)>,
     last_counts: (usize, usize),
     steps: Receiver<()>,
+    property_edits: Receiver<()>,
     /// All steps that [`Self::steps_sent`] has counted so far
     steps_counted: usize,
     weights: Receiver<WeightsOfBurst>,
@@ -262,11 +268,12 @@ impl RealBrain {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (steps_sender, steps) = channel();
+        let (property_edits_sender, property_edits) = channel();
         let (weights_sender, weights) = channel();
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, (), CountingEngine> {
             initial_target_frequency: frequency,
             initial_visualization_frequency: frequency,
-            engine_init_parameters: CountingEngineParameters { counts: counts_sender, steps: steps_sender, weights: weights_sender },
+            engine_init_parameters: CountingEngineParameters { counts: counts_sender, steps: steps_sender, property_edits: property_edits_sender, weights: weights_sender },
             neuron_io: None,
         };
         let (_visualization, (connectome_requester, connectome_responder)) = builder.spawn_related_channel_pairs();
@@ -274,7 +281,7 @@ impl RealBrain {
         let genome_builder = GenomeManagerWorkerBuilder::with_genome(genome);
         let (requesters, responders) = genome_builder.spawn_related_channel_pairs();
         let (genome_manager, ()) = genome_builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
-        Self { processor, genome_manager, requesters, counts, last_counts: (0, 0), steps, steps_counted: 0, weights }
+        Self { processor, genome_manager, requesters, counts, last_counts: (0, 0), steps, property_edits, steps_counted: 0, weights }
     }
 
     pub fn stop(mut self) {
@@ -319,6 +326,10 @@ impl RealBrain {
     }
 
     /// How many steps that change the connectome reached the engine since this was last asked
+    pub fn property_edits_sent(&mut self) -> usize {
+        self.property_edits.try_iter().count()
+    }
+
     pub fn steps_sent(&mut self) -> usize {
         let mut steps = 0;
         while self.steps.try_recv().is_ok() {

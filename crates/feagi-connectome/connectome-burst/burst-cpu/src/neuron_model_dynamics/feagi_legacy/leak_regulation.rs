@@ -2,40 +2,116 @@
 //! Pure functions of one neuron, with the same bits on every platform and thread count. They compute in `f32`, and the drain of a
 //! constant leak in `f64`, as the old core did: its recordings compare bit for bit
 
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    LeakHomeostatSettings, LeakNeuronState, LeakRegulationError, LeakRule, LeakSetPoint,
+    LeakTarget, SilentNeurons,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
-use feagi_basis::create_wrapped_quantized_unsigned_integer;
+use super::FeagiLegacyAreaState;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
+use connectome_basis::spike_train::SpikeTrain;
+use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedDecimalTrait;
-use feagi_basis::quantization::quantizable::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 
-create_wrapped_quantized_unsigned_integer!(
-    /// Which leak regulation the neurons of an area use. 0 is none: a plain leak share
-    pub LeakRegulationIndex
-);
-
-impl<Q: QuantizedUnsignedIntegerUnwrappedTrait> LeakRegulationIndex<Q> {
-    /// The area has no leak regulation
-    pub const NONE: Self = Self::QUANT_ZERO;
+/// Checks the settings and derives the shares of the running averages
+pub fn leak_homeostat<NM: NMFeagiLegacyTrait>(
+    settings: &LeakHomeostatSettings<NM>,
+    base_leak: NM::MembranePotentialQuant,
+) -> Result<LeakHomeostat<NM>, LeakRegulationError> {
+    settings.check(base_leak)?;
+    let alpha_rate = 1.0 - libm::expf(-1.0 / settings.rate_ema_tau_bursts.quant_to_f32());
+    let alpha_arm = 1.0 - libm::expf(-1.0 / arm_tau(settings));
+    let arm_bias = 1.0 - power(1.0 - alpha_arm, whole(settings.arm_bursts));
+    leak_homeostat_from_computed(settings, base_leak, number(alpha_rate), number(alpha_arm), number(arm_bias))
 }
 
-/// A neuron's target after arming, when it was measured silent: held at 0 with its leak not below the base, or not held at all
-const ONE_SIDED: f32 = -1.0;
-const UNREGULATED: f32 = -2.0;
+/// As `leak_homeostat`, with its three derived numbers given: to repeat a recording, or for a chip with no `exp`
+pub fn leak_homeostat_from_computed<NM: NMFeagiLegacyTrait>(
+    settings: &LeakHomeostatSettings<NM>,
+    base_leak: NM::MembranePotentialQuant,
+    alpha_rate: NM::MembranePotentialQuant,
+    alpha_arm: NM::MembranePotentialQuant,
+    arm_bias: NM::MembranePotentialQuant,
+) -> Result<LeakHomeostat<NM>, LeakRegulationError> {
+    settings.check(base_leak)?;
+    let (set_min, set_max) = (settings.min.quant_to_f32(), settings.max.quant_to_f32());
+    let (min, max) = match settings.target {
+        LeakTarget::Coefficient => (set_min.clamp(0.0, 1.0), set_max.clamp(0.0, 1.0)),
+        LeakTarget::Current => (set_min.max(0.0), set_max.max(0.0)),
+    };
+    let base = match settings.target {
+        LeakTarget::Current => 0.5 * (min + max),
+        LeakTarget::Coefficient => base_leak.quant_to_f32().clamp(0.0, 1.0),
+    };
+    let levels = whole(settings.leak_levels).max(2);
+    Ok(LeakHomeostat {
+        rule: settings.rule,
+        target: settings.target,
+        set_point: settings.set_point,
+        silent_neurons: settings.silent_neurons,
+        target_rate: number(settings.target_firing_per_burst.quant_to_f32().clamp(0.0, 1.0)),
+        alpha_rate,
+        alpha_arm,
+        arm_bias,
+        gain: settings.gain,
+        min: number(min),
+        max: number(max),
+        base: number(base),
+        base_level: number(nearest_level(min, max, levels, base) as f32),
+        levels: number(levels as f32),
+        timeout: number(settings.counter_timeout_bursts.quant_to_f32().max(1.0)),
+        every: number(settings.update_every_n_bursts.quant_to_f32().max(1.0)),
+        arm_bursts: settings.arm_bursts,
+        min_target_rate: settings.min_target_firing_per_burst,
+    })
+}
 
-/// What the homeostat keeps of one neuron. Only areas with a homeostat have these, and no file holds them
+/// What burst `number`, counted from 1 since set up, means for every neuron of the area
+pub fn homeostat_burst<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, number: u64) -> LeakHomeostatBurst {
+    let arm_bursts = whole(area.arm_bursts);
+    let measures_first = area.set_point == LeakSetPoint::PerNeuron;
+    LeakHomeostatBurst {
+        step_due: number.is_multiple_of(whole(area.every)),
+        arming: measures_first && number <= arm_bursts,
+        freezing: measures_first && number == arm_bursts,
+    }
+}
+
+/// The count of the burst after `bursts`. Before it would pass the highest value it goes down by a multiple of `every`, so that every
+/// later burst means what it did: arming is over by then. It stays above `arm_bursts`, and so never 0, which means starting over
+pub fn count_leak_burst<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, bursts: u32) -> u32 {
+    bursts.checked_add(1).unwrap_or_else(|| {
+        let next = u64::from(bursts) + 1;
+        let every = whole(area.every);
+        let lowest = whole(area.arm_bursts) + 1;
+        // Settings with an arming or a step of billions of bursts leave no room to go down: the count stays
+        u32::try_from(next - next.saturating_sub(lowest) / every * every).unwrap_or(bursts)
+    })
+}
+
+/// A neuron at the start of its area: at the base leak, with no firing record
+pub fn new_leak_state<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>) -> LeakNeuronState<NM> {
+    let mut state = LeakNeuronState::default();
+    restart_from_base(area, &mut state);
+    state
+}
+
+/// The base leak changed: leak, level and silent count restart from `area`. The firing average and what arming measured stay
+pub fn restart_from_base<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, state: &mut LeakNeuronState<NM>) {
+    state.drive = CorticalAreaNeuronPotential::new(if area.rule == LeakRule::Counter { area.base_level } else { area.base });
+    state.silent_bursts = Period::QUANT_ZERO;
+}
+
+/// The leak of an area where it is more than a fixed share, with what its modulators make of it in this burst
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LeakNeuronState<NM: NMFeagiLegacyTrait> {
-    /// Running average of the firing, 0 to 1
-    pub average: NM::MembranePotentialQuant,
-    /// While arming, the average that measures the own rate. After: the target rate, -1 one sided, -2 not regulated
-    pub target: NM::MembranePotentialQuant,
-    /// The driven leak of a proportional rule, or the level of a counter as a whole number
-    pub drive: NM::MembranePotentialQuant,
-    /// Counter: bursts since the last spike or step down
-    pub silent_bursts: NM::Period,
+pub struct LeakTerms<P> {
+    /// Share of the charge lost per burst, 0 to 1
+    pub share: P,
+    /// What a share driven by a homeostat is multiplied with
+    pub share_factor: P,
+    /// Charge lost per burst besides the share, 0 or more
+    pub constant_leak: P,
 }
 
 /// The homeostat of an area as the bursts read it: checked settings and what follows from them
@@ -76,128 +152,115 @@ pub struct LeakHomeostatBurst {
     pub freezing: bool,
 }
 
-/// The leak of the neurons of one area, when it is not a fixed share
+/// What the homeostat of an area carries from burst to burst. Never saved
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LeakRegulation {
-    base_leak: f32,
-    constant_leak: f32,
-    homeostat: Option<LeakHomeostat<NMFeagiLegacyQuantStandard32Bit>>,
+pub struct KeptLeakState<NM: NMFeagiLegacyTrait> {
+    /// Bursts the homeostat of the area has set the leak of, from 1. It is kept small once arming is over, so it is not the total
+    pub leak_bursts: u32,
+    /// The homeostat settings and the leak share of the last burst, by which the area notices an edit
+    pub homeostat_used: Option<LeakHomeostatSettings<NM>>,
+    pub leak_share_used: Option<CorticalAreaNeuronPotential<NM::MembranePotentialQuant>>,
 }
 
-impl LeakRegulation {
-    /// `base_leak` is a copy of the leak share of the area, which the neuron model owns
-    pub fn new(base_leak: f32, constant_leak: f32, homeostat: Option<LeakHomeostat<NMFeagiLegacyQuantStandard32Bit>>) -> Result<Self, LeakRegulationError> {
-        LeakRegulationSettings::<NMFeagiLegacyQuantStandard32Bit> {
-            constant_leak,
-            homeostat: None,
+impl<NM: NMFeagiLegacyTrait> Default for KeptLeakState<NM> {
+    fn default() -> Self {
+        Self { leak_bursts: 0, homeostat_used: None, leak_share_used: None }
+    }
+}
+
+/// What a burst means to the homeostat of an area and to its neurons
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AreaLeakStep {
+    /// What this burst means to the homeostat
+    pub burst: LeakHomeostatBurst,
+    /// What the burst before meant to it, which each neuron takes in first. None: the homeostat starts over
+    pub take_in: Option<LeakHomeostatBurst>,
+    /// Each neuron restarts its leak from the base after taking in
+    pub restarts: bool,
+}
+
+/// Once per burst and area, before its neurons. Notices an edit since the burst before: new homeostat settings start the
+/// homeostat over, and its neurons with it, and a new leak share has each neuron restart its leak from it. Then says what the
+/// neurons of an area with a homeostat take in of the burst before, and what this burst means to the homeostat
+pub fn step_area_leak<NM: NMFeagiLegacyTrait>(
+    properties: &NMFeagiLegacyDataCorticalProperties<NM>,
+    homeostat: Option<&LeakHomeostat<NM>>,
+    kept: &mut KeptLeakState<NM>,
+) -> AreaLeakStep {
+    let share_bits = |share: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>| share.deref().quant_to_f32().to_bits();
+    if !is_same_homeostat(kept.homeostat_used.as_ref(), properties.homeostat.as_ref()) {
+        kept.leak_bursts = 0;
+    }
+    let has_new_share = kept.leak_share_used.map(share_bits) != Some(share_bits(properties.leak_coefficient));
+    kept.homeostat_used = properties.homeostat;
+    kept.leak_share_used = Some(properties.leak_coefficient);
+
+    let Some(homeostat) = homeostat else { return AreaLeakStep::default() };
+    let take_in = (kept.leak_bursts > 0).then(|| homeostat_burst(homeostat, u64::from(kept.leak_bursts)));
+    kept.leak_bursts = count_leak_burst(homeostat, kept.leak_bursts);
+    AreaLeakStep { burst: homeostat_burst(homeostat, u64::from(kept.leak_bursts)), take_in, restarts: has_new_share }
+}
+
+/// Whether two areas have the homeostat set the same. A setting that is not a number counts as the same as itself, as it
+/// would else start the homeostat over in every burst
+fn is_same_homeostat<NM: NMFeagiLegacyTrait>(one: Option<&LeakHomeostatSettings<NM>>, other: Option<&LeakHomeostatSettings<NM>>) -> bool {
+    fn same<D: QuantizedDecimalTrait>(one: D, other: D) -> bool {
+        let (one, other) = (one.quant_to_f32(), other.quant_to_f32());
+        one == other || (one.is_nan() && other.is_nan())
+    }
+    let (one, other) = match (one, other) {
+        (Some(one), Some(other)) => (one, other),
+        (one, other) => return one.is_none() && other.is_none(),
+    };
+    // Taken apart, so that a new setting can't be forgotten here
+    let LeakHomeostatSettings {
+        rule, target, set_point, silent_neurons, target_firing_per_burst, rate_ema_tau_bursts, gain, min, max,
+        update_every_n_bursts, arm_bursts, arm_tau_bursts, min_target_firing_per_burst, leak_levels, counter_timeout_bursts,
+    } = *one;
+    rule == other.rule
+        && target == other.target
+        && set_point == other.set_point
+        && silent_neurons == other.silent_neurons
+        && same(target_firing_per_burst, other.target_firing_per_burst)
+        && same(rate_ema_tau_bursts, other.rate_ema_tau_bursts)
+        && same(gain, other.gain)
+        && same(min, other.min)
+        && same(max, other.max)
+        && same(update_every_n_bursts, other.update_every_n_bursts)
+        && same(arm_bursts, other.arm_bursts)
+        && match (arm_tau_bursts, other.arm_tau_bursts) {
+            (Some(one), Some(other)) => same(one, other),
+            (one, other) => one.is_none() && other.is_none(),
         }
-        .check(base_leak)?;
-        Ok(Self {
-            base_leak,
-            constant_leak,
-            homeostat,
-        })
-    }
-
-    pub const fn base_leak(&self) -> f32 {
-        self.base_leak
-    }
-
-    /// Charge lost per burst by every neuron of the area
-    pub const fn constant_leak(&self) -> f32 {
-        self.constant_leak
-    }
-
-    pub const fn homeostat(&self) -> Option<&LeakHomeostat<NMFeagiLegacyQuantStandard32Bit>> {
-        self.homeostat.as_ref()
-    }
+        && same(min_target_firing_per_burst, other.min_target_firing_per_burst)
+        && same(leak_levels, other.leak_levels)
+        && same(counter_timeout_bursts, other.counter_timeout_bursts)
 }
 
-/// Checks the settings and derives the shares of the running averages
-pub fn leak_homeostat<NM: NMFeagiLegacyTrait>(
-    settings: &LeakHomeostatSettings<NM>,
-    base_leak: NM::MembranePotentialQuant,
-) -> Result<LeakHomeostat<NM>, LeakRegulationError> {
-    settings.check(base_leak)?;
-    let alpha_rate = 1.0 - libm::expf(-1.0 / settings.rate_ema_tau_bursts.quant_to_f32());
-    let alpha_arm = 1.0 - libm::expf(-1.0 / arm_tau(settings));
-    let arm_bias = 1.0 - power(1.0 - alpha_arm, u64::from(settings.arm_bursts));
-    leak_homeostat_from_computed(settings, base_leak, number(alpha_rate), number(alpha_arm), number(arm_bias))
-}
-
-/// As `leak_homeostat`, with its three derived numbers given: to repeat a recording, or for a chip with no `exp`
-pub fn leak_homeostat_from_computed<NM: NMFeagiLegacyTrait>(
-    settings: &LeakHomeostatSettings<NM>,
-    base_leak: NM::MembranePotentialQuant,
-    alpha_rate: NM::MembranePotentialQuant,
-    alpha_arm: NM::MembranePotentialQuant,
-    arm_bias: NM::MembranePotentialQuant,
-) -> Result<LeakHomeostat<NM>, LeakRegulationError> {
-    settings.check(base_leak)?;
-    let (set_min, set_max) = (settings.min.quant_to_f32(), settings.max.quant_to_f32());
-    let (min, max) = match settings.target {
-        LeakTarget::Coefficient => (set_min.clamp(0.0, 1.0), set_max.clamp(0.0, 1.0)),
-        LeakTarget::Current => (set_min.max(0.0), set_max.max(0.0)),
-    };
-    let base = match settings.target {
-        LeakTarget::Current => 0.5 * (min + max),
-        LeakTarget::Coefficient => base_leak.quant_to_f32().clamp(0.0, 1.0),
-    };
-    let levels = u64::from(settings.leak_levels.max(2));
-    Ok(LeakHomeostat {
-        rule: settings.rule,
-        target: settings.target,
-        set_point: settings.set_point,
-        silent_neurons: settings.silent_neurons,
-        target_rate: number(settings.target_firing_per_burst.quant_to_f32().clamp(0.0, 1.0)),
-        alpha_rate,
-        alpha_arm,
-        arm_bias,
-        gain: settings.gain,
-        min: number(min),
-        max: number(max),
-        base: number(base),
-        base_level: number(nearest_level(min, max, levels, base) as f32),
-        levels: number(levels as f32),
-        timeout: number(settings.counter_timeout_bursts.max(1) as f32),
-        every: number(settings.update_every_n_bursts.max(1) as f32),
-        arm_bursts: number(settings.arm_bursts as f32),
-        min_target_rate: settings.min_target_firing_per_burst,
-    })
-}
-
-/// What burst `number`, counted from 1 since set up, means for every neuron of the area
-pub fn homeostat_burst<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, number: u64) -> LeakHomeostatBurst {
-    let arm_bursts = whole(area.arm_bursts);
-    let measures_first = area.set_point == LeakSetPoint::PerNeuron;
-    LeakHomeostatBurst {
-        step_due: number.is_multiple_of(whole(area.every)),
-        arming: measures_first && number <= arm_bursts,
-        freezing: measures_first && number == arm_bursts,
+/// First thing in the step of every neuron of an area with a homeostat: it takes in whether it fired in the burst before, as
+/// its spike train says, or starts over
+#[inline]
+pub fn take_in_burst<NM: NMFeagiLegacyTrait>(area_state: &FeagiLegacyAreaState<NM>, state: &mut LeakNeuronState<NM>, spike_train: SpikeTrain<'_>) {
+    let Some(homeostat) = &area_state.homeostat else { return };
+    match &area_state.leak_take_in {
+        Some(before) => {
+            step_leak_homeostat(homeostat, before, state, spike_train.fired_ago(0));
+        }
+        None => *state = new_leak_state(homeostat),
     }
-}
-
-/// A neuron at the start of its area: at the base leak, with no firing record
-pub fn new_leak_state<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>) -> LeakNeuronState<NM> {
-    let mut state = LeakNeuronState { average: number(0.0), target: number(0.0), drive: number(0.0), silent_bursts: number(0.0) };
-    restart_from_base(area, &mut state);
-    state
-}
-
-/// The base leak changed: leak, level and silent count restart from `area`. The firing average and what arming measured stay
-pub fn restart_from_base<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, state: &mut LeakNeuronState<NM>) {
-    state.drive = if area.rule == LeakRule::Counter { area.base_level } else { area.base };
-    state.silent_bursts = number(0.0);
+    if area_state.leak_restarts {
+        restart_from_base(homeostat, state);
+    }
 }
 
 /// The driven leak of a neuron, a share or a current as the area's target says, after its step of `burst`
 pub fn current_leak<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, burst: &LeakHomeostatBurst, state: &LeakNeuronState<NM>) -> f32 {
-    let drive = state.drive.quant_to_f32();
+    let drive = state.drive.deref().quant_to_f32();
     if area.rule != LeakRule::Counter {
         return drive;
     }
     // Until its counter moves it, a neuron is at the base, which need not be a level
-    if burst.arming || (area.set_point == LeakSetPoint::PerNeuron && state.target.quant_to_f32() == UNREGULATED) {
+    if burst.arming || (area.set_point == LeakSetPoint::PerNeuron && is_left_alone(area, state)) {
         return area.base.quant_to_f32();
     }
     let value = grid_value(area.min.quant_to_f32(), area.max.quant_to_f32(), whole(area.levels), drive as u64);
@@ -214,28 +277,30 @@ pub fn step_leak_homeostat<NM: NMFeagiLegacyTrait>(
 ) -> f32 {
     let spike: f32 = if fired { 1.0 } else { 0.0 };
     let alpha_rate = area.alpha_rate.quant_to_f32();
-    let average = (1.0 - alpha_rate) * state.average.quant_to_f32() + alpha_rate * spike;
-    state.average = number(average);
+    let average = (1.0 - alpha_rate) * state.average.deref().quant_to_f32() + alpha_rate * spike;
+    state.average = potential(average);
     let mut one_sided = false;
     let target = if area.set_point == LeakSetPoint::PerNeuron {
         if burst.arming {
             let alpha_arm = area.alpha_arm.quant_to_f32();
-            let mut measured = (1.0 - alpha_arm) * state.target.quant_to_f32() + alpha_arm * spike;
+            let mut measured = (1.0 - alpha_arm) * state.target.deref().quant_to_f32() + alpha_arm * spike;
             if burst.freezing {
                 let arm_bias = area.arm_bias.quant_to_f32();
                 measured = if arm_bias > 0.0 { measured / arm_bias } else { 0.0 };
-                measured = target_of(area, measured.clamp(0.0, 1.0));
+                measured = measured.clamp(0.0, 1.0);
             }
-            state.target = number(measured);
+            state.target = potential(measured);
             return current_leak(area, burst, state);
         }
-        match state.target.quant_to_f32() {
-            target if target == UNREGULATED => return current_leak(area, burst, state),
-            target if target == ONE_SIDED => {
-                one_sided = true;
-                0.0
-            }
-            target => target,
+        // A neuron measured silent is left alone, or held at 0 with its leak not below the base
+        if is_left_alone(area, state) {
+            return current_leak(area, burst, state);
+        }
+        if is_silent(area, state) {
+            one_sided = true;
+            0.0
+        } else {
+            state.target.deref().quant_to_f32()
         }
     } else {
         area.target_rate.quant_to_f32()
@@ -244,7 +309,7 @@ pub fn step_leak_homeostat<NM: NMFeagiLegacyTrait>(
         step_counter(area, state, fired, one_sided);
         return current_leak(area, burst, state);
     }
-    let leak = state.drive.quant_to_f32();
+    let leak = state.drive.deref().quant_to_f32();
     if !burst.step_due {
         return leak;
     }
@@ -264,42 +329,45 @@ pub fn step_leak_homeostat<NM: NMFeagiLegacyTrait>(
     } else {
         (leak + gain_step * error).clamp(min, max)
     };
-    state.drive = number(next);
+    state.drive = potential(next);
     next
 }
 
-/// What a measured rate becomes as the target of a neuron
-fn target_of<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, measured: f32) -> f32 {
-    if measured >= area.min_target_rate.quant_to_f32() {
-        measured
-    } else if area.silent_neurons == SilentNeurons::OneSided {
-        ONE_SIDED
-    } else {
-        UNREGULATED
-    }
+/// Whether the rate measured for a neuron counts as silent. Only for per neuron set points, after arming
+fn is_silent<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, state: &LeakNeuronState<NM>) -> bool {
+    state.target.deref().quant_to_f32() < area.min_target_rate.quant_to_f32()
+}
+
+/// Whether the area leaves such a neuron at the base leak
+fn is_left_alone<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, state: &LeakNeuronState<NM>) -> bool {
+    area.silent_neurons != SilentNeurons::OneSided && is_silent(area, state)
 }
 
 /// The counter rule: a spike steps the level up, a full silent window steps it down once
 fn step_counter<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, state: &mut LeakNeuronState<NM>, fired: bool, one_sided: bool) {
     let floor = if one_sided { whole(area.base_level) } else { 0 };
     let top = whole(area.levels) - 1;
-    let mut level = (state.drive.quant_to_f32() as u64).min(top);
+    let mut level = (state.drive.deref().quant_to_f32() as u64).min(top);
     let mut silent = 0.0_f32;
     if fired {
         level = (level + 1).min(top);
     } else {
-        silent = state.silent_bursts.quant_to_f32() + 1.0;
+        silent = state.silent_bursts.deref().quant_to_f32() + 1.0;
         if silent >= area.timeout.quant_to_f32() {
             level = level.saturating_sub(1).max(floor.min(top));
             silent = 0.0;
         }
     }
-    state.silent_bursts = number(silent);
-    state.drive = number(level as f32);
+    state.silent_bursts = Period::new(number(silent));
+    state.drive = potential(level as f32);
 }
 
 fn number<P: QuantizedDecimalUnwrappedTrait>(value: f32) -> P {
     P::from_quantization(value)
+}
+
+fn potential<P: QuantizedDecimalUnwrappedTrait>(value: f32) -> CorticalAreaNeuronPotential<P> {
+    CorticalAreaNeuronPotential::new(number(value))
 }
 
 /// A count the area keeps in a decimal type, which is a whole number
@@ -344,7 +412,7 @@ fn arm_tau<NM: NMFeagiLegacyTrait>(settings: &LeakHomeostatSettings<NM>) -> f32 
     settings
         .arm_tau_bursts
         .map(QuantizedDecimalTrait::quant_to_f32)
-        .unwrap_or_else(|| (settings.arm_bursts.max(1) as f32) / 4.0)
+        .unwrap_or_else(|| settings.arm_bursts.quant_to_f32().max(1.0) / 4.0)
         .max(1e-3)
 }
 
@@ -482,12 +550,12 @@ mod tests {
             gain: 0.2,
             min: 0.02,
             max: 0.5,
-            update_every_n_bursts: 1,
-            arm_bursts: 500,
+            update_every_n_bursts: 1.0,
+            arm_bursts: 500.0,
             arm_tau_bursts: None,
             min_target_firing_per_burst: 0.001,
-            leak_levels: 2,
-            counter_timeout_bursts: 1,
+            leak_levels: 2.0,
+            counter_timeout_bursts: 1.0,
         }
     }
 
@@ -496,8 +564,8 @@ mod tests {
         assert_eq!(settings.rate_ema_tau_bursts, 20.0);
         let rate_share = f32::from_bits(0x3D47_C3B0);
         let (arm_share, arm_bias) = match (settings.arm_tau_bursts, settings.arm_bursts) {
-            (Some(25.0), 100) => (f32::from_bits(0x3D20_9B40), f32::from_bits(0x3F7B4FAB)),
-            (Some(125.0), 500) => (f32::from_bits(0x3C02_8C80), f32::from_bits(0x3F7B4FA9)),
+            (Some(25.0), 100.0) => (f32::from_bits(0x3D20_9B40), f32::from_bits(0x3F7B4FAB)),
+            (Some(125.0), 500.0) => (f32::from_bits(0x3C02_8C80), f32::from_bits(0x3F7B4FA9)),
             other => panic!("nothing recorded for {other:?}"),
         };
         leak_homeostat_from_computed(settings, base_leak, rate_share, arm_share, arm_bias).unwrap()
@@ -516,9 +584,9 @@ mod tests {
             potential = if fired { 0.0 } else { sum };
             leak = step_leak_homeostat(&area, &homeostat_burst(&area, number), &mut neuron, fired);
             // Still measuring, or left alone after it
-            let is_measuring = number < u64::from(settings.arm_bursts) || neuron.target == UNREGULATED;
+            let is_measuring = number < settings.arm_bursts as u64 || is_left_alone(&area, &neuron);
             let armed = settings.set_point == LeakSetPoint::PerNeuron && is_measuring;
-            rows.push((fired, potential + 0.0, neuron.average, leak, armed));
+            rows.push((fired, potential + 0.0, neuron.average.deref(), leak, armed));
         }
         rows
     }
@@ -546,8 +614,8 @@ mod tests {
             settings.gain = s.gain;
             settings.min = s.leak_min;
             settings.max = s.leak_max;
-            settings.update_every_n_bursts = s.update_every_n_bursts;
-            settings.arm_bursts = s.arm_bursts;
+            settings.update_every_n_bursts = s.update_every_n_bursts as f32;
+            settings.arm_bursts = s.arm_bursts as f32;
             settings.arm_tau_bursts = Some(s.arm_tau_bursts);
             settings.set_point = match s.target_mode.as_str() {
                 "area" => LeakSetPoint::Area,
@@ -577,8 +645,8 @@ mod tests {
         settings.rule = LeakRule::Counter;
         settings.min = trace.leak_min;
         settings.max = trace.leak_max;
-        settings.leak_levels = trace.leak_levels;
-        settings.counter_timeout_bursts = trace.counter_timeout_bursts;
+        settings.leak_levels = trace.leak_levels as f32;
+        settings.counter_timeout_bursts = trace.counter_timeout_bursts as f32;
         settings.rate_ema_tau_bursts = 20.0;
         // Not used, as the area doesn't arm
         settings.arm_tau_bursts = Some(125.0);
@@ -611,20 +679,22 @@ mod tests {
             let area = leak_homeostat(&settings, 0.1).unwrap();
             let mut neuron = new_leak_state::<Legacy>(&area);
             step_leak_homeostat(&area, &homeostat_burst(&area, 1), &mut neuron, true);
-            assert_eq!(neuron.average.to_bits(), share, "time constant {tau}: {:#X}", neuron.average.to_bits());
+            let average = neuron.average.deref();
+            assert_eq!(average.to_bits(), share, "time constant {tau}: {:#X}", average.to_bits());
         }
         // The power only counts for an area that measures the rate of each neuron first
         let mut settings = defaults();
         settings.set_point = LeakSetPoint::PerNeuron;
         settings.rate_ema_tau_bursts = 20.0;
-        settings.arm_bursts = 37;
+        settings.arm_bursts = 37.0;
         settings.gain = 0.01;
         let area = leak_homeostat(&settings, 0.1).unwrap();
         let mut neuron = new_leak_state::<Legacy>(&area);
         for n in 0..60 {
             step_leak_homeostat(&area, &homeostat_burst(&area, n + 1), &mut neuron, n % 3 == 0);
         }
-        assert_eq!(neuron.drive.to_bits(), 0x3DAC_FACB, "leak: {:#X}", neuron.drive.to_bits());
+        let drive = neuron.drive.deref();
+        assert_eq!(drive.to_bits(), 0x3DAC_FACB, "leak: {:#X}", drive.to_bits());
     }
 
     /// The same area and firing on 1, 2 and 8 threads: every bit of every neuron is the same
@@ -634,8 +704,8 @@ mod tests {
         const BURSTS: usize = 150;
         let mut settings = defaults();
         settings.set_point = LeakSetPoint::PerNeuron;
-        settings.arm_bursts = 40;
-        settings.update_every_n_bursts = 3;
+        settings.arm_bursts = 40.0;
+        settings.update_every_n_bursts = 3.0;
         let area = leak_homeostat(&settings, 0.1).unwrap();
         // A cheap fixed pseudo-random firing record that differs per neuron and burst
         let fires = |neuron: usize, burst: usize| -> bool {
@@ -661,7 +731,7 @@ mod tests {
                     }
                 });
             }
-            state.iter().map(|n| [n.drive.to_bits(), n.average.to_bits()]).collect()
+            state.iter().map(|n| [n.drive.deref().to_bits(), n.average.deref().to_bits()]).collect()
         };
         let one = run_threads(1);
         assert_eq!(one, run_threads(2));
@@ -680,6 +750,32 @@ mod tests {
         assert_eq!(leak_charge(1.0, 0.0, 0.4, 5), 0.0);
         assert_eq!(leak_charge(-1.0, 0.0, 0.4, 1), -1.0);
         assert_eq!(leak_charge(1.0, 0.0, 0.25, 2), 0.5);
+    }
+
+    /// The kept count says of every burst what a count that never stops would say, also where it is brought down
+    #[test]
+    fn a_kept_burst_count_means_what_the_full_count_means() {
+        for (every, arm_bursts) in [(1.0, 1.0), (7.0, 1.0), (7.0, 500.0), (1_000.0, 3.0)] {
+            let mut settings = defaults();
+            settings.set_point = LeakSetPoint::PerNeuron;
+            settings.update_every_n_bursts = every;
+            settings.arm_bursts = arm_bursts;
+            let area = leak_homeostat(&settings, 0.1).unwrap();
+            for start in [0, u32::MAX - 10] {
+                let (mut kept, mut full) = (start, u64::from(start));
+                for _ in 0..3_000 {
+                    kept = count_leak_burst(&area, kept);
+                    full += 1;
+                    assert!(kept > 0);
+                    let (of_kept, of_full) = (homeostat_burst(&area, u64::from(kept)), homeostat_burst(&area, full));
+                    assert_eq!(
+                        (of_kept.step_due, of_kept.arming, of_kept.freezing),
+                        (of_full.step_due, of_full.arming, of_full.freezing),
+                        "every {every}, arming {arm_bursts}, burst {full}"
+                    );
+                }
+            }
+        }
     }
 }
 //endregion

@@ -115,6 +115,8 @@ fn add_legacy(engine: &mut Engine, neurons: usize) -> Area {
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: false,
+            constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+            homeostat: None,
         },
         cortical_internal: Default::default(),
         cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -122,9 +124,7 @@ fn add_legacy(engine: &mut Engine, neurons: usize) -> Area {
             firing_threshold_increment_y: zero,
             firing_threshold_increment_z: zero,
         },
-        neuron_internal: NMFeagiLegacyDataNeuronInternal {
-            refractory_countdown: Period::QUANT_ONE,
-        },
+        neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE),
     };
     add_area(
         engine,

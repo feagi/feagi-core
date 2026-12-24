@@ -1,7 +1,9 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
 use crate::basis::modulator::ModulatorID;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use feagi_basis::prelude::QuantizedDecimalTrait;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
@@ -25,8 +27,6 @@ where
     pub(crate) neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
     /// What a sensor or motor area is for. None for any other area
     pub(crate) unit_area: Option<UnitArea>,
-    /// The leak besides the leak share of the neuron model. None for an area that has only its share
-    pub(crate) leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     /// The modulators that act on it, in the order their effects are combined
     pub(crate) modulators: Vec<ModulatorID>,
     /// Whether visualizers draw it
@@ -47,7 +47,6 @@ where
         parent_id: BrainRegionID,
         neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
         unit_area: Option<UnitArea>,
-        leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
         modulators: Vec<ModulatorID>,
     ) -> Self {
         Self {
@@ -56,7 +55,6 @@ where
             parent_region: parent_id,
             neurogenesis,
             unit_area,
-            leak,
             modulators,
             visible: true,
             sub_group: None,
@@ -71,7 +69,11 @@ where
 
     /// The leak besides the leak share of the neuron model, if the area has one
     pub fn get_leak(&self) -> Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>> {
-        self.leak
+        let properties = self.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties();
+        let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = properties else { return None };
+        let constant_leak = properties.cortical_properties.constant_leak.quant_to_f32();
+        let homeostat = properties.cortical_properties.homeostat;
+        (constant_leak != 0.0 || homeostat.is_some()).then_some(LeakRegulationSettings { constant_leak, homeostat })
     }
 
     /// The twin that replays what a memory area saw here: same settings and layout, named `<name>_twin`, a quarter width to the right.
@@ -92,7 +94,6 @@ where
             if self.parent_region == root_region { memory_region } else { self.parent_region },
             self.neurogenesis.copy_neurogenesis_as_generator::<FIQ>(),
             None,
-            self.leak,
             Vec::new(),
         ))
     }
@@ -126,7 +127,6 @@ where
             .field("parent_region", &self.parent_region)
             .field("neurogenesis", &self.neurogenesis)
             .field("unit_area", &self.unit_area)
-            .field("leak", &self.leak)
             .field("modulators", &self.modulators)
             .field("visible", &self.visible)
             .field("sub_group", &self.sub_group)

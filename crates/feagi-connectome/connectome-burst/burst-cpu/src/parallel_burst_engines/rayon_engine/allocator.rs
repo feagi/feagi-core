@@ -26,7 +26,6 @@ use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, En
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::parallel_burst_engines::rayon_engine::leak_regulation;
 use feagi_basis::quantization::quantizable::{DecimalQuantizationLevel, QuantizedDecimalTrait};
 
 pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
@@ -352,15 +351,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
             NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
-            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => {
-                // Checked first, so nothing changes if the leak settings of the area refuse the new leak coefficient
-                let new_leak = p.cortical_properties.leak_coefficient.quant_to_f32();
-                data.leak_regulation.check_new_leak(edit.engine_cortical_index.quant_to_usize(), new_leak).map_err(|_| {
-                    ConnectomeEditError::GeneralEngineFailure("The leak coefficient does not fit the leak settings of the area", false)
-                })?;
-                self.set_cortical_properties(&edit.engine_cortical_index, p, data)
-                    .map(|()| leak_regulation::after_property_edit(data, &self.cortical_areas))
-            }
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(p)) => {
                 let temporal_depth = p.cortical_properties.temporal_depth;
@@ -461,11 +452,10 @@ mod reshaping {
         with_neurogenesis, RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
     use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
-    use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
     use connectome_basis::modulation::ModulatorListIndex;
     use burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
-        ConnectomeReshapeStepHandler, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
+        ConnectomeReshapeStepHandler, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
     };
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
     use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
@@ -534,7 +524,6 @@ mod reshaping {
                 model_cortical_quant_start: model.cortical_index,
                 neuron_model_quant_identifier: kind,
                 cortical_flags,
-                leak_regulation: LeakRegulationIndex::NONE,
                 modulation: ModulatorListIndex::NONE,
                 delayed_inputs: None,
                 first_group,
@@ -846,17 +835,6 @@ mod reshaping {
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<<ConnectomeReshapeStepModulationReplace<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
             crate::parallel_burst_engines::rayon_engine::modulation::replace(&self.cortical_areas, &self.axon_bundles, step, data)
-        }
-    }
-
-    /// Set the leak of an area. The settings, their checks and their changes are in `leak_regulation`
-    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepLeakRegulationSet<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
-        async fn handle_reshape(
-            &mut self,
-            step: ConnectomeReshapeStepLeakRegulationSet<FIQ>,
-            data: &mut RayonConnectome<FIQ>,
-        ) -> Result<<ConnectomeReshapeStepLeakRegulationSet<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-            crate::parallel_burst_engines::rayon_engine::leak_regulation::set(&self.cortical_areas, step, data)
         }
     }
 

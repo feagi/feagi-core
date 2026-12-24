@@ -31,7 +31,7 @@ type Moved = ConnectomeReshapeResultantVisualizationMoved<Fiq>;
 //region Resizing a brain made from a list
 
 /// What was taken off the resized areas, to be put back
-struct Detached {
+pub(super) struct Detached {
     /// Numbers of the links, in the order they are added again: by destination area, then by axon bundle index
     links: Vec<usize>,
     learned: Vec<ConnectomeReshapeStepLearnedMappingAdd<Fiq>>,
@@ -41,7 +41,7 @@ impl Brain {
     /// The step that gives area `id` this many neurons
     pub(super) fn resize_step(&self, id: usize, neurons: usize) -> ResizeStep {
         let placed = self.placed(id);
-        let cortical_area_neurogenesis = neurogenesis_of(placed.kind, neurons, placed.psp, placed.leak, self.chance);
+        let cortical_area_neurogenesis = neurogenesis_of(placed.kind, neurons, placed.psp, placed.leak, placed.homeostat, self.chance);
         ResizeStep { area: placed.area, cortical_area_neurogenesis }
     }
 
@@ -57,7 +57,7 @@ impl Brain {
 
     /// Takes off what is attached to the areas, in the reverse of the order it is added again, as the genome does, so that every axon bundle
     /// gets its index again. All inputs of a memory area that watches one of them go, so that they keep their order
-    fn detach_for_resize(&mut self, is_resized: impl Fn(usize) -> bool) -> Detached {
+    pub(super) fn detach_for_resize(&mut self, is_resized: impl Fn(usize) -> bool) -> Detached {
         let mut links: Vec<usize> = (0..self.links.len()).filter(|number| is_resized(self.links[*number].from) || is_resized(self.links[*number].to)).collect();
         links.sort_by_key(|number| (self.area(self.links[*number].to).quant_to_usize(), self.links[*number].bundle.quant_to_usize()));
         let bundles = links.iter().rev().map(|number| self.links[*number].bundle).collect();
@@ -99,7 +99,7 @@ impl Brain {
         self.inputs.iter().any(|(watching, source)| *watching == memory && is_resized(*source))
     }
 
-    fn attach_after_resize(
+    pub(super) fn attach_after_resize(
         &mut self,
         detached: Detached,
         is_resized: impl Fn(usize) -> bool,
@@ -680,11 +680,11 @@ fn within_five_percent(estimate: u64, real: u64, what: &str) {
 }
 
 fn try_add(brain: &mut Brain, id: usize, neurons: usize) -> Result<(), RemoveError> {
-    let step = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis_of(Kind::Relay, neurons, 1.0, 0.0, true) };
+    let step = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis_of(Kind::Relay, neurons, 1.0, 0.0, None, true) };
     let edit: ConnectomeEditEnum<Fiq> = step.into();
     match block_on_thread(brain.engine.run_connectome_edit(edit)) {
         Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added))) => {
-            brain.areas.push(Placed { id, area: added.new_cortical_index, neurons, kind: Kind::Relay, psp: 1.0, leak: 0.0 });
+            brain.areas.push(Placed { id, area: added.new_cortical_index, neurons, kind: Kind::Relay, psp: 1.0, leak: 0.0, homeostat: None });
             Ok(())
         }
         Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
@@ -1090,7 +1090,7 @@ fn the_new_spike_trains_of_a_resize_count_for_the_limit() {
 
 /// Neurons of an area that send their `psp`, as set by the area or by the neuron or as the potential it fires with
 fn neurogenesis_psp(neurons: usize, psp: f32, is_uniform: bool, uses_potential: bool) -> Neurogenesis {
-    let mut neurogenesis = neurogenesis_of(Kind::Relay, neurons, psp, 0.0, false);
+    let mut neurogenesis = neurogenesis_of(Kind::Relay, neurons, psp, 0.0, None, false);
     if let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))) = &mut neurogenesis {
         generator.universal_properties.is_psp_uniform = is_uniform;
         generator.universal_properties.is_psp_using_neuron_potential = uses_potential;
@@ -1105,7 +1105,7 @@ fn psp_brain(neurons: usize, psp: f32, is_uniform: bool, uses_potential: bool) -
     let mut brain = Brain::without_chance();
     brain.add(1, 2, Kind::Input, 2.5);
     let area = add_cortical_area(&mut brain.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis_psp(neurons, psp, is_uniform, uses_potential) });
-    brain.areas.push(Placed { id: 2, area, neurons, kind: Kind::Relay, psp, leak: 0.0 });
+    brain.areas.push(Placed { id: 2, area, neurons, kind: Kind::Relay, psp, leak: 0.0, homeostat: None });
     brain.add_leaking(3, 2, Kind::Relay, 1.0, 0.1);
     brain.link(1, 2);
     brain.link(2, 3);
@@ -1292,24 +1292,6 @@ fn a_resized_area_gets_spike_trains_again_even_if_no_connection_asks_for_them() 
         assert_eq!(trains.len(), neurons);
         assert!(trains.iter().all(|words| words.len() == 2 && words.iter().all(|word| *word == 0)), "silent: {trains:?}");
     }
-}
-
-/// The leak settings of an area stay when it is resized, so they have to accept the leak coefficient that comes with the new neurons
-#[test]
-fn a_leak_that_the_settings_of_the_area_refuse_changes_nothing() {
-    let mut brain = world(false, false);
-    brain.run(30);
-    let position = brain.areas.iter().position(|placed| placed.id == id::HOMEOSTAT_BEFORE).unwrap();
-    let base = brain.areas[position].leak;
-    brain.areas[position].leak = f32::INFINITY;
-    brain.detach_for_resize(|area| area == id::HOMEOSTAT_BEFORE);
-    let step = brain.resize_step(id::HOMEOSTAT_BEFORE, 5);
-    let error = same_after_refusal(&mut brain, step, "leak");
-    assert!(matches!(error, ConnectomeReshapeError::LeakRegulationRefused(_)), "{error}");
-    brain.areas[position].leak = base;
-    let step = brain.resize_step(id::HOMEOSTAT_BEFORE, 5);
-    brain.try_resize_detached(step, id::HOMEOSTAT_BEFORE, 5).unwrap();
-    brain.check_integrity();
 }
 
 /// The words a new window is packed into grow with the source. 4 neurons take one word, 200 take seven

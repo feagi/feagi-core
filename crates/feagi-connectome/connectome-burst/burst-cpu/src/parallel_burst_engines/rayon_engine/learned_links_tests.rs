@@ -110,6 +110,7 @@ pub(super) fn add_memory_with(brain: &mut Brain, id: usize, spec: MemorySpec) {
         kind: Kind::Memory,
         psp: spec.psp,
         leak: 0.0,
+        homeostat: None,
     });
 }
 

@@ -279,9 +279,15 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod tests {
     use super::*;
+    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
     use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 
     type Error = ConnectomeReshapeError<FeagiIndexQuantizationLegacy>;
+
+    #[test]
+    fn a_legacy_neuron_takes_45_bytes_with_its_leak_state() {
+        assert_eq!(bytes_per_neuron::<FeagiIndexQuantizationLegacy, NMFeagiLegacyQuantStandard32Bit>(), 45);
+    }
 
     #[test]
     fn a_sum_that_overflows_is_refused_with_the_largest_number() {

@@ -37,7 +37,7 @@ where
         _layout: &NeuronLayoutOf<FIQ, NM>,
         _internal_neuron_data: &NM::NeuronDataInternal,
     ) -> NM::NeuronDataScratch {
-        NM::NeuronDataScratch::default() // no fields
+        NM::NeuronDataScratch::default() // the leak state starts from nothing
     }
 
     /// The variance the model's cortical variance gives the neuron

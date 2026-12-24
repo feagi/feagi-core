@@ -15,11 +15,10 @@ use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 type Neurogenesis<FIQ> = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
@@ -86,13 +85,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if details.neuron_model != kind {
             return Err(ConnectomeReshapeError::ResizeOtherNeuronModel(area));
         }
-        // The leak settings of the area stay, so they have to accept a leak coefficient that comes with the new neurons
-        if let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(neurogenesis)) = &neurogenesis {
-            let leak = properties_of(neurogenesis).leak_coefficient;
-            data.leak_regulation
-                .check_new_leak(area.quant_to_usize(), leak.quant_to_f32())
-                .map_err(ConnectomeReshapeError::LeakRegulationRefused)?;
-        }
         let old_neurons = number_neurons(details);
         let (new_neurons, neuron_bytes, model_bursts) = with_neurogenesis!(&neurogenesis, neurogenesis, NM => {
             let layout = checked_layout(neurogenesis).ok_or(ConnectomeReshapeError::ResizeInvalidNeurogenesis(area))?;
@@ -132,8 +124,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if spike_bursts > 0 {
             data.firing.keep_spike_trains(area, new_neurons, spike_bursts);
         }
-        // The leak settings stay, the homeostat starts over
-        crate::parallel_burst_engines::rayon_engine::leak_regulation::restart_area(data, &self.cortical_areas, area.quant_to_usize());
         // Nothing is on its way to the new neurons. What the area sent stays in the rings of the areas it sent to, and arrives as usual
         data.drop_delayed_inputs_of(area);
 

@@ -12,7 +12,6 @@ use super::memory::{
     RayonMemorySource, RayonMemoryVector,
 };
 use super::modulation::RayonModulation;
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
@@ -111,7 +110,6 @@ where
         model_cortical_quant_start: QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(0),
         neuron_model_quant_identifier: NMKind::FeagiLegacyMemory(kind),
         cortical_flags: Default::default(),
-        leak_regulation: LeakRegulationIndex::NONE,
         modulation: ModulatorListIndex::NONE,
         first_group: NeuronGroupIndex::quant_from_usize_unchecked(area),
         visualization_start: None,

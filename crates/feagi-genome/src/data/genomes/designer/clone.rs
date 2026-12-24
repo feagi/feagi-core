@@ -97,7 +97,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             area.parent_region,
             area.neurogenesis.copy_neurogenesis_as_generator(),
             None,
-            area.leak,
             area.modulators.clone(),
         );
         copy.visible = area.visible;

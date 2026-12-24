@@ -1238,6 +1238,10 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     check_cortical_area_changes(graph, cortical_id, changes).await?;
     let size = check_requested_size(graph, cortical_id, changes).await?;
     let mut properties = edited_neural_properties(graph, cortical_id, changes)?;
+    // The leak besides the share goes with the other properties of the model
+    if let Some(leak) = requested_leak(graph, cortical_id, changes)? {
+        properties = Some(with_leak(graph, cortical_id, properties, leak).ok_or(Error::UnsupportedNeuronModel)?);
+    }
     let with_the_size = match &size {
         Some((_, ResizeNeeded::Neurons(_))) => properties.take(),
         Some((_, ResizeNeeded::Nothing | ResizeNeeded::ChannelsOnly(_))) | None => None,
@@ -1259,9 +1263,6 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
             .resize_cortical_area(cortical_id, dimensions, channels, changes.neurons_per_voxel, with_the_size, resize_memories(changes.forget_memories))
             .await
             .map_err(resize_error)?;
-    }
-    if let Some(leak) = requested_leak(graph, cortical_id, changes)? {
-        graph.set_editable_leak(cortical_id, leak).await.map_err(|_| Error::ConnectomeEditFailed)?;
     }
     let hold = requested_hold(graph, cortical_id, changes)?;
     if let Some(modulators) = requested_modulators(graph, changes)? {
@@ -1574,6 +1575,23 @@ fn requested_leak<FIQ: FeagiIndexQuantization>(
     LeakRegulationSettings { constant_leak, homeostat }.check(leak_share).map_err(|_| Error::InvalidInput)?;
     let wanted = (homeostat.is_some() || constant_leak != 0.0).then_some(LeakRegulationSettings { constant_leak, homeostat });
     Ok((wanted != now).then_some(wanted))
+}
+
+/// The properties an area of the legacy model gets with this leak, over those already changed. None for another model
+fn with_leak<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changed: Option<NMEnum<NMCorticalPropertiesTag>>,
+    leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
+) -> Option<NMEnum<NMCorticalPropertiesTag>> {
+    let mut properties = match changed {
+        Some(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties))) => properties,
+        Some(_) => return None,
+        None => legacy_properties(graph, cortical_id)?,
+    };
+    properties.cortical_properties.constant_leak = CorticalAreaNeuronPotential::new(leak.map_or(0.0, |leak| leak.constant_leak));
+    properties.cortical_properties.homeostat = leak.and_then(|leak| leak.homeostat);
+    Some(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)))
 }
 
 /// The unit area with the asked hold of the last frame. None if nothing changes

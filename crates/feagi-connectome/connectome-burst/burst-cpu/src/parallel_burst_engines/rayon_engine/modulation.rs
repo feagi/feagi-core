@@ -230,12 +230,6 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         modulators.push(Modulator { settings: *settings, state, driver, graded_start });
         signals.push(ModulatorSignal { kind: settings.kind(), signal });
     }
-    // Those with a modulator of their leak leak like an area with leak settings
-    let is_of_leak = |modulator: &ModulatorIndex<_>| {
-        matches!(step.modulators[modulator.quant_to_usize()].settings.kind(), ModulatorKind::Leak | ModulatorKind::ConstantLeak)
-    };
-    let lists_one = |list: usize| step.lists[list - 1].iter().any(is_of_leak);
-    let leaks_modulated = step.areas.iter().filter(|(_, list)| lists_one(list.quant_to_usize())).map(|(area, _)| area.quant_to_usize()).collect();
 
     data.modulation = RayonModulation {
         modulators,
@@ -263,7 +257,6 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
     for (place, target) in learned_places.into_iter().zip(&step.learned_mappings) {
         data.learned_mappings.mappings[place].modulation = target.list;
     }
-    super::leak_regulation::set_modulated_areas(areas, leaks_modulated, data);
     //endregion
     Ok(ConnectomeReshapeResultantModulationReplace)
 }
@@ -295,14 +288,13 @@ impl RayonModulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulator_dynamics::{LeakModulation, MappingModulation};
+    use crate::modulator_dynamics::MappingModulation;
 
     #[test]
     fn list_zero_is_no_modulators() {
         let modulation = RayonModulation::default();
         let levels = modulation.levels();
         assert_eq!(levels.mapping(ModulatorListIndex::<u32>::NONE), MappingModulation::NONE);
-        assert_eq!(levels.leak(ModulatorListIndex::<u32>::NONE), LeakModulation::NONE);
         assert_eq!(levels.list(ModulatorListIndex::<u32>::NONE).signals().count(), 0);
     }
 

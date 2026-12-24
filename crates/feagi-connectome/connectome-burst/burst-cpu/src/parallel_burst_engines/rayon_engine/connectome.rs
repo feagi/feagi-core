@@ -9,10 +9,8 @@ use crate::synapse_cpu_parallel_dynamics::plasticity::{
 use super::measurements::BurstMeasurements;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
 use burst_basis::connectome_editing::EngineConnectomeData;
-use super::leak_regulation::RayonLeakRegulation;
 use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::LeakRegulationIndex;
 use connectome_basis::modulation::ModulatorListIndex;
 use crate::modulator_dynamics::{ModulatedStrength, ModulatorList};
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
@@ -73,8 +71,6 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
     pub phase_3_visualization: RayonPhase3Visualization<FIQ>,
     /// The modulators and their signals, written only by the phase of the modulators
     pub modulation: RayonModulation,
-    /// The areas whose leak is not just a fixed share, and the state of their homeostats
-    pub leak_regulation: RayonLeakRegulation,
     pub phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics<FIQ>,
     pub phase_5_synapse_dynamics: RayonPhase5SynapseDynamics<FIQ>,
     pub phase_6_consolidator_dynamics: RayonPhase6Consolidator<FIQ>,
@@ -112,7 +108,6 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
                 change_counter: VisualizationStructureChangeCounter(0),
             },
             modulation: RayonModulation::default(),
-            leak_regulation: RayonLeakRegulation::default(),
             phase_4_axon_bundle_dynamics: RayonPhase4AxonBundleDynamics { axon_bundle_indexes_dynamics: QuantIndexedVector::default() },
             phase_5_synapse_dynamics: RayonPhase5SynapseDynamics { synapses: QuantIndexedVector::default() },
             phase_6_consolidator_dynamics: RayonPhase6Consolidator { neuron_inputs: QuantIndexedVector::default() },
@@ -571,11 +566,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             .run_phase_2c(&self.phase_2_neuron_dynamics.neuron_flags, &self.neuron_model_data);
     }
 
-    /// Counts the burst for the leaks that regulate themselves. Must run before the consolidation, where those neurons leak
-    pub(super) fn burst_phase_leak_count(&mut self) {
-        self.leak_regulation.count_burst();
-    }
-
     /// What the drivers of modulators did in this burst becomes the signals everything reads from the next one on. Must
     /// run after the synapses and the consolidation, which still read those of the burst before
     pub(super) fn burst_phase_modulators(&mut self) {
@@ -900,7 +890,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         self.apply_neuron_input_sum::<NM>(neuron_index, area, input_sum, is_getting_input);
     }
 
-    /// Finishes a neuron's input sum: clears a fired charge, applies regulated leak and negative sum rule, adds to charge, reports input.
+    /// Finishes a neuron's input sum: clears a fired charge, applies the negative sum rule, adds to charge, reports input.
     /// MUST be called exactly once per neuron and burst, also with no input, and not for the same neuron in parallel.
     fn apply_neuron_input_sum<NM>(
         &self,
@@ -926,12 +916,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             let cortical = NM::cortical_data(&self.cortical_model_data).get(area.model_cortical_quant_start).unwrap();
             <CPUParallelNeuronDynamics<FIQ, NM::QuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::is_lowered_by_negative_input(&cortical.properties)
         };
-        if area.leak_regulation != LeakRegulationIndex::NONE {
-            // Its homeostat takes in whether it fired, so it leaks here and not at the end of its own step
-            let local_index = area.engine_neuron_index_to_local_index(neuron_index).quant_to_usize();
-            let modulation = self.modulation.levels().leak(area.modulation);
-            self.leak_regulation.leak(area.leak_regulation, local_index, flags.scratch_is_firing(), &modulation, potential);
-        }
         if takes_input {
             *potential += input_sum;
         }
@@ -1143,8 +1127,6 @@ pub struct RayonTableCorticalElement<FIQ: FeagiIndexQuantization> {
     pub model_cortical_quant_start: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub neuron_model_quant_identifier: NMKind,
     pub cortical_flags: CorticalAreaUbiquitousFlags,
-    /// Set if the leak of the area is not just a fixed share. Its neurons then leak in phase 6, and not in phase 2
-    pub leak_regulation: LeakRegulationIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// Which list of modulators the area uses, for its neurons or as a memory area. `NONE` for no modulators
     pub modulation: ModulatorListIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// The first of its groups of neurons in the firing phase
@@ -1605,6 +1587,7 @@ macro_rules! impl_rayon_neuron_model {
                         $spike_train_bursts(cortical_properties)
                     }
                 )?
+
             }
         )*
     };

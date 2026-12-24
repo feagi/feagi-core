@@ -524,6 +524,8 @@ pub mod interconnect {
                         consecutive_fire_count_max: 0,
                         snooze_period: Period::QUANT_ZERO,
                         is_accumulating_charge: true,
+                        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+                        homeostat: None,
                     },
                     cortical_internal: Default::default(),
                     cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -531,9 +533,7 @@ pub mod interconnect {
                         firing_threshold_increment_y: CorticalAreaNeuronPotential::QUANT_ZERO,
                         firing_threshold_increment_z: CorticalAreaNeuronPotential::QUANT_ZERO,
                     },
-                    neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                        refractory_countdown: Period::QUANT_ONE,
-                    }
+                    neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE)
                 }
             }
 

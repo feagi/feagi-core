@@ -20,7 +20,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     LEARNED_SYNAPSES_REPLY_CAPACITY,
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
 };
@@ -41,8 +41,6 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{Connecti
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
@@ -481,7 +479,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::DriverWithoutModulator(cortical_id));
         }
 
-        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None, None, Vec::new());
+        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None, Vec::new());
         let edit_paused = self.edit_will_pause();
         // A connectome that may be corrupted stays paused
         let inserted = self.insert_cortical_area(cortical_id, area).await;
@@ -516,11 +514,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
         let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
         self.visualization_change_counter = added.visualization_change_counter;
-        // Reported once the area is in the genome, which the connectome has it in by now
-        let leak_set = match new_area.leak {
-            Some(settings) => self.set_leak_in_connectome(added.new_cortical_index, settings).await,
-            None => Ok(()),
-        };
 
         let parent_region_id = new_area.parent_region.clone();
         let context = CorticalAreaDesignerContext {
@@ -533,7 +526,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.cortical_areas.insert(
             this_id.clone(),
             {
-                let mut area = CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.leak, new_area.modulators);
+                let mut area = CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.modulators);
                 area.visible = new_area.visible;
                 area.sub_group = new_area.sub_group;
                 (area, context)
@@ -543,12 +536,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if &parent_region_id == &self.root_brain_region.0.hierarchy.root_id {
             // TODO validity space check
             self.root_brain_region.1.contained_cortical_areas.insert(this_id);
-            return leak_set
+            return Ok(())
         }
         if let Some(parent_region) = self.inner_brain_regions.get_mut(&parent_region_id) {
             // TODO validity space check
             parent_region.1.contained_cortical_areas.insert(this_id.clone());
-            return leak_set
+            return Ok(())
         }
         panic!("Tried to insert area with invalid parent")
 
@@ -564,50 +557,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
-    }
-
-    /// Sets the leak of an area in only the connectome
-    async fn set_leak_in_connectome(
-        &mut self,
-        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        settings: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>,
-    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        let set = ConnectomeReshapeStepLeakRegulationSet { area, settings: Some(settings) };
-        match self.request_edit(set.into()).await? {
-            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LeakRegulationSet(_)) => Ok(()),
-            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-        }
-    }
-
-    /// Sets or takes away the leak of an area besides its leak share, in the connectome then the genome, then resumes the
-    /// connectome. The caller has checked the settings. The genome is unchanged on an error
-    pub(crate) async fn set_editable_leak(
-        &mut self,
-        cortical_id: &CorticalIdentifier,
-        leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
-    ) -> Result<(), SetCorticalPropertiesError<FIQ>> {
-        if self.is_engine_damaged {
-            return Err(GenomeConnectomeEditError::EngineDamaged.into());
-        }
-        let Some((_, context)) = self.cortical_areas.get(cortical_id) else {
-            return Err(SetCorticalPropertiesError::CorticalAreaNotFound(*cortical_id));
-        };
-        let set = ConnectomeReshapeStepLeakRegulationSet { area: context.cortical_area_index, settings: leak };
-        let edit_paused = self.edit_will_pause();
-        let result = match self.request_edit(set.into()).await {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LeakRegulationSet(_))) => Ok(()),
-            Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-            Err(error) => Err(error),
-        };
-        if result.is_ok() {
-            if let Some((area, _)) = self.cortical_areas.get_mut(cortical_id) {
-                area.leak = leak;
-            }
-        }
-        let resumed = self.resume_after_edit(edit_paused).await;
-        result.map_err(GenomeConnectomeEditError::from)?;
-        resumed.map_err(GenomeConnectomeEditError::from)?;
-        Ok(())
     }
 
     /// Copies everything that can be edited at the cortical level of a cortical area

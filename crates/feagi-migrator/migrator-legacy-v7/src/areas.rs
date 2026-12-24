@@ -378,6 +378,8 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
                 consecutive_fire_count_max: model.consecutive_fire_count_max,
                 snooze_period: Period::new(model.snooze_period),
                 is_accumulating_charge: model.is_accumulating_charge,
+                constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+                homeostat: None,
             },
             cortical_internal: Default::default(),
             cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -385,9 +387,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
                 firing_threshold_increment_y: CorticalAreaNeuronPotential::new(model.firing_threshold_increment[1]),
                 firing_threshold_increment_z: CorticalAreaNeuronPotential::new(model.firing_threshold_increment[2]),
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::new(START_REFRACTORY_COUNTDOWN),
-            },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::new(START_REFRACTORY_COUNTDOWN)),
         };
         let settings = AreaSettings {
             cortical_level_psp: psp,

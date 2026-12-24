@@ -306,7 +306,6 @@ fn a_watched_area_can_always_be_deleted_and_its_modulators_stay_silent() {
             rig.designer.cortical_areas[&it.held].0.parent_region,
             one_neuron(1.0),
             None,
-            None,
             Vec::new(),
         );
         block_on_thread(rig.designer.insert_cortical_area(it.clock, area)).unwrap();
