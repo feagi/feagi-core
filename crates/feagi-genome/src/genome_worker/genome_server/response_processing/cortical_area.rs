@@ -15,7 +15,7 @@ use crate::data::genomes::designer::{
     ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
 };
 use super::old_leak::changed_homeostat;
-use crate::genome_worker::genome_server::requests::unread::{SentBack, Unread, UnknownKeys};
+use crate::genome_worker::genome_server::requests::unread::Unread;
 use crate::genome_worker::genome_server::requests::unit_codes;
 use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationSettings};
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
@@ -883,13 +883,6 @@ fn parameter_schema<FIQ: FeagiIndexQuantization>(
     Ok(ReadParameterSchemaFeagiRequestMessageResponse { cortical_id: Some(id.clone()), area_group: Some(area_group), categories, parameters })
 }
 
-fn eviction_word(eviction: LongTermEviction) -> &'static str {
-    match eviction {
-        LongTermEviction::LeastRecentlyUsed => "lru",
-        LongTermEviction::Never => "none",
-    }
-}
-
 /// What reading the area gives for a parameter. Not known if the area has none
 fn current_value(area: &CorticalAreaInfo, key: &str) -> AreaParameterValue {
     use AreaParameterValue::{Decimal, Flag, NotKnown, Text, Triple, Whole, WholePair, WholeTriple};
@@ -911,7 +904,12 @@ fn current_value(area: &CorticalAreaInfo, key: &str) -> AreaParameterValue {
         "neuron_longterm_mem_threshold" => whole(area.neuron_longterm_mem_threshold),
         "temporal_depth" => area.temporal_depth.map_or(NotKnown, whole),
         "memory_neuron_cap" => area.memory_neuron_cap.map_or(NotKnown, whole),
-        "ltm_eviction" => area.ltm_eviction.map_or(NotKnown, |eviction| Text(eviction_word(eviction).to_string())),
+        "ltm_eviction" => area.ltm_eviction.map_or(NotKnown, |eviction| {
+            Text(match eviction {
+                LongTermEviction::LeastRecentlyUsed => "lru".to_string(),
+                LongTermEviction::Never => "none".to_string(),
+            })
+        }),
         "neuron_fire_threshold" => Decimal(area.neuron_fire_threshold),
         "neuron_fire_threshold_increment" => Triple(area.neuron_fire_threshold_increment),
         "neuron_firing_threshold_limit" => Decimal(area.neuron_firing_threshold_limit),
@@ -1021,115 +1019,16 @@ const KEYS_NOT_OF_MEMORY_AREAS: [&str; 12] = [
     "neuron_degeneracy_coefficient",
 ];
 
-/// What `changes` asks of a key that not every kind of area has, as [`current_value`] writes it. None if it asks nothing
-fn asked_value(changes: &CorticalAreaChanges, key: &str) -> Option<AreaParameterValue> {
-    use AreaParameterValue::{Decimal, Flag, Text, Triple, Whole};
-    let whole = |value: u32| Whole(value.into());
-    match key {
-        "neuron_init_lifespan" => changes.neuron_init_lifespan.map(whole),
-        "neuron_lifespan_growth_rate" => changes.neuron_lifespan_growth_rate.map(|rate| Decimal(rate.into())),
-        "neuron_longterm_mem_threshold" => changes.neuron_longterm_mem_threshold.map(whole),
-        "temporal_depth" => changes.temporal_depth.map(whole),
-        "memory_neuron_cap" => changes.memory_neuron_cap.map(whole),
-        "ltm_eviction" => changes.ltm_eviction.map(|eviction| Text(eviction_word(eviction).to_string())),
-        "firing_threshold_increment_x" => changes.firing_threshold_increment_x.map(Decimal),
-        "firing_threshold_increment_y" => changes.firing_threshold_increment_y.map(Decimal),
-        "firing_threshold_increment_z" => changes.firing_threshold_increment_z.map(Decimal),
-        "neuron_constant_leak" => changes.neuron_constant_leak.map(Decimal),
-        // No area is read with such a block, so whatever it holds is not what the area has
-        "rate_modulated_leak" => changes.rate_modulated_leak.as_ref().and_then(Option::as_ref).map(|_| Flag(true)),
-        "neuron_fire_threshold_increment" => changes.neuron_fire_threshold_increment.map(Triple),
-        "neuron_leak_coefficient" => changes.neuron_leak_coefficient.map(Decimal),
-        "neuron_leak_variability" => changes.neuron_leak_variability.map(Decimal),
-        "neuron_mp_charge_accumulation" => changes.neuron_mp_charge_accumulation.map(Flag),
-        "neuron_excitability" => changes.neuron_excitability.map(Decimal),
-        "neuron_post_synaptic_potential_max" => changes.neuron_post_synaptic_potential_max.map(Decimal),
-        "neuron_degeneracy_coefficient" => changes.neuron_degeneracy_coefficient.map(Decimal),
-        _ => None,
-    }
-}
-
-/// The read only keys that are not as the area has them
-fn changed_read_only_keys(sent: &ReadOnlyKeys, area: &CorticalAreaInfo) -> Vec<&'static str> {
-    fn check<T>(changed: &mut Vec<&'static str>, key: &'static str, sent: &Option<SentBack<T>>, is_held: impl FnOnce(&T) -> bool) {
-        let differs = match sent {
-            None => false,
-            Some(SentBack::Readable(value)) => !is_held(value),
-            Some(SentBack::Other(_)) => true,
-        };
-        if differs {
-            changed.push(key);
-        }
-    }
-    fn text(now: &Option<String>, sent: &String) -> bool {
-        now.as_ref() == Some(sent)
-    }
-    fn number(now: Option<impl Into<f64>>, sent: &f64) -> bool {
-        now.map(Into::into) == Some(*sent)
-    }
-    let mut changed = Vec::new();
-    let keys = &mut changed;
-    check(keys, "cortical_id", &sent.cortical_id, |id| id.as_str() == area.cortical_id.as_str());
-    check(keys, "cortical_id_s", &sent.cortical_id_s, |id| *id == area.cortical_id_s);
-    check(keys, "cortical_idx", &sent.cortical_idx, |index| *index == f64::from(area.cortical_idx));
-    check(keys, "area_type", &sent.area_type, |word| *word == area.area_type);
-    check(keys, "cortical_group", &sent.cortical_group, |word| *word == area.cortical_group);
-    check(keys, "cortical_type", &sent.cortical_type, |word| *word == area.cortical_type);
-    check(keys, "neuron_count", &sent.neuron_count, |count| *count == area.neuron_count as f64);
-    check(keys, "synapse_count", &sent.synapse_count, |count| *count == area.synapse_count as f64);
-    check(keys, "incoming_synapse_count", &sent.incoming_synapse_count, |count| *count == area.incoming_synapse_count as f64);
-    check(keys, "outgoing_synapse_count", &sent.outgoing_synapse_count, |count| *count == area.outgoing_synapse_count as f64);
-    check(keys, "neuron_plasticity_constant", &sent.neuron_plasticity_constant, |constant| *constant == area.neuron_plasticity_constant);
-    check(keys, "neuron_burst_engine_active", &sent.neuron_burst_engine_active, |active| *active == area.neuron_burst_engine_active);
-    check(keys, "mp_learning_enabled", &sent.mp_learning_enabled, |enabled| Some(*enabled) == area.mp_learning_enabled);
-    check(keys, "mp_change_mode", &sent.mp_change_mode, |mode| {
-        area.mp_change_mode.is_some_and(|now| match now {
-            MembraneChangeMode::Never => mode == "none",
-        })
-    });
-    check(keys, "properties", &sent.properties, |properties| properties.is_held(&area.properties));
-    check(keys, "cortical_subtype", &sent.cortical_subtype, |word| text(&area.cortical_subtype, word));
-    check(keys, "encoding_type", &sent.encoding_type, |word| text(&area.encoding_type, word));
-    check(keys, "encoding_format", &sent.encoding_format, |word| text(&area.encoding_format, word));
-    check(keys, "unit_id", &sent.unit_id, |id| number(area.unit_id, id));
-    check(keys, "subunit_id", &sent.subunit_id, |id| number(area.subunit_id, id));
-    check(keys, "coding_signage", &sent.coding_signage, |word| text(&area.coding_signage, word));
-    check(keys, "coding_behavior", &sent.coding_behavior, |word| text(&area.coding_behavior, word));
-    check(keys, "coding_type", &sent.coding_type, |word| text(&area.coding_type, word));
-    check(keys, "coding_options", &sent.coding_options, |options| {
-        area.coding_options.as_ref() == Some(options)
-    });
-    check(keys, "parent_region_id", &sent.parent_region_id, |id| text(&area.parent_region_id, id));
-    check(keys, "visualization_voxel_granularity", &sent.visualization_voxel_granularity, |size| {
-        area.visualization_voxel_granularity.map(|now| now.map(f64::from)) == Some(*size)
-    });
-    changed
-}
-
-/// The keys that are not known and ask for something
-fn given_keys(unknown: &UnknownKeys) -> impl Iterator<Item = &str> {
-    unknown
-        .0
-        .iter()
-        .filter(|(_, value)| **value == Unread::Given)
-        .map(|(key, _)| key.as_str())
-}
-
-/// Refuses keys that can't be changed, naming them: `unknown`, those of `read_only` that the area has otherwise, and those of `changes`
-/// that this kind of area doesn't have, unless they repeat what reading the area gives
+/// Refuses keys that can't be changed, naming them: `others`, and those of `changes` that this kind of area doesn't have. Programs send some
+/// along that ask for nothing: those that are null, and those that repeat what reading the area gives
 fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
-    read_only: &ReadOnlyKeys,
-    unknown: impl Iterator<Item = &'a str>,
+    others: impl Iterator<Item = (&'a String, &'a serde_json::Value)>,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
-    let foreign: &[&str] = if memory_properties(graph, cortical_id).is_some() {
-        &KEYS_NOT_OF_MEMORY_AREAS
-    } else {
-        &MEMORY_AREA_KEYS
-    };
+    let foreign: &[&str] = if memory_properties(graph, cortical_id).is_some() { &KEYS_NOT_OF_MEMORY_AREAS } else { &MEMORY_AREA_KEYS };
     let is_sensor = graph
         .get_cortical_area(cortical_id)
         .and_then(|(area, _)| area.get_unit_area())
@@ -1139,16 +1038,22 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
         .rate_modulated_leak
         .iter()
         .flatten()
-        .flat_map(|block| given_keys(&block.others))
-        .map(|key| format!("rate_modulated_leak.{key}"))
+        .flat_map(|block| &block.others.0)
+        .filter(|(_, value)| **value == Unread::Given)
+        .map(|(key, _)| format!("rate_modulated_leak.{key}"))
         .collect();
-    let mut names: Vec<&str> = unknown.collect();
-    let asked: Vec<(&str, AreaParameterValue)> = foreign.iter().filter_map(|key| Some((*key, asked_value(changes, key)?))).collect();
-    if !asked.is_empty() || !read_only.asks_nothing() {
-        let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
-        names.extend(asked.into_iter().filter(|(key, value)| current_value(&area, key) != *value).map(|(key, _)| key));
-        names.extend(changed_read_only_keys(read_only, &area));
+    let changes = serde_json::to_value(changes).map_err(|_| Error::InvalidInput)?;
+    // Which agent asks changes nothing: an area in use doesn't move, whoever asks
+    let mut asked: Vec<(&String, &serde_json::Value)> = others.filter(|(key, _)| key.as_str() != "requester_agent_id").collect();
+    asked.extend(changes.as_object().into_iter().flatten().filter(|(key, _)| foreign.contains(&key.as_str())));
+    asked.retain(|(_, value)| !value.is_null());
+    if asked.is_empty() && !not_sensor && unknown_of_leak.is_empty() {
+        return Ok(());
     }
+    let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
+    let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
+    asked.retain(|(key, value)| !area.get(key.as_str()).is_some_and(|now| is_same_value(now, value)));
+    let mut names: Vec<&str> = asked.iter().map(|(key, _)| key.as_str()).collect();
     if not_sensor {
         names.push("sensory_hold_last_frame");
     }
@@ -1158,6 +1063,16 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
     }
     names.sort_unstable();
     Err(Error::FieldsNotSupported(field_names(&names)))
+}
+
+/// If two JSON values are the same, where 1 is the same as 1.0. The Brain Visualizer writes every number as a fraction
+fn is_same_value(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same_value(a, b)),
+        (a, b) => a == b,
+    }
 }
 
 /// The names separated by commas. Those that don't fit are counted at the end
@@ -1392,7 +1307,7 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
     edit: &CorticalAreaEdit,
 ) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
-    refuse_other_fields(graph, &cortical_id, &edit.changes, &edit.read_only, given_keys(&edit.unknown))?;
+    refuse_other_fields(graph, &cortical_id, &edit.changes, edit.others.iter())?;
     if let Some(group) = edit.changes.group_id {
         // All else is checked first, so that a refusal leaves the area where it is
         check_cortical_area_changes(graph, &cortical_id, &edit.changes).await?;
@@ -1426,18 +1341,14 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
     let mut moves: Vec<(CorticalIdentifier, u16)> = Vec::new();
     for id in &edit.cortical_id_list {
         let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
-        let shared_others = edit
-            .per_area_changes
-            .iter()
-            .filter(|(key, value)| !value.is_null() && !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()))
-            .map(|(key, _)| key.as_str());
-        refuse_other_fields(graph, &cortical_id, &edit.shared_changes, &edit.read_only, shared_others)?;
+        let shared_others = edit.per_area_changes.iter().filter(|(key, _)| !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()));
+        refuse_other_fields(graph, &cortical_id, &edit.shared_changes, shared_others)?;
         let mut group = edit.shared_changes.group_id;
         edits.push((cortical_id, edit.shared_changes.clone()));
         // After the shared changes, so that these override them
         if let Some(changes) = edit.per_area_changes.get(id.as_str()) {
             let own: OwnCorticalAreaChanges = serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?;
-            refuse_other_fields(graph, &cortical_id, &own.changes, &own.read_only, given_keys(&own.unknown))?;
+            refuse_other_fields(graph, &cortical_id, &own.changes, own.others.iter())?;
             group = own.changes.group_id.or(group);
             edits.push((cortical_id, own.changes));
         }
@@ -1855,7 +1766,7 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
 /// The texts an area of a unit can have for each part of its coding. Only the sign it has now is given, as a sign can't be chosen
 fn coding_options(unit_area: &UnitArea) -> CorticalIOCodingOptions {
     let codings = unit_codes::codings_of_area(unit_area.unit(), usize::from(unit_area.area()));
-    let mut options = CorticalIOCodingOptions { signage_options: Vec::new(), behavior_options: Vec::new(), coding_type_options: Vec::new(), unknown: Default::default() };
+    let mut options = CorticalIOCodingOptions { signage_options: Vec::new(), behavior_options: Vec::new(), coding_type_options: Vec::new() };
     let add = |texts: &mut Vec<String>, text: &str| {
         if !texts.iter().any(|other| other == text) {
             texts.push(text.to_string());
