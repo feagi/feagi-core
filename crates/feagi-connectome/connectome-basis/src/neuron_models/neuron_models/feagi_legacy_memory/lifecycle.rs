@@ -1,7 +1,9 @@
 //! What is kept of a memory neuron and of its area. Each burst engine has the rules of their life
 use crate::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use crate::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryTrait};
-use feagi_basis::quantization::quantizable::{DataValueQuantizationError, QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use feagi_basis::quantization::quantizable::{
+    DataValueQuantizationError, QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait,
+};
 use serde::{Deserialize, Serialize};
 
 /// A lifespan, a growth or a long-term threshold at the quantization of `To`. An error if it is above what `To` counts exactly
@@ -117,15 +119,15 @@ pub struct MemorySettings<NM: NMFeagiLegacyMemoryTrait> {
 /// Counters of an area, next to the slots. Everything but the totals could be found from the slots (see `rebuild`), but a rebuild doesn't
 /// know the clock or the birth numbers. The totals stop at the highest value instead of starting over
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryCounters {
+pub struct MemoryCounters<Count> {
     /// The birth number the next new neuron gets
     pub next_birth_number: u32,
     /// Steps taken, which is the area's own time. Wraps
     pub clock: u32,
     /// Neurons in the area
-    pub in_use: u32,
+    pub in_use: Count,
     /// Long-term neurons
-    pub long_term: u32,
+    pub long_term: Count,
     // The next two are the engine's own, found again from the slots. They stay here because saved genome files hold them, and go when
     // the file format next changes
     /// Entries in the list of short-term slots
@@ -142,4 +144,23 @@ pub struct MemoryCounters {
     pub blocked: u32,
     /// Known patterns seen, in total
     pub matched: u32,
+}
+
+impl<Count: QuantizedUnsignedIntegerTrait> MemoryCounters<Count> {
+    /// The same counters with the neuron counts as `To`. Fails if a count doesn't fit
+    pub fn requantize<To: QuantizedUnsignedIntegerTrait>(&self) -> Result<MemoryCounters<To>, DataValueQuantizationError> {
+        Ok(MemoryCounters {
+            next_birth_number: self.next_birth_number,
+            clock: self.clock,
+            in_use: To::quant_try_from_usize(self.in_use.quant_to_usize())?,
+            long_term: To::quant_try_from_usize(self.long_term.quant_to_usize())?,
+            short_term_listed: self.short_term_listed,
+            lowest_free_slot: self.lowest_free_slot,
+            slots_high_water: self.slots_high_water,
+            evicted: self.evicted,
+            no_room: self.no_room,
+            blocked: self.blocked,
+            matched: self.matched,
+        })
+    }
 }

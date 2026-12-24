@@ -68,7 +68,7 @@ pub struct AreaStorage<NM: NMFeagiLegacyMemoryTrait = Model> {
     pub neurons: Vec<lifecycle::MemoryNeuron<NM>>,
     pub table: Vec<u32>,
     pub short_term: Vec<u32>,
-    pub counters: MemoryCounters,
+    pub counters: MemoryCounters<NM::NeuronCount>,
 }
 
 impl AreaStorage {

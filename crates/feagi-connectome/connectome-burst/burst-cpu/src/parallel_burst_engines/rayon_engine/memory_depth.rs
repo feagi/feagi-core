@@ -2,6 +2,7 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryModel;
 use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_spike_train, Estimate};
 use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditHandler};
 use burst_basis::connectome_reshaping::{
@@ -11,6 +12,9 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use feagi_basis::prelude::QuantizedElementBase;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -77,8 +81,18 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
 }
 
 fn holds_memories<FIQ: FeagiIndexQuantization>(area: Area<FIQ>, data: &RayonConnectome<FIQ>) -> Result<bool, ConnectomeReshapeError<FIQ>> {
-    data.memory_saved(area)
-        .map(|(_, counters, _)| counters.in_use > 0)
+    match data.memory_areas.kind_of(area).ok_or(ConnectomeReshapeError::UnknownFailure)? {
+        NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => holds_memories_of::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(area, data),
+    }
+}
+
+/// The area must be of the quantization `NM`, as `kind_of` says
+fn holds_memories_of<FIQ: FeagiIndexQuantization, NM: RayonMemoryModel>(
+    area: Area<FIQ>,
+    data: &RayonConnectome<FIQ>,
+) -> Result<bool, ConnectomeReshapeError<FIQ>> {
+    data.memory_saved::<NM>(area)
+        .map(|(_, counters, _)| counters.in_use > NM::NeuronCount::QUANT_ZERO)
         .ok_or(ConnectomeReshapeError::UnknownFailure)
 }
 

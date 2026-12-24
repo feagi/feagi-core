@@ -136,7 +136,7 @@ struct AreaView<'a> {
     neurons: &'a [MemoryNeuron],
     table: &'a [u32],
     short_term: &'a [u32],
-    counters: &'a MemoryCounters,
+    counters: &'a MemoryCounters<u32>,
     ring: &'a [u64],
     blocks: &'a [ReplayBlock<Fiq>],
     first_free: u32,

@@ -128,17 +128,17 @@ fn counters_saved_with_wider_totals_load_unchanged() {
     #[derive(Serialize)]
     struct Before(u32, u32, u32, u32, u32, u32, u32, u64, u64, u64, u64);
     let saved = postcard::to_allocvec(&Before(1, 2, 3, 4, 5, 6, 7, 8, 9, 300, u64::from(u32::MAX))).unwrap();
-    let counters: MemoryCounters = postcard::from_bytes(&saved).unwrap();
+    let counters: MemoryCounters<u32> = postcard::from_bytes(&saved).unwrap();
     assert_eq!((counters.evicted, counters.no_room, counters.blocked, counters.matched), (8, 9, 300, u32::MAX));
     assert_eq!(postcard::to_allocvec(&counters).unwrap(), saved);
 }
 
 /// Counters that are none of their defaults, which can only be made through what they save as
-pub(crate) fn counters_not_default() -> MemoryCounters {
+pub(crate) fn counters_not_default() -> MemoryCounters<u32> {
     #[derive(Serialize)]
     struct Mirror(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
     let bytes = postcard::to_allocvec(&Mirror(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)).unwrap();
-    let counters: MemoryCounters = postcard::from_bytes(&bytes).unwrap();
+    let counters: MemoryCounters<u32> = postcard::from_bytes(&bytes).unwrap();
     assert_ne!(counters, MemoryCounters::default());
     counters
 }
