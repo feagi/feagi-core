@@ -149,7 +149,7 @@ fn a_new_area_in_the_slot_of_a_driver_that_is_gone_starts_nothing() {
     rig.run_burst();
     assert_eq!((rig.signal(0), rig.charge(target)), (1.0, 0.5), "in the middle of the effect");
     let before = rig.fingerprint();
-    assert!(matches!(rig.remove(driver), Err(ConnectomeReshapeError::RemoveAreaDrivesModulator(_))));
+    assert!(matches!(rig.remove(driver), Err(ConnectomeReshapeError::CorticalAreaStillConnected(_))));
     assert_eq!(rig.fingerprint(), before);
 
     // Without its driver the effect ends at once, and the gate is closed from the next burst on

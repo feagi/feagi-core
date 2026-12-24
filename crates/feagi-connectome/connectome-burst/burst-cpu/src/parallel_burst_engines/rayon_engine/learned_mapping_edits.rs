@@ -34,7 +34,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         }
 
         // Nothing below can fail unless the connectome is already corrupted
-        self.remove_learned_mappings_where(|mapping| mapping.source == source && mapping.destination == destination, None, data)?;
+        self.remove_learned_mappings_where(|mapping| mapping.source == source && mapping.destination == destination, data)?;
         Ok(ConnectomeReshapeResultantLearnedMappingRemove)
     }
 }

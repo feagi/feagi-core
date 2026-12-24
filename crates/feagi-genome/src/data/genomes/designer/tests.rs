@@ -46,7 +46,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV
 use crate::basis::cortical_area::CorticalSubTypeLayoutDefault;
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-    ConnectomeEditQueryMetrics, ConnectomeEditResultantCheckRemovals, ConnectomeEditResultantEnum as Resultant, ConnectomeEditError as EditError,
+    ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum as Resultant, ConnectomeEditError as EditError,
 };
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
@@ -71,7 +71,7 @@ type Processor = FeagiWorker<FeagiStdThreadSpawner, feagi_basis::parallelism::fe
 enum Fate {
     /// Says it is corrupted, without changing anything
     Corrupt,
-    /// Answers a question about removing an area as if the area drove a modulator
+    /// Refuses the step that removes an area, as if something was still attached to it
     RefuseRemoval,
     /// Answers a question about removing an axon bundle as if it had a list of modulators
     RefuseBundleRemoval,
@@ -131,13 +131,13 @@ impl BurstEngine<F, ()> for CountingEngine {
         edit: feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum<F>,
     ) -> Result<Resultant<F>, EditError<F>> {
         use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-            AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantCheckAxonBundleRemoval, CorticalAreaRemovalRefusal,
+            AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantCheckAxonBundleRemoval,
         };
         // The burst loop tells the engine its time budget after every resume, and the genome manager asks for metrics, both whenever
         // they like. A fate waits for an edit of the genome manager, or it would be used up by one of those first
         let is_genome_edit = matches!(
             edit,
-            ConnectomeEditEnum::CheckRemovals(_) | ConnectomeEditEnum::CheckAxonBundleRemoval(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_)
+            ConnectomeEditEnum::CheckAxonBundleRemoval(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_)
         );
         if self.pending_fate.is_none() {
             self.pending_fate = self.parameters.fates.try_recv().ok();
@@ -147,9 +147,9 @@ impl BurstEngine<F, ()> for CountingEngine {
                 self.pending_fate = None;
                 return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
             }
-            (Some(Fate::RefuseRemoval), ConnectomeEditEnum::CheckRemovals(_)) => {
+            (Some(Fate::RefuseRemoval), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaRemove(step))) => {
                 self.pending_fate = None;
-                return Ok(Resultant::CheckRemovals(ConnectomeEditResultantCheckRemovals(Some(CorticalAreaRemovalRefusal::AreaDrivesModulator))));
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::CorticalAreaStillConnected(step.area)));
             }
             (Some(Fate::RefuseBundleRemoval), ConnectomeEditEnum::CheckAxonBundleRemoval(_)) => {
                 self.pending_fate = None;
@@ -744,20 +744,17 @@ fn every_refused_deletion_changes_nothing_and_leaves_the_engine_bursting() {
     brain.stop();
 }
 
+/// Nothing puts back what a delete has detached
 #[test]
-fn an_area_the_engine_refuses_to_remove_refuses_the_whole_list_and_changes_nothing() {
+fn a_removal_the_engine_refuses_after_the_area_was_detached_damages_the_connectome() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
-    let before = dump(&brain.designer);
     brain.fates.send(Fate::RefuseRemoval).unwrap();
     brain.let_the_loop_send_its_own_edit();
-    let error = brain.delete(&[ids.d, ids.e]).unwrap_err();
-    assert!(matches!(error, DeleteCorticalAreasError::EngineRefusedRemoval(_)), "{error:?}");
-    assert_eq!(dump(&brain.designer), before);
-    assert!(brain.is_bursting());
-    // The second of the list, which the engine had no objection to
-    brain.delete(&[ids.d, ids.e]).unwrap();
-    brain.check_counts();
+    let error = brain.delete(&[ids.d]).unwrap_err();
+    assert!(matches!(error, DeleteCorticalAreasError::Connectome(_)), "{error:?}");
+    assert!(brain.designer.is_engine_damaged());
+    assert!(brain.designer.cortical_areas.contains_key(&ids.d));
     brain.stop();
 }
 
@@ -942,7 +939,7 @@ fn a_refused_memory_input_changes_nothing() {
 }
 
 #[test]
-fn a_twin_in_use_or_refused_by_the_engine_keeps_its_memory_input() {
+fn a_twin_in_use_keeps_its_memory_input() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
     brain.designer.note_areas_used_by_agent(7, vec![ids.twin]);
@@ -951,14 +948,6 @@ fn a_twin_in_use_or_refused_by_the_engine_keeps_its_memory_input() {
     assert!(matches!(error, DeleteMappingError::TwinUsedByAgent(_)), "{error:?}");
     assert_eq!(dump(&brain.designer), before);
     brain.designer.release_areas_used_by_agent(7);
-
-    let before = dump(&brain.designer);
-    brain.fates.send(Fate::RefuseRemoval).unwrap();
-    brain.let_the_loop_send_its_own_edit();
-    let error = brain.delete_mapping(ids.s, ids.memory).unwrap_err();
-    assert!(matches!(error, DeleteMappingError::TwinRefusedRemoval(_)), "{error:?}");
-    assert_eq!(dump(&brain.designer), before);
-    assert!(brain.is_bursting());
     brain.delete_mapping(ids.s, ids.memory).unwrap();
     brain.check_counts();
     brain.stop();
@@ -1569,16 +1558,16 @@ fn one_rule_becomes_two_and_two_become_three_with_the_uses_and_the_freed_bundles
     brain.check_counts();
 
     brain.replace(ids.a, ids.b, &[rule(1.0), rule(2.0), rule(3.0)]).unwrap();
-    // Three adds and two removes
-    assert_eq!(brain.steps_sent(), 5);
+    // Three adds, then one remove of the two old ones
+    assert_eq!(brain.steps_sent(), 4);
     assert_eq!(brain.designer.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b }].1.axon_bundle_indexes.len(), 3);
     assert_eq!(brain.uses_of_all_to_all(), uses + 2);
     assert_eq!(brain.designer.mapping_synapse_count(ids.a, ids.b), 144);
     brain.check_counts();
 
-    // Back to one: one add and three removes
+    // Back to one: one add, then one remove of the three
     brain.replace(ids.a, ids.b, &[rule(4.0)]).unwrap();
-    assert_eq!(brain.steps_sent(), 4);
+    assert_eq!(brain.steps_sent(), 2);
     assert_eq!(brain.uses_of_all_to_all(), uses);
     brain.check_counts();
     // The engine freed the others, so a brain made with only this mapping holds the same connections
@@ -1804,7 +1793,7 @@ fn every_row_of_the_table_sends_the_expected_steps_and_the_genome_holds_what_was
         ("learning, another sign", vec![Plastic(p())], vec![learning_rule(learns(5, 2, 1, 3, -1.0))], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, -1.0)]),
         ("learning, another delay", vec![Plastic(p())], vec![delayed(4)], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
         ("one rule more", vec![Plastic(p())], vec![learning_rule(p()), rule(1.0)], 3, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0), "fixed 1".to_string()]),
-        ("one rule less", vec![Plastic(p()), Fixed(1.0)], vec![learning_rule(p())], 3, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
+        ("one rule less", vec![Plastic(p()), Fixed(1.0)], vec![learning_rule(p())], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
         ("no rules", vec![Plastic(p())], vec![], 1, MappingApplied::Rebuilt, vec![]),
         // {fixed, learning} against {fixed, off}, in both orders
         ("fixed and learning, against fixed and off", vec![Fixed(1.0), Plastic(switched_off(p()))], vec![rule(1.0), learning_rule(p())], 1, MappingApplied::InPlace, vec!["fixed 1".to_string(), on("CoFiring", 5, 2, 1, 3, 1.0)]),

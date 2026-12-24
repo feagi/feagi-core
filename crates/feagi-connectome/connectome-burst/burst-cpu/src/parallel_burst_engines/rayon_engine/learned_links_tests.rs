@@ -1201,12 +1201,9 @@ fn a_learned_mapping_takes_its_reward_from_the_modulators_it_lists() {
 #[test]
 fn a_mapping_with_a_list_of_modulators_keeps_its_areas_from_being_removed_or_resized() {
     let mut brain = ord_brain(props(3, 1, 3, 1, PlasticityMode::CoFiring));
-    assert_eq!(brain.check(brain.area(ORD)), None);
+    // Only a learned mapping is attached to ORD
+    assert!(matches!(brain.try_remove(ORD), Err(RemoveError::CorticalAreaStillConnected(_))));
     give_reward_list(&mut brain, MEM, ORD);
-    use burst_basis::connectome_editing::CorticalAreaRemovalRefusal::BundleHasMappingList;
-    assert_eq!(brain.check(brain.area(ORD)), Some(BundleHasMappingList));
-    assert_eq!(brain.check(brain.area(MEM)), Some(BundleHasMappingList));
-    assert!(matches!(brain.try_remove(ORD), Err(RemoveError::RemoveBundleHasMappingList(_))));
     assert!(matches!(brain.try_resize(ORD, 5), Err(RemoveError::ResizeBundleHasMappingList(_))));
     assert_eq!(links(&mut brain, MEM, ORD), []);
 }

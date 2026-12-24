@@ -437,16 +437,13 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             Error::LearnedMappingSettingsRefused(_) => Some("LearnedMappingSettingsRefused"),
             Error::LearnedMappingExists => Some("LearnedMappingExists"),
             // A builder only adds
-            Error::RemoveAreaMissing(_)
-            | Error::RemoveAreaIsTwin(_)
-            | Error::RemoveAreaDrivesModulator(_)
-            | Error::RemoveAreaHasModulatorList(_)
-            | Error::RemoveBundleHasMappingList(_)
+            Error::CorticalAreaStillConnected(_)
             | Error::MemoryInputMissing(_)
             | Error::LearnedMappingMissing
             | Error::LearnedMappingHasModulatorList
             | Error::RemoveAxonBundleMissing(_)
             | Error::RemoveAxonBundleHasMappingList(_)
+            | Error::RemoveAxonBundleNamedTwice(_)
             | Error::PlasticityReplaceBundleMissing(_)
             | Error::PlasticityReplaceBundleNotPlastic(_)
             | Error::PlasticityReplaceInvalidSettings(..) => None,

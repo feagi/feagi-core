@@ -136,17 +136,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             .any(|mapping| (mapping.source == area || mapping.destination == area) && mapping.modulation != ModulatorListIndex::NONE)
     }
 
-    /// Takes the learned mappings at either end of the area, which is not in the allocator any more. The slots they took at a destination that
-    /// stays are given back and the mappings behind them move down by one place. Their sources that stay count their links again
-    pub(super) fn remove_learned_mappings_of(&mut self, area: Area<FIQ>, data: &mut RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        self.remove_learned_mappings_where(|mapping| mapping.source == area || mapping.destination == area, Some(area), data)
-    }
-
-    /// Takes every learned mapping that is picked, as [`Self::remove_learned_mappings_of`] does. `gone_area` is not in the allocator any more
+    /// Takes every learned mapping that is picked. The slots they took at a destination are given back and the mappings behind them move
+    /// down by one place. Their sources count their links again
     pub(super) fn remove_learned_mappings_where(
         &mut self,
         is_picked: impl Fn(&RayonLearnedMapping<FIQ>) -> bool,
-        gone_area: Option<Area<FIQ>>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let mut gone = Vec::new();
@@ -162,20 +156,16 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
         for (source, destination, place) in gone {
-            if Some(source) != gone_area {
-                Self::count_again(data, source);
+            Self::count_again(data, source);
+            for other in data
+                .learned_mappings
+                .mappings
+                .iter_mut()
+                .filter(|other| other.destination == destination && other.place > place)
+            {
+                other.place -= 1;
             }
-            if Some(destination) != gone_area {
-                for other in data
-                    .learned_mappings
-                    .mappings
-                    .iter_mut()
-                    .filter(|other| other.destination == destination && other.place > place)
-                {
-                    other.place -= 1;
-                }
-                self.remove_learned_incoming(&destination, place, data)?;
-            }
+            self.remove_learned_incoming(&destination, place, data)?;
         }
         Ok(())
     }

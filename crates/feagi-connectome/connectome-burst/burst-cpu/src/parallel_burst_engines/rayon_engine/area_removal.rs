@@ -2,10 +2,9 @@
 //! Anything holding a neuron or synapse position MUST be moved here; `area_removal_tests` checks it.
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
+use crate::parallel_burst_engines::rayon_engine::mapping_allocator::give_back;
 use crate::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, with_synapse_model, RayonConnectome, RayonNeuronModel, RayonSynapseModel, };
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::give_back;
-use burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaRemove,
     ConnectomeReshapeStepHandler,
@@ -30,49 +29,33 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeReshapeStepCorticalAreaRemove<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
         // Before the first change
-        if let Some(refusal) = self.removal_refusal(&step.area, data) {
-            return Err(ConnectomeReshapeError::from_removal_refusal(step.area, refusal));
+        if self.is_attached(step.area, data)? {
+            return Err(ConnectomeReshapeError::CorticalAreaStillConnected(step.area));
         }
         self.remove_area(step.area, data)
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-    /// Why the area can't be removed, if it can't. Changes nothing. The check for a whole list of areas asks this for each of them
-    pub(super) fn removal_refusal(
+    /// Whether anything connects the area to the rest: an axon bundle, a learned mapping, a memory input or playback, or a modulator
+    pub(super) fn is_attached(
         &self,
-        index: &EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         data: &RayonConnectome<FIQ>,
-    ) -> Option<CorticalAreaRemovalRefusal> {
-        let Some(details) = self.cortical_areas.get(index.quant_to_usize()).and_then(Option::as_ref) else {
-            return Some(CorticalAreaRemovalRefusal::AreaMissing);
-        };
-        if data.modulation.drives(*index) {
-            return Some(CorticalAreaRemovalRefusal::AreaDrivesModulator);
-        }
-        let Some(table) = data.table_cortical.cortical_lookups.get(*index) else {
-            return Some(CorticalAreaRemovalRefusal::AreaMissing);
-        };
-        if table.modulation != ModulatorListIndex::NONE {
-            return Some(CorticalAreaRemovalRefusal::AreaHasModulatorList);
-        }
-        let has_list = |bundle: &EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>| {
-            data.table_axon_bundle
-                .axon_bundle_lookups
-                .get(*bundle)
-                .is_some_and(|table| table.modulation != ModulatorListIndex::NONE)
-        };
-        if details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles).any(has_list) || self.has_learned_mapping_list(*index, data) {
-            return Some(CorticalAreaRemovalRefusal::BundleHasMappingList);
-        }
-        // Last, as a twin whose memory input goes first is no twin any more, and then only the reasons above would be left
-        if data.memory_areas.is_twin(*index) {
-            return Some(CorticalAreaRemovalRefusal::AreaIsTwin);
-        }
-        None
+    ) -> Result<bool, ConnectomeReshapeError<FIQ>> {
+        let details = self.area_details(&area)?;
+        let table = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        Ok(!details.incoming_axon_bundles.is_empty()
+            || !details.outgoing_axon_bundles.is_empty()
+            || data.learned_mappings.mappings.iter().any(|mapping| mapping.source == area || mapping.destination == area)
+            || data.memory_areas.is_source(area)
+            || data.memory_areas.find(area).is_some_and(|memory| !memory.inputs.is_empty())
+            || data.memory_areas.is_twin(area)
+            || data.modulation.drives(area)
+            || table.modulation != ModulatorListIndex::NONE)
     }
 
-    /// Everything was checked, so only a damaged connectome fails from here on
+    /// Nothing is attached, so only a damaged connectome fails from here on
     fn remove_area(
         &mut self,
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -86,31 +69,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             .ok_or(ConnectomeReshapeError::UnknownFailure)?;
         let kind = details.neuron_model;
         let model_slot = details.neuron_model_cortical_level_data_index.ok_or(ConnectomeReshapeError::UnknownFailure)?;
-
-        // An axon bundle that connects the area to itself is in both lists, and goes once
-        let mut bundles = details.incoming_axon_bundles.clone();
-        for bundle in &details.outgoing_axon_bundles {
-            if !bundles.contains(bundle) {
-                bundles.push(*bundle);
-            }
-        }
-
-        //region Axon bundles: the synapses are cut out of every array in one pass, the slots are freed
-        let mut lost_input = Vec::new();
-        let mut lost_output = Vec::new();
-        for bundle in &bundles {
-            let table = data.table_axon_bundle.axon_bundle_lookups.get(*bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
-            let (source, destination) = (table.source_cortical_index, table.destination_cortical_index);
-            if destination != area && !lost_input.contains(&destination) {
-                lost_input.push(destination);
-            }
-            if source != area && !lost_output.contains(&source) {
-                lost_output.push(source);
-            }
-        }
-        let cuts = self.cut_synapses(&bundles, data)?;
-        self.free_bundles(&cuts, data)?;
-        //endregion
 
         data.memory_areas.remove_area(area);
         let (freed_start, freed_bytes) = self.cut_neurons(area, &details, data)?;
@@ -133,19 +91,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         // What was on its way to the area goes with it, and the areas behind it in that list move up
         data.drop_delayed_inputs_of(area);
         self.give_free_area(area, kind, model_slot);
-        //endregion
-
-        // Its learned mappings go with it. Those into areas that stay give back their slots there, and the sources count again
-        self.remove_learned_mappings_of(area, data)?;
-
-        // Areas that lost an input have their input slots laid out again, and those that lost an output count theirs again
-        for destination in &lost_input {
-            let plan = self.plan_input_slots(destination, None, data)?;
-            self.lay_out_input_slots(destination, plan, data)?;
-        }
-        for source in &lost_output {
-            self.recount_outgoing_connections(source, data)?;
-        }
 
         Ok(ConnectomeReshapeResultantVisualizationMoved {
             freed_start: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(freed_start),
@@ -233,7 +178,6 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             self.give_free_axon_bundle(cut.bundle);
             self.give_free_model_bundle(cut.definition, cut.model_bundle);
             for area in [cut.source, cut.destination] {
-                // The area being removed is not in the allocator any more
                 if let Some(details) = self.cortical_areas.get_mut(area.quant_to_usize()).and_then(Option::as_mut) {
                     details.incoming_axon_bundles.retain(|listed| *listed != cut.bundle);
                     details.outgoing_axon_bundles.retain(|listed| *listed != cut.bundle);

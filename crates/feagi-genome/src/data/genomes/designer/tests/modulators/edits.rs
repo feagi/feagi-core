@@ -781,8 +781,8 @@ fn nothing_learns_into_an_area_that_starts_a_reward_for_learning() {
 fn an_edit_that_is_refused_in_the_middle_leaves_the_brain_as_it_was() {
     type Edit = fn(&mut Rig, Parts) -> bool;
     let cases: [(Refused, Edit); 7] = [
-        (Refused::AreaRemoval, |rig, it| rig.delete(&[it.gated]).is_err()),
-        (Refused::AreaRemoval, |rig, it| rig.delete(&[it.held]).is_err()),
+        (Refused::MappingRemoval, |rig, it| rig.delete(&[it.gated]).is_err()),
+        (Refused::MappingRemoval, |rig, it| rig.delete(&[it.held]).is_err()),
         (Refused::AreaResize, |rig, it| rig.resize(it.gated, [2, 1, 1]).is_err()),
         (Refused::MappingAdd, |rig, it| {
             rig.replace(it.power, it.gated, &[with_modulators(FEED + 1.0, &[])]).is_err()
@@ -823,7 +823,8 @@ fn a_refused_step_after_the_modulators_were_sent_takes_them_back() {
     let (mut rig, it) = load();
     rig.replace(it.power, it.gated, &[with_modulators(FEED, &[])]).unwrap();
     let before = dump(&rig.designer);
-    rig.refuse(&[Refused::AreaRemoval]);
+    // The first step that takes the driver off
+    rig.refuse(&[Refused::MappingRemoval]);
     assert!(matches!(rig.delete_modulator(it.gate), Err(EditError::Connectome(_))));
     assert_eq!(dump(&rig.designer), before);
     rig.burst();

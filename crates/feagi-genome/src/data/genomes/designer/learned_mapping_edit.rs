@@ -168,21 +168,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Ok(());
         }
         let index_of = |id: &CorticalIdentifier| self.cortical_areas[id].1.cortical_area_index;
-        let step = ConnectomeReshapeStepLearnedMappingRemove {
-            source_index: index_of(&source),
-            destination_index: index_of(&destination),
-        };
+        let (source_index, destination_index) = (index_of(&source), index_of(&destination));
         let edit_paused = self.edit_will_pause();
         let result = match self
             .leave_out_modulators(LeftOut::Mappings(&[CorticalMappingVoxelToVoxelIdentifier { source, destination }]))
             .await
         {
             Err(error) => Err(error),
-            Ok(()) => match self.request_edit(step.into()).await {
-                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingRemove(_))) => Ok(()),
-                Ok(_) => Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse)),
-                Err(error) => Err(error),
-            },
+            Ok(()) => self.remove_learned_mapping_from_connectome(source_index, destination_index).await,
         };
         if result.is_ok() {
             self.learned_mappings.remove(&pair);
@@ -193,5 +186,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;
         resumed
+    }
+
+    /// Takes a learned mapping, with its links, from the connectome only
+    pub(super) async fn remove_learned_mapping_from_connectome(
+        &mut self,
+        source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        match self
+            .request_edit(
+                ConnectomeReshapeStepLearnedMappingRemove {
+                    source_index,
+                    destination_index,
+                }
+                .into(),
+            )
+            .await?
+        {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingRemove(_)) => Ok(()),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
     }
 }
