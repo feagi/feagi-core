@@ -158,6 +158,10 @@ name = "read_routes_over_rest"
 required-features = ["runtime_feagi_design_server"]
 
 [[test]]
+name = "genome_files_over_rest"
+required-features = ["runtime_feagi_design_server", "legacy-genomes"]
+
+[[test]]
 name = "refusals_over_rest"
 required-features = ["runtime_feagi_design_server"]
 

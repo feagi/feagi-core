@@ -50,6 +50,7 @@ use crate::data::genomes::storage::sealed::GenesisDensity;
 mod board;
 mod clone;
 mod delete;
+mod export;
 mod learned_mapping_edit;
 mod learning_edit;
 mod mapping_edit;

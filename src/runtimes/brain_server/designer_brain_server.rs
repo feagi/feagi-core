@@ -1,4 +1,5 @@
 use crate::runtimes::brain_server::health::HealthReporter;
+use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
@@ -28,7 +29,10 @@ use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisual
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_file_worker::GenomeFileWorkerBuilder;
 use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
+use feagi_genome::genome_worker::genome_server::genome_copy::create_genome_copy_channels;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::genome_worker::genome_server::unit_areas::create_unit_areas_channels;
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
@@ -62,10 +66,15 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
-/// The request categories the REST server serves: the old edit calls of cortical areas, the genome manager's, system, which the
-/// brain server worker answers itself as it does the first, and those about agents, which the worker for connected bodies answers.
-/// The first category that has a path answers it, so the old edit calls stand before the genome manager's
+/// The request categories the REST server serves: genome files, which the file worker answers, the old edit calls of cortical areas,
+/// the genome manager's, system, which the brain server worker answers itself as it does the old edit calls, and those about agents,
+/// which the worker for connected bodies answers.
+///
+/// Order matters: the first category that has a path answers it. So the old edit calls stand before the genome manager's, and genome
+/// files do too, as both have `v1/genome/download` and the genome manager's reply is declared as the genome in a JSON value, not
+/// the file, and is not answered yet
 type RestGroup = (
+    FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>,
     FeagiCategoryRequester<OldAreaEditRequestCategory, ChannelBackend>,
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
@@ -75,6 +84,7 @@ type RestGroup = (
 /// [`RestGroup`] without the old edit calls, whose paths are those of the genome manager's edit, which describes them
 #[cfg(feature = "rest_open_api")]
 type DocumentedGroup = (
+    FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>,
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
@@ -124,6 +134,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     /// Decides everything left to chance while the genome runs. The same one at every start makes runs
     /// comparable, another one varies them
     pub run_seed: u64,
+    /// Where `genome/save` without a path writes to, below `cache/.genome`. Without one, a path has to be named
+    pub data_folder: Option<std::path::PathBuf>,
 }
 
 /// The brain server worker. Stopping it stops the worker for connected bodies, the zenoh worker, the REST server, the genome
@@ -159,7 +171,9 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         // The genome manager makes the request channels of its categories, and keeps the responders
         let (unit_areas_requester, unit_areas_responder) = create_unit_areas_channels();
         let (brain_summary_requester, brain_summary_responder) = create_brain_summary_channels();
+        let (genome_copy_requester, genome_copy_responder) = create_genome_copy_channels::<FIQ>();
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
+            .with_genome_copies(genome_copy_responder)
             .with_unit_areas(unit_areas_responder)
             .with_brain_summary(brain_summary_responder);
         let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
@@ -171,6 +185,14 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (old_edit_requester, old_edit_responder) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(OLD_EDIT_QUEUE_LENGTH);
         let cortical_areas: CorticalAreas = genome_manager_requesters.cortical_area.clone();
 
+        // Genome files have a worker of their own, as writing one takes too long for the genome manager. It asks the
+        // manager for a copy of the genome
+        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ>::new(self.data_folder);
+        let (genome_file_requester, genome_file_responder) = genome_file_builder.spawn_related_channel_pairs();
+        let (genome_files, ()) = genome_file_builder
+            .build_worker(spawner, (genome_file_responder, genome_copy_requester))
+            .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
+
         // System requests are answered by the brain server worker itself, which keeps the responder
         let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
         let (agent_question_requesters, agent_questions) = create_agent_question_channels();
@@ -179,6 +201,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         // configurables yet. If it fails to start, the genome manager is dropped here, which
         // disconnects it so it exits on its own
         let configurables = (
+            GenomeFileRequestCategory::EMPTY_CONFIGURABLES.expect("the category of genome files declares no configurables"),
             OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.expect("the category of old edit calls declares no configurables"),
             GenomeManagerConfigurables::without_configurables(),
             SystemRequestCategory::EMPTY_CONFIGURABLES.expect("the system category declares no configurables"),
@@ -196,7 +219,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .build_worker(spawner, ((old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
+            .with_refusals(BrainRefusals)
+            .build_worker(spawner, ((genome_file_requester, old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -225,6 +249,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             system: Some(system_responder),
             health: HealthReporter::new(brain_summary_requester, started_at),
             genome_manager,
+            genome_files,
             neural_processor,
             rest_server,
             peripherals,
@@ -249,6 +274,7 @@ pub struct DesignerBrainServerCommandHandler {
     system: Option<FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>>,
     health: HealthReporter,
     genome_manager: FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>,
+    genome_files: FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>,
     neural_processor: NeuralProcessorWorker,
     rest_server: StdRestServerWorker,
     peripherals: PeripheralWorker,
@@ -270,6 +296,8 @@ impl FeagiWorkerCommandProcessor for DesignerBrainServerCommandHandler {
         // responder fails any the REST server is waiting on, so it is free to stop
         self.system = None;
         let _ = self.rest_server.stop().await;
+        // Before the genome manager, which it asks
+        let _ = self.genome_files.stop().await;
         let _ = self.genome_manager.stop().await;
         let _ = self.neural_processor.stop().await;
     }
@@ -378,12 +406,13 @@ async fn server_runtime(
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder goes first, so a REST request
     // waiting on it fails rather than holding the REST server up
-    let DesignerBrainServerCommandHandler { system, health: _, genome_manager, neural_processor, rest_server, peripherals, zenoh } =
+    let DesignerBrainServerCommandHandler { system, health: _, genome_manager, genome_files, neural_processor, rest_server, peripherals, zenoh } =
         commands.into_processor();
     drop(system);
     let _ = peripherals.join();
     let _ = zenoh.join();
     let _ = rest_server.join();
+    let _ = genome_files.join();
     let _ = genome_manager.join();
     let _ = neural_processor.join();
 }
@@ -394,6 +423,8 @@ async fn server_runtime(
 pub enum DesignerBrainServerLaunchError {
     #[error("Genome manager failed to start: {0}")]
     GenomeManager(#[from] WorkerStartError<GenomeManagerWorkerBuilderError>),
+    #[error("Genome file worker failed to start: {0}")]
+    GenomeFiles(#[from] WorkerStartError<FeagiWorkerSpawnError>),
     #[error("Neural processor failed to start: {0}")]
     NeuralProcessor(#[from] WorkerStartError<NeuronProcessorSingleEngineWorkerBuilderError<CPURayonBurstEngineInitError>>),
     #[error("REST server failed to start: {0}")]
@@ -488,3 +519,6 @@ mod tests {
         genome_side.join().expect("the genome thread did not panic");
     }
 }
+
+#[cfg(test)]
+mod stalled_save_test;

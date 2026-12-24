@@ -88,6 +88,7 @@ fn start_brain_with_genome(
         zenoh_configuration: zenoh_configuration.build().unwrap(),
         initial_genome,
         run_seed: 0,
+        data_folder: None,
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }

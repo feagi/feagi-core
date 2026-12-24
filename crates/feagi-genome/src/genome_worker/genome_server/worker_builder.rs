@@ -3,6 +3,7 @@ use crate::genome_worker::genome_server::requests::categories::genome::FeagiGeno
 use crate::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use crate::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use crate::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
+use crate::genome_worker::genome_server::genome_copy::GenomeCopyResponder;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::category_structs::{GenomeManagerRequesters, GenomeManagerResponders};
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
@@ -31,6 +32,7 @@ pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     initial_genome: GenomeStorageLiteOrFull<FIQ>,
     unit_areas: Option<UnitAreasResponder<FIQ>>,
     brain_summary: Option<BrainSummaryResponder>,
+    genome_copies: Option<GenomeCopyResponder<FIQ>>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
@@ -41,6 +43,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
             initial_genome,
             unit_areas: None,
             brain_summary: None,
+            genome_copies: None,
         }
     }
 
@@ -56,6 +59,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
         self
     }
     
+    /// Also gives copies of the genome, to make files of
+    pub fn with_genome_copies(mut self, genome_copies: GenomeCopyResponder<FIQ>) -> Self {
+        self.genome_copies = Some(genome_copies);
+        self
+    }
+
     // TODO verify
     
     pub fn update_queue_lengths(&mut self, channel_lengths: WorkerChannelLengths) {
@@ -100,8 +109,9 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         }
         let unit_areas = self.unit_areas;
         let brain_summary = self.brain_summary;
+        let genome_copies = self.genome_copies;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
-        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas, brain_summary)).unwrap(); // TODO actual error handling
+        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas, brain_summary, genome_copies)).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))
     }
 

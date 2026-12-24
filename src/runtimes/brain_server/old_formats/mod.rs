@@ -5,6 +5,7 @@
 mod area_edits;
 mod area_words;
 mod body_and_query;
+mod genome_file;
 mod refusals;
 mod replies;
 mod requests;

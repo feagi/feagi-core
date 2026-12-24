@@ -46,6 +46,7 @@ fn main() -> Result<(), ExampleError> {
         zenoh_configuration: zenoh_configuration.build()?,
         initial_genome: genome,
         run_seed: 0,
+        data_folder: None,
     };
     // Kept so that the brain server keeps running
     let (_brain_server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ())?;
