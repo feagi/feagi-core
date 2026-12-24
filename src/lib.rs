@@ -9,7 +9,8 @@
 // more than the default depth to lay out its async body
 #![recursion_limit = "256"]
 
-#[cfg(feature = "runtime_feagi_design_server")]
+// With `alloc` alone it holds only what a program needs to read what a brain server answers
+#[cfg(feature = "alloc")]
 pub mod runtimes;
 pub extern crate feagi_basis;
 

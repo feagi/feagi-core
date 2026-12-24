@@ -10,6 +10,7 @@ use core::net::AddrParseError;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerLaunchError, DesignerBrainServerWorkerBuilder};
+use feagi_core::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
 use feagi_genome::data::genomes::file::GenomeFileSaveError;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
@@ -38,12 +39,18 @@ fn main() -> Result<(), ExampleError> {
         return Ok(());
     }
 
+    let rest_address: core::net::SocketAddr = "127.0.0.1:8000".parse()?;
+    let zenoh_address: core::net::SocketAddr = "127.0.0.1:7446".parse()?;
     let mut zenoh_configuration = ZenohConfigurationBuilder::new();
-    zenoh_configuration.set_ws_server_bind("127.0.0.1:7446".parse()?);
+    zenoh_configuration.set_ws_server_bind(zenoh_address);
     let builder = DesignerBrainServerWorkerBuilder {
-        rest_server_socket: "127.0.0.1:8000".parse()?,
+        rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh_configuration.build()?,
+        advertised_addresses: AdvertisedAddresses {
+            rest_api: Some(AdvertisedAddress { host: rest_address.ip().to_string(), port: rest_address.port() }),
+            zenoh: Some(AdvertisedAddress { host: zenoh_address.ip().to_string(), port: zenoh_address.port() }),
+        },
         initial_genome: genome,
         run_seed: 0,
     };

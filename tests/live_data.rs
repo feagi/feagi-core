@@ -86,6 +86,7 @@ fn start_brain_with_genome(
         rest_server_socket: rest_address,
         rest_web_page_access: WebPageAccess::default(),
         zenoh_configuration: zenoh_configuration.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome,
         run_seed: 0,
     };

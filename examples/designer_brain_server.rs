@@ -12,6 +12,7 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBui
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_core::runtimes::brain_server::designer_brain_server::DesignerBrainServerWorkerBuilder;
+use feagi_core::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
@@ -40,7 +41,13 @@ fn main() {
     let genome_frequency = TargetFrequency::new_from_frequency(GENOME_BURST_FREQUENCY_HZ).expect("genome burst frequency is valid");
     let initial_genome = GenomeStorageLiteOrFull::Lite(GenomeBuilder::init_essentials_genome(genome_frequency).export_as_storage_genome_lite());
 
-    let builder = DesignerBrainServerWorkerBuilder { rest_server_socket: address, rest_web_page_access: WebPageAccess::default(), zenoh_configuration, initial_genome, run_seed: RUN_SEED };
+    // It listens on this computer only, so others reach it where it listens
+    let advertised_addresses = AdvertisedAddresses {
+        rest_api: Some(AdvertisedAddress { host: address.ip().to_string(), port: address.port() }),
+        zenoh: Some(AdvertisedAddress { host: zenoh_address.ip().to_string(), port: zenoh_address.port() }),
+    };
+
+    let builder = DesignerBrainServerWorkerBuilder { advertised_addresses, rest_server_socket: address, rest_web_page_access: WebPageAccess::default(), zenoh_configuration, initial_genome, run_seed: RUN_SEED };
     // Kept so the brain server keeps running. It is never stopped, Ctrl+C ends the process
     let (_brain_server, ()) = builder
         .build_worker(&FeagiStdThreadSpawner, ())
