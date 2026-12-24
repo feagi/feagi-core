@@ -63,7 +63,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::Nothing => {
                     CorticalAreaResponses::Nothing
                 }
-                // Answered as the old interface did, which did nothing for them
                 CorticalAreaRequests::ReadIpu(_) => {
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse { cortical_ids }))

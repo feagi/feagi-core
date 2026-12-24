@@ -1568,9 +1568,6 @@ define_request_message_category! {
 // - POST cortical_area: `cortical_id` is actually the IPU/OPU type key, not an area ID. The Brain Visualizer also sends cortical_type_info, which is ignored.
 // - GET ipu/list: alias of GET ipu.
 // - GET opu/list: alias of GET opu.
-// - GET mapping_restrictions: always returned an empty map; old untyped query HashMap<String, String> omitted.
-// - POST mapping_restrictions: always returned an empty map; old untyped ignored body HashMap<String, String> omitted.
-// - POST mapping_restrictions_between_areas: always returned an empty map; old untyped ignored body omitted.
 // - PUT coord_2d: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
 // - PUT suppress_cortical_visibility: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
 // - POST batch_operations: stub, always returned processed = 0; bare array body wrapped as `operations`, items untyped.

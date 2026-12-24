@@ -348,10 +348,7 @@ define_request_message_category! {
 // - AmalgamationDestination mixed query params (origin, amalgamation_id, rewire_mode) and body (brain_region_id); merged into one payload.
 // - AmalgamationBrainRegion coordinate and inputs/outputs types guessed (old code built them from untyped region properties).
 // - AmalgamationByFilename also accepted `filename` / `genome_file_name` as aliases for `file_name`.
-// - Multipart uploads (AmalgamationByUpload, AppendFile, UploadFile, UploadFileEdit) modeled as `file: String` contents.
-// - Transform / Merge payloads were untyped maps never read (stubs); payload omitted.
-// - Clone `name` and ExportFormat `format` payload fields are guessed (old code took an unread HashMap<String, String>).
-// - Diff returned `differences: []` stub; element type unknown, kept as serde_json::Value.
+// - Multipart uploads (AmalgamationByUpload, UploadFile, UploadFileEdit) modeled as `file: String` contents.
 // - CorticalTemplate counts/config_value types inferred from the genomic context crate (usize -> u32, bitmask u16).
 // - Skipped POST /v1/feagi/genome/append: outside the genome base path and unimplemented (always errored).
 

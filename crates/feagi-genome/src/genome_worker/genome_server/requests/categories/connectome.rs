@@ -220,9 +220,9 @@ define_request_message_category! {
 
 // NOTES:
 // Most old handlers returned bare maps/arrays/numbers/tuples; each is wrapped in one named field.
-// Many old handlers were stubs (paths, path, area_neurons, fire_queue, topology, rebuild, clear, optimize, batch ops, uploads of areas).
+// Many old handlers were stubs (paths, path, area_neurons, uploads of areas).
 // Paths, Path, AreaNeurons: old query params were never parsed, so payloads are omitted (unknown).
-// Batch ops / UploadCorticalArea bodies were untyped maps; operation shape unknown (Value).
+// UploadCorticalArea bodies were untyped maps; shape unknown (Value).
 // Upload / Download: connectome snapshot kept as serde_json::Value (ConnectomeSnapshot lives in feagi_services); old body was the bare snapshot, now wrapped.
 // CorticalAreasListDetailed, CorticalAreaListTypes: bare maps, as in the old code, since programs read them so.
 // Neuron properties, synapse lists: untyped Value maps in the old code.

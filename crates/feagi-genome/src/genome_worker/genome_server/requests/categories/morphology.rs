@@ -338,6 +338,3 @@ define_request_message_category! {
 // MorphologyProperties, MorphologyUsage are reads but live in `create` because the old endpoints were POST.
 // MorphologyUsage: old response was a bare Vec<Vec<String>>; wrapped in `usage` and typed as pairs.
 // Composite parameters may be wrapped as {"composite": {...}} (old code accepted both forms).
-// POST create: unimplemented stub, payload unknown; response only had `message`.
-// PUT update: unimplemented stub, payload unknown; response only had `message`.
-// DELETE delete/{morphology_id}: unimplemented stub; response only had `message`.
