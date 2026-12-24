@@ -50,6 +50,7 @@ use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::BurstIndex;
 
 pub(super) type Fiq = FeagiIndexQuantizationLegacy;
 pub(super) type Engine = CPURayonBurstEngine<Fiq, ()>;
@@ -156,6 +157,11 @@ impl Play {
 }
 
 //region Engine
+
+/// A burst index that many bursts before the last one there is
+pub(super) fn burst_index_before_end(bursts: u32) -> BurstIndex {
+    serde_json::from_str(&(u32::MAX - bursts).to_string()).unwrap()
+}
 
 pub(super) fn new_engine() -> Engine {
     new_engine_with(CPURayonBurstEngineInitParameters::default())
@@ -553,11 +559,10 @@ fn a_synapse_sends_with_its_weight_from_before_this_burst_and_never_turns_around
     }
 }
 
-/// The burst index of the engine and that of the neuron history start over at different times here, and both
-/// do so while the mapping learns
+/// The burst index of the engine starts over while the mapping learns
 #[test]
-fn learning_does_not_notice_that_burst_indexes_start_over() {
-    let run = |idle_bursts: usize| {
+fn learning_does_not_notice_that_the_burst_index_starts_over() {
+    let run = |bursts_before_end: Option<u32>| {
         let mut engine = new_engine();
         let (source, destination) = (add_area(&mut engine, 2, 0.0), add_area(&mut engine, 2, 0.0));
         let play = &recorded::PLAYS[0];
@@ -572,7 +577,10 @@ fn learning_does_not_notice_that_burst_indexes_start_over() {
             },
             |_| 5.0,
         );
-        (0..idle_bursts).for_each(|_| run_burst(&mut engine));
+        (0..100).for_each(|_| run_burst(&mut engine));
+        if let Some(bursts) = bursts_before_end {
+            engine.rayon_data.burst_index = burst_index_before_end(bursts);
+        }
         (0..play.digests.len())
             .map(|burst| {
                 for neuron in 0..2 {
@@ -588,9 +596,9 @@ fn learning_does_not_notice_that_burst_indexes_start_over() {
             })
             .collect::<Vec<_>>()
     };
-    let expected = run(100);
+    let expected = run(None);
     assert!(expected.windows(2).filter(|bursts| bursts[0] != bursts[1]).count() > 50);
-    assert_eq!(run(32_700), expected);
+    assert_eq!(run(Some(20)), expected);
 }
 
 /// One neuron sends to this many of the first neurons of an area that is larger

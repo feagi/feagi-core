@@ -28,11 +28,8 @@ pub trait NMMemoryFireHashingTrait:
     QuantKind = NMMemoryFireHashingQuantKind,
 >
 {
-    #[doc = " For handling timing"]
+    #[doc = " For handling timing, lifespans included, which are whole numbers no higher than its `MAX_CONSECUTIVE_INTEGER`"]
     type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
-
-    #[doc = " For how long a memory lasts, in bursts. Whole numbers, so that taking 1 off always shortens it"]
-    type Lifespan: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 
     #[doc = " For how many times in a row a neuron fired when recalled"]
     type FireCount: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;

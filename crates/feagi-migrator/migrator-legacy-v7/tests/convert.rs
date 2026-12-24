@@ -1260,6 +1260,19 @@ fn a_switched_on_memory_area_converts_with_its_settings() {
 }
 
 #[test]
+fn a_lifespan_setting_above_what_is_counted_is_cut_and_noted() {
+    let mut area = memory_area("M");
+    area["init_lifespan"] = json!(u64::MAX);
+    area["lifespan_growth_rate"] = json!(1.0e30);
+    area["longterm_mem_threshold"] = json!(100_000_000u64);
+    let migrated = run(&genome(vec![(memory_id(1), area)], json!({})));
+    let settings = memory_areas_of(&migrated)[0];
+    assert_eq!((settings.initial_lifespan, settings.lifespan_growth, settings.longterm_threshold), (1 << 24, 1 << 24, 1 << 24));
+    assert!(migrated.report.areas[0].converted);
+    assert!(migrated.report.areas[0].notes.iter().any(|note| note == NOTE_MEMORY_LIFESPAN_CUT));
+}
+
+#[test]
 fn a_memory_area_sends_what_the_file_says() {
     let memory = memory_id(1);
     let mut area = memory_area("M");

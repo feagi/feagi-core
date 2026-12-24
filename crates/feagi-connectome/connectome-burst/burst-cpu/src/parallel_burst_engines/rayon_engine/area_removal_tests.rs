@@ -226,9 +226,9 @@ pub(super) fn memory_neurogenesis(depth: u16) -> Neurogenesis {
             neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(MEMORY_SLOTS)),
             cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
                 NonZeroU16::new(depth).unwrap(),
-                memory_wrapped::Lifespan::new(1_000),
-                memory_wrapped::Lifespan::new(1),
-                memory_wrapped::Lifespan::new(2_000),
+                memory_wrapped::Period::new(1_000.0),
+                memory_wrapped::Period::new(1.0),
+                memory_wrapped::Period::new(2_000.0),
                 None,
                 true,
                 one,

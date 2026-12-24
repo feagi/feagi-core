@@ -17,9 +17,9 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecyc
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::learned_links::{LearnedLinkStore, LearnedLinkVisit};
+use crate::neuron_model_dynamics::memory_fire_hashing::learned_links::{LearnedLinkStore, LearnedLinkVisit};
 use core::cmp::{Ordering, Reverse};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -101,7 +101,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: RayonMemoryModel> Memories<'a, FIQ, NM
             recalls,
             since_last_recall: (recalls > 0).then(|| self.since(memory.last_match)),
             since_formed: self.since(memory.created),
-            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan.quant_to_usize() as u32),
+            bursts_left: (!memory.is_long_term()).then(|| memory.lifespan.quant_to_f64() as u32),
         }
     }
 }
@@ -351,13 +351,18 @@ fn incoming_links<FIQ: FeagiIndexQuantization>(
 
 /// The links of a memory in one piece, as destination, its birth number and weight. None if they are still those of the memory that was in
 /// the slot before
-fn for_each_link(piece: &mut LearnedPiece, slot: u32, birth_number: u32, mut on_link: impl FnMut(u32, u32, f32)) {
+fn for_each_link<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait>(
+    piece: &mut LearnedPiece<N, S>,
+    slot: u32,
+    birth_number: u32,
+    mut on_link: impl FnMut(u32, u32, f32),
+) {
     let mut store = LearnedLinkStore::new(&mut piece.links, &mut piece.first_free, &mut piece.sources);
     if store.source(slot).is_none_or(|source| source.birth() != birth_number) {
         return;
     }
     store.visit(slot, |link| {
-        on_link(link.destination, link.destination_birth, link.learning.weight);
+        on_link(link.destination.quant_to_u32_unchecked(), link.destination_birth, link.learning.weight);
         LearnedLinkVisit::Keep
     });
 }

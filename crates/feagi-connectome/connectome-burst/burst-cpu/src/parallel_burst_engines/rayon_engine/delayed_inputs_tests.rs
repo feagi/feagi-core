@@ -1,7 +1,7 @@
 //! Delays on a whole engine. What must have arrived at a neuron is worked out from nothing but the meaning of a
 //! delay, for every burst. All strengths are powers of two, so that a sum tells which inputs are in it
 
-use super::plastic_synapses_tests::{add_area, add_mapping, add_plastic_mapping_by, all_to_all, fire, new_engine, run_burst, Area, Engine, Fiq};
+use super::plastic_synapses_tests::{add_area, add_mapping, add_plastic_mapping_by, all_to_all, burst_index_before_end, fire, new_engine, run_burst, Area, Engine, Fiq};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
@@ -82,11 +82,19 @@ fn fires(source: usize, burst: usize) -> bool {
 
 /// Compares every charge after every burst with the sum of what must have arrived
 fn check(mappings: &[Mapping], bursts: usize) {
+    check_from(mappings, bursts, None);
+}
+
+/// [`check`] with a burst index that starts over after `bursts_before_end` bursts and one
+fn check_from(mappings: &[Mapping], bursts: usize, bursts_before_end: Option<u32>) {
     for threads in [1, 8] {
         rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
             let mut engine = new_engine();
             let source = (add_area(&mut engine, SOURCES, 1.0), SOURCES);
             let destinations = DESTINATIONS.map(|neurons| (add_area(&mut engine, neurons, 1.0), neurons));
+            if let Some(bursts) = bursts_before_end {
+                engine.rayon_data.burst_index = burst_index_before_end(bursts);
+            }
             for burst in 0..bursts {
                 for mapping in mappings.iter().filter(|mapping| mapping.added_before == burst) {
                     connect(&mut engine, source, destinations[mapping.destination], mapping.strength, mapping.delay);
@@ -169,6 +177,20 @@ fn what_is_on_its_way_survives_changes_of_the_area() {
         mapping(0, 262144.0, 41, 41),
     ];
     check(&mappings, 150);
+}
+
+/// The burst index starts over with signals on their way, before and after rings are laid out again
+#[test]
+fn what_is_on_its_way_arrives_across_the_turn_of_the_burst_index() {
+    let mappings = [
+        mapping(0, 1.0, 7, 0),
+        mapping(2, 1.0, 255, 0),
+        mapping(0, 64.0, 40, 13),
+        mapping(2, 64.0, 3, 28),
+    ];
+    for bursts_before_end in [5, 20] {
+        check_from(&mappings, 300, Some(bursts_before_end));
+    }
 }
 
 /// One input raises and one lowers a neuron by the same. Both arrive three bursts after they were sent

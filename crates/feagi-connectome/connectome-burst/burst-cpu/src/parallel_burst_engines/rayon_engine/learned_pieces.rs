@@ -7,8 +7,9 @@
 
 use crate::parallel_burst_engines::rayon_engine::learned_links::LearnedNotes;
 use connectome_basis::modulation::ModulatedStrength;
-use connectome_basis::record_pool::NO_RECORD;
-use connectome_basis::synapse_models::learned_links::{LearnedLink, LearnedLinkSource, LearnedLinkStore};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::neuron_model_dynamics::memory_fire_hashing::learned_links::{LearnedLinkSource, LearnedLinkStore};
+use crate::neuron_model_dynamics::memory_fire_hashing::learned_link::LearnedLink;
 use connectome_basis::synapse_models::plasticity::PlasticityWindow;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
 
@@ -106,11 +107,11 @@ pub(super) struct PieceScratch {
 
 /// One piece of a learned mapping
 #[derive(Debug, Clone)]
-pub(super) struct LearnedPiece {
-    pub(super) links: Vec<LearnedLink>,
-    pub(super) first_free: u32,
+pub(super) struct LearnedPiece<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> {
+    pub(super) links: Vec<LearnedLink<N, S, f32>>,
+    pub(super) first_free: S,
     /// One per source slot up to the highest that has had a link here. Grown when a link is made
-    pub(super) sources: Vec<LearnedLinkSource>,
+    pub(super) sources: Vec<LearnedLinkSource<S>>,
     /// A bit per source slot: it has links in this piece
     pub(super) has_links: Vec<u64>,
     pub(super) links_in_use: u32,
@@ -121,11 +122,11 @@ pub(super) struct LearnedPiece {
     pub(super) give_at: u64,
 }
 
-impl LearnedPiece {
+impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> LearnedPiece<N, S> {
     pub(super) fn new(source_slots: usize, destination_slots: usize) -> Self {
         Self {
             links: Vec::new(),
-            first_free: NO_RECORD,
+            first_free: LearnedLink::<N, S, f32>::NO_NEXT,
             sources: Vec::new(),
             has_links: vec![0; source_slots.div_ceil(64)],
             links_in_use: 0,
@@ -141,7 +142,7 @@ impl LearnedPiece {
         self.sources.clear();
         self.has_links.clear();
         self.has_links.resize(source_slots.div_ceil(64), 0);
-        self.first_free = NO_RECORD;
+        self.first_free = LearnedLink::<N, S, f32>::NO_NEXT;
         LearnedLinkStore::new(&mut self.links, &mut self.first_free, &mut self.sources).link_new_links(0);
         self.links_in_use = 0;
         self.notes = LearnedNotes::new(source_slots, destination_slots);
@@ -152,8 +153,8 @@ impl LearnedPiece {
     /// What the piece holds in bytes
     pub(super) fn bytes_held(&self) -> usize {
         core::mem::size_of::<Self>()
-            + self.links.len() * core::mem::size_of::<LearnedLink>()
-            + self.sources.len() * core::mem::size_of::<LearnedLinkSource>()
+            + self.links.len() * core::mem::size_of::<LearnedLink<N, S, f32>>()
+            + self.sources.len() * core::mem::size_of::<LearnedLinkSource<S>>()
             + self.has_links.len() * core::mem::size_of::<u64>()
             + self.notes.bytes_held()
     }
@@ -177,7 +178,7 @@ impl LearnedPiece {
             };
             let new_length = grown.max(old_length + 1).min(most_links.max(needed));
             self.links.resize(new_length, LearnedLink::EMPTY);
-            LearnedLinkStore::new(&mut self.links, &mut self.first_free, &mut self.sources).link_new_links(old_length as u32);
+            LearnedLinkStore::new(&mut self.links, &mut self.first_free, &mut self.sources).link_new_links(old_length);
         }
     }
 
@@ -194,11 +195,11 @@ impl LearnedPiece {
         reached.clear();
         reached.resize(destination.len(), false);
         LearnedLinkStore::new(links, first_free, sources).visit(slot, |link| {
-            let key = if by_birth { link.destination_birth } else { link.destination };
+            let key = if by_birth { link.destination_birth } else { link.destination.quant_to_u32_unchecked() };
             if let Ok(place) = destination.binary_search_by_key(&key, |other| other.key) {
                 reached[place] = true;
             }
-            connectome_basis::synapse_models::learned_links::LearnedLinkVisit::Keep
+            crate::neuron_model_dynamics::memory_fire_hashing::learned_links::LearnedLinkVisit::Keep
         });
         reached.iter().filter(|was_reached| !**was_reached).count() as u64
     }

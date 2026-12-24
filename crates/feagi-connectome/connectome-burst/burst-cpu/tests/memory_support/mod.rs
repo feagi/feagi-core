@@ -10,7 +10,7 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantiz
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::QuantizedDecimalTrait;
 use core::num::NonZeroU32;
 
 // The second quantization
@@ -32,8 +32,8 @@ pub type Model = NMMemoryFireHashingQuantStandard32Bit;
 pub type MemoryNeuron = lifecycle::MemoryNeuron<Model>;
 pub type MemorySettings = lifecycle::MemorySettings<Model>;
 
-pub fn lifespan(bursts: u32) -> wrapped::Lifespan<u32> {
-    wrapped::Lifespan::new(bursts)
+pub fn lifespan(bursts: u32) -> wrapped::Period<f32> {
+    wrapped::Period::new(bursts as f32)
 }
 
 pub fn non_zero(value: u32) -> NonZeroU32 {
@@ -52,12 +52,12 @@ pub fn settings_of<NM: NMMemoryFireHashingTrait>(
     most: Option<u32>,
     makes_room: bool,
 ) -> lifecycle::MemorySettings<NM> {
-    let lifespan = |bursts: u32| wrapped::Lifespan::new(NM::Lifespan::quant_from_usize_unchecked(bursts as usize));
+    let lifespan = |bursts: u32| wrapped::Period::new(NM::Period::from_quantization(bursts as f32));
     lifecycle::MemorySettings {
         initial_lifespan: lifespan(non_zero(initial).get()),
         lifespan_growth: lifespan(growth),
         longterm_threshold: lifespan(non_zero(threshold).get()),
-        most_neurons: most.map(<NM::NeuronCount as QuantizedUnsignedIntegerTrait>::from_quantization_unchecked),
+        most_neurons: most.map(<NM::NeuronCount as feagi_basis::prelude::QuantizedUnsignedIntegerTrait>::from_quantization_unchecked),
         makes_room,
     }
 }

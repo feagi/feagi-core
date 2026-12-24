@@ -78,9 +78,9 @@ pub(super) fn add_memory_with(brain: &mut Brain, id: usize, spec: MemorySpec) {
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(spec.slots)),
         cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
             NonZeroU16::new(spec.depth).unwrap(),
-            memory_wrapped::Lifespan::new(spec.lifespan),
-            memory_wrapped::Lifespan::new(1),
-            memory_wrapped::Lifespan::new(spec.threshold),
+            memory_wrapped::Period::new(spec.lifespan as f32),
+            memory_wrapped::Period::new(1.0),
+            memory_wrapped::Period::new(spec.threshold as f32),
             None,
             true,
             one,

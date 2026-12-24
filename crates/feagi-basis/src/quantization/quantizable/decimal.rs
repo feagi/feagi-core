@@ -141,7 +141,11 @@ pub trait QuantizedDecimalTrait:
 }
 
 /// Marker trait for raw decimal quantization types (`f16`, `bf16`, `f32`, `f64`, [`StorageF8`]).
-pub trait QuantizedDecimalUnwrappedTrait: QuantizedDecimalTrait + QuantizedUnwrappedSeal {}
+pub trait QuantizedDecimalUnwrappedTrait: QuantizedDecimalTrait + QuantizedUnwrappedSeal {
+    /// The largest whole number up to which every whole number is stored exactly (16,777,216 for `f32`). A value counted
+    /// in steps of 1, such as a lifespan, must not go above it: beyond it, adding or taking 1 may change nothing
+    const MAX_CONSECUTIVE_INTEGER: Self;
+}
 
 impl QuantizedUnwrappedSeal for f16 {}
 
@@ -189,7 +193,9 @@ impl QuantizedDecimalTrait for f16 {
     }
 }
 
-impl QuantizedDecimalUnwrappedTrait for f16 {}
+impl QuantizedDecimalUnwrappedTrait for f16 {
+    const MAX_CONSECUTIVE_INTEGER: Self = f16::from_f32_const((1u32 << f16::MANTISSA_DIGITS) as f32);
+}
 
 impl QuantizedUnwrappedSeal for bf16 {}
 
@@ -237,7 +243,9 @@ impl QuantizedDecimalTrait for bf16 {
     }
 }
 
-impl QuantizedDecimalUnwrappedTrait for bf16 {}
+impl QuantizedDecimalUnwrappedTrait for bf16 {
+    const MAX_CONSECUTIVE_INTEGER: Self = bf16::from_f32_const((1u32 << bf16::MANTISSA_DIGITS) as f32);
+}
 
 impl QuantizedDecimalTrait for f32 {
     type QuantType = Self;
@@ -285,7 +293,9 @@ impl QuantizedDecimalTrait for f32 {
 
 impl QuantizedUnwrappedSeal for f32 {}
 
-impl QuantizedDecimalUnwrappedTrait for f32 {}
+impl QuantizedDecimalUnwrappedTrait for f32 {
+    const MAX_CONSECUTIVE_INTEGER: Self = (1u32 << f32::MANTISSA_DIGITS) as f32;
+}
 
 impl QuantizedDecimalTrait for f64 {
     type QuantType = Self;
@@ -333,7 +343,9 @@ impl QuantizedDecimalTrait for f64 {
 
 impl QuantizedUnwrappedSeal for f64 {}
 
-impl QuantizedDecimalUnwrappedTrait for f64 {}
+impl QuantizedDecimalUnwrappedTrait for f64 {
+    const MAX_CONSECUTIVE_INTEGER: Self = (1u64 << f64::MANTISSA_DIGITS) as f64;
+}
 
 /// Allows storing all quantized decimal types under a single enum
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

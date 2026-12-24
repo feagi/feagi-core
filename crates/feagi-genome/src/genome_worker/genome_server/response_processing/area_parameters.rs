@@ -3,11 +3,19 @@
 
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use core::ops::RangeInclusive;
+use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
 
 /// The limits of a part of a whole. Not a percentage
 const FRACTION: RangeInclusive<f64> = 0.0..=1.0;
 /// The most bursts a period can have, as it is held in 32 bits as a decimal, which has every whole number up to here
 const MOST_PERIOD_BURSTS: u32 = 1 << f32::MANTISSA_DIGITS;
+
+/// The highest lifespan, growth and long-term threshold: what the quantization of memory neurons counts exactly
+pub(super) fn most_lifespan_bursts() -> u32 {
+    <NMMemoryFireHashingQuantStandard32Bit as NMMemoryFireHashingTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u32
+}
 
 /// The highest consecutive fire limit, as in the old core. The burst engine keeps a bit per neuron for each burst of such a run
 const MOST_CONSECUTIVE_FIRES: u32 = u16::MAX as u32;
@@ -38,6 +46,7 @@ type Held = fn(&CorticalAreaInfo) -> f64;
 pub(super) fn values_out_of_range(changes: &CorticalAreaChanges) -> Vec<(&'static str, f64, Held)> {
     let most_bursts = f64::from(MOST_PERIOD_BURSTS);
     let most_fires = f64::from(MOST_CONSECUTIVE_FIRES);
+    let most_lifespan = f64::from(most_lifespan_bursts());
     [
         ("neuron_leak_coefficient", changes.neuron_leak_coefficient, FRACTION, (|area| area.neuron_leak_coefficient) as Held),
         ("neuron_leak_variability", changes.neuron_leak_variability, FRACTION, (|area| area.neuron_leak_variability) as Held),
@@ -55,6 +64,24 @@ pub(super) fn values_out_of_range(changes: &CorticalAreaChanges) -> Vec<(&'stati
             |area| area.neuron_consecutive_fire_count.into(),
         ),
         ("neuron_snooze_period", changes.neuron_snooze_period.map(f64::from), 0.0..=most_bursts, |area| area.neuron_snooze_period.into()),
+        (
+            "neuron_init_lifespan",
+            changes.neuron_init_lifespan.map(f64::from),
+            0.0..=most_lifespan,
+            |area| area.neuron_init_lifespan.into(),
+        ),
+        (
+            "neuron_lifespan_growth_rate",
+            changes.neuron_lifespan_growth_rate.map(f64::from),
+            0.0..=most_lifespan,
+            |area| area.neuron_lifespan_growth_rate,
+        ),
+        (
+            "neuron_longterm_mem_threshold",
+            changes.neuron_longterm_mem_threshold.map(f64::from),
+            0.0..=most_lifespan,
+            |area| area.neuron_longterm_mem_threshold.into(),
+        ),
     ]
     .into_iter()
     .filter_map(|(name, value, limits, held)| value.filter(|value| !limits.contains(value)).map(|value| (name, value, held)))
@@ -209,10 +236,10 @@ pub(super) fn area_parameters() -> Vec<AreaParameter> {
         },
         AreaParameter {
             unit: Some("bursts".to_string()),
-            ..memory("neuron_init_lifespan", "Initial lifespan", 1, u32::MAX, "Bursts a new memory lasts if its pattern isn't seen again.")
+            ..memory("neuron_init_lifespan", "Initial lifespan", 1, most_lifespan_bursts(), "Bursts a new memory lasts if its pattern isn't seen again.")
         },
-        memory("neuron_lifespan_growth_rate", "Lifespan growth rate", 0, u32::MAX, "How much the lifespan of a memory grows each time its pattern is seen again."),
-        memory("neuron_longterm_mem_threshold", "Long-term threshold", 1, u32::MAX, "Lifespan at which a memory becomes long-term."),
+        memory("neuron_lifespan_growth_rate", "Lifespan growth rate", 0, most_lifespan_bursts(), "How much the lifespan of a memory grows each time its pattern is seen again."),
+        memory("neuron_longterm_mem_threshold", "Long-term threshold", 1, most_lifespan_bursts(), "Lifespan at which a memory becomes long-term."),
         AreaParameter {
             unit: Some("bursts".to_string()),
             ..memory("temporal_depth", "Temporal depth", 1, u32::from(u16::MAX), "Number of bursts a pattern spans. Another one makes the area forget its memories, and with it the areas that learned from it, which needs forget_memories.")

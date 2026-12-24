@@ -1,6 +1,7 @@
-//! What neurons leave to chance starts from the count of bursts that the engine keeps. These tests need the count
+//! What neurons leave to chance starts from how far the burst index is from its start. These tests need the index
 //! set directly, so they live here and not with the other tests of the engine
 
+use super::plastic_synapses_tests::burst_index_before_end;
 use super::CPURayonBurstEngine;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
@@ -137,9 +138,9 @@ impl Circuit {
         }
     }
 
-    /// Sets the count that chance starts from, as if that many bursts had run
-    fn with_bursts(mut self, bursts: u64) -> Self {
-        self.engine.rayon_data.bursts_run = bursts;
+    /// Sets the burst index that many bursts before the last one there is
+    fn before_the_end(mut self, bursts: u32) -> Self {
+        self.engine.rayon_data.burst_index = burst_index_before_end(bursts);
         self
     }
 
@@ -161,25 +162,16 @@ fn alike(left: &[Vec<bool>], right: &[Vec<bool>]) -> f64 {
     pairs().filter(|(left, right)| left == right).count() as f64 / pairs().count() as f64
 }
 
-/// Chance takes the low 32 bits of the count
+/// After the last burst index, chance is that of the first bursts again
 #[test]
-fn chance_only_uses_the_low_32_bits_of_the_count() {
-    let from_five = Circuit::new(0).with_bursts(5).fires(6);
-    let from_five_after_32_bits = Circuit::new(0).with_bursts((1 << 32) + 5).fires(6);
-    assert!(from_five == from_five_after_32_bits);
-    // A count that differs gives other fires, so the comparison above is not empty
-    let from_other = Circuit::new(0).with_bursts(6_000).fires(6);
-    assert!((alike(&from_five[1..], &from_other[1..]) - 0.5).abs() < 0.02);
-}
-
-/// The count goes on after 2^32 bursts, and chance starts over
-#[test]
-fn chance_goes_round_at_burst_2_pow_32() {
-    // The counts are 2^32 - 2, 2^32 - 1, then 2^32 and on, which act like 0, 1 and 2. The first burst after a
-    // count has no input, so compares those from the second on
-    let round = Circuit::new(0).with_bursts((1 << 32) - 2).fires(5);
+fn chance_goes_round_with_the_burst_index() {
+    // The last two indexes, then the first ones. The first burst after a count has no input, so compares those
+    // from the second on
+    let round = Circuit::new(0).before_the_end(1).fires(5);
     let fresh = Circuit::new(0).fires(3);
-    assert!(round[3..] == fresh[1..], "bursts after 2^32 fire other than the first ones");
+    assert!(round[3..] == fresh[1..], "bursts after the turn fire other than the first ones");
+    // Before the turn it is not, so the comparison above is not empty
+    assert!((alike(&round[1..3], &fresh[1..]) - 0.5).abs() < 0.02);
 }
 
 /// A new genome starts over with its first area, whatever ran before

@@ -230,9 +230,9 @@ fn legacy_variance() -> NMFeagiLegacyDataCorticalVariance<NMFeagiLegacyQuantStan
 fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
     NMMemoryFireHashingDataCorticalProperties::new(
         core::num::NonZeroU16::new(depth).unwrap(),
-        memory_wrapped::Lifespan::new(100),
-        memory_wrapped::Lifespan::new(1),
-        memory_wrapped::Lifespan::new(1),
+        memory_wrapped::Period::new(100.0),
+        memory_wrapped::Period::new(1.0),
+        memory_wrapped::Period::new(1.0),
         None,
         true,
         CorticalAreaNeuronPotential::QUANT_ONE,

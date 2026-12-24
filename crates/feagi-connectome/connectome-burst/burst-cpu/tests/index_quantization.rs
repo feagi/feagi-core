@@ -4,10 +4,10 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use burst_basis::memory_inspection::ConnectomeEditQueryMemories;
+use burst_basis::memory_inspection::{ConnectomeEditQueryMemories, ConnectomeEditQueryMemoryLinks, MemoryAnswer, MemoryLinkDirection, MemoryLinkEnd};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -128,9 +128,9 @@ fn memory<FIQ: FeagiIndexQuantization>() -> Neurogenesis<FIQ> {
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(MEMORY_SLOTS)),
         cortical_properties: NMMemoryFireHashingDataCorticalProperties::new(
             NonZeroU16::new(2).unwrap(),
-            memory_wrapped::Lifespan::new(1_000),
-            memory_wrapped::Lifespan::new(1),
-            memory_wrapped::Lifespan::new(2_000),
+            memory_wrapped::Period::new(1_000.0),
+            memory_wrapped::Period::new(1.0),
+            memory_wrapped::Period::new(2_000.0),
             None,
             true,
             one,
@@ -203,7 +203,7 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
         },
     };
     let all = ConnectivityRuleMapperAllToAll::init_generator(layout::<FIQ>(line), layout::<FIQ>(line), ()).unwrap().into_enum();
-    let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap();
+    let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).unwrap();
     let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(all, parameters);
     let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
         source_index: relay,
@@ -214,8 +214,17 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
     edit(&mut engine, add.into()).unwrap();
 
     edit(&mut engine, ConnectomeReshapeStepMemoryInputAdd { source_index: input, memory_index: remembers, source_key: 7 }.into()).unwrap();
+    let rule = PlasticityRuleSettings { is_associative: true, ltp_multiplier: 1, ..properties.rule.clone() };
+    let learned = ConnectomeReshapeStepLearnedMappingAdd {
+        source_index: remembers,
+        destination_index: target,
+        properties: SMV2VPlasticDataAxonBundleProperties { mode: PlasticityMode::CoFiring, rule, ..properties },
+        delay: SynapticDelay::SHORTEST,
+        most_links: None,
+    };
+    edit(&mut engine, learned.into()).unwrap();
 
-    (0..BURSTS)
+    let mut bursts: Vec<[Vec<u64>; 4]> = (0..BURSTS)
         .map(|burst| {
             let first = (burst % 3) * 2;
             let signals = [first, first + 1].map(|neuron| NeuronSignal::<FIQ> {
@@ -232,7 +241,22 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
             });
             [a, b, c, fired_memories(&mut engine, remembers)]
         })
-        .collect()
+        .collect();
+    // One more entry: what the memories learned, as neuron and weight
+    let links = (0..3).flat_map(|birth_number| {
+        let query = ConnectomeEditQueryMemoryLinks { area: remembers, birth_number, other: target, direction: MemoryLinkDirection::Outgoing, skip: 0 };
+        let ConnectomeEditResultantEnum::QueryMemoryLinks(answer) = edit(&mut engine, query.into()).unwrap() else { panic!("wrong resultant") };
+        let MemoryAnswer::Found(page) = answer.0 else { panic!("a memory") };
+        let page = page.links;
+        page.iter()
+            .flat_map(|link| match link.other_end {
+                MemoryLinkEnd::Neuron(neuron) => [u64::from(neuron), u64::from(link.weight.to_bits())],
+                MemoryLinkEnd::Memory(_) => panic!("the other end is not a memory area"),
+            })
+            .collect::<Vec<_>>()
+    });
+    bursts.push([links.collect(), Vec::new(), Vec::new(), Vec::new()]);
+    bursts
 }
 
 #[test]
@@ -240,6 +264,7 @@ fn every_level_fires_as_standard_does() {
     let standard = small_brain::<FeagiIndexQuantizationStandard>(true);
     let fires: [usize; 4] = core::array::from_fn(|area| standard.iter().map(|burst| burst[area].len()).sum());
     assert!(fires.iter().all(|total| *total > 0), "an area never fires, so this compares nothing: {fires:?}");
+    assert!(!standard[standard.len() - 1][0].is_empty(), "no link was learned, so learned links are not compared");
     assert!(standard != small_brain::<FeagiIndexQuantizationStandard>(false), "learning changes no fire, so plasticity is not compared");
     assert_eq!(small_brain::<FeagiIndexQuantizationLegacy>(true), standard, "Legacy");
     assert_eq!(small_brain::<FeagiIndexQuantizationMini>(true), standard, "Mini");

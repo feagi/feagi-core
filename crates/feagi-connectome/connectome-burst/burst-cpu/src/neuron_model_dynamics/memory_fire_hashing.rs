@@ -12,9 +12,12 @@ use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrappe
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
 
+pub(crate) mod learned_link;
+pub(crate) mod learned_links;
 pub mod lifecycle;
 pub mod pattern;
 pub mod pattern_index;
+pub(crate) mod record_pool;
 pub mod replay;
 
 // Memory areas must run in EVERY burst, whatever input they get, like Power. A neuron whose pattern was seen fires without any input, its

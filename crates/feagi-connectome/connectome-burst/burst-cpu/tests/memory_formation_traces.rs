@@ -5,7 +5,7 @@ mod support;
 use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
 use serde::Deserialize;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::QuantizedDecimalTrait;
 use support::{pattern_of, settings, settings_of, AreaStorage, Model, Small};
 
 /// The old traces run this many bursts
@@ -114,7 +114,7 @@ fn run<NM: NMMemoryFireHashingTrait>(s: &Settings) -> Vec<Row> {
             let number = patterns.iter().position(|&known| known == pattern).expect("a presented pattern");
             let area = area_of(number);
             if let Some(slot) = areas[area].slot_of(ids[number]) {
-                let would_convert = areas[area].neurons[slot as usize].lifespan.deref().quant_to_usize() >= s.longterm_threshold as usize;
+                let would_convert = areas[area].neurons[slot as usize].lifespan.deref().quant_to_f32() >= s.longterm_threshold as f32;
                 if areas[area].area().promote(slot) && !would_convert {
                     reward_events.push(event(pattern, "promoted_reward"));
                     rewarded.push(pattern);
@@ -187,7 +187,7 @@ fn run<NM: NMMemoryFireHashingTrait>(s: &Settings) -> Vec<Row> {
                 let neuron = storage.neurons[storage.slot_of(ids[number])? as usize];
                 Some(NeuronState {
                     pattern: patterns[number],
-                    lifespan: neuron.lifespan.deref().quant_to_usize() as u32,
+                    lifespan: neuron.lifespan.deref().quant_to_f32() as u32,
                     long_term: neuron.is_long_term(),
                     activations: neuron.matches,
                 })
@@ -267,5 +267,5 @@ fn promote_before_step_matches_the_old_order() {
     assert!(area.area().promote(0));
     area.area().step(None, &below, MemoryGate::default(), |_| {});
     assert!(area.neurons[0].is_long_term());
-    assert_eq!(area.neurons[0].lifespan.deref(), 5);
+    assert_eq!(area.neurons[0].lifespan.deref(), 5.0);
 }
