@@ -62,20 +62,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         plan: &InputSlotsPlan,
         data: &RayonConnectome<FIQ>,
     ) -> Estimate {
-        let old_ring = data.delayed_inputs.ring_length_of(
-            data.table_cortical
-                .cortical_lookups
-                .get(*destination)
-                .and_then(|area| area.delayed_inputs),
+        let rings_now = data.table_cortical.cortical_lookups.get(*destination).and_then(|area| area.delayed_inputs);
+        let rings = bytes_of_new_rings(
+            plan.level,
+            plan.inputs_per_neuron.len(),
+            plan.slots.len(),
+            plan.longest_delay,
+            data.delayed_inputs.ring_length_of(rings_now),
         );
+        // The new rings take the place of those the area has
         needed
             .items(plan.additional_slots, bytes_per_input_slot(plan.level))
-            .bytes(bytes_of_new_rings(
-                plan.level,
-                plan.inputs_per_neuron.len(),
-                plan.slots.len(),
-                plan.longest_delay,
-                old_ring,
-            ))
+            .bytes(rings.saturating_sub(data.delayed_inputs.bytes_of_area(rings_now)))
     }
 }

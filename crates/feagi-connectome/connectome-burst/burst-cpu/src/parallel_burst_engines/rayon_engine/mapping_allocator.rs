@@ -9,7 +9,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
     RayonTableAxonBundleElement,
 };
 use crate::parallel_burst_engines::rayon_engine::memory_limit::{
-    bytes_of_bundle_table_element, bytes_per_input_slot, bytes_per_spike_train, bytes_per_synapse, Estimate,
+    bytes_of_bundle_table_element, bytes_per_spike_train, bytes_per_synapse, Estimate,
 };
 use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
 use connectome_basis::modulation::ModulatorListIndex;
@@ -116,13 +116,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             let into = mappings.iter().filter(|other| other.destination_index == destination);
             let new: Vec<_> = into.map(|other| (mapper_of(&other.synaptogenesis), other.delay)).collect();
             let plan = self.plan_input_slots_after(&destination, &new, &self.area_details(&destination)?.learned_incoming, &plans, data)?;
-            needed = needed.items(plan.additional_slots, bytes_per_input_slot(plan.level)).bytes(bytes_of_new_rings(
-                plan.level,
-                plan.inputs_per_neuron.len(),
-                plan.slots.len(),
-                plan.longest_delay,
-                data.delayed_inputs.ring_length_of(data.table_cortical.cortical_lookups.get(destination).and_then(|area| area.delayed_inputs)),
-            ));
+            needed = Self::add_layout_bytes(needed, &destination, &plan, data);
             plans.push((destination, plan));
         }
         for (area, bursts) in &adding.trains {
