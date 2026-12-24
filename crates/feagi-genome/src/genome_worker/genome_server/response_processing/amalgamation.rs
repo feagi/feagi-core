@@ -20,15 +20,16 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 type PlaceError = CreateAmalgamationDestinationFeagiRequestMessageError;
 type CloneError = CreateCloneFeagiRequestMessageError;
 
-const OTHER_WAITS: &str = "A different circuit is waiting now. Try again. The brain is unchanged";
-const NO_PARENT: &str = "The circuit you want to add this to doesn't exist. Choose another one. The brain is unchanged";
+const OTHER_WAITS: &str = "Another circuit is waiting now, not the one you chose. The brain is unchanged. Add or cancel that one, then choose yours again";
+const NO_PARENT: &str = "The circuit you want to add this to doesn't exist. Add this circuit again and choose another place. The brain is unchanged";
 const ALREADY_THERE: &str = "This circuit is already in the brain. The brain is unchanged";
-const OUT_OF_RANGE: &str = "The circuit doesn't fit at this position. Choose another one. The brain is unchanged";
+const OUT_OF_RANGE: &str = "The circuit doesn't fit at this position. Add it again at another position. The brain is unchanged";
 const TOO_LARGE: &str = "The brain would be too large with this circuit. The brain is unchanged";
-const REWARD: &str = "This circuit would change how the brain is rewarded, so it can't be added. The brain is unchanged";
-const UNFIT: &str = "This circuit can't be added to this brain. The brain is unchanged";
+const REWARD: &str = "With this circuit the brain could learn to reward itself, so it can't be added. The brain is unchanged";
+const UNFIT: &str = "This circuit can't be added to this brain. The brain is unchanged. The FEAGI log has the reason";
 const TAKEN_OUT: &str = "The circuit could not be added. The brain is unchanged. The log has the reason";
-const PARTLY: &str = "The circuit was only partly added. Remove the new circuit, or load your brain again. The log has the reason";
+const PARTLY: &str = "The circuit was only partly added, and the brain may be paused. Load the brain again. The FEAGI log has the reason";
+const NOT_STARTED: &str = "The circuit was added, but the brain is not running and doesn't control the body. Save the brain, then restart FEAGI. The FEAGI log has the reason";
 
 /// The history keeps the newest entries, as each holds the sizes of all ports of its block
 const MAX_HISTORY_ENTRIES: usize = 100;
@@ -146,27 +147,17 @@ pub(crate) async fn place_waiting<FIQ: FeagiIndexQuantization>(
     let summary = waiting.summary.clone();
     let placed = add(designer, waiting, to).await;
     amalgamations.record(summary, if placed.is_ok() { "confirmed" } else { "cancelled" });
-    Ok(reply(
-        designer,
-        placed.map_err(|(has_failed, words)| {
-            if has_failed {
-                PlaceError::Failed(words)
-            } else {
-                PlaceError::Refused(words)
-            }
-        })?,
-    ))
+    Ok(reply(designer, placed?))
 }
 
-/// An error says whether the block failed after it was confirmed, rather than being refused before anything was done
 async fn add<FIQ: FeagiIndexQuantization>(
     designer: &mut GenomeDesigner<FIQ>,
     waiting: WaitingBlock<FIQ>,
     to: &CreateAmalgamationDestinationFeagiRequestMessage,
-) -> Result<AdditionReport, (bool, ErrorWords)> {
+) -> Result<AdditionReport, PlaceError> {
     let parent_region = BrainRegionID::try_from_uuid_str(&to.brain_region_id).map_err(|_| {
         feagi_warn!(component::GENOME, "The block was not added: {} is no brain region ID", to.brain_region_id);
-        (false, words(NO_PARENT))
+        PlaceError::Refused(words(NO_PARENT))
     })?;
     let request = AdditionRequest {
         title: waiting.summary.genome_title,
@@ -180,7 +171,8 @@ async fn add<FIQ: FeagiIndexQuantization>(
         feagi_warn!(component::GENOME, "The block was not added as asked. {error}");
         let has_failed = matches!(error, AddBlockError::Partly { .. } | AddBlockError::Undone(_) | AddBlockError::NotResumed(_))
             || designer.is_engine_damaged();
-        (has_failed, refusal_words(&error))
+        let kind = if has_failed { PlaceError::Failed } else { PlaceError::Refused };
+        kind(refusal_words(&error))
     })
 }
 
@@ -191,15 +183,13 @@ fn refusal_words<FIQ: FeagiIndexQuantization>(error: &AddBlockError<FIQ>) -> Err
         AddBlockError::Block(AdditionError::RegionIdTaken(_)) => ALREADY_THERE,
         AddBlockError::Block(AdditionError::PositionOutOfRange(_)) => OUT_OF_RANGE,
         AddBlockError::Block(AdditionError::TooManyAreas | AdditionError::TooManyNeurons) => TOO_LARGE,
-        AddBlockError::Block(_) | AddBlockError::Driver(_) => UNFIT,
         AddBlockError::LearningIntoRewardDriver(_) => REWARD,
         AddBlockError::Undone(_) => TAKEN_OUT,
         AddBlockError::Partly { .. } => PARTLY,
         // Found before anything changed: a damaged engine, or more modulators or lists than the engine holds
         AddBlockError::Connectome(GenomeConnectomeEditError::EngineDamaged) => TAKEN_OUT,
-        AddBlockError::Connectome(_) => UNFIT,
-        // The block is in the brain, so none of the texts above is true
-        AddBlockError::NotResumed(error) => return error_words(error),
+        AddBlockError::Block(_) | AddBlockError::Driver(_) | AddBlockError::Connectome(_) => UNFIT,
+        AddBlockError::NotResumed(_) => NOT_STARTED,
     })
 }
 
@@ -224,7 +214,7 @@ fn reply<FIQ: FeagiIndexQuantization>(
         .map(|(region_id, region)| AmalgamationBrainRegion {
             region_id,
             title: region.title,
-            description: String::new(),
+            description: region.description,
             parent_region_id: region.parent_region_id,
             coordinate_2d: region.coordinate_2d.to_vec(),
             coordinate_3d: region.coordinate_3d.to_vec(),
@@ -247,12 +237,12 @@ fn reply<FIQ: FeagiIndexQuantization>(
         brain_regions,
         skipped_existing_areas,
         imported_new_area_count: report.added_areas.len() as u64,
-        guest_cortical_area_count: report.areas_of_block,
+        guest_cortical_area_count: report.areas_of_block as u64,
         guest_custom_memory_id_remap_count: report.new_area_ids.len() as u64,
-        imported_cortical_mappings: report.connections_added,
-        skipped_cortical_mappings: report.connections_left_out,
-        imported_morphology_count: report.rules_added,
-        skipped_morphology_existing_count: report.rules_already_there,
+        imported_cortical_mappings: report.connections_added as u64,
+        skipped_cortical_mappings: report.connections_left_out as u64,
+        imported_morphology_count: report.rules_added as u64,
+        skipped_morphology_existing_count: report.rules_already_there as u64,
         created_sub_region_count: report.sub_regions,
         modulator_notices: report.notices,
         imported_modulator_count: report.modulators_added,

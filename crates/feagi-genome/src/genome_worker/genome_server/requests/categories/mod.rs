@@ -21,6 +21,7 @@ pub mod cortical_area;
 mod cortical_mapping;
 pub mod genome;
 pub mod genome_file;
+pub mod genome_upload;
 pub mod neuroplasticity;
 pub mod stub_errors;
 mod modulator;

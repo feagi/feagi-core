@@ -30,7 +30,8 @@ workspace = true
 
 default = [
     "std",
-    "runtime_feagi_design_server"
+    "runtime_feagi_design_server",
+    "old-formats"
 ]
 
 std = [
@@ -80,6 +81,9 @@ rest_swagger_ui = [
 zenoh_ws = [
     "feagi-interop/transport_ws"
 ]
+
+# The brain server reads and answers REST as the old FEAGI did, so that its programs go on working
+old-formats = []
 
 # Reads genomes of the old FEAGI and converts them (the `migrate_genome` example)
 legacy-genomes = [

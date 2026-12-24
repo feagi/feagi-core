@@ -283,7 +283,6 @@ define_request_message_category! {
                 circuit_origin_x: i32,
                 circuit_origin_y: i32,
                 circuit_origin_z: i32,
-                rewire_mode: Option<String>, "Defaults to 'rewire_all'",
                 brain_region_id: String, "Parent brain region for the new region",
             },
             response: {
@@ -345,84 +344,6 @@ define_request_message_category! {
                 file_path: String, "Where the genome was written",
             },
         },
-        "Upload": {
-            path: "upload",
-            description: "Upload and load a genome from a JSON payload",
-            alloc_only: true,
-            payload: {
-                genome: serde_json::Value, "Full genome JSON",
-            },
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
-            },
-        },
-        "Reset": {
-            path: "reset",
-            description: "Reset the genome to its default state, clearing all cortical areas and brain regions",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-            error: {
-                TransitionInProgress: "Another genome transition is in progress",
-            },
-        },
-        "AmalgamationByFilename": {
-            path: "amalgamation_by_filename",
-            description: "Queue an amalgamation of an embedded default genome by name",
-            alloc_only: true,
-            payload: {
-                file_name: String, "One of barebones, essential, test, vision",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-            error: {
-                UnsupportedFileName: "Not an embedded genome; use AmalgamationByPayload instead",
-            },
-        },
-        "AmalgamationByPayload": {
-            path: "amalgamation_by_payload",
-            description: "Queue an amalgamation of a genome given as JSON",
-            alloc_only: true,
-            payload: {
-                genome: serde_json::Value, "Full genome JSON",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-        },
-        "AmalgamationByUpload": {
-            path: "amalgamation_by_upload",
-            description: "Queue an amalgamation of an uploaded genome file",
-            alloc_only: true,
-            payload: {
-                file: String, "Genome file contents (UTF-8 JSON)",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-        },
-        "UploadFile": {
-            path: "upload/file",
-            description: "Upload and load a genome from a file",
-            alloc_only: true,
-            payload: {
-                file: String, "Genome file contents (UTF-8 JSON)",
-            },
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
-            },
-        },
     },
     delete: {
         "AmalgamationCancellation": {
@@ -439,7 +360,7 @@ define_request_message_category! {
 // NOTES:
 // - Wrapped bare responses: Circuits (Vec), Name (String), Timestamp (i64), GenomeNumber (i32), DefaultsFiles (Vec), AmalgamationHistory (Vec), CorticalTemplate (map).
 // - Download / DownloadRegion returned the genome JSON directly; wrapped as `genome: serde_json::Value`.
-// - Upload / Validate / AmalgamationByPayload took the whole genome JSON as body; wrapped as `genome: serde_json::Value`.
+// - Validate took the whole genome JSON as body; wrapped as `genome: serde_json::Value`.
 // - UploadString took a bare JSON string body; wrapped as `genome_json`.
 // - Properties / Metadata were stubs returning an empty untyped map; wrapped as `properties: HashMap<String, Value>`.
 // - AmalgamationDestination mixed query params (origin, amalgamation_id, rewire_mode) and body (brain_region_id); merged into one payload.

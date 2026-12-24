@@ -3,7 +3,7 @@
 
 use super::connection_info::OldConnectionInfo;
 use crate::runtimes::brain_server::request_network::{NetworkRequestCategory, NetworkResponses};
-use super::circuit_size::circuit_size;
+use crate::runtimes::brain_server::circuit_size::circuit_size;
 use super::registration::LegacyRegistration;
 use super::{area_words, as_sent, OldAreaEditRequestCategory, OldCalls};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{

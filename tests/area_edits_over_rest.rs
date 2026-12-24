@@ -703,7 +703,7 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
         ("POST", "region", json!({"title": "X", "region_id": inner, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "There is a brain region with that region_id already")),
         ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "No brain region has the ID given as parent_region_id")),
         ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "A region would be inside itself")),
-        ("PUT", "region", json!({"region_id": unknown, "title": "X"}), refusal(400, "No brain region has that ID")),
+        ("PUT", "region", json!({"region_id": unknown, "title": "X"}), refusal(400, "This circuit doesn't exist. Choose another one. The brain is unchanged")),
         ("PUT", "region", json!({"region_id": inner, "title": "X", "colour": "red"}), refusal(400, "The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")),
         ("PUT", "relocate_members", json!({}), refusal(400, "Request cannot be empty")),
         ("PUT", "relocate_members", json!({&inner: {}}), refusal(400, "An entry has none of parent_region_id, coordinate_2d and coordinate_3d")),
@@ -716,7 +716,7 @@ fn regions_are_made_changed_moved_and_deleted_over_http() {
         ("DELETE", "region", json!({"region_id": outer}), refusal(400, &format!("Cortical area {moved} can't be in the root region. Move it to another region first, or delete the region with its members"))),
         ("DELETE", "region", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
         ("DELETE", "region_and_members", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
-        ("DELETE", "region_and_members", json!({"region_id": unknown}), refusal(404, "No brain region has that ID")),
+        ("DELETE", "region_and_members", json!({"region_id": unknown}), refusal(404, "This circuit doesn't exist. Choose another one. The brain is unchanged")),
     ] {
         let (status, error) = call(address, method, &format!("/v1/region/{path}"), Some(&body));
         println!("{method} {path} {status} {error}");

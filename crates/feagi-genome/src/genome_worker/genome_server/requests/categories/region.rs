@@ -366,10 +366,10 @@ pub enum EditRegionError {
     InvalidRegionId,
     #[error("There is a brain region with that region_id already")]
     RegionIdTaken,
-    #[error("No brain region has that ID")]
+    #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     RegionNotFound,
     /// As `RegionNotFound`, of a call that deletes, which the old core answered otherwise
-    #[error("No brain region has that ID")]
+    #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     NoRegionToDelete,
     #[error("No brain region has the ID given as parent_region_id")]
     ParentRegionNotFound,
@@ -423,7 +423,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Errors of reading one region. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ReadRegionFeagiRequestMessageError {
-    #[error("No brain region has that ID")]
+    #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     RegionNotFound,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -514,9 +514,9 @@ define_request_message_category! {
                 port_sizes: PortSizes, "The port areas of the cloned circuit",
             },
             error: {
-                RegionNotFound: "No brain region has that ID",
-                RootRegionNotCloneable: "The root region cannot be cloned",
-                AmalgamationAlreadyPending: "An amalgamation is already pending; cancel it first",
+                RegionNotFound: "This circuit doesn't exist. Choose another one. The brain is unchanged",
+                RootRegionNotCloneable: "The whole brain can't be copied as a circuit. Choose a circuit inside it. The brain is unchanged",
+                AmalgamationAlreadyPending: "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged",
             },
         },
     },

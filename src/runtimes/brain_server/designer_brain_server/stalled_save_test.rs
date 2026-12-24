@@ -66,7 +66,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (_access_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
     let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
 
-    let file_builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
+    let file_builder = GenomeFileWorkerBuilder::<FIQ, Uploads>::new(None);
     let ((genome_file_requester, genome_file_responder), (upload_requester, upload_responder)) = file_builder.spawn_related_channel_pairs();
     let (mut genome_files, ()) = file_builder.build_worker(&spawner, (genome_file_responder, upload_responder, genome_copy_requester, loading)).unwrap();
 
@@ -77,7 +77,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (network_requester, _network_responder) = NetworkRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
 
     let configurables = (
-        (GenomeFileRequestCategory::EMPTY_CONFIGURABLES.unwrap(), GenomeUploadRequestCategory::EMPTY_CONFIGURABLES.unwrap()),
+        (GenomeFileRequestCategory::EMPTY_CONFIGURABLES.unwrap(), UploadCategory::EMPTY_CONFIGURABLES.unwrap()),
         OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         GenomeManagerConfigurables::without_configurables(),
         SystemRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
@@ -85,7 +85,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
         AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         NetworkRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
     );
-    let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, OldFormats>::new(address)
+    let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, Forms>::new(address)
         .with_refusals(BrainRefusals::new(state_listener))
         .build_worker(&spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
         .unwrap();

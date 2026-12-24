@@ -3,6 +3,8 @@ mod agent_numbers;
 #[cfg(feature = "std")]
 mod agent_store;
 #[cfg(feature = "std")]
+mod circuit_size;
+#[cfg(feature = "std")]
 pub mod designer_brain_server;
 #[cfg(feature = "std")]
 mod health;
@@ -15,6 +17,10 @@ pub mod request_network;
 pub mod request_system;
 #[cfg(feature = "std")]
 mod rest_refusals;
+#[cfg(all(feature = "std", not(feature = "old-formats")))]
+mod rest_forms;
+#[cfg(feature = "std")]
+mod served;
 #[cfg(feature = "std")]
 mod rest_registration;
 #[cfg(feature = "std")]

@@ -1,6 +1,9 @@
 //! The calls that upload a brain. The old interface took a genome of the old FEAGI there too, so their category is here,
 //! with what only such a genome needs: the numbers of its conversion, and why it failed
 
+use crate::runtimes::brain_server::rest_refusals::{BrainRefusals, FILES_BUSY};
+use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
+use feagi_interop::transport::rest::server::server_basis::RestRefusals;
 use super::form::{file_of_form, is_form};
 use super::genome_file::file_refusal;
 use super::old_genomes::convert;
@@ -10,6 +13,7 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 use feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
 use feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
 use feagi_genome::genome_worker::genome_load::GenomeSource;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{BuiltInName, AMALGAMATION_QUEUED};
 use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
 use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
 use serde::Serialize;
@@ -143,18 +147,6 @@ define_request_message_category! {
     },
 }
 
-/// Which built-in brain to add
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum BuiltInName {
-    #[serde(rename = "barebones")]
-    Barebones,
-    #[serde(rename = "essential")]
-    Essential,
-}
-
-/// The message of every call that lets a block wait
-const QUEUED: &str = "Amalgamation queued";
-
 /// The upload calls as the old interface had them
 pub struct OldUploads;
 
@@ -186,13 +178,7 @@ impl UploadCalls for OldUploads {
             R::CreateUploadFile(sent) => Sent::Load(UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name }),
             R::CreateAmalgamationByPayload(sent) => Sent::Add(AddCall::ByPayload, GenomeSource::Upload(sent.genome)),
             R::CreateAmalgamationByUpload(sent) => Sent::Add(AddCall::ByUpload, GenomeSource::Upload(sent.genome)),
-            R::CreateAmalgamationByFilename(sent) => Sent::Add(
-                AddCall::ByFilename,
-                match sent.built_in {
-                    BuiltInName::Barebones => GenomeSource::Barebones,
-                    BuiltInName::Essential => GenomeSource::Essential,
-                },
-            ),
+            R::CreateAmalgamationByFilename(sent) => Sent::Add(AddCall::ByFilename, sent.built_in.into()),
             R::Nothing => return None,
         })
     }
@@ -231,7 +217,7 @@ impl UploadCalls for OldUploads {
             NotLoaded::Load(error) => UploadError::Load(error),
         });
         use GenomeUploadResponses as R;
-        let message = QUEUED.to_string();
+        let message = AMALGAMATION_QUEUED.to_string();
         match call {
             AddCall::ByPayload => R::CreateAmalgamationByPayload(result.map(|(amalgamation_id, report)| {
                 CreateAmalgamationByPayloadFeagiRequestMessageResponse { message, amalgamation_id, conversion: report.flatten() }
@@ -360,5 +346,23 @@ impl WriteRefusal<UploadError> for OldFormats {
             UploadError::FormNotSupported => file_refusal(415, "FormNotSupported", error.to_string()),
             UploadError::FormBroken => file_refusal(400, "FormBroken", error.to_string()),
         }
+    }
+}
+
+// An upload that loads brings a brain, so it passes in every state
+impl RestRefusals<GenomeUploadRequestCategory> for BrainRefusals {
+    // A block is added to a running brain
+    fn refuse(&self, method: FeagiMessageEnum, request: &GenomeUploadRequests) -> Option<(u16, &'static str)> {
+        match request {
+            GenomeUploadRequests::CreateAmalgamationByPayload(_)
+            | GenomeUploadRequests::CreateAmalgamationByUpload(_)
+            | GenomeUploadRequests::CreateAmalgamationByFilename(_) => self.without_brain(method),
+            GenomeUploadRequests::CreateUpload(_) | GenomeUploadRequests::CreateUploadFile(_) | GenomeUploadRequests::Nothing => None,
+        }
+    }
+
+    // A file can take as long as the disk does
+    fn when_crowded(&self) -> Option<(u16, &'static str)> {
+        Some((503, FILES_BUSY))
     }
 }

@@ -1,7 +1,7 @@
 //! Answers the health check. Programs also use it to see whether FEAGI is alive, so it never waits long for the brain
 
 use crate::runtimes::brain_server::agent_numbers::{AgentNumbers, AgentNumbersQuestion, AgentNumbersRequester};
-use crate::runtimes::brain_server::old_formats::circuit_size;
+use crate::runtimes::brain_server::circuit_size::circuit_size;
 use crate::runtimes::brain_server::request_system::{AmalgamationPending, ReadHealthCheckFeagiRequestMessageResponse};
 use core::future::poll_fn;
 use core::task::Poll;

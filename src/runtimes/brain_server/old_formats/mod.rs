@@ -6,7 +6,6 @@ mod area_edits;
 mod area_words;
 mod body_and_query;
 mod changes;
-mod circuit_size;
 mod connection_info;
 mod form;
 mod genome_file;
@@ -29,10 +28,7 @@ use serde::de::DeserializeOwned;
 /// The old forms of the REST server
 pub struct OldFormats;
 
-pub(crate) use circuit_size::circuit_size;
-pub(crate) use genome_upload::{GenomeUploadRequestCategory, GenomeUploadRequests, OldUploads};
-#[cfg(test)]
-pub(crate) use genome_upload::CreateUploadFeagiRequestMessage;
+pub(crate) use genome_upload::OldUploads;
 
 /// How the old interface read and wrote the calls of a category. As it is, a category takes requests in the old
 /// way, and writes replies as its messages say

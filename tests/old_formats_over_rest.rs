@@ -4,6 +4,8 @@
 //! What differs from run to run is made the same first: region IDs, the IDs of areas made here, the burst counter and
 //! the version are named, and the members of a json object (a map of the server has no order) and the elements of
 //! the lists marked so are sorted, each keeping its own text
+
+#![cfg(feature = "old-formats")]
 #![cfg(feature = "runtime_feagi_design_server")]
 
 #[path = "common/ports.rs"]

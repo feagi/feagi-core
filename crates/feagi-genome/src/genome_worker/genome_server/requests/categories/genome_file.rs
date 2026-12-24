@@ -7,7 +7,7 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 /// Why a file request wasn't carried out. In all cases but `EngineGone` the brain is as it was
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum GenomeFileError {
-    #[error("The neural engine doesn't answer any more, so there is no brain. Restart FEAGI")]
+    #[error("FEAGI can't reach the brain any more. Make sure the body has stopped, then restart FEAGI")]
     EngineGone,
     #[error("There is no brain. Load a brain")]
     NoGenome,
@@ -61,9 +61,16 @@ pub enum GenomePart {
 pub enum GenomeLoadError {
     #[error("This is not a brain file. Choose another file. The brain is unchanged")]
     NotAGenome,
-    #[error("The file is damaged. Download or copy it again, or convert the original again. The brain is unchanged")]
+    #[error("The file is damaged. The brain is unchanged. Download or copy it again. If you converted it from an older file, convert that file again")]
     FileDamaged,
-    #[error("This file was made by a different version of FEAGI. Update FEAGI, or convert the original again. The brain is unchanged")]
+    #[error(
+        "{}",
+        if .found > .expected {
+            "This file was made with a newer version of FEAGI. The brain is unchanged. Update FEAGI"
+        } else {
+            "This file was made with an older version of FEAGI. The brain is unchanged. If you converted it from an older file, convert that file again"
+        }
+    )]
     UnsupportedVersion { found: u16, expected: u16 },
     #[error("This file was made for a FEAGI with a different brain size limit. Convert the original again. The brain is unchanged")]
     WrongIndexSize { found: u8, expected: u8 },
@@ -85,7 +92,7 @@ pub enum GenomeLoadError {
     BrainTooLarge { limit_mb: u64 },
     #[error("The brain could not be built. There is no brain now. Load another brain. The log has the reason")]
     BuildFailed { part: GenomePart },
-    #[error("The neural engine doesn't answer any more, so there is no brain. Restart FEAGI")]
+    #[error("FEAGI can't reach the brain any more. Make sure the body has stopped, then restart FEAGI")]
     EngineGone,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -161,7 +168,7 @@ define_request_message_category! {
             },
             error: {
                 TransitionInProgress: "A brain is being loaded. Try again when it is done",
-                EngineGone: "The neural engine doesn't answer any more, so there is no brain. Restart FEAGI",
+                EngineGone: "FEAGI can't reach the brain any more. Make sure the body has stopped, then restart FEAGI",
             },
         },
         "Save": {
@@ -179,4 +186,19 @@ define_request_message_category! {
             error: GenomeFileError,
         },
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GenomeLoadError;
+
+    #[test]
+    fn a_newer_and_an_older_file_are_told_apart() {
+        let message = |found| GenomeLoadError::UnsupportedVersion { found, expected: 2 }.to_string();
+        assert_eq!(message(3), "This file was made with a newer version of FEAGI. The brain is unchanged. Update FEAGI");
+        assert_eq!(
+            message(1),
+            "This file was made with an older version of FEAGI. The brain is unchanged. If you converted it from an older file, convert that file again"
+        );
+    }
 }
