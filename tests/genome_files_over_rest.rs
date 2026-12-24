@@ -351,6 +351,55 @@ fn edit_everything(address: SocketAddr) -> usize {
     edits
 }
 
+/// Two categories have `genome/download`: genome files, whose reply is the file, and the genome category, which declares
+/// a JSON value and does not answer it yet. The order of the REST group picks genome files, and this fails if it is changed
+#[test]
+fn a_download_gives_the_binary_file() {
+    let brain = Brain::start(essentials(), None);
+    // Checks the content type too
+    let bytes = brain.download();
+    brain.stop();
+    assert!(serde_json::from_slice::<Value>(&bytes).is_err(), "the download is JSON");
+    read_genome(&bytes);
+}
+
+/// A save onto a pipe that nobody writes to never ends, as one onto a disk that stalls
+#[cfg(unix)]
+#[test]
+fn file_requests_leave_connections_free_while_a_save_stalls() {
+    let folder = std::env::temp_dir().join(format!("feagi-stalled-save-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let pipe = folder.join("stalled.genome");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let brain = Brain::start(essentials(), None);
+    let address = brain.address;
+
+    let save = json!({ "file_path": pipe.to_str().unwrap() });
+    let saving = std::thread::spawn(move || call(address, "POST", "/v1/genome/save", Some(&save)));
+    std::thread::sleep(Duration::from_millis(200));
+    let waiting = std::thread::spawn(move || call(address, "GET", "/v1/genome/download", None));
+    std::thread::sleep(Duration::from_millis(200));
+
+    // More than there are connections
+    let more: Vec<_> = (0..8).map(|_| std::thread::spawn(move || call(address, "GET", "/v1/genome/download", None))).collect();
+    let start = Instant::now();
+    ok(address, "GET", "/v1/system/health_check", None);
+    assert!(start.elapsed() < Duration::from_secs(1), "health waited {:?}", start.elapsed());
+    for refused in more {
+        let (status, reply) = refused.join().unwrap();
+        assert_eq!((status, &reply["error"]), (503, &json!("FilesBusy")), "{reply}");
+    }
+    assert!(!saving.is_finished() && !waiting.is_finished());
+
+    // Lets the save go on. The pipe holds no genome file, so it is left as it is
+    drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap());
+    let (status, reply) = saving.join().unwrap();
+    assert_eq!((status, &reply["error"]), (400, &json!("WouldOverwriteAnotherFile")), "{reply}");
+    assert_eq!(waiting.join().unwrap().0, 200);
+    brain.stop();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn a_downloaded_genome_holds_every_edit() {
     let brain = Brain::start(essentials(), None);

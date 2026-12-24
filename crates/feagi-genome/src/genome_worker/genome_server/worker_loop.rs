@@ -1,10 +1,9 @@
+use crate::genome_worker::genome_server::genome_copy::{answer_genome_copy, GenomeCopyResponder};
 use crate::data::containers::GenomeObjectMetadata;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::brain_summary::{answer_brain_summary, BrainSummaryResponder};
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
-use crate::genome_worker::genome_server::genome_file::GenomeFileResponder;
-use crate::genome_worker::genome_server::genome_file_answers::GenomeFiles;
 use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
 use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
 use crate::genome_worker::genome_server::response_processing::agent::agent_response;
@@ -54,7 +53,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     unit_areas: Option<UnitAreasResponder<FIQ>>,
     brain_summary: Option<BrainSummaryResponder>,
-    genome_files: Option<GenomeFileResponder>,
+    genome_copies: Option<GenomeCopyResponder<FIQ>>,
 )
 {
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
@@ -70,7 +69,6 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     };
     let genome_loaded_at = std::time::SystemTime::now();
     let mut learned_mapping_log = LearnedMappingLog::default();
-    let mut files = GenomeFiles::new(genome_files);
 
     let mut commands = FeagiWorkerCommandRouter::new(GenomeManagerCommandHandler, responder);
     let GenomeManagerResponders { agent, burst_engine, connectome, cortical_area, cortical_mapping, genome, modulator, morphology, region, evolution, feagi_genome, neuroplasticity, training } = genome_request_responders;
@@ -94,8 +92,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= connectome_response(&connectome, &mut designer_genome).await;
         busy |= cortical_area_response(&cortical_area, &mut designer_genome).await;
         busy |= cortical_mapping_response(&cortical_mapping, &mut designer_genome).await;
-        busy |= genome_response(&genome, &designer_genome, files.file_name()).await;
-        busy |= files.answer_next(&designer_genome);
+        busy |= genome_response(&genome, &designer_genome).await;
         busy |= modulator_response(&modulator, &mut designer_genome).await;
         busy |= morphology_response(&morphology, &mut designer_genome).await;
         busy |= region_response(&region, &mut designer_genome).await;
@@ -104,6 +101,9 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         busy |= neuroplasticity_response(&neuroplasticity).await;
         busy |= training_response(&training).await;
         busy |= unit_areas.as_ref().is_some_and(|unit_areas| unit_areas.answer_next(&mut designer_genome));
+        if let Some(genome_copies) = &genome_copies {
+            busy |= answer_genome_copy(genome_copies, &designer_genome).await;
+        }
         if let Some(brain_summary) = &brain_summary {
             busy |= answer_brain_summary(brain_summary, &designer_genome, &burst_metrics, genome_loaded_at).await;
         }
