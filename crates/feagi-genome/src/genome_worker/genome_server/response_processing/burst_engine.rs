@@ -33,16 +33,16 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                     let (active, paused) = flags(burst_metrics, &graph.state);
                     let window = measured_window(&metrics);
                     BurstEngineResponses::ReadStats(Ok(ReadStatsFeagiRequestMessageResponse {
-                        burst_count: metrics.bursts,
+                        burst_count: u64::from(metrics.bursts),
                         frequency_hz: graph.get_target_frequency().tick_frequency(),
                         active,
                         paused,
                         burst_time_average_ms: if window.bursts == 0 { 0.0 } else { milliseconds(window.burst_time) / window.bursts as f64 },
                         burst_time_longest_ms: milliseconds(metrics.burst_time_longest),
-                        late_burst_count: metrics.late_bursts,
+                        late_burst_count: u64::from(metrics.late_bursts),
                         late_by_average_ms: if metrics.late_bursts == 0 { 0.0 } else { milliseconds(metrics.late_by_total) / metrics.late_bursts as f64 },
                         late_by_longest_ms: milliseconds(metrics.late_by_longest),
-                        skipped_visualization_count: metrics.visualizations_skipped,
+                        skipped_visualization_count: u64::from(metrics.visualizations_skipped),
                     }))
                 }
                 BurstEngineRequests::ReadStatus(_m) => {
@@ -50,13 +50,13 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                     BurstEngineResponses::ReadStatus(Ok(ReadStatusFeagiRequestMessageResponse {
                         active,
                         paused,
-                        burst_count: burst_metrics.newest().map_or(0, |metrics| metrics.bursts),
+                        burst_count: burst_metrics.newest().map_or(0, |metrics| u64::from(metrics.bursts)),
                         frequency_hz: graph.get_target_frequency().tick_frequency(),
                     }))
                 }
                 BurstEngineRequests::ReadBurstCounter(_m) => {
                     BurstEngineResponses::ReadBurstCounter(Ok(ReadBurstCounterFeagiRequestMessageResponse {
-                        burst_count: burst_metrics.newest().map_or(0, |metrics| metrics.bursts),
+                        burst_count: burst_metrics.newest().map_or(0, |metrics| u64::from(metrics.bursts)),
                     }))
                 }
                 BurstEngineRequests::ReadConfig(_m) => {
@@ -80,7 +80,7 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                     BurstEngineResponses::ReadFrequencyStatus(Ok(ReadFrequencyStatusFeagiRequestMessageResponse {
                         target_frequency_hz: graph.get_target_frequency().tick_frequency(),
                         actual_frequency_hz: if active && !paused { measured_rate } else { 0.0 },
-                        burst_count: metrics.bursts,
+                        burst_count: u64::from(metrics.bursts),
                         is_measuring: metrics.last_second.is_none(),
                     }))
                 }

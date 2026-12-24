@@ -9,9 +9,9 @@ pub struct AgentFrameStats {
     /// The name the agent registered with
     pub source_id: String,
     /// Frames of values that were taken. Refused ones don't count, and it starts from 0 when the agent registers again
-    pub frames_received: u64,
+    pub frames_received: u32,
     /// Frames that go to the brain one after another, and not newest first. Always 0, as there are none
-    pub sequential_frames_received: u64,
+    pub sequential_frames_received: u32,
 }
 
 define_request_message_category! {

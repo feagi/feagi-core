@@ -142,12 +142,12 @@ mod tests {
         (BurstMetricsAsker::new(requester), responder, Instant::now())
     }
 
-    fn metrics_with(bursts: u64) -> BurstEngineMetrics {
+    fn metrics_with(bursts: u32) -> BurstEngineMetrics {
         BurstEngineMetrics { bursts, ..Default::default() }
     }
 
     /// Answers the open query
-    fn answer(responder: &Responder, bursts: u64) {
+    fn answer(responder: &Responder, bursts: u32) {
         let answered = block_on_thread(responder.try_process_next(async |_request| {
             Resultant::ConnectomeEdit(SingleEngineIndexing, Ok(ConnectomeEditResultantQueryMetrics(metrics_with(bursts)).into()))
         }));

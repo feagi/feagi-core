@@ -21,7 +21,7 @@ impl BurstMeasurements {
     pub(super) fn finish_burst(&mut self, started: Instant) {
         let ended = Instant::now();
         let since_previous = self.previous_burst_end.map(|previous| ended.saturating_duration_since(previous));
-        let bursts = self.metrics.bursts.saturating_add(1);
+        let bursts = self.metrics.bursts.wrapping_add(1);
         record_burst(
             &mut self.metrics,
             bursts,
@@ -55,7 +55,7 @@ impl BurstMeasurements {
 /// No burst is late without a time budget; `since_previous` is `None` for the first burst after the schedule restarts.
 fn record_burst(
     metrics: &mut BurstEngineMetrics,
-    bursts_run: u64,
+    bursts_run: u32,
     burst_time: Duration,
     time_budget: Option<Duration>,
     since_previous: Option<Duration>,
