@@ -302,16 +302,16 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
             // Requests that aren't handled yet are answered as not implemented, so requesters don't wait forever
             // Only burst requests wait for a fresh reply. The other categories are answered as usual
             if !burst_metrics.holds_burst_requests() {
-                busy |= burst_engine_response(&burst_engine, designer, burst_metrics).await;
+                busy |= burst_engine_response(&burst_engine, designer, burst_metrics, changes).await;
             }
             busy |= agent_response(&agent, designer, unit_areas.as_ref()).await;
             busy |= connectome_response(&connectome, designer).await;
             busy |= cortical_area_response(&cortical_area, designer, changes).await;
             busy |= cortical_mapping_response(&cortical_mapping, designer, changes).await;
             busy |= genome_response(&genome, designer, changes, amalgamations).await;
-            busy |= modulator_response(&modulator, designer).await;
+            busy |= modulator_response(&modulator, designer, changes).await;
             busy |= morphology_response(&morphology, designer, changes).await;
-            busy |= region_response(&region, designer, amalgamations).await;
+            busy |= region_response(&region, designer, amalgamations, changes).await;
             busy |= evolution_response(&evolution).await;
             busy |= feagi_genome_response(&feagi_genome).await;
             busy |= neuroplasticity_response(&neuroplasticity).await;

@@ -1,6 +1,11 @@
 use super::amalgamation::{clone_region, Amalgamations};
 use crate::genome_worker::genome_server::requests::unread::Unread;
 use super::cortical_area::modulators_without_driver;
+use super::region_recording::{
+    change_area_region_and_record, change_parent_and_record, create_and_record, delete_raising_and_record, delete_with_members_and_record, edit_and_record,
+    relocate_and_record,
+};
+use crate::genome_worker::genome_server::change_log::ChangeLog;
 use super::region_ports::{area_texts, board_violations, encoding_entries, ports_edit, EntryForm};
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
@@ -18,6 +23,7 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<RegionRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph:  &mut GenomeDesigner<FIQ>,
     amalgamations: &mut Amalgamations<FIQ>,
+    changes: &mut ChangeLog,
 ) -> bool {
 
     responder.try_process_next(
@@ -95,43 +101,35 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                     }
                 }
                 RegionRequests::CreateRegion(m) => {
-                    RegionResponses::CreateRegion(create_region(graph, &m.region).map(|region| CreateRegionFeagiRequestMessageResponse { region }))
+                    RegionResponses::CreateRegion(create_and_record(graph, changes, &m.region).map(|region| CreateRegionFeagiRequestMessageResponse { region }))
                 }
                 RegionRequests::CreateClone(m) => RegionResponses::CreateClone(clone_region(graph, amalgamations, m)),
                 RegionRequests::EditRegion(m) => {
-                    RegionResponses::EditRegion(edit_region(graph, &m.edit).map(|edited| EditRegionFeagiRequestMessageResponse { edited }))
+                    RegionResponses::EditRegion(edit_and_record(graph, changes, &m.edit).map(|edited| EditRegionFeagiRequestMessageResponse { edited }))
                 }
                 RegionRequests::EditRelocateMembers(m) => {
                     RegionResponses::EditRelocateMembers(
-                        relocate_members(graph, m.relocations.by_id()).map(|relocated| EditRelocateMembersFeagiRequestMessageResponse { relocated }),
+                        relocate_and_record(graph, changes, m.relocations.by_id()).map(|relocated| EditRelocateMembersFeagiRequestMessageResponse { relocated }),
                     )
                 }
                 RegionRequests::EditChangeRegionParent(m) => {
                     RegionResponses::EditChangeRegionParent(
-                        change_region_parent(graph, &m.change).map(|moved| EditChangeRegionParentFeagiRequestMessageResponse { moved }),
+                        change_parent_and_record(graph, changes, &m.change).map(|moved| EditChangeRegionParentFeagiRequestMessageResponse { moved }),
                     )
                 }
                 RegionRequests::EditChangeCorticalAreaRegion(m) => {
                     RegionResponses::EditChangeCorticalAreaRegion(
-                        change_area_region(graph, &m.change).map(|moved| EditChangeCorticalAreaRegionFeagiRequestMessageResponse { moved }),
+                        change_area_region_and_record(graph, changes, &m.change).map(|moved| EditChangeCorticalAreaRegionFeagiRequestMessageResponse { moved }),
                     )
                 }
                 RegionRequests::DeleteRegion(m) => {
-                    let result = match find_region(&m.region.region_id) {
-                        Err(error) => Err(error),
-                        Ok(id) => graph.delete_brain_region(&id).map(|_| ()).map_err(region_error),
-                    }
-                    .map_err(of_delete);
+                    let result = delete_raising_and_record(graph, changes, &m.region.region_id).map_err(of_delete);
                     RegionResponses::DeleteRegion(result.map(|()| DeleteRegionFeagiRequestMessageResponse {
                         deleted: RegionChanged { message: "Brain region deleted".to_string(), region_id: m.region.region_id.clone() },
                     }))
                 }
                 RegionRequests::DeleteRegionAndMembers(m) => {
-                    let result = match find_region(&m.region.region_id) {
-                        Err(error) => Err(error),
-                        Ok(id) => graph.delete_brain_region_and_members(&id).await.map_err(region_and_members_error),
-                    }
-                    .map_err(of_delete);
+                    let result = delete_with_members_and_record(graph, changes, &m.region.region_id).await.map_err(of_delete);
                     RegionResponses::DeleteRegionAndMembers(result.map(|without_driver| DeleteRegionAndMembersFeagiRequestMessageResponse {
                         deleted: RegionAndMembersDeleted {
                             message: "Brain region and its members deleted".to_string(),
@@ -213,11 +211,11 @@ fn port_encoding_of<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id
 }
 
 /// Text that isn't even a region ID can't be the ID of any region
-fn find_region(id: &str) -> Result<BrainRegionID, EditRegionError> {
+pub(super) fn find_region(id: &str) -> Result<BrainRegionID, EditRegionError> {
     BrainRegionID::try_from_uuid_str(id).map_err(|_| EditRegionError::RegionNotFound)
 }
 
-fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, new: &NewRegion) -> Result<CreatedRegion, EditRegionError> {
+pub(super) fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, new: &NewRegion) -> Result<CreatedRegion, EditRegionError> {
     let title = new.title.trim();
     if title.is_empty() {
         return Err(EditRegionError::BlankTitle);
@@ -261,7 +259,7 @@ fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, n
 
 /// Changes what was given. A blank title is as if not given, as in the old core. All or nothing: only the ports can be refused once
 /// the request was read, and they are changed first
-fn edit_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, edit: &RegionEdit) -> Result<RegionChanged, EditRegionError> {
+pub(super) fn edit_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, edit: &RegionEdit) -> Result<RegionChanged, EditRegionError> {
     if edit.others.0.values().any(|value| *value == Unread::Given) {
         return Err(EditRegionError::FieldNotSupported(UnsupportedRegionField::Other));
     }
@@ -312,7 +310,7 @@ fn first_given(names: &[&Option<String>], field: RequiredRegionField) -> Result<
     given.map(str::to_string).ok_or(EditRegionError::FieldRequired(field))
 }
 
-fn change_region_parent<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, change: &RegionParentChange) -> Result<MembershipChanged, EditRegionError> {
+pub(super) fn change_region_parent<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, change: &RegionParentChange) -> Result<MembershipChanged, EditRegionError> {
     let region = first_given(&[&change.region_id, &change.id], RequiredRegionField::RegionId)?;
     let parent = first_given(
         &[&change.parent_region_id, &change.new_parent_region_id, &change.new_parent_id],
@@ -326,7 +324,7 @@ fn change_region_parent<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<
     move_member(graph, RegionMember::Region(region), parent, "Region parent changed")
 }
 
-fn change_area_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, change: &AreaRegionChange) -> Result<MembershipChanged, EditRegionError> {
+pub(super) fn change_area_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, change: &AreaRegionChange) -> Result<MembershipChanged, EditRegionError> {
     let area = first_given(&[&change.cortical_area_id, &change.cortical_id, &change.area_id, &change.id], RequiredRegionField::CorticalAreaId)?;
     let region = first_given(&[&change.region_id, &change.new_region_id, &change.parent_region_id], RequiredRegionField::RegionId)?;
     let region = find_region(&region)?;
@@ -349,7 +347,7 @@ fn move_member<FIQ: FeagiIndexQuantization>(
 }
 
 /// Moves regions and cortical areas. The connectome isn't involved
-fn relocate_members<FIQ: FeagiIndexQuantization>(
+pub(super) fn relocate_members<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     asked: &HashMap<String, RegionRelocation>,
 ) -> Result<MembersRelocated, EditRegionError> {
@@ -395,7 +393,7 @@ fn find_parent<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id: &st
     BrainRegionID::try_from_uuid_str(id).ok().filter(|id| graph.contains_brain_region_id(id)).ok_or(EditRegionError::ParentRegionNotFound)
 }
 
-fn region_error(error: EditBrainRegionError) -> EditRegionError {
+pub(super) fn region_error(error: EditBrainRegionError) -> EditRegionError {
     match error {
         EditBrainRegionError::RegionNotFound(_) => EditRegionError::RegionNotFound,
         EditBrainRegionError::RegionIdTaken(_) => EditRegionError::RegionIdTaken,
@@ -408,7 +406,7 @@ fn region_error(error: EditBrainRegionError) -> EditRegionError {
     }
 }
 
-fn region_and_members_error<FIQ: FeagiIndexQuantization>(error: DeleteBrainRegionAndMembersError<FIQ>) -> EditRegionError {
+pub(super) fn region_and_members_error<FIQ: FeagiIndexQuantization>(error: DeleteBrainRegionAndMembersError<FIQ>) -> EditRegionError {
     match error {
         DeleteBrainRegionAndMembersError::Region(error) => region_error(error),
         DeleteBrainRegionAndMembersError::Areas(error) => match error {

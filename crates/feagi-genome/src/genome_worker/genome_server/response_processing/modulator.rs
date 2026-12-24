@@ -2,6 +2,7 @@
 
 use super::cortical_area::modulator_user_info;
 use super::cortical_mapping::shortest_decimal;
+use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation};
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::modulator::ModulatorContainer;
 use crate::data::genomes::designer::{EditModulatorError, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser};
@@ -50,6 +51,7 @@ const fn kind_name(kind: ModulatorKind) -> &'static str {
 pub(crate) async fn modulator_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<ModulatorRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
 ) -> bool {
     let answer = async |request: ModulatorRequests| match &request {
         ModulatorRequests::Nothing => ModulatorResponses::Nothing,
@@ -76,12 +78,73 @@ pub(crate) async fn modulator_response<FIQ: FeagiIndexQuantization>(
                 .map(|(id, _)| usage_of(graph.users_of_modulator(&id)))
                 .ok_or(ReadModulatorUsageFeagiRequestMessageError::ModulatorNotFound),
         ),
-        ModulatorRequests::CreateModulator(m) => ModulatorResponses::CreateModulator(create_modulator(graph, m).await),
-        ModulatorRequests::EditModulator(m) => ModulatorResponses::EditModulator(change_modulator(graph, m).await),
-        ModulatorRequests::EditModulatorRename(m) => ModulatorResponses::EditModulatorRename(rename_modulator(graph, m)),
-        ModulatorRequests::DeleteModulator(m) => ModulatorResponses::DeleteModulator(delete_modulator(graph, &m.modulator_id).await),
+        ModulatorRequests::CreateModulator(m) => ModulatorResponses::CreateModulator(create_and_record(graph, changes, m).await),
+        ModulatorRequests::EditModulator(m) => ModulatorResponses::EditModulator(change_and_record(graph, changes, m).await),
+        ModulatorRequests::EditModulatorRename(m) => ModulatorResponses::EditModulatorRename(rename_and_record(graph, changes, m)),
+        ModulatorRequests::DeleteModulator(m) => ModulatorResponses::DeleteModulator(delete_and_record(graph, changes, m).await),
     };
     responder.try_process_next(answer).await.is_ok()
+}
+
+async fn create_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &CreateModulatorFeagiRequestMessage,
+) -> Result<CreateModulatorFeagiRequestMessageResponse, WriteModulatorError> {
+    let created = create_modulator(graph, request).await?;
+    let write = created.modulator.clone();
+    // The driver is made with the modulator if none was asked for
+    if let Some(driver_cortical_id) = write.driver_cortical_id {
+        let made_driver = request.settings.driver_cortical_id.is_none();
+        let after = Some(ChangeSnapshot::Modulator(write.clone()));
+        let modulator_id = request.name.modulator_id.trim().to_string();
+        let operation = GenomeChangeOperation::CreateModulator { modulator_id, write, driver_cortical_id, made_driver };
+        changes.record(operation, None, after);
+    }
+    Ok(created)
+}
+
+async fn change_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &EditModulatorFeagiRequestMessage,
+) -> Result<EditModulatorFeagiRequestMessageResponse, WriteModulatorError> {
+    let before = info_of(graph, &request.name.modulator_id);
+    let changed = change_modulator(graph, request).await?;
+    let write = changed.modulator.clone();
+    let after = Some(ChangeSnapshot::Modulator(write.clone()));
+    let operation = GenomeChangeOperation::UpdateModulator { modulator_id: request.name.modulator_id.clone(), write };
+    changes.record(operation, before.map(ChangeSnapshot::Modulator), after);
+    Ok(changed)
+}
+
+fn rename_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &EditModulatorRenameFeagiRequestMessage,
+) -> Result<EditModulatorRenameFeagiRequestMessageResponse, EditModulatorRenameFeagiRequestMessageError> {
+    let before = info_of(graph, &request.old_modulator_id);
+    let renamed = rename_modulator(graph, request)?;
+    let after = info_of(graph, &renamed.new_modulator_id).map(ChangeSnapshot::Modulator);
+    let operation = GenomeChangeOperation::RenameModulator { old_id: renamed.old_modulator_id.clone(), new_id: renamed.new_modulator_id.clone() };
+    changes.record(operation, before.map(ChangeSnapshot::Modulator), after);
+    Ok(renamed)
+}
+
+async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &DeleteModulatorFeagiRequestMessage,
+) -> Result<DeleteModulatorFeagiRequestMessageResponse, DeleteModulatorError> {
+    let before = info_of(graph, &request.modulator_id);
+    let deleted = delete_modulator(graph, &request.modulator_id).await?;
+    let operation = GenomeChangeOperation::DeleteModulator { modulator_id: request.modulator_id.clone(), force: request.force.unwrap_or(false) };
+    changes.record(operation, before.map(ChangeSnapshot::Modulator), None);
+    Ok(deleted)
+}
+
+fn info_of<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, name: &str) -> Option<ModulatorInfo> {
+    find_modulator(graph, name).map(|(_, modulator)| modulator_info(modulator))
 }
 
 fn find_modulator<'a, FIQ: FeagiIndexQuantization>(graph: &'a GenomeDesigner<FIQ>, name: &str) -> Option<(ModulatorID, &'a ModulatorContainer)> {
