@@ -67,8 +67,11 @@ fn main() -> Result<(), ExampleError> {
                 let distance = 0.5 + 0.5 * (step as f32 / 30.0).sin();
                 agent.set_sensor(PROXIMITY, 0, 0, &[distance.clamp(0.0, 1.0)])?;
                 agent.send();
+                // A real controller reports what its servo says, and writes what `read_servo` gives
+                agent.report_position(SERVO, 0, 0.5).expect("0.5 is a position of this servo");
                 if step.is_multiple_of(30) {
-                    let servo = agent.servo_states(SERVO).map(|servo| servo[0].target());
+                    // None until the servo's position was given. A target is then approached step by step
+                    let servo = agent.read_servo(SERVO, 0);
                     println!("Burst {}: distance {distance:.2}, servo {servo:.2?}", report.burst);
                 }
                 step += 1;

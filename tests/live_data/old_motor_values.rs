@@ -1,6 +1,5 @@
 //! What an agent gives of its motors once its link to the brain is gone
 
-use super::area_locks::Brain;
 use super::genome::{connected_genome, servo};
 use super::*;
 use feagi_genome::basis::cortical_unit::MotorUnit;
@@ -27,12 +26,12 @@ fn units() -> [CorticalUnitSpawnRequest; 6] {
     ]
 }
 
-/// The grid, the percentage motor and the servo's target
-fn motors(agent: &FeagiAgent) -> (Vec<f32>, Vec<f32>, f32) {
+/// The grid, the percentage motor and the servo
+fn motors(agent: &mut FeagiAgent) -> (Vec<f32>, Vec<f32>, Option<f32>) {
     (
         agent.motor_values(GRID, 0).unwrap().to_vec(),
         agent.motor_values(PERCENTAGE, 0).unwrap().to_vec(),
-        agent.servo_states(SERVO_UNIT).unwrap()[0].target(),
+        agent.read_servo(SERVO_UNIT, 0),
     )
 }
 
@@ -43,7 +42,8 @@ fn no_motor_value_from_before_a_reconnect_is_given() {
     let brain = start_brain_with_genome(zenoh, free_address(), genome());
     let mut agent = FeagiAgent::new(network(zenoh), id("old values"), &units(), SafeStop::LeftToController).unwrap();
     next_burst(&mut agent);
-    let at_the_start = motors(&agent);
+    let at_the_start = motors(&mut agent);
+    agent.set_start_position(SERVO_UNIT, 0, 0.5).unwrap();
 
     let start = Instant::now();
     loop {
@@ -52,7 +52,7 @@ fn no_motor_value_from_before_a_reconnect_is_given() {
         agent.set_sensor(5, 0, 0, &[0.7]).unwrap();
         agent.send();
         next_burst(&mut agent);
-        let now = motors(&agent);
+        let now = motors(&mut agent);
         if now.0 != at_the_start.0 && now.1 != at_the_start.1 && now.2 != at_the_start.2 {
             break;
         }
@@ -70,11 +70,11 @@ fn no_motor_value_from_before_a_reconnect_is_given() {
     while !matches!(agent.next_event(LIMIT), AgentEvent::Connected) {
         assert!(start.elapsed() < LIMIT, "the agent does not come back");
     }
-    assert_eq!(motors(&agent), at_the_start, "right after the reconnect");
+    assert_eq!(motors(&mut agent), at_the_start, "right after the reconnect");
     // Nothing was sent to the new brain, so nothing fires
     for _ in 0..5 {
         next_burst(&mut agent);
-        assert_eq!(motors(&agent), at_the_start);
+        assert_eq!(motors(&mut agent), at_the_start);
     }
     agent.stop();
     stop_brain(brain);

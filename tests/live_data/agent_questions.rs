@@ -62,7 +62,7 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
-    let listens = connection(brain.zenoh, "listens", &[servo()]).unwrap();
+    let listens = connection(brain.zenoh, "listens", &[count_motor()]).unwrap();
     // There as soon as they are registered, but only what sends is a source of input
     assert_eq!(ask(&brain, LIST), json!(["sends", "listens"]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
@@ -74,7 +74,9 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     // A frame that is refused is none that was received. The next right one is counted after it
     // The brain says that it refused it, so it did arrive before the count is looked at
     let refusal = Some(Some((4, FrameError::VoxelOutside)));
-    send_until(&sends, &sensor_frame(&sends, 4, 0, DEPTH), || sends.read_next(|header, _| header.refused).expect("connected") == refusal);
+    send_until(&sends, &sensor_frame(&sends, 4, 0, DEPTH), || {
+        sends.read_next(|header, _| header.refused).expect("connected") == refusal
+    });
     send_until_counted(&brain, &sends, 5, 4);
 
     listens.close();

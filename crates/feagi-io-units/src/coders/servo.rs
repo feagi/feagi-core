@@ -70,7 +70,7 @@ impl ServoState {
         self.fired & FIRED_SPEED != 0
     }
 
-    /// How far the incremental area moved the target in the last burst.
+    /// The move the incremental area asked for in the last burst, not cut off at the ends of the range.
     pub const fn step(&self) -> f32 {
         self.step
     }
@@ -220,9 +220,8 @@ impl ServoLayout {
                 } else {
                     0.0
                 };
-                let before = state.target;
-                state.target = (before + (up - down) * self.step).clamp(0.0, 1.0);
-                state.step = state.target - before;
+                state.step = (up - down) * self.step;
+                state.target = (state.target + state.step).clamp(0.0, 1.0);
             }
             if let Some(speed_depth) = self.speed_depth {
                 if has_speed {

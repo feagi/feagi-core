@@ -36,9 +36,16 @@ pub fn servo() -> CorticalUnitSpawnRequest {
         .expect("a servo has an area 0")
 }
 
-/// Every voxel of the proximity sensor is connected to the same voxel of the area with the servo's target
+/// A motor whose value is the one the brain gives. A servo moves towards it step by step
+pub fn count_motor() -> CorticalUnitSpawnRequest {
+    CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::CountOutput))
+        .with_channel_size(0, [1, 1, DEPTH])
+        .expect("a motor has an area 0")
+}
+
+/// Every voxel of the proximity sensor is connected to the same voxel of the count motor's area
 pub fn sensor_to_motor_genome(bursts_per_second: f64) -> GenomeStorageLiteOrFull<Fiq> {
-    connected_genome(bursts_per_second, &[proximity(), servo()], &[(0, 1)])
+    connected_genome(bursts_per_second, &[proximity(), count_motor()], &[(0, 1)])
 }
 
 /// The areas of these units. Every voxel of an area is connected to the same voxel of another one of the same size, by their
