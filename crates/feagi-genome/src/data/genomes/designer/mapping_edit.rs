@@ -172,7 +172,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Removes one axon bundle from the connectome only
-    async fn remove_axon_bundle(&mut self, bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    pub(super) async fn remove_axon_bundle(&mut self, bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundle }.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleRemove(_)) => Ok(()),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
@@ -753,34 +753,46 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 return Err(Error::MultiplierNotFinite);
             }
             let (rule, _) = self.connectivity_rules.get(&new.rule).ok_or(Error::UnknownRule(new.rule))?;
-            let mapper = rule.spawn_mapper(source_layout.clone(), destination_layout.clone()).map_err(|error| match error {
-                ConnectivityRuleMapperInitError::TooManySynapses => Error::TooManySynapses(new.rule),
-                _ => Error::RuleCannotSpawnMapper(new.rule),
-            })?;
-            let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> = match &new.kind {
-                NewMappingKind::Fixed { multiplier } => {
-                    let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VMultiplierFloat32Definition>::new(
-                        mapper,
-                        VoxelToVoxelSynaptogenesisGeneratorParameters {
-                            axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(*multiplier) },
-                            axon_bundle_internal: (),
-                            axon_bundle_scratch: (),
-                            axon_bundle_variance: (),
-                        },
-                    );
-                    SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
-                }
-                NewMappingKind::Learning(properties) => {
-                    let mut parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::PlasticSettings)?;
-                    parameters.axon_bundle_internal.is_frozen = is_frozen;
-                    let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
-                    SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
-                }
-            };
+            let data = Self::rule_synapse_data(&source_layout, &destination_layout, rule, new, is_frozen)?;
             self.check_list(&new.modulators, Some(ModulatorTarget::Mapping)).map_err(Error::Modulators)?;
             prepared.push((new.clone(), data));
         }
         Ok(prepared)
+    }
+
+    /// The synapses of one rule between two layouts. With `is_frozen` a learning one starts with its learning stopped
+    fn rule_synapse_data(
+        source_layout: &NeuronLayoutVoxel<FIQ>,
+        destination_layout: &NeuronLayoutVoxel<FIQ>,
+        rule: &ConnectivityRuleMappingContainerEnum<FIQ>,
+        new: &NewMappingRule,
+        is_frozen: bool,
+    ) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>, ReplaceMappingError<FIQ>> {
+        use ReplaceMappingError as Error;
+        let mapper = rule.spawn_mapper(source_layout.clone(), destination_layout.clone()).map_err(|error| match error {
+            ConnectivityRuleMapperInitError::TooManySynapses => Error::TooManySynapses(new.rule),
+            _ => Error::RuleCannotSpawnMapper(new.rule),
+        })?;
+        Ok(match &new.kind {
+            NewMappingKind::Fixed { multiplier } => {
+                let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VMultiplierFloat32Definition>::new(
+                    mapper,
+                    VoxelToVoxelSynaptogenesisGeneratorParameters {
+                        axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(*multiplier) },
+                        axon_bundle_internal: (),
+                        axon_bundle_scratch: (),
+                        axon_bundle_variance: (),
+                    },
+                );
+                SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
+            }
+            NewMappingKind::Learning(properties) => {
+                let mut parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::PlasticSettings)?;
+                parameters.axon_bundle_internal.is_frozen = is_frozen;
+                let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
+                SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
+            }
+        })
     }
 
     /// Rebuilds these mappings in one pause, new bundles before removing old, so a refused add changes nothing.
