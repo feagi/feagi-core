@@ -12,7 +12,7 @@ use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifie
 use crate::safe_stop::SafeStop;
 use core::time::Duration;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use std::time::Instant;
@@ -114,6 +114,8 @@ enum UnitState {
         was_set: bool,
     },
     Percentages {
+        /// If its values are steps, which an agent can't read yet
+        in_steps: bool,
         areas: Vec<MotorArea>,
         motors: Vec<PercentageMotor>,
         changed: Vec<bool>,
@@ -205,6 +207,7 @@ impl UnitState {
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Percentages {
+                    in_steps: request.frames() == Frames::Incremental,
                     areas: motor_areas(),
                     motors,
                     changed: vec![false; channels],
@@ -294,7 +297,7 @@ impl FeagiAgent {
             .enumerate()
             .map(|(unit, request)| UnitState::new(unit as u8, request))
             .collect::<Result<Vec<_>, _>>()?;
-        let (slots, motor_slots) = motors::gate_slots(&units, &requests);
+        let (slots, motor_slots) = motors::gate_slots(&units);
         Ok(Self {
             gate: MotorGate::new(slots),
             motor_slots,
