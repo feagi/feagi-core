@@ -537,7 +537,7 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
         assert_eq!(everything(&mut brain), before);
     }
 
-    // With the go everything goes in one step
+    // With the go everything goes in one edit: the step that sets the depth, and one for each memory area behind it
     brain.steps_sent();
     let reply = brain
         .edit(
@@ -545,7 +545,7 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
             json!({"temporal_depth": 5, "forget_memories": true, "neuron_init_lifespan": 33, "cortical_name": "Other"}),
         )
         .unwrap();
-    assert_eq!(brain.steps_sent(), 1);
+    assert_eq!(brain.steps_sent(), 3);
     let mut forgotten = reply["forgotten_memories"].as_array().unwrap().clone();
     forgotten.sort_by_key(|area| all.iter().position(|id| area["cortical_id"] == **id));
     assert_eq!(forgotten, [0, 1, 2].map(|area| json!({"cortical_id": all[area], "memories": held[area]})));

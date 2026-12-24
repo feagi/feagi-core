@@ -12,7 +12,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove,
     ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
-    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -207,7 +207,7 @@ impl Brain {
         self.try_resize_areas_with(&[(id, neurons)], delay_of)
     }
 
-    /// Forgets as the genome does after a resize, by giving each memory area that watches a resized area its own depth again. Gives the areas
+    /// Forgets as the genome does after a resize, by giving each of these memory areas its own depth again. Gives the areas
     /// that forgot, by id, with how many memories each held
     pub(super) fn forget_memories_of(&mut self, watchers: &[(usize, u16)]) -> Vec<(usize, u32)> {
         let mut forgotten = vec![];
@@ -225,12 +225,14 @@ impl Brain {
             let step = ConnectomeReshapeStepMemoryTemporalDepthSet::<Fiq> {
                 memory_area: self.area(*memory),
                 new_properties: NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)),
-                memories: ResizeMemories::Forget,
+                may_forget: true,
             };
             let ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set) = try_edit(&mut self.engine, step.into()).unwrap() else {
                 panic!("the engine answered with something else")
             };
-            forgotten.extend(set.forgotten.iter().map(|area| (self.id_of(area.memory_area), area.memories)));
+            if set.memories > 0 {
+                forgotten.push((*memory, set.memories));
+            }
         }
         forgotten.sort_unstable();
         forgotten

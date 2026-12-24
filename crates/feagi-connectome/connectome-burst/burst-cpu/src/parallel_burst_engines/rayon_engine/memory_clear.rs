@@ -1,5 +1,6 @@
-//! Has memory areas forget everything, for a new temporal depth, as no pattern is recognised at another one. The genome also asks for it
-//! after a resize of a watched area, as a memory names the neurons of its sources by place. Everything between bursts
+//! Has a memory area forget everything, for a new temporal depth, as no pattern is recognised at another one. The genome also asks for it
+//! for the memory areas behind one that forgot, and after a resize of a watched area, as a memory names the neurons of its sources by
+//! place. Everything between bursts
 
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use crate::neuron_model_dynamics::feagi_legacy_memory::replay::NO_REPLAY_BLOCK;
@@ -17,29 +18,6 @@ use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedElementBase;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
-
-impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
-    /// The memory areas whose memories name neurons of these areas: those that watch one of them, and those that watch such a memory area
-    /// in turn, as a memory that is gone never fires again. Each once, also if they watch each other
-    pub(super) fn watching(&self, areas: &[Area<FIQ>]) -> Vec<Area<FIQ>> {
-        let mut found: Vec<Area<FIQ>> = Vec::new();
-        loop {
-            let before = found.len();
-            for memory in self.all() {
-                let is_reached = memory.inputs.iter().any(|input| {
-                    let source = self.sources[input.source].cortical_index;
-                    areas.contains(&source) || found.contains(&source)
-                });
-                if is_reached && !found.contains(&memory.cortical_index) {
-                    found.push(memory.cortical_index);
-                }
-            }
-            if found.len() == before {
-                return found;
-            }
-        }
-    }
-}
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Forgets every memory of the area and empties learned mappings at either end; settings, inputs, twins, clock and birth numbers stay.

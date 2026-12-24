@@ -92,8 +92,8 @@ fn all_to(neurons: usize) -> [(usize, usize); 3] {
     [(SOURCE, neurons), (TWIN_FIRST, neurons), (TWIN_SECOND, neurons)]
 }
 
-/// The memory areas that watch `SOURCE`, with their depths
-const WATCHERS: [(usize, u16); 2] = [(FIRST, 3), (SECOND, 1)];
+/// The memory areas that watch `SOURCE`, and the one behind them, with their depths
+const WATCHERS: [(usize, u16); 3] = [(FIRST, 3), (SECOND, 1), (WATCHES_FIRST, 2)];
 
 #[test]
 fn before_the_first_burst_the_brain_is_the_one_made_with_the_new_sizes() {

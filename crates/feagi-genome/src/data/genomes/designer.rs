@@ -22,7 +22,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use feagi_basis::feagi_id::feagi_id::FeagiID;
@@ -80,7 +80,7 @@ pub(crate) use placement::free_position;
 pub(crate) use ports::{EditRegionPortsError, RegionPortView, RegionPortsEdit};
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
 pub(crate) use regions::MoveReport;
-pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
+pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories, MOST_AREAS_PER_RESIZE};
 pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
@@ -641,14 +641,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let cortical_area_index = context.cortical_area_index;
         let now = temporal_depth(&area.neurogenesis.copy_editable_cortical_properties());
         let edit: ConnectomeEditEnum<FIQ> = if temporal_depth(&properties) != now {
-            ConnectomeReshapeStepMemoryTemporalDepthSet { memory_area: cortical_area_index, new_properties: properties, memories }.into()
+            ConnectomeReshapeStepMemoryTemporalDepthSet { memory_area: cortical_area_index, new_properties: properties, may_forget: memories == ResizeMemories::Forget }.into()
         } else {
             ConnectomeEditCorticalAreaProperties { engine_cortical_index: cortical_area_index, new_properties: properties }.into()
         };
         let edit_paused = self.edit_will_pause();
+        // How many memories the area itself held, which the memory areas behind it are told to forget after it
         let result = match self.request_edit(edit).await {
-            Ok(ConnectomeEditResultantEnum::CorticalAreaProperties(_)) => Ok(Vec::new()),
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set))) => Ok(self.named(&set.forgotten)),
+            Ok(ConnectomeEditResultantEnum::CorticalAreaProperties(_)) => Ok(0),
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set))) => Ok(set.memories),
             Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
             Err(error) => Err(error),
         };
@@ -657,10 +658,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 area.neurogenesis = edited_generator;
             }
         }
+        let forgotten = match result {
+            Ok(0) => Ok(Vec::new()),
+            Ok(memories) => match self.forget_memories_behind(cortical_id).await {
+                Ok(mut behind) => {
+                    behind.insert(0, (*cortical_id, memories));
+                    Ok(behind)
+                }
+                Err(error) => {
+                    // The area has its new depth, and those behind it name memories that are gone
+                    self.is_engine_damaged = true;
+                    Err(error)
+                }
+            },
+            Err(error) => Err(error),
+        };
 
         // Unlike when adding areas, a failure says if the connectome is still usable. A damaged one stays paused
         let resumed = self.resume_after_edit(edit_paused).await;
-        let forgotten = result?;
+        let forgotten = forgotten?;
         resumed?;
         Ok(forgotten)
     }

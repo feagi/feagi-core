@@ -51,7 +51,7 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ResizeMemories};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum};
 use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
@@ -86,6 +86,7 @@ enum Fate {
 }
 
 struct CountingEngineParameters {
+    most_bytes: u64,
     /// How many neurons and synapses it holds, sent after a burst when they changed
     counts: Sender<(usize, usize)>,
     fates: Receiver<Fate>,
@@ -118,7 +119,7 @@ impl BurstEngine<F, ()> for CountingEngine {
         engine_index: feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex,
         visualization_transmitter: (),
     ) -> Result<Self, Self::InitError> {
-        let inner = <InnerEngine as BurstEngine<F, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
+        let inner = <InnerEngine as BurstEngine<F, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters { most_bytes: parameters.most_bytes, ..Default::default() }, engine_index, visualization_transmitter).await?;
         Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), last_shape: String::new(), pending_fate: None })
     }
 
@@ -388,6 +389,10 @@ impl TestBrain {
 
     /// Starts an engine that treats the genome as `fate` says while it loads, if given
     fn load(genome: GenomeStorageLite<F>, fate: Option<Fate>) -> Result<Self, LoadGenomeError<F>> {
+        Self::load_limited(genome, fate, CPURayonBurstEngineInitParameters::default().most_bytes)
+    }
+
+    fn load_limited(genome: GenomeStorageLite<F>, fate: Option<Fate>, most_bytes: u64) -> Result<Self, LoadGenomeError<F>> {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (fates, fates_receiver) = channel();
@@ -399,7 +404,7 @@ impl TestBrain {
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<F, (), CountingEngine> {
             initial_target_frequency: frequency,
             initial_visualization_frequency: frequency,
-            engine_init_parameters: CountingEngineParameters { counts: counts_sender, fates: fates_receiver, steps: steps_sender, shapes: shapes_sender },
+            engine_init_parameters: CountingEngineParameters { most_bytes, counts: counts_sender, fates: fates_receiver, steps: steps_sender, shapes: shapes_sender },
             neuron_io: None,
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
@@ -1139,6 +1144,28 @@ fn every_refused_resize_changes_nothing_and_leaves_the_engine_bursting() {
 /// The mappings as the designer records them, their axon bundles included, and the memory inputs
 fn connection_records(designer: &GenomeDesigner<F>) -> String {
     dump(designer).lines().filter(|line| line.starts_with("mapping ") || line.starts_with("memory inputs ")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn at_the_memory_limit_an_area_can_still_shrink() {
+    // The smallest limit the brain loads with, so nothing can be added to it
+    let (mut refused, mut loaded) = (0u64, CPURayonBurstEngineInitParameters::default().most_bytes);
+    while loaded - refused > 1 {
+        let limit = refused + (loaded - refused) / 2;
+        match TestBrain::load_limited(genome().0, None, limit) {
+            Ok(brain) => {
+                brain.stop();
+                loaded = limit;
+            }
+            Err(_) => refused = limit,
+        }
+    }
+    let (stored, ids) = genome();
+    let mut brain = TestBrain::load_limited(stored, None, loaded).unwrap();
+    assert!(matches!(brain.resize(&ids.c, [3, 2, 1]), Err(ResizeCorticalAreaError::Connectome(_))), "larger does not fit");
+    brain.resize(&ids.c, [1, 1, 1]).unwrap();
+    brain.check_counts();
+    brain.stop();
 }
 
 #[test]
