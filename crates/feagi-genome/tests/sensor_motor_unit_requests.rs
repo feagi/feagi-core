@@ -234,17 +234,12 @@ fn a_unit_area_is_resized_by_its_channels() {
         2,
     );
     check(
-        json!({"dev_count": 3, "cortical_dimensions_per_device": [1, 1, 5], "dimensions": [3, 1, 5]}),
+        json!({"dev_count": 3, "cortical_dimensions_per_device": [1, 1, 5], "cortical_dimensions": [3, 1, 5]}),
         [3, 1, 5],
         [1, 1, 5],
         3,
     );
     check(json!({"dev_count": 4, "cortical_dimensions": [4, 1, 6]}), [4, 1, 6], [1, 1, 6], 4);
-    // All that was read of it, which asks for nothing
-    let all = brain.area_properties(&id);
-    brain.edit(&id, all.clone()).unwrap();
-    assert_eq!(brain.area_properties(&id), all);
-
     let id = ids(&brain.create_unit(unit_message("iimg", "IPU", 1, &[(0, 9)])).unwrap()).remove(0);
     // Only the genome knows how many channels share a width
     let steps = brain.steps_sent();

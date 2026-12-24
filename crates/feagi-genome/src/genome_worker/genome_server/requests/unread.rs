@@ -34,12 +34,3 @@ impl From<Unread> for Option<bool> {
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct UnknownKeys(pub BTreeMap<String, Unread>);
-
-/// What a program sends back as it read it
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum SentBack<T> {
-    Readable(T),
-    /// Not of the kind that is read, so not what was read
-    Other(Unread),
-}

@@ -104,8 +104,6 @@ fn a_learned_connection_is_added_changed_and_removed_while_the_brain_runs() {
     assert!(held > 0);
     let learned = brain.area_properties(&memory)["properties"]["associative_mappings"][&to].clone();
     assert_eq!(learned, json!({"synapse_count": held, "synapse_limit": 1_000_000}));
-    // A read from before it learned can be sent back
-    brain.edit(&memory, json!({"properties": read_before})).unwrap();
     let rules = brain.mapping_rules(&memory, &to);
     // Learned synapses count wherever synapses are counted
     assert_eq!(brain.area_properties(&to)["incoming_synapse_count"], json!(wired + u64::from(held)));

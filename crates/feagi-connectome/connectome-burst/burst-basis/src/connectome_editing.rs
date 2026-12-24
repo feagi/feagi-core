@@ -277,8 +277,8 @@ pub struct LearnedMappingReport {
     pub links: u32,
     /// The most it holds. A new link beyond it is refused
     pub most_links: u32,
-    /// New links that were refused for lack of room, since the mapping was made
-    pub links_refused: u64,
+    /// New links that were refused for lack of room, since the mapping was made. Stops at the highest value
+    pub links_refused: u32,
     /// If a new link was ever refused, which is when it is first found to be full: it is set then, not at the moment its last room is used.
     /// Once true, it stays
     pub was_ever_full: bool,
@@ -326,7 +326,7 @@ pub struct ConnectomeEditQueryMemoryArea<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
 }
 
-/// What a memory area holds. The totals count since the area was added
+/// What a memory area holds. The totals count since the area was added, and stop at the highest value
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemoryAreaReport {
     /// Memories it holds now, short-term and long-term
@@ -336,13 +336,13 @@ pub struct MemoryAreaReport {
     /// The most it has room for, whatever its cap
     pub slots: u32,
     /// Memories that went to make room for a new one
-    pub evicted: u64,
+    pub evicted: u32,
     /// New patterns that were not stored for lack of room
-    pub no_room: u64,
+    pub no_room: u32,
     /// New patterns that were not stored because learning was stopped
-    pub blocked: u64,
+    pub blocked: u32,
     /// Patterns that matched a memory
-    pub matched: u64,
+    pub matched: u32,
     /// If the switch saved with the brain stops its learning. A modulator can stop it too, which is not said here
     pub is_learning_frozen: bool,
 }

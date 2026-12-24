@@ -5,7 +5,10 @@ use crate::runtimes::brain_server::request_system::{
     ReadBeaconSubscribersFeagiRequestMessageResponse, ReadCorticalAreaTypesFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
 };
 use crate::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, AgentQuestionRequesters, PeripheralWorker, PeripheralWorkerStartError};
+use core::convert::Infallible;
+use core::future::{pending, poll_fn, Future};
 use core::ops::ControlFlow;
+use core::pin::{pin, Pin};
 use std::collections::HashMap;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::block_on_thread;
@@ -33,7 +36,7 @@ use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::rest::server::error::FeagiRestServerError;
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use super::old_formats::OldFormats;
+use super::old_formats::{answer_old_area_edit, CorticalAreas, OldAreaEditRequestCategory, OldFormats};
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
@@ -59,21 +62,34 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
-/// The request categories the REST server serves: the genome manager's, system, which the brain server worker answers
-/// itself, and those about agents, which the worker for connected bodies answers
+/// The request categories the REST server serves: the old edit calls of cortical areas, the genome manager's, system, which the
+/// brain server worker answers itself as it does the first, and those about agents, which the worker for connected bodies answers.
+/// The first category that has a path answers it, so the old edit calls stand before the genome manager's
 type RestGroup = (
+    FeagiCategoryRequester<OldAreaEditRequestCategory, ChannelBackend>,
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
 );
 
-/// OpenAPI document of `RestGroup`, written at compile time
+/// [`RestGroup`] without the old edit calls, whose paths are those of the genome manager's edit, which describes them
+#[cfg(feature = "rest_open_api")]
+type DocumentedGroup = (
+    GenomeManagerRequesters<ChannelBackend>,
+    FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
+    AgentQuestionRequesters,
+);
+
+/// OpenAPI document of `DocumentedGroup`, written at compile time
 #[cfg(feature = "rest_open_api")]
 #[allow(long_running_const_eval)] // It ends: the work grows with the number of routes only
-const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(RestGroup, ChannelBackend);
+const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(DocumentedGroup, ChannelBackend);
 
 /// How many commands can be queued on the brain server worker at once. Only `Stop` is sent
 const COMMAND_QUEUE_LENGTH: usize = 1;
+
+/// How many old edit calls can be queued on the brain server worker at once
+const OLD_EDIT_QUEUE_LENGTH: usize = 8;
 
 /// How many system requests can be queued on the brain server worker at once
 const SYSTEM_REQUEST_QUEUE_LENGTH: usize = 4;
@@ -151,6 +167,10 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             .build_worker(spawner, (genome_manager_responders, connectome_requester))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
+        // The old edit calls are answered by the brain server worker, which sends them on to the genome manager
+        let (old_edit_requester, old_edit_responder) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(OLD_EDIT_QUEUE_LENGTH);
+        let cortical_areas: CorticalAreas = genome_manager_requesters.cortical_area.clone();
+
         // System requests are answered by the brain server worker itself, which keeps the responder
         let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
         let (agent_question_requesters, agent_questions) = create_agent_question_channels();
@@ -159,6 +179,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         // configurables yet. If it fails to start, the genome manager is dropped here, which
         // disconnects it so it exits on its own
         let configurables = (
+            OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.expect("the category of old edit calls declares no configurables"),
             GenomeManagerConfigurables::without_configurables(),
             SystemRequestCategory::EMPTY_CONFIGURABLES.expect("the system category declares no configurables"),
             (
@@ -175,7 +196,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters), configurables))
+            .build_worker(spawner, ((old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -209,7 +230,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             peripherals,
             zenoh,
         };
-        let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler))?;
+        let slow_calls = SlowCalls { old_edits: old_edit_responder, cortical_areas };
+        let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler, slow_calls))?;
         Ok((FeagiWorker::new(command_requester, handle), ()))
     }
 
@@ -295,15 +317,43 @@ fn system_response(request: &SystemRequests, health: &mut HealthReporter) -> Sys
     }
 }
 
-/// Answers commands and system requests until stopped (or its handle is dropped), then waits
-/// for the workers it runs to exit
-async fn server_runtime(
-    command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
-    handler: DesignerBrainServerCommandHandler,
+/// The calls that wait on another worker before they are answered
+struct SlowCalls {
+    old_edits: FeagiCategoryResponder<OldAreaEditRequestCategory, ChannelBackend>,
+    cortical_areas: CorticalAreas,
+}
+
+/// Answers the calls that wait on another worker. It is polled beside the rest of this worker's work, so the health check and
+/// commands are answered while one waits. Each category with such calls has a loop of its own here, which owns the responder, takes
+/// one request after another with `async_process_next` and then pends. `polled_beside` joins several. None of them is dropped before
+/// the worker stops, so no request is received and then dropped
+async fn answer_slow_calls(calls: SlowCalls) -> Infallible {
+    let SlowCalls { old_edits, mut cortical_areas } = calls;
+    // Only a closed channel fails, and then nothing more comes
+    while old_edits.async_process_next(async |request| answer_old_area_edit(&mut cortical_areas, request).await).await.is_ok() {}
+    pending().await
+}
+
+/// Runs `work` to its end, moving `beside` on each time `work` is polled
+async fn polled_beside<Output>(work: impl Future<Output = Output>, mut beside: Pin<&mut impl Future<Output = Infallible>>) -> Output {
+    let mut work = pin!(work);
+    poll_fn(|context| {
+        // It never ends
+        let _ = beside.as_mut().poll(context);
+        work.as_mut().poll(context)
+    })
+    .await
+}
+
+/// Answers commands and system requests until stopped (or its handle is dropped). A stop is handled in here, and waits for the REST
+/// server, which may wait for a slow call. Returning drops the slow calls and their responders, which fails what still waits for them
+async fn serve_until_stopped(
+    commands: &mut FeagiWorkerCommandRouter<ChannelBackend, DesignerBrainServerCommandHandler>,
+    slow_calls: impl Future<Output = Infallible>,
 ) {
-    let mut commands = FeagiWorkerCommandRouter::new(handler, command_responder);
+    let mut slow_calls = pin!(slow_calls);
     loop {
-        let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
+        let ControlFlow::Continue(mut busy) = polled_beside(commands.try_handle_next(), slow_calls.as_mut()).await else {
             break;
         };
 
@@ -313,6 +363,17 @@ async fn server_runtime(
             std::thread::sleep(IDLE_POLL_INTERVAL);
         }
     }
+}
+
+/// Answers commands and system requests until stopped (or its handle is dropped), then waits
+/// for the workers it runs to exit
+async fn server_runtime(
+    command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
+    handler: DesignerBrainServerCommandHandler,
+    slow_calls: SlowCalls,
+) {
+    let mut commands = FeagiWorkerCommandRouter::new(handler, command_responder);
+    serve_until_stopped(&mut commands, answer_slow_calls(slow_calls)).await;
 
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder goes first, so a REST request
@@ -345,4 +406,85 @@ pub enum DesignerBrainServerLaunchError {
     Spawn(#[from] FeagiWorkerSpawnError),
     #[error("Neural processor rate is invalid: {0}")]
     InvalidFrequency(#[from] TargetFrequencyError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtimes::brain_server::old_formats::{OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
+    use core::task::Poll;
+    use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaRequestCategory;
+
+    fn old_edit(name: &str) -> OldAreaEditRequests {
+        let body = format!(r#"{{"cortical_id": "X19fcG93ZXI=", "cortical_name": "{name}"}}"#);
+        OldAreaEditRequests::EditCorticalArea(OldAreaEditMessage { edit: serde_json::from_str(&body).expect("a body of an old edit") })
+    }
+
+    /// Lets the other side of a join run, then goes on
+    async fn yield_once() {
+        let mut has_yielded = false;
+        poll_fn(|context| {
+            if std::mem::replace(&mut has_yielded, true) {
+                Poll::Ready(())
+            } else {
+                context.waker().wake_by_ref();
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    /// The work beside goes on while old edits wait for the genome, and may itself wait for them, as stopping does for the REST server.
+    /// Two edits are answered in the order they came
+    #[test]
+    fn old_edits_wait_for_the_genome_beside_the_rest_of_the_work() {
+        let (old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(2);
+        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(2);
+        let (sent, answered) = std::sync::mpsc::channel();
+        let asking = std::thread::spawn(move || {
+            let mut old_requester = old_requester;
+            for name in ["First", "Second"] {
+                let response = block_on_thread(old_requester.make_request(old_edit(name))).expect("answered");
+                sent.send(response).expect("the test waits for it");
+            }
+        });
+        let mut slow_calls = pin!(answer_slow_calls(SlowCalls { old_edits, cortical_areas }));
+        block_on_thread(polled_beside(
+            async {
+                for _ in 0..1000 {
+                    yield_once().await;
+                }
+                assert!(answered.try_recv().is_err(), "the genome has not answered yet");
+                for _ in 0..2 {
+                    while genome.try_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request)).await.is_err() {
+                        yield_once().await;
+                    }
+                    let response = loop {
+                        match answered.try_recv() {
+                            Ok(response) => break response,
+                            Err(_) => yield_once().await,
+                        }
+                    };
+                    assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
+                }
+            },
+            slow_calls.as_mut(),
+        ));
+        asking.join().expect("the asking thread did not panic");
+    }
+
+    /// The work polled beside only waits for the answer to an old edit and wakes nothing itself, as stopping waits for the REST server.
+    /// The genome answers from another thread, so this ends only if every wake-up arrives through its channel
+    #[test]
+    fn an_old_edit_is_answered_to_work_that_only_waits_for_it() {
+        let (mut old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let genome_side = std::thread::spawn(move || {
+            block_on_thread(genome.async_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request))).expect("asked");
+        });
+        let mut slow_calls = pin!(answer_slow_calls(SlowCalls { old_edits, cortical_areas }));
+        let response = block_on_thread(polled_beside(old_requester.make_request(old_edit("First")), slow_calls.as_mut())).expect("answered");
+        assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
+        genome_side.join().expect("the genome thread did not panic");
+    }
 }
