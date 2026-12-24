@@ -49,6 +49,9 @@ fn main() -> Result<(), ExampleError> {
         SafeStop::LeftToController,
     )?;
 
+    // How fast the joint really moves, as a part of its range per second. The servo is then never given more
+    agent.set_top_speed(SERVO, 0, 0.25).expect("0.25 is a top speed of this servo");
+
     let mut step = 0u32;
     loop {
         match agent.next_event(Duration::from_secs(1)) {

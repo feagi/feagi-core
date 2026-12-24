@@ -400,7 +400,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
             RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
                 RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
-                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()).unwrap_or_default(),
+                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()),
                     as_sent: stored.find(&asked.agent_id).and_then(|agent| agent.as_sent.clone()),
                     agent_id: asked.agent_id.clone(),
                 }))
@@ -679,6 +679,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
             units: request.units.to_vec(),
             as_sent: None,
+            hash: 0,
         };
         let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
@@ -919,12 +920,13 @@ fn agent_hash<Link>(there: &[RegisteredAgent<Link>], stored: &AgentStore) -> u64
     let mut hash = PartHash::default();
     for agent in stored.all() {
         if there.iter().any(|other| key_of(other) == agent.key) {
-            hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.as_sent));
+            hash.add(&agent.hash);
         }
     }
     hash.finish()
 }
 
+/// The key an agent is listed and stored under
 fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
     AgentKey::new(agent.id(), agent.node_id())
 }

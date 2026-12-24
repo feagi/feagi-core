@@ -71,7 +71,7 @@ define_request_message_category! {
             description: "Get what an agent registered last, also after it left",
             alloc_only: true,
             response: {
-                units: Vec<CorticalUnitSpawnRequest>, "Empty for an unknown agent",
+                units: Option<Vec<CorticalUnitSpawnRequest>>, "None for an unknown agent",
                 agent_id: String, "The agent that was asked about",
                 as_sent: Option<String>, "The registration the program sent, if it is kept",
             },
@@ -96,17 +96,43 @@ pub struct CreatedArea {
     pub name: Option<String>,
 }
 
+/// Each area with the size it has and the one asked for
+fn differences(areas: &[RegistrationSizeConflict]) -> String {
+    let size = |[x, y, z]: [u32; 3]| format!("{x} x {y} x {z}");
+    let each = areas.iter().map(|area| {
+        if area.asked == area.found {
+            format!("\"{}\" has another number of channels", area.name)
+        } else {
+            format!("\"{}\" is {} instead of {}", area.name, size(area.found), size(area.asked))
+        }
+    });
+    each.collect::<Vec<_>>().join("; ")
+}
+
+/// To two decimals, for a text people read
+fn rounded(number: f64) -> f64 {
+    (number * 100.0).round() / 100.0
+}
+
 /// Why a registration over REST was refused. Nothing was made or kept, unless the message says otherwise
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum RegisterAgentError {
-    #[error("Registration declares different dimensions than {} existing area(s); registration does not resize areas", .0.len())]
+    #[error("The brain has other sizes or numbers of channels than the agent asks for: {}. Change one of them so that both match", differences(.0))]
     SizeDiffers(Vec<RegistrationSizeConflict>),
-    #[error("motor rate_hz {rate_hz} exceeds burst frequency {bursts_per_second}")]
+    #[error(
+        "The motor rate of {} Hz is above the FEAGI refresh rate of {} Hz. Lower the motor rate or raise the FEAGI refresh rate",
+        rounded(f64::from(*rate_hz)),
+        rounded(*bursts_per_second)
+    )]
     MotorRateRefused { rate_hz: f32, bursts_per_second: f64 },
     #[error("{0}")]
     Refused(String),
-    #[error("The brain is too busy to keep the registration. Try again")]
-    Busy,
+    #[error(
+        "The agent's areas were added to the brain, but FEAGI could not keep the agent's request, because a part of FEAGI has stopped. Restart FEAGI, then send the request again"
+    )]
+    NotKept,
+    #[error("FEAGI could not complete the agent's request, because a part of FEAGI has stopped. Restart FEAGI, then send the request again")]
+    Stopped,
     #[error("This function is not implemented!")]
     NotImplemented,
 }
@@ -131,9 +157,7 @@ define_request_message_category! {
                 as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
-                status: String,
-                message: String,
-                success: bool,
+                agent_id: String,
                 created: Vec<CreatedArea>,
             },
             error: RegisterAgentError,
@@ -150,8 +174,6 @@ define_request_message_category! {
                 as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
-                success: bool,
-                message: String,
                 agent_id: String,
                 created: Vec<CreatedArea>,
             },
@@ -174,4 +196,25 @@ define_request_message_category! {
             },
         },
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_which_areas_differ_and_how() {
+        let area = |name: &str, found| RegistrationSizeConflict {
+            cortical_id: String::new(),
+            name: name.to_string(),
+            asked: [20, 10, 1],
+            found,
+        };
+        let error = RegisterAgentError::SizeDiffers(vec![area("Camera", [10, 10, 1]), area("Arm", [20, 10, 1])]);
+        assert_eq!(
+            error.to_string(),
+            "The brain has other sizes or numbers of channels than the agent asks for: \"Camera\" is 10 x 10 x 1 instead of 20 x 10 x 1; \
+             \"Arm\" has another number of channels. Change one of them so that both match"
+        );
+    }
 }

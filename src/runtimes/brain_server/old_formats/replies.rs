@@ -4,7 +4,8 @@
 use super::registration::LegacyRegistration;
 use super::OldCalls;
 use crate::runtimes::brain_server::request_agents::{
-    AgentInputRequestCategory, AgentSummary, RegisteredAgentsResponses,
+    AgentRegistrationResponses, CreatedArea,
+    AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, AgentSummary, RegisteredAgentsResponses,
 };
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
@@ -24,7 +25,6 @@ use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-impl OldCalls for AgentInputRequestCategory {}
 impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
 impl OldCalls for TrainingRequestCategory {}
@@ -212,6 +212,56 @@ impl<'a> OldSummary<'a> {
 }
 
 #[derive(Serialize)]
+struct OldArea<'a> {
+    cortical_id: &'a str,
+    name: &'a str,
+}
+
+/// The old interface wrote an empty name for one that could not be read
+fn old_areas(created: &[CreatedArea]) -> Vec<OldArea<'_>> {
+    let old = created.iter().map(|area| OldArea {
+        cortical_id: &area.cortical_id,
+        name: area.name.as_deref().unwrap_or(""),
+    });
+    old.collect()
+}
+
+#[derive(Serialize)]
+struct OldRegister<'a> {
+    status: &'a str,
+    message: String,
+    success: bool,
+    created: Vec<OldArea<'a>>,
+}
+
+#[derive(Serialize)]
+struct OldImport<'a> {
+    success: bool,
+    message: String,
+    agent_id: &'a str,
+    created: Vec<OldArea<'a>>,
+}
+
+pub(super) fn agent_registration(response: AgentRegistrationResponses) -> RestReply<AgentRegistrationResponses> {
+    let body = match &response {
+        AgentRegistrationResponses::CreateRegister(Ok(reply)) => bare(&OldRegister {
+            status: "success",
+            message: format!("Agent '{}' registered", reply.agent_id),
+            success: true,
+            created: old_areas(&reply.created),
+        }),
+        AgentRegistrationResponses::CreateDeviceRegistrations(Ok(reply)) => bare(&OldImport {
+            success: true,
+            message: format!("Device registrations imported successfully for agent '{}'", reply.agent_id),
+            agent_id: &reply.agent_id,
+            created: old_areas(&reply.created),
+        }),
+        _ => None,
+    };
+    written(body, response)
+}
+
+#[derive(Serialize)]
 struct OldRegistrations<'a> {
     device_registrations: LegacyRegistration,
     agent_id: &'a str,
@@ -228,10 +278,45 @@ pub(super) fn registered_agents(response: RegisteredAgentsResponses) -> RestRepl
                 .collect::<BTreeMap<_, _>>(),
         ),
         RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
-            device_registrations: registration(&reply.units, reply.as_sent.as_deref()),
+            device_registrations: registration(reply.units.as_deref().unwrap_or_default(), reply.as_sent.as_deref()),
             agent_id: &reply.agent_id,
         }),
         _ => None,
     };
     written(body, response)
+}
+
+/// The old interface named a source with a text, empty without a name
+#[derive(Serialize)]
+struct OldFrameStats<'a> {
+    source_id: &'a str,
+    frames_received: u64,
+    sequential_frames_received: u64,
+}
+
+impl<'a> OldFrameStats<'a> {
+    fn of(stats: &'a AgentFrameStats) -> Self {
+        Self {
+            source_id: stats.source_id.as_deref().unwrap_or(""),
+            frames_received: stats.frames_received,
+            sequential_frames_received: stats.sequential_frames_received,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OldSnapshot<'a> {
+    frame_stats: Vec<OldFrameStats<'a>>,
+}
+
+impl OldCalls for AgentInputRequestCategory {
+    fn write(response: AgentInputResponses) -> RestReply<AgentInputResponses> {
+        let body = match &response {
+            AgentInputResponses::ReadSensorSnapshotLast(Ok(reply)) => bare(&OldSnapshot {
+                frame_stats: reply.frame_stats.iter().map(OldFrameStats::of).collect(),
+            }),
+            _ => None,
+        };
+        written(body, response)
+    }
 }
