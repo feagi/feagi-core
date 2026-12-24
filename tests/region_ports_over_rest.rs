@@ -819,18 +819,23 @@ fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
 }
 
 #[test]
-fn a_block_that_cannot_be_placed_stops_waiting_and_changes_nothing() {
+fn a_refused_parent_keeps_the_block_waiting_for_another_one() {
     let brain = Brain::start();
     let source = brain.make_source();
     let (status, queued) = brain.clone_region(&source, "Copy");
     assert_eq!(status, 200, "{queued}");
+    let id = queued["amalgamation_id"].as_str().unwrap();
     let before = (brain.members(), brain.area_count());
-    let (status, reply) = brain.confirm(queued["amalgamation_id"].as_str().unwrap(), "00000000-0000-0000-0000-000000000000");
+
+    let (status, reply) = brain.confirm(id, "00000000-0000-0000-0000-000000000000");
     assert_eq!(status, 400, "{reply}");
     assert_eq!(reply["message"], "The circuit you want to add this to doesn't exist. Choose another one. The brain is unchanged");
     assert_eq!((brain.members(), brain.area_count()), before);
-    assert_eq!(brain.waiting(), Value::Null);
-    assert_eq!(brain.history(), ["pending", "cancelled"]);
-}
+    assert_eq!(brain.waiting()["amalgamation_id"], id);
+    assert_eq!(brain.history(), ["pending"]);
 
-//endregion
+    let (status, reply) = brain.confirm(id, &brain.root);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(brain.waiting(), Value::Null);
+    assert_eq!(brain.history(), ["pending", "confirmed"]);
+}
