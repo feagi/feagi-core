@@ -1013,6 +1013,7 @@ pub struct CorticalAreaDesignerContext<FIQ: FeagiIndexQuantization> {
 
 
 /// Akin to NPU state, but we keep this local for rapid lookups and responses
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum DesignerGenomeState {
     Paused,

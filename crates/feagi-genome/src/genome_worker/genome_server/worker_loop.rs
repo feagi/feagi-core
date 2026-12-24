@@ -1,8 +1,8 @@
 use crate::data::containers::GenomeObjectMetadata;
-use crate::data::genomes::designer::{DesignerGenomeState, GenomeDesigner};
+use crate::data::genomes::designer::GenomeDesigner;
 use crate::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::genome_worker::genome_server::brain_summary::{
-    answer_brain_summary, brain_numbers, BrainSummary, BrainSummaryResponder, EngineState, GenomeState,
+    answer_brain_summary, brain_numbers, BrainSummary, BrainSummaryResponder,
 };
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::genome_copy::{answer_genome_copy, GenomeCopyResponder};
@@ -69,7 +69,7 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     /// Whether a genome file is being written, as last told
     is_saving: bool,
     /// How many brains have run
-    genome_num: i32,
+    genome_num: u32,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
@@ -95,25 +95,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
     }
 
     fn summary(&self) -> BrainSummary {
-        let state = self.state;
-        let genome_state = match state {
-            BrainAccess::Checking | BrainAccess::Replacing => GenomeState::Loading,
-            BrainAccess::NoBrain => GenomeState::Error,
-            BrainAccess::Running if self.is_saving => GenomeState::Saving,
-            BrainAccess::Running => GenomeState::Loaded,
-        };
         let brain = self.brain.as_ref().filter(|_| self.is_open());
-        let engine_state = match brain.map(|brain| brain.designer.get_current_state()) {
-            Some(DesignerGenomeState::Running) => EngineState::Running,
-            Some(DesignerGenomeState::Paused) => EngineState::Paused,
-            Some(DesignerGenomeState::WaitingOnNPU) => EngineState::Waiting,
-            None if self.genome_num == 0 && state == BrainAccess::Replacing => EngineState::Waiting,
-            None => EngineState::Paused,
-        };
         BrainSummary {
-            genome_state,
-            engine_state,
-            genome_num: (state != BrainAccess::Replacing && (self.genome_num > 0 || state == BrainAccess::NoBrain)).then_some(self.genome_num),
+            access: self.state,
+            is_saving: self.is_saving,
+            engine: brain.map(|brain| *brain.designer.get_current_state()),
+            brains_run: self.genome_num,
             brain: brain.map(|brain| brain_numbers(&brain.designer, &brain.burst_metrics, brain.loaded_at)),
         }
     }
