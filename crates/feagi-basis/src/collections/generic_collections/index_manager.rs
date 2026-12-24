@@ -1,3 +1,4 @@
+use alloc::{vec, vec::Vec};
 use crate::quantization::quantizable::QuantizedUnsignedIntegerTrait;
 
 pub struct IndexManager<Q: QuantizedUnsignedIntegerTrait> {

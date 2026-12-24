@@ -2,7 +2,12 @@
 //! using the Genome as a check to ensure edit operations toward the NPU are valid
 
 
+pub mod brain_summary;
+pub mod change_hashes;
+pub(crate) mod burst_metrics;
+pub(crate) mod learned_mapping_log;
 pub mod requests;
 pub mod worker_builder;
 pub mod worker_loop;
 pub mod response_processing;
+pub mod unit_areas;

@@ -1,0 +1,397 @@
+//! The frames sensor and motor data travel in. All numbers are little endian, and nothing here needs a heap
+//!
+//! ```text
+//! sensor frame, agent to brain          brain frame, brain to agent, after every burst
+//!  0  u8   kind, 0xA1                    0  u8   kind, 0xB1
+//!  1  u8   version                       1  u8   version
+//!  2  u16  number of areas               2  u8   state
+//!  4  u32  session                       3  u8   why a sensor frame was refused, 0 if none was
+//!  8  u32  sequence number               4  u32  session
+//! 12       areas                         8  u32  burst
+//!                                       12  u32  newest sensor frame used, 0 if none was
+//! area                                  16  u32  the refused sensor frame
+//!  0  u16  number, from registration    20  u32  microseconds between bursts
+//!  2  u8   encoding                     24  u16  number of areas
+//!  3  u8   0                            26  u16  0
+//!  4  u32  number of voxels             28       areas
+//!  8       voxels: u32 place, f32 strength
+//! ```
+//!
+//! The place of a voxel is `x + X * (y + Y * z)` in an area of `X * Y * Z` voxels
+
+use feagi_io_units::Voxel;
+
+/// Both sides must have the same. The first two bytes of a frame stay as they are in every version
+pub const FRAME_VERSION: u8 = 2;
+
+const KIND_SENSOR: u8 = 0xA1;
+const KIND_BRAIN: u8 = 0xB1;
+
+pub const SENSOR_HEADER_BYTES: usize = 12;
+pub const BRAIN_HEADER_BYTES: usize = 28;
+pub const AREA_HEADER_BYTES: usize = 8;
+pub const VOXEL_BYTES: usize = 8;
+
+/// Each voxel as its place and strength
+const ENCODING_PLACE_AND_STRENGTH: u8 = 0;
+
+/// How many bytes the areas of a frame take up at most
+pub fn areas_bytes(voxels_of_areas: impl Iterator<Item = u64>) -> u64 {
+    voxels_of_areas.map(|voxels| AREA_HEADER_BYTES as u64 + voxels * VOXEL_BYTES as u64).sum()
+}
+
+/// Why a frame was refused. Nothing in a refused frame is used
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FrameError {
+    #[error("It ends too early")]
+    TooShort = 1,
+    #[error("It goes on after its end, or is longer than any valid one")]
+    TooLong = 2,
+    #[error("It is not a frame of this kind")]
+    WrongKind = 3,
+    #[error("Its version is not supported")]
+    WrongVersion = 4,
+    #[error("It is of another registration")]
+    WrongSession = 5,
+    #[error("A newer one, or the same one, came before")]
+    OldSequence = 6,
+    #[error("It has an area that was not registered")]
+    UnknownArea = 7,
+    #[error("It has an area twice")]
+    AreaTwice = 8,
+    #[error("It has an area with an encoding that is not supported")]
+    UnknownEncoding = 9,
+    #[error("It has a voxel outside of its area")]
+    VoxelOutside = 10,
+    #[error("It has a strength that is not a number")]
+    BadStrength = 11,
+    #[error("It has a motor area, which only the brain sends")]
+    WrongDirection = 12,
+    #[error("It was refused for a reason that is not known here")]
+    Unknown = 255,
+}
+
+impl FrameError {
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// None for 0, which means that nothing was refused
+    pub const fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => return None,
+            1 => Self::TooShort,
+            2 => Self::TooLong,
+            3 => Self::WrongKind,
+            4 => Self::WrongVersion,
+            5 => Self::WrongSession,
+            6 => Self::OldSequence,
+            7 => Self::UnknownArea,
+            8 => Self::AreaTwice,
+            9 => Self::UnknownEncoding,
+            10 => Self::VoxelOutside,
+            11 => Self::BadStrength,
+            12 => Self::WrongDirection,
+            _ => Self::Unknown,
+        })
+    }
+}
+
+/// What the brain says about itself in every frame
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrainState {
+    Running = 0,
+    /// No bursts run. The registration stays
+    Paused = 1,
+    /// Another agent registered with the same name. The last frame of this registration
+    Replaced = 2,
+    /// The last frame of this registration
+    Stopping = 3,
+    /// The areas of the brain were replaced. The last frame of this registration. The agent may register again at once
+    AreasChanged = 4,
+    /// Of a newer brain
+    Unknown = 255,
+}
+
+impl BrainState {
+    const fn from_byte(byte: u8) -> Self {
+        match byte {
+            0 => Self::Running,
+            1 => Self::Paused,
+            2 => Self::Replaced,
+            3 => Self::Stopping,
+            4 => Self::AreasChanged,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SensorHeader {
+    pub session: u32,
+    /// From 1, and 1 more for every frame. Wraps around
+    pub sequence: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrainHeader {
+    pub state: BrainState,
+    pub session: u32,
+    /// Only tells bursts apart. Wraps around
+    pub burst: u32,
+    /// The newest sensor frame that was used in this burst or before, if any was
+    pub newest_sensor_frame: Option<u32>,
+    /// The last sensor frame that was refused since the last brain frame
+    pub refused: Option<(u32, FrameError)>,
+    pub microseconds_between_bursts: u32,
+}
+
+//region Voxels
+
+/// Where the voxel of a frame is. None if outside of an area of this size
+pub fn place_of([x, y, z]: [u32; 3], [size_x, size_y, size_z]: [u32; 3]) -> Option<u32> {
+    if x >= size_x || y >= size_y || z >= size_z {
+        return None;
+    }
+    let place = u64::from(x) + u64::from(size_x) * (u64::from(y) + u64::from(size_y) * u64::from(z));
+    u32::try_from(place).ok()
+}
+
+/// The reverse of [`place_of`]
+pub fn voxel_at(place: u32, size: [u32; 3]) -> Option<[u32; 3]> {
+    let [size_x, size_y, size_z] = size;
+    let x = place.checked_rem(size_x)?;
+    let layer = place.checked_div(size_x)?;
+    let y = layer.checked_rem(size_y)?;
+    let z = layer.checked_div(size_y)?;
+    (z < size_z).then_some([x, y, z])
+}
+
+//endregion
+
+//region Writing
+
+/// The buffer has no room left for what was to be written
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("The buffer is too short for the frame")]
+pub struct BufferFull;
+
+/// Writes a frame into a buffer, area after area
+pub struct FrameWriter<'a> {
+    buffer: &'a mut [u8],
+    used: usize,
+    number_areas: u16,
+    number_areas_at: usize,
+    /// Where the number of voxels of the current area is
+    number_voxels_at: Option<usize>,
+    number_voxels: u32,
+}
+
+impl<'a> FrameWriter<'a> {
+    pub fn new_sensor(buffer: &'a mut [u8], header: SensorHeader) -> Result<Self, BufferFull> {
+        let mut writer = Self::new(buffer, 2);
+        writer.write(&[KIND_SENSOR, FRAME_VERSION, 0, 0])?;
+        writer.write(&header.session.to_le_bytes())?;
+        writer.write(&header.sequence.to_le_bytes())?;
+        Ok(writer)
+    }
+
+    pub fn new_brain(buffer: &'a mut [u8], header: BrainHeader) -> Result<Self, BufferFull> {
+        let (refused_sequence, refused) = header.refused.map_or((0, 0), |(sequence, error)| (sequence, error.code()));
+        let mut writer = Self::new(buffer, 24);
+        writer.write(&[KIND_BRAIN, FRAME_VERSION, header.state as u8, refused])?;
+        for number in [
+            header.session,
+            header.burst,
+            header.newest_sensor_frame.unwrap_or(0),
+            refused_sequence,
+            header.microseconds_between_bursts,
+            0,
+        ] {
+            writer.write(&number.to_le_bytes())?;
+        }
+        Ok(writer)
+    }
+
+    fn new(buffer: &'a mut [u8], number_areas_at: usize) -> Self {
+        Self {
+            buffer,
+            used: 0,
+            number_areas: 0,
+            number_areas_at,
+            number_voxels_at: None,
+            number_voxels: 0,
+        }
+    }
+
+    /// The voxels written from now on are of this area
+    pub fn start_area(&mut self, number: u16) -> Result<(), BufferFull> {
+        self.end_area();
+        let start = self.used;
+        let [low, high] = number.to_le_bytes();
+        self.write(&[low, high, ENCODING_PLACE_AND_STRENGTH, 0, 0, 0, 0, 0])?;
+        self.number_areas = self.number_areas.checked_add(1).ok_or(BufferFull)?;
+        self.number_voxels_at = Some(start + 4);
+        Ok(())
+    }
+
+    /// Does nothing before the first area is started
+    pub fn write_voxel(&mut self, place: u32, strength: f32) -> Result<(), BufferFull> {
+        if self.number_voxels_at.is_some() {
+            let [a, b, c, d] = place.to_le_bytes();
+            let [e, f, g, h] = strength.to_le_bytes();
+            self.write(&[a, b, c, d, e, f, g, h])?;
+            self.number_voxels += 1;
+        }
+        Ok(())
+    }
+
+    /// Gives the frame
+    pub fn finish(mut self) -> &'a [u8] {
+        self.end_area();
+        let number_areas = self.number_areas.to_le_bytes();
+        self.buffer[self.number_areas_at..self.number_areas_at + 2].copy_from_slice(&number_areas);
+        &self.buffer[..self.used]
+    }
+
+    fn end_area(&mut self) {
+        if let Some(at) = self.number_voxels_at.take() {
+            self.buffer[at..at + 4].copy_from_slice(&self.number_voxels.to_le_bytes());
+            self.number_voxels = 0;
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), BufferFull> {
+        let end = self.used + bytes.len();
+        self.buffer.get_mut(self.used..end).ok_or(BufferFull)?.copy_from_slice(bytes);
+        self.used = end;
+        Ok(())
+    }
+}
+
+//endregion
+
+//region Reading
+
+/// The areas of a frame whose lengths and encodings are right. Anything else about them is not checked yet
+#[derive(Debug, Clone)]
+pub struct FrameAreas<'a> {
+    bytes: &'a [u8],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FrameArea<'a> {
+    pub number: u16,
+    voxels: &'a [u8],
+}
+
+impl<'a> FrameArea<'a> {
+    pub fn number_voxels(&self) -> usize {
+        self.voxels.len() / VOXEL_BYTES
+    }
+
+    /// The places and strengths
+    pub fn voxels(&self) -> impl Iterator<Item = (u32, f32)> + Clone + 'a {
+        self.voxels
+            .as_chunks::<VOXEL_BYTES>()
+            .0
+            .iter()
+            .map(|&[a, b, c, d, e, f, g, h]| (u32::from_le_bytes([a, b, c, d]), f32::from_le_bytes([e, f, g, h])))
+    }
+
+    /// As the decoders take them. Those outside of an area of this size are left out
+    pub fn voxels_in(&self, size: [u32; 3]) -> impl Iterator<Item = Voxel> + Clone + 'a {
+        self.voxels()
+            .filter_map(move |(place, strength)| voxel_at(place, size).map(|[x, y, z]| Voxel::new(x, y, z, strength)))
+    }
+}
+
+impl<'a> Iterator for FrameAreas<'a> {
+    type Item = FrameArea<'a>;
+
+    fn next(&mut self) -> Option<FrameArea<'a>> {
+        // Checked before, so the only error is the end
+        let (area, rest) = split_area(self.bytes).ok()?;
+        self.bytes = rest;
+        Some(area)
+    }
+}
+
+pub fn read_sensor_frame(bytes: &[u8]) -> Result<(SensorHeader, FrameAreas<'_>), FrameError> {
+    check_start(bytes, KIND_SENSOR)?;
+    let header = bytes.first_chunk::<SENSOR_HEADER_BYTES>().ok_or(FrameError::TooShort)?;
+    let areas = check_areas(&bytes[SENSOR_HEADER_BYTES..], u16::from_le_bytes([header[2], header[3]]))?;
+    Ok((
+        SensorHeader {
+            session: u32_at(header, 4),
+            sequence: u32_at(header, 8),
+        },
+        areas,
+    ))
+}
+
+pub fn read_brain_frame(bytes: &[u8]) -> Result<(BrainHeader, FrameAreas<'_>), FrameError> {
+    check_start(bytes, KIND_BRAIN)?;
+    let header = bytes.first_chunk::<BRAIN_HEADER_BYTES>().ok_or(FrameError::TooShort)?;
+    let areas = check_areas(&bytes[BRAIN_HEADER_BYTES..], u16::from_le_bytes([header[24], header[25]]))?;
+    let header = BrainHeader {
+        state: BrainState::from_byte(header[2]),
+        session: u32_at(header, 4),
+        burst: u32_at(header, 8),
+        newest_sensor_frame: Some(u32_at(header, 12)).filter(|sequence| *sequence != 0),
+        refused: FrameError::from_code(header[3]).map(|error| (u32_at(header, 16), error)),
+        microseconds_between_bursts: u32_at(header, 20),
+    };
+    Ok((header, areas))
+}
+
+/// The header a refused sensor frame claims to have, to say which one it was
+pub fn claimed_sequence(bytes: &[u8]) -> u32 {
+    bytes.first_chunk::<SENSOR_HEADER_BYTES>().map_or(0, |header| u32_at(header, 8))
+}
+
+fn u32_at<const N: usize>(bytes: &[u8; N], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn check_start(bytes: &[u8], kind: u8) -> Result<(), FrameError> {
+    let [found_kind, version] = bytes.first_chunk::<2>().ok_or(FrameError::TooShort)?;
+    if *found_kind != kind {
+        return Err(FrameError::WrongKind);
+    }
+    if *version != FRAME_VERSION {
+        return Err(FrameError::WrongVersion);
+    }
+    Ok(())
+}
+
+fn check_areas(bytes: &[u8], number_areas: u16) -> Result<FrameAreas<'_>, FrameError> {
+    let mut rest = bytes;
+    for _ in 0..number_areas {
+        (_, rest) = split_area(rest)?;
+    }
+    if !rest.is_empty() {
+        return Err(FrameError::TooLong);
+    }
+    Ok(FrameAreas { bytes })
+}
+
+fn split_area(bytes: &[u8]) -> Result<(FrameArea<'_>, &[u8]), FrameError> {
+    let (header, rest) = bytes.split_first_chunk::<AREA_HEADER_BYTES>().ok_or(FrameError::TooShort)?;
+    if header[2] != ENCODING_PLACE_AND_STRENGTH {
+        return Err(FrameError::UnknownEncoding);
+    }
+    let number_bytes = (u32_at(header, 4) as usize).checked_mul(VOXEL_BYTES).ok_or(FrameError::TooShort)?;
+    let (voxels, rest) = rest.split_at_checked(number_bytes).ok_or(FrameError::TooShort)?;
+    Ok((
+        FrameArea {
+            number: u16::from_le_bytes([header[0], header[1]]),
+            voxels,
+        },
+        rest,
+    ))
+}
+
+//endregion

@@ -1,21 +1,36 @@
+use crate::neuron_model_dynamics::memory_fire_hashing::lifecycle::MemoryNeuronDynamics;
+use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::shared_structs::NeuronRandom;
+use connectome_basis::modulation::FiringFactors;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantKind;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped, NMMemoryFireHashingTrait};
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
 
+pub mod lifecycle;
+pub mod pattern;
+pub mod pattern_index;
+pub mod replay;
+
+// Memory areas must run in EVERY burst, whatever input they get, like Power. A neuron whose pattern was seen fires without any input, its
+// pending fires move by one per burst, and its area ages its neurons and moves its window. So this model can't be lazy (skipped until
+// it gets input), once the engine can do that for others
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMemoryFireHashingTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
+        _firing_factors: FiringFactors,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
     ) -> () {
-        // Unused
+        // Unused. The work of a memory area is in the memory step of the engine (phase 1), which also needs the
+        // neurons and the firing of other areas, none of which are given here
         ()
     }
 
@@ -30,30 +45,77 @@ for CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> where NM: NMMem
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
+        _spike_train: SpikeTrain<'_>,
+        _random: NeuronRandom,
     ) -> bool {
-        use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped::*;
+        let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
 
-        // TODO extremely memory port, redo later
-
-        /*
-        // A refractory neuron stays at rest, and any incoming charge is lost
-        if neuron_internal.refractory_countdown > Period::QUANT_ONE {
-            neuron_internal.refractory_countdown -= Period::QUANT_ONE;
-            *processing_buffer = CorticalAreaNeuronPotential::QUANT_ZERO;
+        // A slot without a neuron. Whatever input a mapping gave it is lost
+        if !neuron_internal.memory.is_in_use() {
+            *processing_buffer = zero;
             return false;
         }
 
-        // The buffer holds the carried potential with this burst's input already integrated
-        let potential = processing_buffer.deref();
-        let firing_threshold =
-            cortical_properties.firing_threshold;
-        if potential >= firing_threshold {
-            neuron_internal.refractory_countdown = cortical_properties.refractory_period;
+        // The neuron's pattern was seen two bursts ago (the memory step schedules this one burst ahead). Called in every burst of a
+        // neuron in use, as it moves every pending fire one burst closer. Input of this burst adds to what it sends, and doesn't reach
+        // the charge of recall, which stays as it is
+        if neuron_internal.memory.take_due_fire() {
+            *processing_buffer = cortical_properties.pattern_firing_potential + *processing_buffer;
             return true;
         }
 
+        // Recall by learned connections. The previous engine only looked at neurons getting input, so without any the rest and the fire
+        // count don't move either
+        if *processing_buffer == zero {
+            return false;
+        }
 
-         */
-        false
+        // Like `step_sparse_memory_associative_lif` of the previous engine, without excitability. The charge lives in the neuron, the
+        // buffer is only this burst's input and is 0 after it, unless the neuron fires, and then it holds the charge it fired with
+        let input = *processing_buffer;
+        *processing_buffer = zero;
+        let fire_limit = cortical_properties.consecutive_fire_limit;
+        let has_fire_limit = !fire_limit.is_zero();
+
+        // Resting. The input is lost, and the rest ends the streak if the fire limit was reached
+        let rested = wrapped::Period::QUANT_ZERO;
+        if neuron_internal.refractory_countdown > rested {
+            neuron_internal.refractory_countdown -= wrapped::Period::QUANT_ONE;
+            if neuron_internal.refractory_countdown <= rested && has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
+                neuron_internal.consecutive_fires = NM::FireCount::QUANT_ZERO;
+            }
+            return false;
+        }
+
+        // No leak: the charge stays until the neuron fires
+        let charge = neuron_internal.charge + input;
+        let threshold_limit = cortical_properties.recall_threshold_limit;
+        let is_within_window = charge >= cortical_properties.recall_threshold && (threshold_limit == zero || charge <= threshold_limit);
+        if !is_within_window {
+            neuron_internal.charge = charge;
+            if has_fire_limit {
+                neuron_internal.consecutive_fires = NM::FireCount::QUANT_ZERO;
+            }
+            return false;
+        }
+
+        // Fired the limit's number of times in a row already. It keeps its charge and waits for the streak to end
+        if has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
+            neuron_internal.consecutive_fires = NM::FireCount::QUANT_ZERO;
+            neuron_internal.charge = charge;
+            return false;
+        }
+
+        neuron_internal.charge = zero;
+        // Without a limit the count goes on for as long as the neuron fires, so it stops at its highest number
+        if neuron_internal.consecutive_fires < NM::FireCount::QUANT_MAX {
+            neuron_internal.consecutive_fires += NM::FireCount::QUANT_ONE;
+        }
+        neuron_internal.refractory_countdown = cortical_properties.refractory_period;
+        if has_fire_limit && neuron_internal.consecutive_fires >= fire_limit {
+            neuron_internal.refractory_countdown += cortical_properties.snooze_period;
+        }
+        *processing_buffer = charge;
+        true
     }
 }

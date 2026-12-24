@@ -1,4 +1,5 @@
 use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::basis::brain_region_ports::RegionPorts;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use std::collections::HashSet;
@@ -51,6 +52,13 @@ pub struct BrainRegionContainer<HierarchyContext: BrainRegionHierarchyContext> {
     pub(crate) ancestor_id: BrainRegionAncestryID,
     pub(crate) metadata: GenomeObjectMetadata,
     pub(crate) hierarchy: HierarchyContext,
+    pub(crate) ports: RegionPorts,
+}
+
+impl<HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainer<HierarchyContext> {
+    pub fn get_ports(&self) -> &RegionPorts {
+        &self.ports
+    }
 }
 
 impl<HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainerUniversal for BrainRegionContainer<HierarchyContext> {
@@ -77,6 +85,7 @@ impl BrainRegionContainer<BrainRegionHierarchyContextRoot> {
             ancestor_id,
             metadata,
             hierarchy: BrainRegionHierarchyContextRoot { root_id },
+            ports: RegionPorts::default(),
         }
     }
 
@@ -96,6 +105,7 @@ impl BrainRegionContainer<BrainRegionHierarchyContextInner> {
             ancestor_id,
             metadata,
             hierarchy: BrainRegionHierarchyContextInner { parent_region, positioning },
+            ports: RegionPorts::default(),
         }
     }
 

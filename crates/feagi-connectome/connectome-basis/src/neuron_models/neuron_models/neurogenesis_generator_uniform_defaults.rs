@@ -75,7 +75,6 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisByGenerator<FIQ, 
     }
 
     /// The internal data every neuron starts with
-    #[cfg(feature = "alloc")]
     type OtherDataNeededForFromStorage = NM::NeuronDataInternal;
 
     #[cfg(feature = "alloc")]

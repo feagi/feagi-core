@@ -1,66 +1,64 @@
-pub mod simple_vision;
-pub mod segmented_vision;
+//! Sensor and motor units. What each unit is, and the request for one, are tables and plain types
+//! in `feagi-io-units`; this module re-exports them and holds the answer to a request.
 
-use crate::basis::cortical_area::CorticalTypedSpawningRequest;
-use crate::basis::cortical_unit::simple_vision::CorticalUnitSimpleVisionParameters;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use core::fmt::Debug;
+#[cfg(feature = "alloc")]
+pub(crate) mod new_area;
+
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_unit::segmented_vision::CorticalUnitSegmentedVisionParameters;
+use feagi_io_units::AllowedFrames;
+use serde::{Deserialize, Serialize};
+
+pub use feagi_io_units::{
+    AreaCoding, AreaName, CheckedUnit, CorticalUnitSpawnRequest, Frames, MotorUnit, NewArea, Placement, RequestError, SensorUnit, Unit, UnitArea,
+    UnitAreaError, UnitAreaRole, ValueCount, MAX_AREAS,
+};
+
+/// Every choice of frames and placement a request for the unit can make
+pub fn choices_of_unit(unit: Unit) -> impl Iterator<Item = (Frames, Placement)> {
+    let frames: &'static [Frames] = match unit.definition().frames {
+        AllowedFrames::Any => &[Frames::Absolute, Frames::Incremental],
+        AllowedFrames::AbsoluteOnly => &[Frames::Absolute],
+    };
+    frames.iter().flat_map(|&frames| [Placement::Linear, Placement::Fractional].map(|placement| (frames, placement)))
+}
+
+/// The choices of [`choices_of_unit`] that some size of the unit has room for. A signed percentage needs two columns per channel if it is
+/// fractional, for example, which some units are never wide enough for
+pub fn choices_that_fit(unit: Unit) -> impl Iterator<Item = (Frames, Placement)> {
+    choices_of_unit(unit).filter(move |&(frames, placement)| {
+        let mut request = CorticalUnitSpawnRequest::new(unit).with_frames(frames).with_placement(placement);
+        for (number, area) in (0..).zip(unit.definition().areas) {
+            match request.with_channel_size(number, area.size_largest) {
+                Ok(larger) => request = larger,
+                Err(_) => return false,
+            }
+        }
+        !matches!(request.check(), Err(RequestError::TooNarrow { .. }))
+    })
+}
+
+/// A request that gives an area the coding it has, in its group. None if no request does, such as for an area that came with a coding its
+/// unit does not make
+pub(crate) fn request_of_area(area: &UnitArea) -> Option<CorticalUnitSpawnRequest> {
+    let coding = area.unit().definition().areas.get(usize::from(area.area()))?.coding;
+    let (frames, placement) = choices_of_unit(area.unit()).find(|&(frames, placement)| coding.resolve(frames, placement) == area.coding())?;
+    Some(CorticalUnitSpawnRequest::new(area.unit()).with_group(area.group()).with_frames(frames).with_placement(placement))
+}
+
 // TODO move to types
 
-pub type CorticalUnitChannelCount = u8;
+pub type CorticalUnitChannelCount = u16;
 
-pub type CorticalUnitChannelIndex = u8;
+pub type CorticalUnitChannelIndex = u16;
 
-pub trait CorticalUnitInitParameters: Clone + Debug + Serialize + DeserializeOwned + Default {
-    /// How many cortical areas are within this cortical unit
-    const NUMBER_CORTICAL_AREAS: usize;
-
-    #[cfg(feature = "alloc")]
-    fn spawn_subunit_generators<FIQ: FeagiIndexQuantization>(self) -> Vec<CorticalTypedSpawningRequest<FIQ>>;
-
-    fn into_enum(self) -> CorticalUnitInitParametersEnum;
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub enum CorticalUnitInitParametersEnum {
-    SimpleVision(CorticalUnitSimpleVisionParameters),
-    SegmentedVision(CorticalUnitSegmentedVisionParameters)
-}
-
-impl CorticalUnitInitParametersEnum {
-    #[cfg(feature = "alloc")]
-    pub fn spawn_subunit_generators<FIQ: FeagiIndexQuantization>(self) -> Vec<CorticalTypedSpawningRequest<FIQ>> {
-        match self {
-            CorticalUnitInitParametersEnum::SimpleVision(c) => c.spawn_subunit_generators(),
-            CorticalUnitInitParametersEnum::SegmentedVision(c) => {c.spawn_subunit_generators()}
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct CorticalUnitSpawnRequest {
-    number_channels: u8,
-    // TODO other parameters? Names?
-    params: CorticalUnitInitParametersEnum,
-}
-
-impl CorticalUnitSpawnRequest {
-    pub fn new(number_channels: u8, params: CorticalUnitInitParametersEnum) -> Self {
-        Self { number_channels, params }
-    }
-}
-
+/// The areas a request for a unit made, in the order of their numbers in the unit
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CorticalUnitSpawnResponse {
-    generated_cortical_identifiers: Vec<CorticalIdentifier>
+    generated_cortical_identifiers: heapless::Vec<CorticalIdentifier, MAX_AREAS>,
 }
 
 impl CorticalUnitSpawnResponse {
-    pub(crate) fn new(generated_cortical_identifiers: Vec<CorticalIdentifier>) -> Self {
+    pub(crate) fn new(generated_cortical_identifiers: heapless::Vec<CorticalIdentifier, MAX_AREAS>) -> Self {
         Self { generated_cortical_identifiers }
     }
 
@@ -68,4 +66,3 @@ impl CorticalUnitSpawnResponse {
         &self.generated_cortical_identifiers
     }
 }
-

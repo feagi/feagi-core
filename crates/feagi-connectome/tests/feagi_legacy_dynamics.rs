@@ -6,18 +6,24 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations:
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
-    NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
+    NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalScratch, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal, NMFeagiLegacyDataNeuronScratch,
+    NMFeagiLegacyDataNeuronVariance,
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use connectome_basis::spike_train::SpikeTrain;
+use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy::spike_train_bursts;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, SeededRandom};
+use connectome_burst::burst_cpu::spike_train::fires_in_a_row;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::BurstDelta;
 
 type FIQ = FeagiIndexQuantizationStandard;
 type NM = NMFeagiLegacyQuantStandard32Bit;
 type Properties = NMFeagiLegacyDataCorticalProperties<NM>;
+type Dynamics = CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind>;
 
 fn potential(value: f32) -> CorticalAreaNeuronPotential<f32> {
     CorticalAreaNeuronPotential::new(value)
@@ -41,6 +47,92 @@ fn properties() -> Properties {
     }
 }
 
+/// The cortical scratch of an area with these properties, as the engine fills it
+fn cortical_scratch(properties: &Properties) -> NMFeagiLegacyDataCorticalScratch<NM> {
+    let mut scratch = Default::default();
+    <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_cortical_area_properties(properties, &mut scratch);
+    scratch
+}
+
+/// Bursts a neuron of these tests keeps of what it did. Enough for every fire limit here
+const TRAIN_WORDS: usize = 4;
+
+/// One neuron over many bursts. Keeps its scratch, and its spike train as the firing phase does
+struct Neuron {
+    layout: NeuronLayoutVoxel<FIQ>,
+    index: CorticalAreaNeuronLocalIndex<u32>,
+    variance: NMFeagiLegacyDataNeuronVariance<NM>,
+    internal: NMFeagiLegacyDataNeuronInternal<NM>,
+    scratch: NMFeagiLegacyDataNeuronScratch<NM>,
+    train: [u32; TRAIN_WORDS],
+    charge: CorticalAreaNeuronPotential<f32>,
+    burst: u32,
+}
+
+impl Neuron {
+    /// A neuron at position `x` of an area whose threshold goes up by `threshold_increment_x`
+    fn at_x(threshold_increment_x: f32, x: usize) -> Self {
+        let layout = NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(
+            DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([4, 1, 1, 1]),
+        );
+        let index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(x);
+        let cortical_variance = NMFeagiLegacyDataCorticalVariance::<NM> {
+            firing_threshold_increment_x: potential(threshold_increment_x),
+            firing_threshold_increment_y: potential(0.0),
+            firing_threshold_increment_z: potential(0.0),
+        };
+        let variance = NM::generate_neuron_variance::<FIQ>(&index, &layout, &cortical_variance);
+        Self {
+            layout,
+            index,
+            variance,
+            internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            scratch: Default::default(),
+            train: [0; TRAIN_WORDS],
+            charge: potential(0.0),
+            burst: 0,
+        }
+    }
+
+    /// Runs a burst. A burst with input 0 is one without input, which goes through its own function
+    fn burst(&mut self, properties: &Properties, input: f32) -> bool {
+        let cortical_scratch = cortical_scratch(properties);
+        let is_firing = if input == 0.0 {
+            <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_neuron_without_input(
+                &mut self.charge,
+                properties,
+                &cortical_scratch,
+                &mut self.internal,
+                &mut self.scratch,
+            );
+            false
+        } else {
+            self.charge += potential(input);
+            <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_neuron_dynamics(
+                &mut self.charge,
+                &BurstDelta::default(),
+                &self.layout,
+                &self.index,
+                properties,
+                &Default::default(),
+                &cortical_scratch,
+                &mut self.internal,
+                &mut self.scratch,
+                &mut self.variance,
+                SpikeTrain::new(&self.train),
+                NeuronRandom::new(SeededRandom::from_seed(1).with(self.burst), self.index.quant_to_usize()),
+            )
+        };
+        self.burst += 1;
+        push_burst(&mut self.train, is_firing);
+        // The burst engine clears the charge of a neuron that fired, once its synapses read it
+        if is_firing {
+            self.charge = potential(0.0);
+        }
+        is_firing
+    }
+}
+
 /// Runs a neuron for a burst per input. Gives if it fired ('1') or not ('_') in each, and the charge it
 /// has left
 fn run(properties: &Properties, inputs: &[f32]) -> (String, f32) {
@@ -49,41 +141,35 @@ fn run(properties: &Properties, inputs: &[f32]) -> (String, f32) {
 
 /// [`run`], of a neuron at position `x` of an area whose threshold goes up by `threshold_increment_x`
 fn run_at_x(properties: &Properties, threshold_increment_x: f32, x: usize, inputs: &[f32]) -> (String, f32) {
-    let layout = NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([
-        4, 1, 1, 1,
-    ]));
-    let index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(x);
-    let cortical_variance = NMFeagiLegacyDataCorticalVariance::<NM> {
-        firing_threshold_increment_x: potential(threshold_increment_x),
-        firing_threshold_increment_y: potential(0.0),
-        firing_threshold_increment_z: potential(0.0),
-    };
-    let mut variance = NM::generate_neuron_variance::<FIQ>(&index, &layout, &cortical_variance);
-    let mut internal = NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO };
-    let mut charge = potential(0.0);
+    let mut neuron = Neuron::at_x(threshold_increment_x, x);
+    let fires = inputs.iter().map(|input| if neuron.burst(properties, *input) { '1' } else { '_' }).collect();
+    (fires, neuron.charge.deref())
+}
 
-    let mut fires = String::new();
-    for input in inputs {
-        charge += potential(*input);
-        let is_firing = <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyQuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_neuron_dynamics(
-            &mut charge,
-            &BurstDelta::default(),
-            &layout,
-            &index,
-            properties,
-            &Default::default(),
-            &Default::default(),
-            &mut internal,
-            &mut Default::default(),
-            &mut variance,
-        );
-        // The burst engine clears the charge of a neuron that fired, once its synapses read it
-        if is_firing {
-            charge = potential(0.0);
-        }
-        fires.push(if is_firing { '1' } else { '_' });
+/// What the firing phase does with a train after a burst: the newest burst goes in at bit 0
+fn push_burst(train: &mut [u32], is_firing: bool) {
+    let mut carry = u32::from(is_firing);
+    for word in train {
+        let next = *word >> 31;
+        *word = (*word << 1) | carry;
+        carry = next;
     }
-    (fires, charge.deref())
+}
+
+/// [`run`], giving the fires in a row after each burst as well, as the next burst reads them from the train
+fn run_counting(properties: &Properties, inputs: &[f32]) -> (String, Vec<u32>) {
+    let mut neuron = Neuron::at_x(0.0, 0);
+    let mut counts = Vec::new();
+    let fires = inputs
+        .iter()
+        .map(|input| {
+            let is_firing = neuron.burst(properties, *input);
+            let spacing = properties.refractory_period.quant_to_f32().ceil() as usize + 1;
+            counts.push(fires_in_a_row(SpikeTrain::new(&neuron.train), spacing as f32, properties.consecutive_fire_count_max));
+            if is_firing { '1' } else { '_' }
+        })
+        .collect();
+    (fires, counts)
 }
 
 #[test]
@@ -143,3 +229,127 @@ fn excitability_is_the_chance_to_fire() {
         assert!((chance - excitability).abs() < 0.03, "{chance} instead of {excitability}");
     }
 }
+
+//region Fire limit and snooze
+
+/// A limit of 3 and nothing to rest or snooze with: 3 fires, then the one burst of the pause. The charge of
+/// that burst is kept (the neuron accumulates), so the burst after it fires again
+#[test]
+fn a_fire_limit_pauses_for_a_single_burst() {
+    let limited = Properties { consecutive_fire_count_max: 3, ..properties() };
+    assert_eq!(run(&limited, &[1.0; 8]).0, "111_111_");
+}
+
+/// 1 fire, 1 rest, 1 fire, 1 rest, 1 fire (the third) which adds the snooze of 2 to the rest of 1, 3 bursts
+#[test]
+fn a_fire_limit_snoozes_after_the_rest() {
+    let limited = Properties { consecutive_fire_count_max: 3, refractory_period: Period::new(1.0), snooze_period: Period::new(2.0), ..properties() };
+    assert_eq!(run(&limited, &[1.0; 16]).0, "1_1_1___1_1_1___");
+}
+
+/// The rests between fires have no input here. They don't end the run, and a rest that ends at the limit
+/// does: the third fire is followed by a rest of 1 (no snooze), which ends the run, so the limit never blocks.
+/// The area needs no spike train for it
+#[test]
+fn a_rest_without_a_snooze_makes_the_limit_do_nothing() {
+    let limited = Properties { consecutive_fire_count_max: 3, refractory_period: Period::new(1.0), ..properties() };
+    assert_eq!(run(&limited, &[1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]).0, "1_1_1_1_1");
+    assert_eq!(spike_train_bursts::<NM>(&limited), 0);
+    // With a snooze it needs 3 fires, 2 bursts apart
+    assert_eq!(
+        spike_train_bursts::<NM>(&Properties {
+            snooze_period: Period::new(1.0),
+            ..limited
+        }),
+        6
+    );
+    assert_eq!(
+        spike_train_bursts::<NM>(&Properties {
+            snooze_period: Period::new(1.0),
+            refractory_period: Period::QUANT_ZERO,
+            ..limited
+        }),
+        3
+    );
+    // A rest of 1.5 lasts 2 bursts, as the countdown goes on while it is above 0. With the snooze of 1 it lasts 3
+    let fractional = Properties {
+        refractory_period: Period::new(1.5),
+        snooze_period: Period::new(1.0),
+        ..limited
+    };
+    assert_eq!(spike_train_bursts::<NM>(&fractional), 9);
+    assert_eq!(run(&fractional, &[1.0; 14]).0, "1__1__1___1__1");
+}
+
+/// A burst without input in which the neuron does not rest ends the run
+#[test]
+fn a_quiet_burst_ends_a_run() {
+    let limited = Properties { consecutive_fire_count_max: 3, ..properties() };
+    let (fires, counts) = run_counting(&limited, &[1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(fires, "11_111_");
+    assert_eq!(counts, [1, 2, 0, 1, 2, 3, 0]);
+}
+
+/// The neuron that is blocked by its limit did not fire, so it leaks or clears its charge like any other
+#[test]
+fn a_blocked_neuron_keeps_and_leaks_its_charge_if_it_accumulates() {
+    let limited = Properties { consecutive_fire_count_max: 3, leak_coefficient: potential(0.5), ..properties() };
+    // The 4th input of 1 is blocked and half of it stays
+    assert_eq!(run(&limited, &[1.0; 4]), ("111_".to_string(), 0.5));
+    let not_accumulating = Properties { is_accumulating_charge: false, ..limited };
+    assert_eq!(run(&not_accumulating, &[1.0; 4]), ("111_".to_string(), 0.0));
+}
+
+/// With a chance of 0.5 a neuron at its limit is blocked whatever chance says, and a neuron without luck has
+/// its count start again. So the count is never above the limit, a burst without a fire always leaves it at
+/// 0, and every fire adds exactly one
+#[test]
+fn the_limit_comes_before_chance_and_no_luck_starts_the_count_again() {
+    let limited = Properties { consecutive_fire_count_max: 2, excitability: potential(0.5), is_accumulating_charge: false, ..properties() };
+    let (fires, counts) = run_counting(&limited, &[1.0; 4_000]);
+    let mut before = 0;
+    for (fire, count) in fires.chars().zip(counts) {
+        if fire == '1' {
+            assert!(before < 2, "fired at the limit");
+            assert_eq!(count, before + 1);
+        } else {
+            assert_eq!(count, 0, "a burst without a fire must leave the count at 0");
+        }
+        before = count;
+    }
+    // Some of each happened, so the checks above had something to check
+    assert!(fires.contains("11_"), "a run of 2 ended");
+    assert!(fires.contains("_1_"), "a fire lasted a single burst, so the count started again with luck");
+    assert!(fires.contains("_11"), "a run of 2 started after a burst without fire");
+}
+
+/// A limit of 0 is no limit, and its count is never touched
+#[test]
+fn without_a_fire_limit_a_neuron_never_pauses() {
+    let (fires, counts) = run_counting(&properties(), &[1.0; 100]);
+    assert_eq!(fires, "1".repeat(100));
+    assert!(counts.iter().all(|count| *count == 0));
+}
+
+//endregion
+
+//region Without input
+
+/// Neurons that rest while no input arrives lose nothing of the rest, and the charge of one that doesn't
+/// leaks every burst
+#[test]
+fn quiet_bursts_leak_the_charge_and_count_the_rest_down() {
+    let leaking = Properties { leak_coefficient: potential(0.5), refractory_period: Period::new(2.0), ..properties() };
+    let mut neuron = Neuron::at_x(0.0, 0);
+    assert!(neuron.burst(&leaking, 1.0));
+    assert!(!neuron.burst(&leaking, 0.0));
+    assert!(neuron.internal.refractory_countdown == Period::new(1.0));
+    assert!(!neuron.burst(&leaking, 0.0));
+    assert!(neuron.internal.refractory_countdown == Period::QUANT_ZERO);
+    // Not resting anymore
+    assert!(!neuron.burst(&leaking, 0.5));
+    assert!(!neuron.burst(&leaking, 0.0));
+    assert_eq!(neuron.charge.deref(), 0.125);
+}
+
+//endregion

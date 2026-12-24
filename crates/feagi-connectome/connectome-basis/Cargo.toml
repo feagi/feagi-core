@@ -39,3 +39,8 @@ serde = {workspace = true}
 heapless = {workspace = true, default-features = false}
 half = {workspace = true, default-features = false, features = ["serde"]}
 thiserror = {workspace = true, default-features = false}
+libm = {workspace = true, default-features = false}
+
+[dev-dependencies]
+# Only the tests read the old traces and the saved forms
+serde_json = {workspace = true, features = ["std"]}

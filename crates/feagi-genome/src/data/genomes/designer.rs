@@ -7,24 +7,76 @@ use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHie
 use crate::data::containers::cortical_area::{CorticalAreaContainer};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::target_frequency::TargetFrequency;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use core::num::NonZeroU16;
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
+    ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport,
+};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+};
+use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use feagi_basis::feagi_id::feagi_id::FeagiID;
+use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::basis::modulator::ModulatorID;
+use crate::data::containers::modulator::ModulatorContainer;
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::basis::cortical_area::CorticalSubType;
+use crate::data::genomes::genome_builder::has_no_timing_of_its_own;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
+
+mod board;
+mod clone;
+mod delete;
+mod learned_mapping_edit;
+mod learning_edit;
+mod mapping_edit;
+mod memory_edit;
+mod modulators;
+mod memory_inspection;
+mod move_groups;
+mod placement;
+mod ports;
+mod regions;
+mod resize;
+#[cfg(all(test, feature = "std"))]
+mod tests;
+mod units;
+
+pub(crate) use board::{BoardRuleError, NamedViolation};
+pub(crate) use clone::CloneCorticalAreaError;
+pub(crate) use delete::DeleteCorticalAreasError;
+pub(crate) use learned_mapping_edit::SetLearnedMappingError;
+pub(crate) use learning_edit::LearningEditError;
+pub(crate) use memory_edit::CreateMemoryInputError;
+pub(crate) use modulators::{EditModulatorError, ModulatorUser};
+pub(crate) use memory_inspection::{InspectMemoryError, LinkedTo, MemoryLinksWith, MemorySourceSeen};
+pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
+pub(crate) use move_groups::MoveGroupsError;
+pub(crate) use placement::free_position;
+pub(crate) use ports::{EditRegionPortsError, RegionPortView, RegionPortsEdit};
+pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
+pub(crate) use regions::MoveReport;
+pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
+pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
@@ -38,30 +90,54 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub cortical_areas: HashMap<CorticalIdentifier, (CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>, CorticalAreaDesignerContext<FIQ>)>,
     pub connectivity_rules:  HashMap<ConnectivityRuleIdentifier, (ConnectivityRuleMappingContainerEnum<FIQ>, ConnectivityRulesDesignerContext)>,
     pub mappings_voxel_to_voxel: HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)>,
+    pub memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
+    pub learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
+    pub modulators: HashMap<ModulatorID, ModulatorContainer>,
+    /// Where the connectome has each modulator, from when they were last sent. So that it knows which of them go on
+    modulator_places: HashMap<ModulatorID, usize>,
+    /// Set once an engine edit fails with a corrupted connectome, or its reply is lost, as nobody knows what the engine holds
+    /// then. Every edit and resume is refused from then on. Private, so only the one function that sends to the engine sets it
+    is_engine_damaged: bool,
+    /// The areas of the sensor and motor units that were found for whoever connects bodies to the brain, by the number of
+    /// the question. Such an area can't be deleted or resized, as what connects the body holds its place in the engine
+    areas_used_by_agents: HashMap<u32, Vec<CorticalIdentifier>>,
 }
 
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     
     /// [`Self::new_from_storage`], for either kind of storage genome
-    pub async fn new_from_lite_or_full(storage: GenomeStorageLiteOrFull<FIQ>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
+    pub async fn new_from_lite_or_full(storage: GenomeStorageLiteOrFull<FIQ>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Result<Self, LoadGenomeError<FIQ>> {
         match storage {
             GenomeStorageLiteOrFull::Lite(genome) => Self::new_from_storage(genome, connectome).await,
             GenomeStorageLiteOrFull::Full(genome) => Self::new_from_storage(genome, connectome).await,
         }
     }
 
-    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
+    /// Adds everything the genome holds to the connectome, and stops at the first part that is refused. What was added
+    /// before that stays in the connectome, which stays paused
+    pub async fn new_from_storage<Density: GenesisDensity>(storage: GenomeStorage<FIQ, Density>, connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Result<Self, LoadGenomeError<FIQ>> {
 
         // NOTE: Assuming Genome Storage is valid, as it is to be validated on all build methods
+        let GenomeStorage {
+            target_frequency,
+            root_brain_region,
+            inner_brain_regions,
+            cortical_areas,
+            connectivity_rules,
+            mappings_voxel_to_voxel,
+            memory_inputs,
+            learned_mappings,
+            modulators,
+        } = storage;
 
         let mut designer = Self {
             connectome,
             state: DesignerGenomeState::WaitingOnNPU,
-            target_frequency: storage.target_frequency,
+            target_frequency,
             visualization_change_counter: VisualizationStructureChangeCounter(0),
             root_brain_region: (
-                storage.root_brain_region,
+                root_brain_region,
                 BrainRegionDesignerContext::default()
             ),
             
@@ -69,6 +145,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             cortical_areas: HashMap::new(),
             connectivity_rules: HashMap::new(),
             mappings_voxel_to_voxel: HashMap::new(),
+            memory_inputs: HashMap::new(),
+            learned_mappings: HashMap::new(),
+            modulators,
+            modulator_places: HashMap::new(),
+            is_engine_damaged: false,
+            areas_used_by_agents: HashMap::new(),
         };
 
         // The connectome starts at a rate of its own, so set the genome's. If the connectome is gone
@@ -77,33 +159,83 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         //TODO for connectivity_rule in storage.
 
-        for (region_id, region) in storage.inner_brain_regions {
+        // Parents first, as a region can only be added below a region that is already there
+        let root_id = &designer.root_brain_region.0.hierarchy.root_id;
+        let listed = inner_brain_regions.iter().map(|(id, region)| ((), id, region)).collect();
+        let places: HashMap<BrainRegionID, usize> = match GenomeStorage::<FIQ, Density>::inner_regions_parents_first(root_id, listed) {
+            Ok(ordered) => ordered.into_iter().enumerate().map(|(place, (_, id, _))| (*id, place)).collect(),
+            Err(region_id) => return Err(LoadGenomeError::UnreachableRegion(region_id)),
+        };
+        let mut regions: Vec<(BrainRegionID, _)> = inner_brain_regions.into_iter().collect();
+        regions.sort_by_key(|(region_id, _)| places[region_id]);
+        for (region_id, region) in regions {
             designer.insert_inner_brain_region(region_id, region);
         }
 
-        for (connectivity_rule_id, rule) in storage.connectivity_rules {
+        for (connectivity_rule_id, rule) in connectivity_rules {
             designer.connectivity_rules.insert(connectivity_rule_id, (rule, Default::default()));
         }
         
         // TODO vectorize
-        let adds_cortical_areas = !storage.cortical_areas.is_empty();
-        for (cortical_id, area) in storage.cortical_areas {
-            // TODO actual error handling. A genome missing areas isn't usable, as mappings refer to them
-            designer.insert_cortical_area(cortical_id, area).await.expect("Failed to add a cortical area of the genome to the connectome");
+        let adds_cortical_areas = !cortical_areas.is_empty();
+        // In the order of their IDs, so that the neurons of a genome are numbered the same way at every start. Which of
+        // them fire by chance depends on that number
+        let mut cortical_areas: Vec<(CorticalIdentifier, _)> = cortical_areas.into_iter().collect();
+        cortical_areas.sort_by_key(|(cortical_id, _)| cortical_id.to_bytes());
+        for (cortical_id, area) in cortical_areas {
+            // A genome missing areas isn't usable, as mappings refer to them
+            let name = area.metadata.name.clone();
+            designer.insert_cortical_area(cortical_id, area).await.map_err(|error| LoadGenomeError::CorticalArea { name, error })?;
         }
-        // Must be after the cortical areas and connectivity rules, as mappings refer to them
-        for (mapping_id, mapping) in storage.mappings_voxel_to_voxel {
+        // Must be after the cortical areas and connectivity rules, as mappings refer to them. In the order of their IDs, as
+        // a neuron adds up its inputs in the order its axon bundles were added, and the order of a sum of floats changes it
+        let mut mappings_voxel_to_voxel: Vec<(CorticalMappingVoxelToVoxelIdentifier, _)> = mappings_voxel_to_voxel.into_iter().collect();
+        mappings_voxel_to_voxel.sort_by_key(|(mapping_id, _)| (mapping_id.source.to_bytes(), mapping_id.destination.to_bytes()));
+        for (mapping_id, mapping) in mappings_voxel_to_voxel {
             let mapping = mapping.convert_synaptogenesis(Density::synaptogenesis_into_storage_or_generator);
-            // TODO actual error handling
-            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.expect("Failed to add a mapping of the genome to the connectome");
+            let (source_name, destination_name) = (designer.area_name(&mapping_id.source), designer.area_name(&mapping_id.destination));
+            designer.insert_mapping_voxel_to_voxel(mapping_id, mapping).await.map_err(|error| LoadGenomeError::Mapping { source_name, destination_name, error })?;
+        }
+
+        // After the cortical areas they name. In the order of their encoded IDs, which is the order of
+        // the file, so a loaded brain always numbers its twins the same way
+        let mut memory_inputs: Vec<(Vec<u8>, CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput)> = memory_inputs
+            .into_iter()
+            .map(|(id, input)| (id.sort_key().expect("Two cortical IDs can always be encoded"), id, input))
+            .collect();
+        memory_inputs.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, input_id, input) in memory_inputs {
+            designer.insert_memory_input(input_id, input).await.map_err(LoadGenomeError::MemoryInput)?;
+        }
+
+        // After the memory inputs, in the order of the file. A learned mapping needs its two areas, and its source is a memory area
+        let mut learned_mappings: Vec<(Vec<u8>, CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping)> = learned_mappings
+            .into_iter()
+            .map(|(id, learned)| (id.sort_key().expect("Two cortical IDs can always be encoded"), id, learned))
+            .collect();
+        learned_mappings.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, learned_id, learned) in learned_mappings {
+            designer.insert_learned_mapping(learned_id, learned).await.map_err(LoadGenomeError::LearnedMapping)?;
+        }
+
+        // After everything that can list one, and before the first burst, so that a gate is closed from the start
+        if !designer.modulators.is_empty() {
+            designer.send_modulators().await.map_err(LoadGenomeError::Modulators)?;
         }
 
         // Every edit above pauses the connectome. Without areas there are no mappings either
         if adds_cortical_areas {
-            designer.resume_connectome().await.expect("Failed to resume the connectome after loading the genome");
+            designer.resume_connectome().await.map_err(LoadGenomeError::Resume)?;
         }
 
-        designer
+        designer.refresh_ports();
+
+        Ok(designer)
+    }
+
+    /// What the genome calls an area, or its ID if it has no such area
+    fn area_name(&self, id: &CorticalIdentifier) -> String {
+        self.cortical_areas.get(id).map_or_else(|| id.to_string(), |(area, _)| area.metadata.name.clone())
     }
 
     /// Whats the current state of the designer genome?
@@ -118,7 +250,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     pub(crate) async fn set_target_frequency(&mut self, target_frequency: TargetFrequency) -> Result<(), FeagiRequestResponseError> {
         let previous = core::mem::replace(&mut self.target_frequency, target_frequency);
         let result = match self.connectome.make_request(NeuralProcessingUnitRequest::BurstRate(target_frequency)).await {
-            Ok(NeuralProcessingUnitResultant::BurstRate) => Ok(()),
+            Ok(NeuralProcessingUnitResultant::BurstRate) => {
+                // The connectome answered, so it is bursting, unless an edit paused it
+                if matches!(self.state, DesignerGenomeState::WaitingOnNPU) {
+                    self.state = DesignerGenomeState::Running;
+                }
+                Ok(())
+            }
             Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse),
             Err(error) => Err(error),
         };
@@ -150,12 +288,109 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     }
 
-    /// Has the connectome burst again. Needed after connectome edits, as each one pauses it
-    pub(crate) async fn resume_connectome(&mut self) -> Result<(), FeagiRequestResponseError> {
-        match self.connectome.make_request(NeuralProcessingUnitRequest::Resume).await? {
-            NeuralProcessingUnitResultant::Resumed => Ok(()),
-            _ => Err(FeagiRequestResponseError::UnexpectedResponse),
+    /// The one place a request that changes something is sent to the connectome, edits and resumes alike. An edit that changes
+    /// something pauses it, so the state says so from the moment it is sent. A connectome that is damaged is not asked anything
+    async fn send(
+        &mut self,
+        request: NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>,
+    ) -> Result<NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>, GenomeConnectomeEditError<FIQ>> {
+        if self.is_engine_damaged {
+            return Err(GenomeConnectomeEditError::EngineDamaged);
         }
+        if let NeuralProcessingUnitRequest::ConnectomeEdit(_, edit) = &request {
+            if edit.pauses_bursting() {
+                self.state = DesignerGenomeState::Paused;
+            }
+        }
+        match self.connectome.make_request(request).await {
+            Ok(answer) => {
+                if let NeuralProcessingUnitResultant::ConnectomeEdit(_, Err(error)) = &answer {
+                    if error.is_connectome_corrupted() {
+                        self.is_engine_damaged = true;
+                    }
+                }
+                Ok(answer)
+            }
+            Err(error) => {
+                // Without its reply nobody knows if the edit happened
+                self.is_engine_damaged = true;
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Sends an edit to the connectome, and gives what it answered
+    async fn request_edit(&mut self, edit: ConnectomeEditEnum<FIQ>) -> Result<ConnectomeEditResultantEnum<FIQ>, GenomeConnectomeEditError<FIQ>> {
+        match self.send(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, edit)).await? {
+            NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => Ok(result?),
+            _ => {
+                // The answer of another request, so the channel is out of step
+                self.is_engine_damaged = true;
+                Err(FeagiRequestResponseError::UnexpectedResponse.into())
+            }
+        }
+    }
+
+    /// Has the connectome burst again. Needed after connectome edits that change something, as each of those pauses it
+    pub(crate) async fn resume_connectome(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        match self.send(NeuralProcessingUnitRequest::Resume).await? {
+            NeuralProcessingUnitResultant::Resumed => {
+                self.state = DesignerGenomeState::Running;
+                Ok(())
+            }
+            _ => {
+                self.is_engine_damaged = true;
+                Err(FeagiRequestResponseError::UnexpectedResponse.into())
+            }
+        }
+    }
+
+    /// Pauses the bursts until `resume_connectome`. Edits in between leave it paused. Nothing happens if it is paused already
+    pub(crate) async fn hold_connectome(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        if matches!(self.state, DesignerGenomeState::Paused) {
+            return Ok(());
+        }
+        match self.send(NeuralProcessingUnitRequest::Pause).await? {
+            NeuralProcessingUnitResultant::Paused => {
+                self.state = DesignerGenomeState::Paused;
+                Ok(())
+            }
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
+    /// Whether an edit that starts now pauses the connectome, so has to resume it when done. One that was paused before stays so
+    fn edit_will_pause(&self) -> bool {
+        !matches!(self.state, DesignerGenomeState::Paused)
+    }
+
+    /// Ends an edit: resumes the connectome if the edit paused it. A damaged connectome stays paused
+    async fn resume_after_edit(&mut self, edit_paused: bool) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        if edit_paused && !self.is_engine_damaged {
+            return self.resume_connectome().await;
+        }
+        Ok(())
+    }
+
+    /// If the connectome can't be edited any more, as an edit failed in a way that leaves it unknown. Reading still works
+    #[cfg(test)]
+    pub fn is_engine_damaged(&self) -> bool {
+        self.is_engine_damaged
+    }
+
+    /// Notes the areas found for the question of this number, for as long as they are used
+    pub(crate) fn note_areas_used_by_agent(&mut self, question: u32, areas: Vec<CorticalIdentifier>) {
+        self.areas_used_by_agents.insert(question, areas);
+    }
+
+    /// Drops the areas noted for the question of this number. An unknown number is ignored
+    pub(crate) fn release_areas_used_by_agent(&mut self, question: u32) {
+        self.areas_used_by_agents.remove(&question);
+    }
+
+    /// Whether whoever connects bodies to the brain was given this area
+    pub(crate) fn is_used_by_agent(&self, area: &CorticalIdentifier) -> bool {
+        self.areas_used_by_agents.values().any(|areas| areas.contains(area))
     }
 
     /// Creates a new cortical area in the genome and the connectome, then resumes the connectome.
@@ -167,6 +402,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         parent_region: BrainRegionID,
         spawning_request: CorticalTypedSpawningRequest<FIQ>,
     ) -> Result<CorticalIdentifier, CreateCorticalAreaError<FIQ>> {
+        let result = self
+            .create_cortical_area_edit(metadata, positioning, parent_region, spawning_request)
+            .await;
+        self.refresh_ports();
+        result
+    }
+
+    async fn create_cortical_area_edit(
+        &mut self,
+        metadata: GenomeObjectMetadata,
+        positioning: GenomeObjectPositioning,
+        parent_region: BrainRegionID,
+        spawning_request: CorticalTypedSpawningRequest<FIQ>,
+    ) -> Result<CorticalIdentifier, CreateCorticalAreaError<FIQ>> {
+        if self.is_engine_damaged {
+            return Err(GenomeConnectomeEditError::EngineDamaged.into());
+        }
         let allowed_regions = spawning_request.get_allowed_regions();
         let is_allowed = match self.is_root_region_id(&parent_region) {
             Some(true) => allowed_regions.is_root_allowed(),
@@ -181,11 +433,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(CreateCorticalAreaError::CollidingCorticalID(cortical_id));
         }
 
-        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis());
-        // If this fails the connectome stays paused, as it may be corrupted
-        self.insert_cortical_area(cortical_id, area).await?;
-        // TODO once the user can pause the connectome, don't resume it if they did
-        self.resume_connectome().await.map_err(GenomeConnectomeEditError::from)?;
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(&cortical_id) {
+            return Err(CreateCorticalAreaError::DriverWithoutModulator(cortical_id));
+        }
+
+        let area = CorticalAreaContainer::new(metadata, positioning, parent_region, spawning_request.export_internal_neurogenesis(), None, None, Vec::new());
+        let edit_paused = self.edit_will_pause();
+        // A connectome that may be corrupted stays paused
+        let inserted = self.insert_cortical_area(cortical_id, area).await;
+        let resumed = self.resume_after_edit(edit_paused).await;
+        inserted?;
+        resumed?;
         Ok(cortical_id)
     }
 
@@ -214,6 +472,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
         let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
         self.visualization_change_counter = added.visualization_change_counter;
+        // Reported once the area is in the genome, which the connectome has it in by now
+        let leak_set = match new_area.leak {
+            Some(settings) => self.set_leak_in_connectome(added.new_cortical_index, settings).await,
+            None => Ok(()),
+        };
 
         let parent_region_id = new_area.parent_region.clone();
         let context = CorticalAreaDesignerContext {
@@ -225,18 +488,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
         self.cortical_areas.insert(
             this_id.clone(),
-            (CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator), context),
+            {
+                let mut area = CorticalAreaContainer::new(new_area.metadata, new_area.positioning, new_area.parent_region, generator, new_area.unit_area, new_area.leak, new_area.modulators);
+                area.visible = new_area.visible;
+                area.sub_group = new_area.sub_group;
+                (area, context)
+            },
         );
 
         if &parent_region_id == &self.root_brain_region.0.hierarchy.root_id {
             // TODO validity space check
             self.root_brain_region.1.contained_cortical_areas.insert(this_id);
-            return Ok(())
+            return leak_set
         }
         if let Some(parent_region) = self.inner_brain_regions.get_mut(&parent_region_id) {
             // TODO validity space check
             parent_region.1.contained_cortical_areas.insert(this_id.clone());
-            return Ok(())
+            return leak_set
         }
         panic!("Tried to insert area with invalid parent")
 
@@ -248,13 +516,54 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
     ) -> Result<ConnectomeReshapeResultantCorticalAreaAdd<FIQ>, GenomeConnectomeEditError<FIQ>> {
         let add = ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: neurogenesis.into() };
-        match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
-            NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
-                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),
-                _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-            },
+        match self.request_edit(add.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) => Ok(added),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
+    }
+
+    /// Sets the leak of an area in only the connectome
+    async fn set_leak_in_connectome(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        settings: LeakRegulationSettings,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let set = ConnectomeReshapeStepLeakRegulationSet { area, settings: Some(settings) };
+        match self.request_edit(set.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LeakRegulationSet(_)) => Ok(()),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
+    /// Sets or takes away the leak of an area besides its leak share, in the connectome then the genome, then resumes the
+    /// connectome. The caller has checked the settings. The genome is unchanged on an error
+    pub(crate) async fn set_editable_leak(
+        &mut self,
+        cortical_id: &CorticalIdentifier,
+        leak: Option<LeakRegulationSettings>,
+    ) -> Result<(), SetCorticalPropertiesError<FIQ>> {
+        if self.is_engine_damaged {
+            return Err(GenomeConnectomeEditError::EngineDamaged.into());
+        }
+        let Some((_, context)) = self.cortical_areas.get(cortical_id) else {
+            return Err(SetCorticalPropertiesError::CorticalAreaNotFound(*cortical_id));
+        };
+        let set = ConnectomeReshapeStepLeakRegulationSet { area: context.cortical_area_index, settings: leak };
+        let edit_paused = self.edit_will_pause();
+        let result = match self.request_edit(set.into()).await {
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LeakRegulationSet(_))) => Ok(()),
+            Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            Err(error) => Err(error),
+        };
+        if result.is_ok() {
+            if let Some((area, _)) = self.cortical_areas.get_mut(cortical_id) {
+                area.leak = leak;
+            }
+        }
+        let resumed = self.resume_after_edit(edit_paused).await;
+        result.map_err(GenomeConnectomeEditError::from)?;
+        resumed.map_err(GenomeConnectomeEditError::from)?;
+        Ok(())
     }
 
     /// Copies everything that can be edited at the cortical level of a cortical area
@@ -263,41 +572,54 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Replaces everything that can be edited at the cortical level of a cortical area, in the
-    /// connectome then the genome, then resumes the connectome. The genome is unchanged on an error
+    /// connectome then the genome, then resumes the connectome. The genome is unchanged on an error.
+    ///
+    /// `memories` says whether memories may be forgotten for another temporal depth. Gives the memory areas that forgot, and how many
+    /// memories each held
     pub(crate) async fn set_editable_cortical_properties(
         &mut self,
         cortical_id: &CorticalIdentifier,
         properties: NMEnum<NMCorticalPropertiesTag>,
-    ) -> Result<(), SetCorticalPropertiesError<FIQ>> {
-        let Some((area, context)) = self.cortical_areas.get_mut(cortical_id) else {
+        memories: ResizeMemories,
+    ) -> Result<Vec<(CorticalIdentifier, u32)>, SetCorticalPropertiesError<FIQ>> {
+        if self.is_engine_damaged {
+            return Err(GenomeConnectomeEditError::EngineDamaged.into());
+        }
+        let Some((area, context)) = self.cortical_areas.get(cortical_id) else {
             return Err(SetCorticalPropertiesError::CorticalAreaNotFound(*cortical_id));
         };
         let Some(edited_generator) = area.neurogenesis.with_editable_cortical_properties(properties.clone()) else {
             return Err(SetCorticalPropertiesError::MismatchedNeuronModel(*cortical_id));
         };
+        if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) && !has_no_timing_of_its_own(&properties) {
+            return Err(SetCorticalPropertiesError::TimingBelongsToModulator(*cortical_id));
+        }
 
-        let edit = ConnectomeEditCorticalAreaProperties { engine_cortical_index: context.cortical_area_index, new_properties: properties };
-        let result = match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, edit.into())).await {
-            Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(ConnectomeEditResultantEnum::CorticalAreaProperties(_)))) => Ok(()),
-            Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Err(error))) => Err(GenomeConnectomeEditError::Edit(error)),
+        let cortical_area_index = context.cortical_area_index;
+        let now = temporal_depth(&area.neurogenesis.copy_editable_cortical_properties());
+        let edit: ConnectomeEditEnum<FIQ> = if temporal_depth(&properties) != now {
+            ConnectomeReshapeStepMemoryTemporalDepthSet { memory_area: cortical_area_index, new_properties: properties, memories }.into()
+        } else {
+            ConnectomeEditCorticalAreaProperties { engine_cortical_index: cortical_area_index, new_properties: properties }.into()
+        };
+        let edit_paused = self.edit_will_pause();
+        let result = match self.request_edit(edit).await {
+            Ok(ConnectomeEditResultantEnum::CorticalAreaProperties(_)) => Ok(Vec::new()),
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set))) => Ok(self.named(&set.forgotten)),
             Ok(_) => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-            Err(error) => Err(error.into()),
+            Err(error) => Err(error),
         };
         if result.is_ok() {
-            area.neurogenesis = edited_generator;
+            if let Some((area, _)) = self.cortical_areas.get_mut(cortical_id) {
+                area.neurogenesis = edited_generator;
+            }
         }
 
-        // Unlike when adding areas, a failure says if the connectome is still usable
-        // TODO once the user can pause the connectome, don't resume it if they did
-        let is_resumable = match &result {
-            Ok(()) => true,
-            Err(GenomeConnectomeEditError::Edit(error)) => !error.is_connectome_corrupted(),
-            Err(GenomeConnectomeEditError::Request(_)) => false,
-        };
-        if is_resumable {
-            self.resume_connectome().await.map_err(GenomeConnectomeEditError::from)?;
-        }
-        Ok(result?)
+        // Unlike when adding areas, a failure says if the connectome is still usable. A damaged one stays paused
+        let resumed = self.resume_after_edit(edit_paused).await;
+        let forgotten = result?;
+        resumed?;
+        Ok(forgotten)
     }
 
     // TODO add checks
@@ -326,13 +648,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         let mut genome_entries = HashMap::new();
         let mut context = CorticalMappingDesignerContext { axon_bundle_indexes: HashMap::new() };
-        for (entry_id, entry) in new_mapping.into_mappings() {
+        // In the order of their IDs, for the same reason as the mappings of a genome that is loaded
+        let mut new_entries: Vec<(MappingEntryID, _)> = new_mapping.into_mappings().into_iter().collect();
+        new_entries.sort_by_key(|(entry_id, _)| entry_id.into_id_bytes());
+        for (entry_id, entry) in new_entries {
             let connectivity_rule_id = entry.connectivity_rule_id();
+            let delay = entry.delay();
+            let modulators = entry.modulators().to_vec();
             let synaptogenesis = entry.into_synapse_model_parameters();
             let generator = synaptogenesis.copy_as_generator();
-            let axon_bundle_index = self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis).await?;
+            let axon_bundle_index = self.add_mapping_entry_to_connectome(source_index, destination_index, synaptogenesis, delay).await?;
             context.axon_bundle_indexes.insert(entry_id.clone(), axon_bundle_index);
-            genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator));
+            genome_entries.insert(entry_id, CorticalMappingEntryContainer::new(connectivity_rule_id, generator, delay, modulators));
         }
         let new_mapping = CorticalMappingVoxelToVoxelContainer::new(genome_entries);
 
@@ -361,19 +688,115 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
+    /// Adds a memory input to the connectome, then its twin if it has one, then the input to the genome,
+    /// listing the areas it joins as connected in their contexts. The areas must be in the genome. If the connectome refuses the twin,
+    /// the input goes again
+    ///
+    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    pub(crate) async fn insert_memory_input(
+        &mut self,
+        this_id: CorticalMappingMemoryInputIdentifier,
+        input: CorticalMappingMemoryInput,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let index_of = |id: &CorticalIdentifier, error| self.cortical_areas.get(id).expect(error).1.cortical_area_index;
+        let source_index = index_of(&this_id.source, "Tried to insert a memory input with an invalid source area");
+        let memory_index = index_of(&this_id.memory, "Tried to insert a memory input with an invalid memory area");
+        let twin_index = input.twin.map(|twin| index_of(&twin, "Tried to insert a memory input with an invalid twin area"));
+
+        let source_key = u64::from_le_bytes(this_id.source.to_bytes());
+        let add = ConnectomeReshapeStepMemoryInputAdd { source_index, memory_index, source_key };
+        match self.request_edit(add.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryInputAdd(_)) => {}
+            _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+        if let Some(twin_index) = twin_index {
+            let add = ConnectomeReshapeStepMemoryReplayAdd { source_index, memory_index, twin_index };
+            let refused = match self.request_edit(add.into()).await {
+                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryReplayAdd(_))) => None,
+                Ok(_) => Some(FeagiRequestResponseError::UnexpectedResponse.into()),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = refused {
+                // The input goes again, as nothing of the genome names it
+                if !self.is_engine_damaged && self.remove_memory_input_from_connectome(source_index, memory_index).await.is_err() {
+                    self.is_engine_damaged = true;
+                }
+                return Err(error);
+            }
+        }
+
+        // Everything that walks connections sees the source feeding the memory area, and the memory area feeding its twin
+        let mut connect = |from: &CorticalIdentifier, to: &CorticalIdentifier| {
+            self.cortical_areas.get_mut(from).expect("Tried to connect an invalid area").1.outgoing_mappings.insert(*to);
+            self.cortical_areas.get_mut(to).expect("Tried to connect an invalid area").1.incoming_mappings.insert(*from);
+        };
+        connect(&this_id.source, &this_id.memory);
+        if let Some(twin) = &input.twin {
+            connect(&this_id.memory, twin);
+        }
+        self.memory_inputs.insert(this_id, input);
+        Ok(())
+    }
+
+    /// Adds a learned mapping to the connectome, then to the genome, listing the two areas as connected in their contexts. The areas must
+    /// be in the genome
+    ///
+    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    pub(crate) async fn insert_learned_mapping(
+        &mut self,
+        this_id: CorticalMappingLearnedMappingIdentifier,
+        learned: CorticalMappingLearnedMapping,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let index_of = |id: &CorticalIdentifier, error| self.cortical_areas.get(id).expect(error).1.cortical_area_index;
+        let source_index = index_of(&this_id.source, "Tried to insert a learned mapping with an invalid source area");
+        let destination_index = index_of(&this_id.destination, "Tried to insert a learned mapping with an invalid destination area");
+
+        let add = ConnectomeReshapeStepLearnedMappingAdd {
+            source_index,
+            destination_index,
+            properties: learned.properties.clone(),
+            delay: learned.delay,
+            most_links: learned.most_links,
+        };
+        let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingAdd(_)) = self.request_edit(add.into()).await? else {
+            return Err(FeagiRequestResponseError::UnexpectedResponse.into());
+        };
+
+        // Everything that walks connections sees the memory area feeding the destination
+        self.cortical_areas.get_mut(&this_id.source).expect("Tried to connect an invalid area").1.outgoing_mappings.insert(this_id.destination);
+        self.cortical_areas.get_mut(&this_id.destination).expect("Tried to connect an invalid area").1.incoming_mappings.insert(this_id.source);
+        self.learned_mappings.insert(this_id, learned);
+        Ok(())
+    }
+
+    /// Asks the connectome, without pausing it, about the learned mapping from one area to another: how many links it holds, its limit,
+    /// how many it refused, and if it was ever full. `None` if the connectome has no such mapping
+    pub(crate) async fn query_learned_mapping(
+        &mut self,
+        source: CorticalIdentifier,
+        destination: CorticalIdentifier,
+    ) -> Result<Option<LearnedMappingReport>, GenomeConnectomeEditError<FIQ>> {
+        let (Some((_, source_context)), Some((_, destination_context))) = (self.cortical_areas.get(&source), self.cortical_areas.get(&destination)) else {
+            return Ok(None);
+        };
+        let query = ConnectomeEditQueryLearnedMapping { source: source_context.cortical_area_index, destination: destination_context.cortical_area_index };
+        let ConnectomeEditResultantEnum::QueryLearnedMapping(answer) = self.request_edit(query.into()).await? else {
+            return Err(FeagiRequestResponseError::UnexpectedResponse.into());
+        };
+        Ok(answer.0)
+    }
+
     /// Adds a mapping entry to only the connectome, giving the axon bundle index it is stored under there
     async fn add_mapping_entry_to_connectome(
         &mut self,
         source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         synaptogenesis: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        delay: SynapticDelay,
     ) -> Result<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, GenomeConnectomeEditError<FIQ>> {
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis };
-        match self.connectome.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, add.into())).await? {
-            NeuralProcessingUnitResultant::ConnectomeEdit(_, result) => match result? {
-                ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
-                _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-            },
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis, delay };
+        match self.request_edit(add.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
     }
@@ -411,6 +834,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     pub fn get_mappings_voxel_to_voxel(&self) -> &HashMap<CorticalMappingVoxelToVoxelIdentifier, (CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, CorticalMappingDesignerContext<FIQ>)> {
         &self.mappings_voxel_to_voxel
+    }
+
+    pub fn get_memory_inputs(&self) -> &HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput> {
+        &self.memory_inputs
+    }
+
+    pub fn get_learned_mappings(&self) -> &HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping> {
+        &self.learned_mappings
+    }
+
+    pub fn get_modulators(&self) -> &HashMap<ModulatorID, ModulatorContainer> {
+        &self.modulators
     }
 
     //region Defined
@@ -472,6 +907,33 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 }
 
 
+/// Why a genome could not be loaded
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
+    #[error("Brain region {0} can't be reached from the root region")]
+    UnreachableRegion(BrainRegionID),
+    #[error("Cortical area {name} can't be added: {}", edit_error_reason(.error))]
+    CorticalArea { name: String, error: GenomeConnectomeEditError<FIQ> },
+    #[error("The mapping from {source_name} to {destination_name} can't be added: {}", edit_error_reason(.error))]
+    Mapping { source_name: String, destination_name: String, error: GenomeConnectomeEditError<FIQ> },
+    #[error("A memory input can't be added: {}", edit_error_reason(.0))]
+    MemoryInput(GenomeConnectomeEditError<FIQ>),
+    #[error("A learned mapping can't be added: {}", edit_error_reason(.0))]
+    LearnedMapping(GenomeConnectomeEditError<FIQ>),
+    #[error("The modulators can't be added: {}", edit_error_reason(.0))]
+    Modulators(GenomeConnectomeEditError<FIQ>),
+    #[error("The connectome does not run after loading: {0}")]
+    Resume(GenomeConnectomeEditError<FIQ>),
+}
+
+/// Why an edit failed, as text. The connectome's own error for a refused reshape only says that it was a reshape
+fn edit_error_reason<FIQ: FeagiIndexQuantization>(error: &GenomeConnectomeEditError<FIQ>) -> String {
+    match error {
+        GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(refusal)) => refusal.to_string(),
+        _ => error.to_string(),
+    }
+}
+
 /// Why an edit did not go through to the connectome
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuantization> {
@@ -479,6 +941,18 @@ pub(crate) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuantization> {
     Request(#[from] FeagiRequestResponseError),
     #[error("The connectome failed the edit: {0}")]
     Edit(#[from] ConnectomeEditError<FIQ>),
+    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    EngineDamaged,
+    #[error("The genome has more modulators, or more different lists of them, than the connectome can number")]
+    TooManyModulators,
+}
+
+/// How many bursts a pattern of a memory area spans. None for other areas
+fn temporal_depth(properties: &NMEnum<NMCorticalPropertiesTag>) -> Option<NonZeroU16> {
+    match properties {
+        NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties)) => Some(properties.cortical_properties.temporal_depth),
+        _ => None,
+    }
 }
 
 /// Why the cortical level properties of a cortical area could not be set
@@ -488,6 +962,8 @@ pub(crate) enum SetCorticalPropertiesError<FIQ: FeagiIndexQuantization> {
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("The properties are not of the neuron model and quantization of cortical area {0}")]
     MismatchedNeuronModel(CorticalIdentifier),
+    #[error("Cortical area {0} was made by a modulator to be its driver, which has no limit, pause or rest of its own: those are set on the modulator")]
+    TimingBelongsToModulator(CorticalIdentifier),
     #[error(transparent)]
     Connectome(#[from] GenomeConnectomeEditError<FIQ>),
 }
@@ -503,6 +979,8 @@ pub(crate) enum CreateCorticalAreaError<FIQ: FeagiIndexQuantization> {
     InvalidCorticalID(#[from] CorticalIdentifierParseError),
     #[error("Cortical area of ID {0} already exists")]
     CollidingCorticalID(CorticalIdentifier),
+    #[error("Cortical area {0} would be the driver a modulator makes for itself, so it can only be made with its modulator")]
+    DriverWithoutModulator(CorticalIdentifier),
     #[error(transparent)]
     Connectome(#[from] GenomeConnectomeEditError<FIQ>),
 }

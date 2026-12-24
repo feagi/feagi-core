@@ -19,6 +19,7 @@ use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
@@ -48,7 +49,7 @@ const CHANNEL_SLOTS: usize = 2;
 fn engine() -> (Engine, AllocVisualizationReceiver<FIQ>) {
     let (transmitter, receiver) = FeagiChannelAllocBuilder::create_channels(CHANNEL_SLOTS);
     let engine = block_on_thread(<Engine as BurstEngine<FIQ, Visualization>>::init_burst_engine(
-        CPURayonBurstEngineInitParameters,
+        CPURayonBurstEngineInitParameters::default(),
         BurstEngineIndex(0),
         transmitter,
     ))
@@ -139,6 +140,7 @@ fn map_all_to_all(engine: &mut Engine, source: (EngineCorticalIndex<u16>, usize)
         source_index: source.0,
         destination_index: destination.0,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+        delay: SynapticDelay::SHORTEST,
     };
     assert!(block_on_thread(engine.run_connectome_edit(add.into())).is_ok());
 }
@@ -169,8 +171,8 @@ fn firing_neurons_are_visualized() {
     assert_eq!(data.bit_data.store().as_slice(), expected);
 
     let packet = data.to_packet();
-    assert_eq!(packet[..VISUALIZATION_PACKET_HEADER_LEN], [VISUALIZATION_VERSION, 3, 0]);
-    assert_eq!(packet[VISUALIZATION_PACKET_HEADER_LEN..], expected);
+    assert_eq!(packet[..usize::from(VISUALIZATION_PACKET_HEADER_LEN)], [VISUALIZATION_VERSION, 3, 0]);
+    assert_eq!(packet[usize::from(VISUALIZATION_PACKET_HEADER_LEN)..], expected);
 }
 
 #[test]

@@ -3,11 +3,19 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::data::genomes::designer::{DesignerGenomeState, GenomeDesigner};
+use crate::data::genomes::designer::{DesignerGenomeState, GenomeConnectomeEditError, GenomeDesigner};
+use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
+// Other categories have a stats, status and so on of their own, so these names are not unique in the prelude
+use crate::genome_worker::genome_server::requests::categories::burst_engine::{
+    ReadBurstCounterFeagiRequestMessageResponse, ReadFrequencyStatusFeagiRequestMessageResponse, ReadStatsFeagiRequestMessageResponse, ReadStatusFeagiRequestMessageResponse,
+};
+use feagi_connectome::connectome_burst::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
+use core::time::Duration;
 
 pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<BurstEngineRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph: &mut GenomeDesigner<FIQ>) -> bool {
+    graph: &mut GenomeDesigner<FIQ>,
+    burst_metrics: &BurstMetricsAsker<FIQ>) -> bool {
 
     responder.try_process_next(
         async | request: BurstEngineRequests | {
@@ -20,28 +28,61 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                         simulation_timestep: graph.get_target_frequency().duration_between_ticks().as_secs_f64(),
                     }))
                 }
-                BurstEngineRequests::ReadStats(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::ReadStats(_m) => {
+                    let metrics = burst_metrics.newest().copied().unwrap_or_default();
+                    let (active, paused) = flags(burst_metrics, &graph.state);
+                    let window = measured_window(&metrics);
+                    BurstEngineResponses::ReadStats(Ok(ReadStatsFeagiRequestMessageResponse {
+                        burst_count: metrics.bursts,
+                        frequency_hz: graph.get_target_frequency().tick_frequency(),
+                        active,
+                        paused,
+                        burst_time_average_ms: if window.bursts == 0 { 0.0 } else { milliseconds(window.burst_time) / window.bursts as f64 },
+                        burst_time_longest_ms: milliseconds(metrics.burst_time_longest),
+                        late_burst_count: metrics.late_bursts,
+                        late_by_average_ms: if metrics.late_bursts == 0 { 0.0 } else { milliseconds(metrics.late_by_total) / metrics.late_bursts as f64 },
+                        late_by_longest_ms: milliseconds(metrics.late_by_longest),
+                        skipped_visualization_count: metrics.visualizations_skipped,
+                    }))
                 }
-                BurstEngineRequests::ReadStatus(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::ReadStatus(_m) => {
+                    let (active, paused) = flags(burst_metrics, &graph.state);
+                    BurstEngineResponses::ReadStatus(Ok(ReadStatusFeagiRequestMessageResponse {
+                        active,
+                        paused,
+                        burst_count: burst_metrics.newest().map_or(0, |metrics| metrics.bursts),
+                        frequency_hz: graph.get_target_frequency().tick_frequency(),
+                    }))
                 }
-                BurstEngineRequests::ReadBurstCounter(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::ReadBurstCounter(_m) => {
+                    BurstEngineResponses::ReadBurstCounter(Ok(ReadBurstCounterFeagiRequestMessageResponse {
+                        burst_count: burst_metrics.newest().map_or(0, |metrics| metrics.bursts),
+                    }))
                 }
                 BurstEngineRequests::ReadConfig(_m) => {
                     // The designer only knows the target, so it stands in for the current frequency
                     let frequency = graph.get_target_frequency();
+                    let (is_running, is_paused) = flags(burst_metrics, &graph.state);
                     BurstEngineResponses::ReadConfig(Ok(ReadConfigFeagiRequestMessageResponse {
                         burst_frequency_hz: frequency.tick_frequency(),
                         burst_interval_seconds: frequency.duration_between_ticks().as_secs_f64(),
                         target_frequency_hz: frequency.tick_frequency(),
-                        is_running: matches!(graph.state, DesignerGenomeState::Running),
-                        is_paused: matches!(graph.state, DesignerGenomeState::Paused),
+                        is_running,
+                        is_paused,
                     }))
                 }
-                BurstEngineRequests::ReadFrequencyStatus(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::ReadFrequencyStatus(_m) => {
+                    let metrics = burst_metrics.newest().copied().unwrap_or_default();
+                    let (active, paused) = flags(burst_metrics, &graph.state);
+                    let window = measured_window(&metrics);
+                    // Nothing bursts while paused or not answering, whatever was measured before
+                    let measured_rate = if window.running_time.is_zero() { 0.0 } else { window.bursts as f64 / window.running_time.as_secs_f64() };
+                    BurstEngineResponses::ReadFrequencyStatus(Ok(ReadFrequencyStatusFeagiRequestMessageResponse {
+                        target_frequency_hz: graph.get_target_frequency().tick_frequency(),
+                        actual_frequency_hz: if active && !paused { measured_rate } else { 0.0 },
+                        burst_count: metrics.bursts,
+                        is_measuring: metrics.last_second.is_none(),
+                    }))
                 }
                 BurstEngineRequests::CreateSimulationTimestep(m) => {
                     BurstEngineResponses::CreateSimulationTimestep(match TargetFrequency::new_from_time_between_ticks(m.simulation_timestep) {
@@ -55,31 +96,68 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                     })
                 }
                 BurstEngineRequests::CreateControl(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                    let done = set_bursting(graph, m.action).await;
+                    BurstEngineResponses::CreateControl(match done {
+                        Err(_) => Err(CreateControlFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateControlFeagiRequestMessageResponse {
+                            message: match m.action {
+                                BurstEngineAction::Start => "Burst engine started",
+                                BurstEngineAction::Pause => "Burst engine paused",
+                                BurstEngineAction::Stop => "Burst engine stopped",
+                                BurstEngineAction::Resume => "Burst engine resumed",
+                            }
+                            .to_string(),
+                        }),
+                    })
                 }
-                BurstEngineRequests::CreateStart(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateStart(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Start).await;
+                    BurstEngineResponses::CreateStart(match done {
+                        Err(_) => Err(CreateStartFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateStartFeagiRequestMessageResponse { message: "Burst engine started successfully".to_string() }),
+                    })
                 }
-                BurstEngineRequests::CreateStop(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateStop(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Stop).await;
+                    BurstEngineResponses::CreateStop(match done {
+                        Err(_) => Err(CreateStopFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateStopFeagiRequestMessageResponse { message: "Burst engine stopped successfully".to_string() }),
+                    })
                 }
-                BurstEngineRequests::CreateHold(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateHold(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Pause).await;
+                    BurstEngineResponses::CreateHold(match done {
+                        Err(_) => Err(CreateHoldFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateHoldFeagiRequestMessageResponse { message: "Burst engine paused successfully".to_string() }),
+                    })
                 }
-                BurstEngineRequests::CreateResume(m) => {
-                    BurstEngineRequestCategory::not_implemented_response(&request)
+                BurstEngineRequests::CreateResume(_) => {
+                    let done = set_bursting(graph, BurstEngineAction::Resume).await;
+                    BurstEngineResponses::CreateResume(match done {
+                        Err(_) => Err(CreateResumeFeagiRequestMessageError::ConnectomeNotResponding),
+                        Ok(()) => Ok(CreateResumeFeagiRequestMessageResponse { message: "Burst engine resumed successfully".to_string() }),
+                    })
                 }
                 BurstEngineRequests::EditConfig(m) => {
-                    BurstEngineResponses::EditConfig(edit_config(graph, m).await)
+                    BurstEngineResponses::EditConfig(edit_config(graph, burst_metrics, m).await)
                 }
             }
         }
     ).await.is_ok()
 }
 
+/// Lets the bursts run or stand still. Stopping is holding and starting is resuming, as a brain without a burst engine doesn't exist here
+async fn set_bursting<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, action: BurstEngineAction) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    match action {
+        BurstEngineAction::Start | BurstEngineAction::Resume => graph.resume_connectome().await,
+        BurstEngineAction::Pause | BurstEngineAction::Stop => graph.hold_connectome().await,
+    }
+}
+
 /// Applies the settings that were given, then gives the resulting configuration
 async fn edit_config<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
+    burst_metrics: &BurstMetricsAsker<FIQ>,
     edit: &EditConfigFeagiRequestMessage,
 ) -> Result<EditConfigFeagiRequestMessageResponse, EditConfigFeagiRequestMessageError> {
     if let Some(burst_frequency_hz) = edit.burst_frequency_hz {
@@ -91,11 +169,28 @@ async fn edit_config<FIQ: FeagiIndexQuantization>(
     }
 
     let frequency = graph.get_target_frequency();
+    let (is_running, is_paused) = flags(burst_metrics, &graph.state);
     Ok(EditConfigFeagiRequestMessageResponse {
         burst_frequency_hz: frequency.tick_frequency(),
         burst_interval_seconds: frequency.duration_between_ticks().as_secs_f64(),
         target_frequency_hz: frequency.tick_frequency(),
-        is_running: matches!(graph.state, DesignerGenomeState::Running),
-        is_paused: matches!(graph.state, DesignerGenomeState::Paused),
+        is_running,
+        is_paused,
     })
+}
+
+/// Whether the engine is alive, and whether it is paused. A paused engine is still alive, as the old core reported it.
+/// Shared by everything that answers `active` or `is_running`
+fn flags<FIQ: FeagiIndexQuantization>(burst_metrics: &BurstMetricsAsker<FIQ>, state: &DesignerGenomeState) -> (bool, bool) {
+    let active = burst_metrics.engine_answers();
+    (active, active && matches!(state, DesignerGenomeState::Paused))
+}
+
+/// The last full second, or what has been measured since until there is one
+fn measured_window(metrics: &BurstEngineMetrics) -> BurstWindow {
+    metrics.last_second.unwrap_or(metrics.current_second)
+}
+
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
 }

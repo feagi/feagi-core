@@ -16,9 +16,9 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
 use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
-use feagi_genome::basis::cortical_area::motor::binary_emitter::CSTMotorBinaryEmitter;
+use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::sensor::image::CSTSensorImage;
+use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
@@ -30,14 +30,18 @@ fn requests() -> [CorticalTypedSpawningRequest<FIQ>; 4] {
     [
         CSTFoundationPower::new_default_spawning_request_for::<FIQ, NMExclusivePowerQuantFloat32>(()),
         CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
-        CSTSensorImage::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
-        CSTMotorBinaryEmitter::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+        CSTSensorUnitArea::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
+        CSTMotorUnitArea::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(()),
     ]
 }
 
-/// The index in [`requests`] of power, the only subtype restricted to the root region. The others
-/// are restricted to inner regions
+/// The index in [`requests`] of power
 const POWER_INDEX: usize = 0;
+
+/// Whether the subtype at an index of [`requests`] may sit in the root region and in an inner one. As in
+/// the old core, the root holds Power, sensor and motor areas. Power may sit nowhere else, and processing
+/// areas stay in inner regions
+const ALLOWED_IN_ROOT_AND_INNER: [(bool, bool); 4] = [(true, false), (false, true), (true, true), (true, true)];
 
 /// A builder with its root region, and one inner region
 fn builder_with_regions() -> (GenomeBuilder<FIQ>, BrainRegionID, BrainRegionID) {
@@ -111,7 +115,8 @@ fn cortical_areas_must_be_in_an_allowed_region() {
             );
 
             for result in [request_result, specific_id_result] {
-                if in_root == (index == POWER_INDEX) {
+                let (root, inner) = ALLOWED_IN_ROOT_AND_INNER[index];
+                if (in_root && root) || (!in_root && inner) {
                     result.unwrap();
                 } else {
                     assert!(
@@ -149,7 +154,9 @@ fn essentials_genome_maps_power_through_two_areas() {
     for mapping in mappings.values() {
         let entry = mapping.get_mappings().values().next().unwrap();
         assert!(genome.get_connectivity_rules().contains_key(&entry.connectivity_rule_id()));
-        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters();
+        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) = entry.synapse_model_parameters() else {
+            panic!("not a multiplier mapping");
+        };
         // A single voxel map generates a single synapse
         assert_eq!(generator.get_number_synapses_to_allocate().quant_to_usize(), 1);
     }

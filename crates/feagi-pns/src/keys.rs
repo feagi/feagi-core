@@ -1,0 +1,60 @@
+//! The Zenoh keys of registration and of the frames. Both sides make them from the node IDs, so they are never sent
+
+use core::fmt::Write;
+use feagi_basis::feagi_id::base_64::FeagiIDBase64;
+use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID, NUMBER_OF_BASE_64_BYTES_NODE_ID};
+use feagi_interop::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT;
+
+const REGISTRATION: &str = "registration";
+const AGENTS: &str = "agents";
+const SENSORS: &str = "sensors";
+const MOTORS: &str = "motors";
+
+pub const KEY_LEN: usize =
+    FEAGI_KEY_ROOT.len() + 1 + NUMBER_OF_BASE_64_BYTES_NODE_ID + 1 + AGENTS.len() + 1 + NUMBER_OF_BASE_64_BYTES_NODE_ID + 1 + SENSORS.len();
+
+pub type Key = heapless::String<KEY_LEN>;
+
+fn key(parts: core::fmt::Arguments<'_>) -> Key {
+    let mut key = Key::new();
+    key.write_fmt(parts).expect("no key is longer than KEY_LEN");
+    key
+}
+
+/// The key a brain answers registrations on
+pub fn registration_key(brain: FeagiNodeID) -> Key {
+    let brain = Base64EncodedFeagiNodeID::from(brain);
+    key(format_args!("{FEAGI_KEY_ROOT}/{}/{REGISTRATION}", brain.as_str()))
+}
+
+/// The key an agent sends its sensor frames to a brain on
+pub fn sensor_key(brain: FeagiNodeID, agent: FeagiNodeID) -> Key {
+    let (brain, agent) = (Base64EncodedFeagiNodeID::from(brain), Base64EncodedFeagiNodeID::from(agent));
+    key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/{}/{SENSORS}", brain.as_str(), agent.as_str()))
+}
+
+/// Matches the sensor frames of all agents of a brain
+pub fn all_sensors_key(brain: FeagiNodeID) -> Key {
+    let brain = Base64EncodedFeagiNodeID::from(brain);
+    key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/*/{SENSORS}", brain.as_str()))
+}
+
+/// The key a brain sends its frames to an agent on
+pub fn motor_key(brain: FeagiNodeID, agent: FeagiNodeID) -> Key {
+    let (brain, agent) = (Base64EncodedFeagiNodeID::from(brain), Base64EncodedFeagiNodeID::from(agent));
+    key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/{}/{MOTORS}", brain.as_str(), agent.as_str()))
+}
+
+/// The agent a sensor key is of, or None if it is another key
+pub fn agent_of_sensor_key(key: &str) -> Option<FeagiNodeID> {
+    let mut segments = key.split('/');
+    if segments.next()? != FEAGI_KEY_ROOT {
+        return None;
+    }
+    let _brain = segments.next()?;
+    if segments.next()? != AGENTS {
+        return None;
+    }
+    let agent = Base64EncodedFeagiNodeID::try_from_str(segments.next()?).ok()?.to_original();
+    (segments.next()? == SENSORS && segments.next().is_none()).then_some(agent)
+}

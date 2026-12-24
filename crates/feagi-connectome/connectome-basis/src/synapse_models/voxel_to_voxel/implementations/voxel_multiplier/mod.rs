@@ -3,13 +3,18 @@
 
 pub mod float_32;
 
-#[cfg(feature = "alloc")]
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::synapse_models::voxel_to_voxel::payload_tag::{
+    SMV2VDataTag, SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag,
+};
+use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticPropertiesError;
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGeneratorParameters;
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
+use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use crate::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
 use feagi_basis::create_wrapped_quantized_decimal;
@@ -111,6 +116,57 @@ impl<FIQ: FeagiIndexQuantization> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynapto
     pub fn copy_as_generator(&self) -> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
         match self {
             Self::Float32(v) => SMV2VMultiplierQuantEnum::Float32(v.copy_as_generator()),
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+    /// Copies out the parameters of the generator, leaving its connectivity rule mapper behind
+    pub fn copy_parameters(&self) -> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorParametersTag> {
+        match self {
+            Self::Float32(generator) => SMV2VMultiplierQuantEnum::Float32(generator.copy_parameters()),
+        }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+    /// Copies out the properties of the generator, which is all a genome says about it
+    pub fn copy_properties(&self) -> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+        match self {
+            Self::Float32(generator) => SMV2VMultiplierQuantEnum::Float32(generator.copy_properties()),
+        }
+    }
+}
+
+impl SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+    /// Builds the generator from these properties and the mapper of its connectivity rule. Nothing but
+    /// the properties is held for this model, so no properties are refused
+    pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
+        self,
+        mapper: ConnectivityRuleMapperEnum<FIQ>,
+    ) -> Result<SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>, SMV2VPlasticPropertiesError> {
+        match self {
+            Self::Float32(properties) => Ok(SMV2VMultiplierQuantEnum::Float32(VoxelToVoxelSynaptogenesisGenerator::new(
+                mapper,
+                VoxelToVoxelSynaptogenesisGeneratorParameters {
+                    axon_bundle_properties: properties,
+                    axon_bundle_internal: (),
+                    axon_bundle_scratch: (),
+                    axon_bundle_variance: (),
+                },
+            ))),
+        }
+    }
+}
+
+impl SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorParametersTag> {
+    /// Builds the generator from these parameters and the mapper of its connectivity rule
+    pub fn into_generator_with_mapper<FIQ: FeagiIndexQuantization>(
+        self,
+        mapper: ConnectivityRuleMapperEnum<FIQ>,
+    ) -> SMV2VMultiplierQuantEnum<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>> {
+        match self {
+            Self::Float32(parameters) => SMV2VMultiplierQuantEnum::Float32(VoxelToVoxelSynaptogenesisGenerator::new(mapper, parameters)),
         }
     }
 }

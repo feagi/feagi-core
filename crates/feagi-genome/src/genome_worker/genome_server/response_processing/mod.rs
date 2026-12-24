@@ -1,5 +1,18 @@
+pub mod agent;
+mod area_parameters;
 pub mod burst_engine;
+pub mod connectome;
 pub mod cortical_area;
 pub mod cortical_mapping;
+pub mod genome;
+mod learned_rule;
+mod learning;
+mod legacy_rule_names;
+mod memory_inspection;
+mod memory_rule;
+pub mod modulator;
 pub mod morphology;
+mod old_leak;
 pub mod region;
+mod region_ports;
+pub mod stubs;

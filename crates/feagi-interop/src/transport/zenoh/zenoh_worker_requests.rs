@@ -36,6 +36,36 @@ pub struct ZenohDiscoveredNode {
     pub flags: FeagiNodeFlags,
 }
 
+/// A node that came to the network or left it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZenohNodeChange {
+    pub node_id: FeagiNodeID,
+    pub is_there: bool,
+}
+
+/// Sends data on any key from any thread, straight onto the session. Meant for streams where only the latest
+/// matters: never waits for the network, and data is dropped if it can't keep up
+#[derive(Clone)]
+pub struct ZenohSender {
+    session: zenoh::Session,
+}
+
+impl ZenohSender {
+    pub(crate) fn new(session: zenoh::Session) -> Self {
+        Self { session }
+    }
+
+    /// Fails once the worker stopped
+    pub fn send(&self, key: &str, payload: Vec<u8>) -> Result<(), zenoh::Error> {
+        self.session
+            .put(key, payload)
+            .congestion_control(zenoh::qos::CongestionControl::Drop)
+            // Sent at once instead of with whatever comes next
+            .express(true)
+            .wait()
+    }
+}
+
 /// Data received on a key
 #[derive(Debug, Clone)]
 pub struct ZenohSample {
@@ -87,6 +117,9 @@ pub enum ZenohWorkerRequest {
     DeclareQueryable { key: String, capacity: usize },
     DeclareSubscriber { key: String, capacity: usize },
     DeclarePublisher { key: String },
+    /// Nodes coming and leaving from now on, those already there first
+    WatchNodes { capacity: usize },
+    GetSender,
 }
 
 pub enum ZenohWorkerResponse {
@@ -98,6 +131,8 @@ pub enum ZenohWorkerResponse {
     /// onto the session from the calling thread, without a hop through the worker. It stays
     /// usable for as long as the session is open, and fails to publish once the worker stops
     Publisher(zenoh::pubsub::Publisher<'static>),
+    NodeChanges(ZenohReceiver<ZenohNodeChange>),
+    Sender(ZenohSender),
     Failed(zenoh::Error),
 }
 

@@ -9,3 +9,8 @@ pub mod visualization;
 
 pub mod neuron_models;
 pub mod neuron_layout;
+
+pub mod modulation;
+pub mod leak_regulation;
+pub mod spike_train;
+pub mod record_pool;

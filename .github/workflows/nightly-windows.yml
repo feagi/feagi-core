@@ -1,0 +1,95 @@
+# Copyright 2025 Neuraville Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+# Builds and tests on Windows once a night, and only if the commit it starts from has not passed yet.
+# GitHub starts scheduled runs only from the default branch, so this file does nothing until it has
+# reached that branch. It changes nothing on any branch.
+
+name: Nightly Windows check
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-windows
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  decide:
+    name: Has this commit passed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.compare.outputs.sha }}
+      run: ${{ steps.compare.outputs.run }}
+    steps:
+      - name: Look for a passing Windows run of this commit
+        id: compare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          # A passing run keeps an artifact named after the commit it tested
+          passed=$(gh api "repos/$REPO/actions/artifacts?name=windows-passed-$SHA" --jq .total_count)
+          if [ "$passed" -gt 0 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to do: $SHA passed a full Windows run before." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "$SHA has not passed a full Windows run yet." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  windows:
+    name: Build and test on Windows
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+
+      # rustup installs the version that rust-toolchain.toml names
+      - name: Install Rust
+        shell: bash
+        run: rustup toolchain install
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the workspace
+        run: cargo build --workspace --locked
+
+      - name: Run all tests
+        run: cargo test --workspace --locked --no-fail-fast
+
+      # The converter's tests need its feature, so the tests of the workspace don't run them
+      - name: Run the converter's tests
+        run: cargo test -p migrator-legacy-v7 --features legacy-genomes --locked
+
+      - name: Keep the commit that passed
+        shell: bash
+        run: echo "${{ needs.decide.outputs.sha }}" > sha.txt
+
+      - name: Upload the commit that passed
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-passed-${{ needs.decide.outputs.sha }}
+          path: sha.txt
+          retention-days: 90

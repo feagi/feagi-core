@@ -5,14 +5,29 @@ pub mod all_to_all;
 pub mod vector;
 pub mod pattern;
 pub mod known_list;
+pub mod projector;
+pub mod transpose_xy;
+pub mod transpose_yz;
+pub mod transpose_xz;
+pub mod last_to_first;
+pub mod first_to_last;
+pub mod sweeper;
+pub mod tile;
+pub mod rotator_z;
+mod basis;
+use basis::{positions, positions_below};
+pub mod randomizer;
 
 // NOTE: Assume this module always has alloc enabled
 
 use core::fmt::Debug;
+use core::ops::Range;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::neuron_layout::NeuronLayoutParameters;
 use crate::quantization_levels::FeagiIndexQuantization;
@@ -20,6 +35,16 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::Conne
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleMapperAllToVoxel;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xy::ConnectivityRuleMapperTransposeXY;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::transpose_yz::ConnectivityRuleMapperTransposeYZ;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xz::ConnectivityRuleMapperTransposeXZ;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::last_to_first::ConnectivityRuleMapperLastToFirst;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::sweeper::ConnectivityRuleMapperSweeper;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::tile::ConnectivityRuleMapperTile;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::rotator_z::ConnectivityRuleMapperRotatorZ;
+use crate::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleMapperRandomizer;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
@@ -98,7 +123,17 @@ pub enum ConnectivityRuleMapperEnum<FIQ: FeagiIndexQuantization> {
     Pattern(ConnectivityRuleMapperPattern<FIQ>),
     SingleVoxelMap(ConnectivityRuleMapperSingleVoxelMap<FIQ>),
     VoxelToAll(ConnectivityRuleMapperVoxelToAll<FIQ>),
-    Vector(ConnectivityRuleMapperVector<FIQ>)
+    Vector(ConnectivityRuleMapperVector<FIQ>),
+    Projector(ConnectivityRuleMapperProjector<FIQ>),
+    TransposeXY(ConnectivityRuleMapperTransposeXY<FIQ>),
+    TransposeYZ(ConnectivityRuleMapperTransposeYZ<FIQ>),
+    TransposeXZ(ConnectivityRuleMapperTransposeXZ<FIQ>),
+    LastToFirst(ConnectivityRuleMapperLastToFirst<FIQ>),
+    FirstToLast(ConnectivityRuleMapperFirstToLast<FIQ>),
+    Sweeper(ConnectivityRuleMapperSweeper<FIQ>),
+    Tile(ConnectivityRuleMapperTile<FIQ>),
+    RotatorZ(ConnectivityRuleMapperRotatorZ<FIQ>),
+    Randomizer(ConnectivityRuleMapperRandomizer<FIQ>),
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
@@ -111,6 +146,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.source_layout()}
             ConnectivityRuleMapperEnum::Vector(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::Projector(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::TransposeXY(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::TransposeYZ(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::TransposeXZ(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::LastToFirst(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::FirstToLast(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::Sweeper(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::Tile(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::RotatorZ(a) => {a.source_layout()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.source_layout()}
         }
     }
 
@@ -123,6 +168,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.destination_layout()}
             ConnectivityRuleMapperEnum::Vector(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::Projector(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::TransposeXY(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::TransposeYZ(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::TransposeXZ(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::LastToFirst(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::FirstToLast(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::Sweeper(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::Tile(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::RotatorZ(a) => {a.destination_layout()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.destination_layout()}
         }
     }
 
@@ -135,6 +190,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.number_of_neuron_pairs()}
             ConnectivityRuleMapperEnum::Vector(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::Projector(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::TransposeXY(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::TransposeYZ(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::TransposeXZ(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::LastToFirst(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::FirstToLast(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::Sweeper(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::Tile(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::RotatorZ(a) => {a.number_of_neuron_pairs()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.number_of_neuron_pairs()}
         }
     }
 
@@ -149,6 +214,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.iter().for_each(f)}
             ConnectivityRuleMapperEnum::Vector(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::Projector(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::TransposeXY(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::TransposeYZ(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::TransposeXZ(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::LastToFirst(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::FirstToLast(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::Sweeper(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::Tile(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::RotatorZ(a) => {a.iter().for_each(f)}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.iter().for_each(f)}
         }
     }
 
@@ -161,6 +236,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::SingleVoxelMap(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::VoxelToAll(a) => {a.number_skipped_synapses()}
             ConnectivityRuleMapperEnum::Vector(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::Projector(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::TransposeXY(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::TransposeYZ(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::TransposeXZ(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::LastToFirst(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::FirstToLast(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::Sweeper(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::Tile(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::RotatorZ(a) => {a.number_skipped_synapses()}
+            ConnectivityRuleMapperEnum::Randomizer(a) => {a.number_skipped_synapses()}
         }
     }
     
@@ -181,6 +266,16 @@ impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperEnum<FIQ> {
             ConnectivityRuleMapperEnum::SingleVoxelMap(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::VoxelToAll(r) => {r.is_innate()}
             ConnectivityRuleMapperEnum::Vector(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::Projector(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::TransposeXY(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::TransposeYZ(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::TransposeXZ(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::LastToFirst(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::FirstToLast(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::Sweeper(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::Tile(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::RotatorZ(r) => {r.is_innate()}
+            ConnectivityRuleMapperEnum::Randomizer(r) => {r.is_innate()}
         }
     }
 }
@@ -203,6 +298,10 @@ pub struct VoxelToVoxelGeneratedSynapseMapping<FIQ: FeagiIndexQuantization> {
 pub enum ConnectivityRuleMapperInitError {
     #[error("Number of synapses to generate exceeds the synapse index quantization")]
     TooManySynapses,
+    #[error("A length of an area is more than the 32 bits the randomizer hashes")]
+    LengthAboveHash,
+    #[error("A pattern contains a negative number, which cannot be the position of a voxel")]
+    NegativePosition,
     // TODO add more
 }
 
@@ -227,15 +326,79 @@ fn numbered_synapses<FIQ: FeagiIndexQuantization>(
     })
 }
 
+/// A source voxel, and a box of destination voxels that it connects to all of
+struct ConnectedBlock<N> {
+    source: [N; 3],
+    destination: [Range<N>; 3],
+}
+
+impl<N: QuantizedUnsignedIntegerTrait> ConnectedBlock<N> {
+    /// None if there are more than the count type holds
+    fn number_voxel_pairs<C: QuantizedUnsignedIntegerTrait>(&self) -> Option<C> {
+        let total = self.destination.iter().try_fold(1u64, |total, range| {
+            total.checked_mul(range.end.quant_to_u64_unchecked().saturating_sub(range.start.quant_to_u64_unchecked()))
+        })?;
+        C::try_from_quantization(total).ok()
+    }
+}
+
+/// The synapses of the given blocks, connecting every neuron of a source voxel to every neuron of each
+/// of its destination voxels. Nothing is checked: the blocks MUST fit the layouts, MUST NOT overlap, and
+/// `number_pairs` MUST be how many neuron pairs they add up to
+fn block_synapses<'a, FIQ: FeagiIndexQuantization>(
+    source_layout: &'a NeuronLayoutVoxel<FIQ>,
+    destination_layout: &'a NeuronLayoutVoxel<FIQ>,
+    number_pairs: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
+    blocks: impl Iterator<Item=ConnectedBlock<FIQ::NeuronIndexCountQuant>> + 'a,
+) -> impl ExactSizeIterator<Item=VoxelToVoxelGeneratedSynapseMapping<FIQ>> + 'a {
+    let (_, source_density) = voxel_size_and_density(source_layout);
+    let (_, destination_density) = voxel_size_and_density(destination_layout);
+
+    let mut pairs = blocks.flat_map(move |ConnectedBlock { source, destination: [range_x, range_y, range_z] }| {
+        let source_voxel = voxel_coordinates(source);
+        positions_below(source_density).flat_map(move |source_density_position| {
+            let source_neuron = source_layout.voxel_neuron_to_index(&source_voxel, source_density_position);
+            let (range_x, range_y) = (range_x.clone(), range_y.clone());
+            positions(range_z.clone()).flat_map(move |z| {
+                let range_x = range_x.clone();
+                positions(range_y.clone()).flat_map(move |y| positions(range_x.clone()).map(move |x| [x, y, z]))
+            }).flat_map(move |destination| {
+                let destination_voxel = voxel_coordinates(destination);
+                positions_below(destination_density).map(move |density_position| {
+                    (source_neuron, destination_layout.voxel_neuron_to_index(&destination_voxel, density_position))
+                })
+            })
+        })
+    });
+
+    // The chain above cannot report its own length, so it is driven by the given pair count
+    numbered_synapses((0..number_pairs.quant_to_usize()).map(move |_| {
+        pairs.next().expect("number_pairs is what the blocks add up to")
+    }))
+}
+
+/// The XYZ dimensions of a layout, and its neurons per voxel
+fn voxel_size_and_density<FIQ: FeagiIndexQuantization>(layout: &NeuronLayoutVoxel<FIQ>) -> ([FIQ::NeuronIndexCountQuant; 3], FIQ::NeuronIndexCountQuant) {
+    let [x, y, z, density] = layout.get_cortical_layout_context().as_slice().map(QuantizedUnsignedIntegerTrait::from_quantization_unchecked);
+    ([x, y, z], density)
+}
+
+/// The coordinates of a voxel that is inside its area
+fn voxel_coordinates<N: QuantizedUnsignedIntegerUnwrappedTrait>(position: [N; 3]) -> CorticalAreaVoxelCoordinates<N> {
+    CorticalAreaVoxelCoordinates::new(position.map(QuantizedUnsignedIntegerTrait::from_quantization_unchecked))
+}
+
 /// Multiplies the given factors into the number of neuron pairs a generator will create, failing
 /// if the result does not fit the synapse index quantization
-fn checked_pair_count<FIQ: FeagiIndexQuantization>(
-    factors: &[usize],
+fn checked_pair_count<FIQ: FeagiIndexQuantization, F: QuantizedUnsignedIntegerTrait>(
+    factors: &[F],
 ) -> Result<AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>, ConnectivityRuleMapperInitError> {
     let total_pairs = factors.iter()
-        .try_fold(1usize, |total, factor| total.checked_mul(*factor))
+        .try_fold(1u64, |total, factor| total.checked_mul(factor.quant_to_u64_unchecked()))
+        // The synapses are counted through by the length of an iterator, which is 32 bits on a small chip
+        .filter(|total| *total <= usize::MAX as u64)
         .ok_or(ConnectivityRuleMapperInitError::TooManySynapses)?;
-    AxonBundleLocalSynapseCount::quant_try_from_usize(total_pairs)
+    AxonBundleLocalSynapseCount::try_from_quantization(total_pairs)
         .map_err(|_| ConnectivityRuleMapperInitError::TooManySynapses)
 }
 

@@ -3,10 +3,18 @@
 //! adding / removing cortical areas (these types of edits are considered "reshaping" and require
 //! the flag for this to be enabled and requires alloc).
 
+use crate::memory_inspection::{
+    ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
+    ConnectomeEditResultantQueryMemories, ConnectomeEditResultantQueryMemory, ConnectomeEditResultantQueryMemoryLinks,
+    ConnectomeEditResultantQueryMemoryNeurons,
+};
+use crate::metrics::BurstEngineMetrics;
 use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
+use core::time::Duration;
 #[cfg(feature = "allow-reshape-edits")]
 use crate::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum, ConnectomeReshapingAllocator};
 
@@ -125,6 +133,33 @@ pub trait ConnectomeEditHandler<FIQ: FeagiIndexQuantization, Command: Connectome
 create_step_and_result_enums! {
     Nothing: ConnectomeEditNothing => ConnectomeEditResultantNothing,
     CorticalAreaProperties: ConnectomeEditCorticalAreaProperties<FIQ> => ConnectomeEditResultantCorticalAreaProperties<FIQ>,
+    QueryMetrics: ConnectomeEditQueryMetrics => ConnectomeEditResultantQueryMetrics,
+    TimeBudget: ConnectomeEditTimeBudget => ConnectomeEditResultantTimeBudget,
+    CheckRemovals: ConnectomeEditCheckRemovals<FIQ> => ConnectomeEditResultantCheckRemovals,
+    CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
+    QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
+    QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
+    QueryMemories: ConnectomeEditQueryMemories<FIQ> => ConnectomeEditResultantQueryMemories,
+    QueryMemory: ConnectomeEditQueryMemory<FIQ> => ConnectomeEditResultantQueryMemory,
+    QueryMemoryNeurons: ConnectomeEditQueryMemoryNeurons<FIQ> => ConnectomeEditResultantQueryMemoryNeurons,
+    QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks,
+    LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
+    ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
+    /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
+    pub fn pauses_bursting(&self) -> bool {
+        match self {
+            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryMemoryArea(_) => {
+                false
+            }
+            Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
+            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) => true,
+            #[cfg(feature = "allow-reshape-edits")]
+            Self::EditConnectomeStep(_) => true,
+        }
+    }
 }
 
 //region Steps
@@ -155,6 +190,187 @@ pub struct ConnectomeEditCorticalAreaProperties<FIQ: FeagiIndexQuantization> {
 
 pub struct ConnectomeEditResultantCorticalAreaProperties<FIQ: FeagiIndexQuantization> {
     pub engine_cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, // Operation is unlikely to change the index but just in case
+}
+
+//endregion
+
+//region Metrics
+
+/// Asks what the engine has measured. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConnectomeEditQueryMetrics;
+
+/// What the engine has measured since its genome was loaded
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditResultantQueryMetrics(pub BurstEngineMetrics);
+
+/// Tells the engine how long a burst may take from now on, and that the schedule starts again, so the time since
+/// the previous burst is not counted as running time. Sent by whatever schedules the bursts
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditTimeBudget(pub Duration);
+
+/// Response to a Time Budget command. No possible error
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditResultantTimeBudget;
+
+//endregion
+
+//region Check Removals
+
+/// Why the engine would not remove a cortical area. Nothing is changed in any case
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CorticalAreaRemovalRefusal {
+    AreaMissing,
+    /// It plays back a memory area, so goes with it. Removing it alone is refused, so that a caller can treat it as free when its
+    /// owner goes too
+    AreaIsTwin,
+    AreaDrivesModulator,
+    AreaHasModulatorList,
+    BundleHasMappingList,
+}
+
+/// Asks if the engine would refuse to remove one cortical area. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditCheckRemovals<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+/// None: the engine would remove it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantCheckRemovals(pub Option<CorticalAreaRemovalRefusal>);
+
+/// Why the engine would not remove one axon bundle. Nothing is changed in any case
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxonBundleRemovalRefusal {
+    Missing,
+    /// It carries a list of modulators
+    HasMappingList,
+}
+
+/// Asks if the engine would refuse to remove one axon bundle. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditCheckAxonBundleRemoval<FIQ: FeagiIndexQuantization> {
+    pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+}
+
+/// None: the engine would remove it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantCheckAxonBundleRemoval(pub Option<AxonBundleRemovalRefusal>);
+
+//endregion
+
+//region Query a learned mapping
+
+/// Asks about the learned mapping between two areas: how many links it holds, its limit, and how many it refused. Changes nothing, so
+/// bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditQueryLearnedMapping<FIQ: FeagiIndexQuantization> {
+    pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+/// What a learned mapping holds
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LearnedMappingReport {
+    /// Links it holds now
+    pub links: u32,
+    /// The most it holds. A new link beyond it is refused
+    pub most_links: u32,
+    /// New links that were refused for lack of room, since the mapping was made
+    pub links_refused: u64,
+    /// If a new link was ever refused, which is when it is first found to be full: it is set then, not at the moment its last room is used.
+    /// Once true, it stays
+    pub was_ever_full: bool,
+    /// If the switch saved with the brain stops its learning. The switch of a memory area at either end stops it too, which is not said here
+    pub is_learning_frozen: bool,
+}
+
+/// None: there is no learned mapping between these two areas
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantQueryLearnedMapping(pub Option<LearnedMappingReport>);
+
+//endregion
+
+//region Query a memory area
+
+/// Asks how many memories a memory area holds, and what became of the patterns it saw. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditQueryMemoryArea<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+/// What a memory area holds. The totals count since the area was added
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryAreaReport {
+    /// Memories it holds now, short-term and long-term
+    pub memories: u32,
+    /// Those of them that are long-term
+    pub long_term: u32,
+    /// The most it has room for, whatever its cap
+    pub slots: u32,
+    /// Memories that went to make room for a new one
+    pub evicted: u64,
+    /// New patterns that were not stored for lack of room
+    pub no_room: u64,
+    /// New patterns that were not stored because learning was stopped
+    pub blocked: u64,
+    /// Patterns that matched a memory
+    pub matched: u64,
+    /// If the switch saved with the brain stops its learning. A modulator can stop it too, which is not said here
+    pub is_learning_frozen: bool,
+}
+
+/// None: there is no such area, or it is not a memory area
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantQueryMemoryArea(pub Option<MemoryAreaReport>);
+
+//endregion
+
+//region Learning switch and weights
+
+/// What learns, and can be kept as it is
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LearningTarget<FIQ: FeagiIndexQuantization> {
+    /// Its memories, and every learned mapping at either end of it
+    MemoryArea(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    AxonBundle(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    LearnedMapping {
+        source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    },
+}
+
+/// Stops the learning of one target, or lets it go on. What was learned stays
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditLearningSwitch<FIQ: FeagiIndexQuantization> {
+    pub target: LearningTarget<FIQ>,
+    pub is_frozen: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantLearningSwitch;
+
+/// What has weights that change
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeightsTarget<FIQ: FeagiIndexQuantization> {
+    AxonBundle(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    LearnedMapping {
+        source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    },
+}
+
+/// Gives every synapse of one target the weight it was made with, and no trace. A learned mapping keeps its links. Works on a frozen target too
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditResetWeights<FIQ: FeagiIndexQuantization> {
+    pub target: WeightsTarget<FIQ>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConnectomeEditResultantResetWeights {
+    /// Synapses, or links, that got the weight
+    pub synapses: u64,
+    pub weight: f32,
 }
 
 //endregion
@@ -202,6 +418,10 @@ pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area index {0} is not of the neuron model / quantization of the edit")]
     MismatchedNeuronModel(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("The connectome has nothing at the index or between the areas that the edit names")]
+    LearningTargetMissing,
+    #[error("What the edit names does not learn")]
+    LearningTargetDoesNotLearn,
 
     #[cfg(feature = "allow-reshape-edits")]
     #[error("Error Reshaping")]
@@ -220,6 +440,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditError<FIQ> {
             ConnectomeEditError::GeneralEngineFailure(_, c) => *c,
             ConnectomeEditError::InvalidCorticalAreaIndex(_) => false,
             ConnectomeEditError::MismatchedNeuronModel(_) => false,
+            ConnectomeEditError::LearningTargetMissing | ConnectomeEditError::LearningTargetDoesNotLearn => false,
 
             #[cfg(feature = "allow-reshape-edits")]
             ConnectomeEditError::ConnectomeReshapingError(error) => error.is_corrupted(),

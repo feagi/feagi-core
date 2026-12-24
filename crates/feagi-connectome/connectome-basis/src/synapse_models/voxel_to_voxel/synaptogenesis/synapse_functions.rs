@@ -22,6 +22,7 @@ where
         synapse_mapping: &VoxelToVoxelGeneratedSynapseMapping<FIQ>,
         source_layout: &NeuronLayoutVoxel<FIQ>,
         destination_layout: &NeuronLayoutVoxel<FIQ>,
+        axon_bundle_properties: &SM::AxonBundleDataProperties,
     ) -> SM::SynapseDataInternal;
 }
 
@@ -36,6 +37,7 @@ where
         _synapse_mapping: &VoxelToVoxelGeneratedSynapseMapping<FIQ>,
         _source_layout: &NeuronLayoutVoxel<FIQ>,
         _destination_layout: &NeuronLayoutVoxel<FIQ>,
+        _axon_bundle_properties: &SM::AxonBundleDataProperties,
     ) -> SM::SynapseDataInternal {
     }
 }

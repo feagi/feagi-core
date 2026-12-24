@@ -1,0 +1,199 @@
+//! The `device_registrations` JSON of the old core against the requests for units it stands for
+#![cfg(feature = "std")]
+
+use core::num::NonZeroU16;
+use feagi_core::runtimes::brain_server::legacy_registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas, UnwrittenReason};
+use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use serde_json::{json, Value};
+
+fn read(blob: &Value) -> LegacyImport {
+    let registration: LegacyRegistration = serde_json::from_value(blob.clone()).unwrap();
+    assert_eq!(&serde_json::to_value(&registration).unwrap(), blob, "writing out gives what was read");
+    registration.units()
+}
+
+fn sizes(unit: &LegacyUnitAreas) -> Vec<[u32; 3]> {
+    unit.request.check().unwrap().areas(0).map(|area| area.size()).collect()
+}
+
+fn channels(count: usize) -> Value {
+    Value::Array(
+        (0..count)
+            .map(|_| json!({"friendly_name": null, "device_properties": {}, "channel_index_override": null, "pipeline_stages": []}))
+            .collect(),
+    )
+}
+
+fn flags(frames: &str) -> Value {
+    json!({"frame_change_handling": frames, "percentage_neuron_positioning": "Linear"})
+}
+
+fn resolution(side: u32) -> Value {
+    json!({"width": side, "height": side})
+}
+
+#[test]
+fn vision_and_segmented_vision() {
+    let mut resolutions = serde_json::Map::new();
+    for name in [
+        "lower_left",
+        "lower_middle",
+        "lower_right",
+        "middle_left",
+        "middle_right",
+        "upper_left",
+        "upper_middle",
+        "upper_right",
+    ] {
+        resolutions.insert(name.to_string(), resolution(32));
+    }
+    resolutions.insert("center".to_string(), resolution(128));
+    let import = read(&json!({
+        "input_units_and_encoder_properties": {
+            "Vision": [[
+                {"friendly_name": "head_camera", "cortical_unit_index": 0, "frame_change_handling": "Absolute", "device_grouping": [{"id": 0}]},
+                {"CartesianPlane": {"image_resolution": {"width": 64, "height": 48}, "color_space": "Gamma", "color_channel_layout": "RGB"}}
+            ]],
+            "SegmentedVision": [[
+                {"friendly_name": "rear_camera", "cortical_unit_index": 1, "frame_change_handling": "Absolute", "device_grouping": [{"id": 0}]},
+                {"segment_xy_resolutions": resolutions, "center_color_channel": "RGB", "peripheral_color_channels": "GrayScale"}
+            ]]
+        },
+        "feedbacks": {}
+    }));
+    assert_eq!(import.refused, vec![]);
+    let [segmented, vision] = import.units.as_slice() else {
+        panic!("two units, got {:?}", import.units)
+    };
+    assert_eq!(vision.request.unit(), Unit::Sensor(SensorUnit::SimpleVision));
+    assert_eq!(sizes(vision), [[64, 48, 3]]);
+    assert_eq!(vision.names, ["head_camera"]);
+    assert_eq!(segmented.request.group(), 1);
+    let parts = sizes(segmented);
+    assert_eq!((parts.len(), parts[0], parts[4]), (9, [32, 32, 1], [128, 128, 3]));
+    assert_eq!(segmented.names[4], "rear_camera-4");
+}
+
+#[test]
+fn servos_sensors_and_motors() {
+    let import = read(&json!({
+        "input_units_and_encoder_properties": {
+            "Servo": [[
+                {"friendly_name": null, "cortical_unit_index": 2, "io_configuration_flags": flags("Absolute"), "device_grouping": channels(6)},
+                {"Percentage": [{"value": 20}, "Linear", false, "D1"]}
+            ]],
+            "RawIMU": [[
+                {"cortical_unit_index": 0, "io_configuration_flags": flags("Absolute"), "device_grouping": channels(1)},
+                {"Percentage": [{"value": 10}, "Linear", true, "D3"]}
+            ]]
+        },
+        "output_units_and_decoder_properties": {
+            "PositionalServo": [[
+                {"friendly_name": "left_leg", "cortical_unit_index": 0, "frame_change_handling": "Absolute", "device_grouping": channels(3)},
+                {"PositionalServoTargetSpeed": [{"value": 40}, "Linear", [0.5, 0.5, 0.5], 0.1]}
+            ]],
+            "RotaryMotor": [[
+                {"cortical_unit_index": 1, "frame_change_handling": "Incremental", "percentage_neuron_positioning": "Linear",
+                 "device_grouping": [{"device_properties": {"bundle_id": "wheels"}}, {}]},
+                {}
+            ]],
+            "MiscData": [[
+                {"cortical_unit_index": 0, "io_configuration_flags": flags("Absolute"), "device_grouping": channels(2)},
+                {"MiscData": {"width": 4, "height": 2, "depth": 3}}
+            ]]
+        },
+        "feedbacks": {"registered_feedbacks": []}
+    }));
+    assert_eq!(import.refused, vec![]);
+    let [misc, servo, rotary, imu, encoder] = import.units.as_slice() else {
+        panic!("five units, got {:?}", import.units)
+    };
+    assert_eq!(sizes(misc), [[8, 2, 3]]);
+    assert_eq!(misc.names, ["Miscellaneous Output-0-0"]);
+    assert_eq!(servo.request.unit(), Unit::Motor(MotorUnit::PositionalServo));
+    assert_eq!(sizes(servo), [[3, 1, 40], [6, 1, 40], [3, 1, 40]]);
+    assert_eq!(servo.names, ["left_leg-0", "left_leg-1", "left_leg Speed"]);
+    assert_eq!(rotary.request.frames(), Frames::Incremental);
+    assert_eq!(rotary.request.placement(), Placement::Linear);
+    assert_eq!(sizes(rotary), [[2, 1, 9]]);
+    assert_eq!(rotary.names, ["wheels"]);
+    assert_eq!(sizes(imu), [[6, 1, 10]; 3]);
+    assert_eq!(imu.names, ["Raw IMU-0-0", "Raw IMU-0-1", "Raw IMU-0-2"]);
+    assert_eq!(sizes(encoder), [[6, 1, 20]]);
+    assert_eq!(encoder.names, ["Servo Encoder-2-0"]);
+}
+
+#[test]
+fn what_cannot_be_asked_for_is_listed_and_kept() {
+    let unit =
+        |index: u16, count: usize| json!({"cortical_unit_index": index, "frame_change_handling": "Absolute", "device_grouping": channels(count)});
+    let import = read(&json!({
+        "input_units_and_encoder_properties": {
+            "Lidar": [[unit(0, 1), {}]],
+            "Infrared": [[unit(0, 2), {}], [unit(1, 1), null]],
+            "Shock": [[{"cortical_unit_index": 0, "device_grouping": channels(1), "friendly_name": null}, {}], [{"new_key": 1}, {}]]
+        },
+        "output_units_and_decoder_properties": {
+            "RotaryMotor": [[{"cortical_unit_index": 0, "frame_change_handling": "Absolute", "percentage_neuron_positioning": "Fractional",
+                              "device_grouping": channels(1)}, {}]]
+        }
+    }));
+    let reasons: Vec<_> = import.refused.iter().map(|refused| (refused.key.as_str(), refused.reason)).collect();
+    assert_eq!(
+        reasons,
+        [
+            // The old core made this area one column wide per motor, and a signed fractional value needs two
+            (
+                "RotaryMotor",
+                LegacyRefusal::Request(RequestError::TooNarrow {
+                    area: 0,
+                    width: 1,
+                    needed: 2
+                })
+            ),
+            ("Infrared", LegacyRefusal::SharedColumns),
+            ("Lidar", LegacyRefusal::UnknownKind),
+            ("Shock", LegacyRefusal::Frames),
+            ("Shock", LegacyRefusal::NoIndex),
+        ]
+    );
+    assert_eq!(import.units.len(), 1);
+}
+
+#[test]
+fn requests_written_out_are_read_back() {
+    let two = NonZeroU16::new(2).unwrap();
+    let requests = [
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)).with_channels(two),
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MidiOutput)).with_group(1),
+        CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::ServoEncoder))
+            .with_channels(two)
+            .with_hold_last_frame(false),
+        CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SmartImu)).with_placement(Placement::Fractional),
+    ];
+    let export = LegacyRegistration::from_requests(&requests);
+    assert_eq!(export.unwritten, vec![]);
+    let blob = serde_json::to_value(&export.registration).unwrap();
+    let import = read(&blob);
+    assert_eq!(import.refused, vec![]);
+    assert_eq!(import.units.len(), requests.len());
+    for unit in &import.units {
+        let original = requests.iter().find(|request| request.unit() == unit.request.unit()).unwrap();
+        assert!(
+            original.check().unwrap().areas(0).eq(unit.request.check().unwrap().areas(0)),
+            "{:?}",
+            unit.request
+        );
+    }
+
+    let unwritable = [
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::DigitalGpioOutput)),
+        CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision)),
+    ];
+    let reasons: Vec<_> = LegacyRegistration::from_requests(&unwritable)
+        .unwritten
+        .iter()
+        .map(|unit| unit.reason)
+        .collect();
+    assert_eq!(reasons, [UnwrittenReason::NoSuchKind, UnwrittenReason::NeedsMore]);
+}

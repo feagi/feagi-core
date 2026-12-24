@@ -17,13 +17,13 @@ pub struct MonitoringData {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FiringStatistics {
     /// Total spikes seen over the window
-    pub total_spikes: usize,
+    pub total_spikes: u64,
     /// Spikes per second over the window
     pub firing_rate_hz: f32,
     /// IDs of neurons that fired at least once
     pub active_neurons: Vec<u32>,
     /// Number of distinct neurons that fired
-    pub active_neuron_count: usize,
+    pub active_neuron_count: u32,
     /// Neuron that fired most often, if any fired
     pub peak_firing_neuron: Option<u32>,
     /// Average membrane potential across all sampled spikes

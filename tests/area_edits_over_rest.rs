@@ -1,0 +1,1219 @@
+//! The real designer brain server, called over HTTP while its bursts run at 1,000 Hz: creating, moving, resizing and deleting cortical
+//! areas. Every reply has the fields of the old interface, the lists agree afterwards, and the bursts go on
+#![cfg(feature = "runtime_feagi_design_server")]
+
+use core::time::Duration;
+use feagi_basis::parallelism::block_on_thread;
+use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_basis::target_frequency::TargetFrequency;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
+use feagi_genome::basis::brain_region_ports::RegionPorts;
+use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
+use feagi_genome::data::containers::GenomeObjectMetadata;
+use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Instant;
+
+type FIQ = FeagiIndexQuantizationLegacy;
+
+fn free_address() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port")
+}
+
+/// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
+fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+    let mut stream = TcpStream::connect(address).expect("server accepts connections");
+    let body = body.map(Value::to_string).unwrap_or_default();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("response has a status line");
+    let text = response.split_once("\r\n\r\n").map(|(_, body)| body.trim().to_string()).unwrap_or_default();
+    (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+/// The body of a refusal, as the old interface wrote it
+fn refusal(code: u16, message: &str) -> Value {
+    json!({"code": code, "message": message})
+}
+
+fn burst_count(address: SocketAddr) -> u64 {
+    let (status, body) = call(address, "GET", "/v1/burst_engine/burst_counter", None);
+    assert_eq!(status, 200, "{body}");
+    body.as_u64().unwrap()
+}
+
+/// That bursts are run, shortly after the call
+fn assert_bursting(address: SocketAddr) {
+    let before = burst_count(address);
+    let start = Instant::now();
+    while burst_count(address) < before + 3 {
+        assert!(start.elapsed() < Duration::from_secs(5), "the bursts stand still");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn geometry(address: SocketAddr) -> Value {
+    let (status, body) = call(address, "GET", "/v1/cortical_area/cortical_area/geometry", None);
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+/// Where each area starts in the visualization, and the change counter
+fn visualization(address: SocketAddr) -> (u64, Value) {
+    let (status, body) = call(address, "GET", "/v1/cortical_area/visualization_context", None);
+    assert_eq!(status, 200, "{body}");
+    (body["change_counter"].as_u64().unwrap(), body["read_start_byte_indexes"].clone())
+}
+
+fn assert_visualization_follows_areas(address: SocketAddr) {
+    let areas = geometry(address);
+    let (_, starts) = visualization(address);
+    assert_eq!(starts.as_object().unwrap().len(), areas.as_object().unwrap().len());
+    let mut places: Vec<u64> = starts.as_object().unwrap().values().map(|start| start.as_u64().unwrap()).collect();
+    places.sort();
+    assert_eq!(places[0], 0);
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "two areas start in the same place: {places:?}");
+}
+
+#[test]
+fn areas_are_created_moved_resized_and_deleted_over_http_while_bursts_run() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+
+    // Waits for the first bursts
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let areas_before = geometry(address).as_object().unwrap().len();
+
+    // Create
+    let create = json!({"cortical_name": "Over HTTP", "cortical_dimensions": [2, 3, 4], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+    let (status, created) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+    println!("POST custom_cortical_area {status} {created}");
+    assert_eq!(status, 200);
+    assert_eq!(created["message"], "Custom cortical area created successfully");
+    let id = created["cortical_id"].as_str().unwrap().to_string();
+    assert_eq!(geometry(address).as_object().unwrap().len(), areas_before + 1);
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // Move, with the position as keys
+    let (status, moved) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id, "coordinates_3d": {"x": 5, "y": 6, "z": 7}})));
+    println!("PUT cortical_area (move) {status} {moved}");
+    assert_eq!(status, 200);
+    assert_eq!(geometry(address)[&id]["coordinates_3d"], json!([5, 6, 7]));
+    assert_bursting(address);
+
+    // Resize, with the dimensions as keys
+    let (status, resized) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id, "cortical_dimensions": {"x": 4, "y": 4, "z": 4}})));
+    println!("PUT cortical_area (resize) {status} {resized}");
+    assert_eq!(status, 200);
+    assert_eq!(geometry(address)[&id]["cortical_dimensions"], json!([4, 4, 4]));
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // Resize one of the mapped areas of the genome, and the new one, in one call
+    let mapped = geometry(address).as_object().unwrap().iter().find(|(_, area)| area["cortical_name"] == "Marco").map(|(id, _)| id.clone()).unwrap();
+    let (status, several) = call(
+        address,
+        "PUT",
+        "/v1/cortical_area/multi/cortical_area",
+        Some(&json!({"cortical_id_list": [mapped, id], "cortical_dimensions": [5, 5, 5], "coordinates_3d": [9, 8, 7], id.as_str(): {"cortical_dimensions": [2, 2, 2]}})),
+    );
+    println!("PUT multi/cortical_area (resize) {status} {several}");
+    assert_eq!(status, 200);
+    assert_eq!(geometry(address)[&mapped]["cortical_dimensions"], json!([5, 5, 5]));
+    assert_eq!(geometry(address)[&id]["cortical_dimensions"], json!([2, 2, 2]));
+    assert_eq!(geometry(address)[&mapped]["coordinates_3d"], json!([9, 8, 7]));
+    assert_eq!(geometry(address)[&id]["coordinates_3d"], json!([9, 8, 7]));
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // Errors: a name and the status, and nothing changes
+    let before = geometry(address);
+    let unknown = "AQDIAAMEBcg=";
+    for (method, path, body, wanted) in [
+        ("DELETE", "/v1/cortical_area/cortical_area", json!({"cortical_id": unknown}), "No cortical area has that ID"),
+        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": []}), "The list is empty"),
+        ("DELETE", "/v1/cortical_area/multi/cortical_area", json!({"cortical_ids": [id, unknown]}), "No cortical area has one of the IDs"),
+        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [0, 1, 1]}), "A value can't be represented by the neuron model, or the dimensions are not whole numbers above zero or give too many neurons"),
+        ("PUT", "/v1/cortical_area/cortical_area", json!({"cortical_id": id, "cortical_dimensions": [3, 3, 3], "neurons_per_voxel": 2}), "Only one neuron per voxel is supported"),
+    ] {
+        let (status, error) = call(address, method, path, Some(&body));
+        println!("{method} {path} {status} {error}");
+        assert_eq!((status, &error), (400, &refusal(400, wanted)), "{method} {path}");
+        assert_eq!(geometry(address), before);
+        assert_bursting(address);
+    }
+
+    // A sensor or motor unit, with the numbers of the template, and the keys Brain Visualizer sends along
+    let (status, templates) = call(address, "GET", "/v1/genome/cortical_template", None);
+    assert_eq!((status, &templates["omot"]["friendly_name"]), (200, &json!("Rotary Motor")), "{templates}");
+    let config = &templates["omot"]["subunits"]["0"]["supported_data_types"][0]["config_value"];
+    for (path, key) in [("ipu/types", "isvi"), ("opu/types", "omot")] {
+        let (status, types) = call(address, "GET", &format!("/v1/cortical_area/{path}"), None);
+        assert_eq!((status, &types[key]["structure"]), (200, &json!("asymmetric")), "{types}");
+    }
+    let unit = json!({
+        "cortical_id": "omot", "cortical_type": "OPU", "device_count": 3, "coordinates_3d": [0, 0, 0], "coordinates_2d": [null, null],
+        "data_type_configs_by_subunit": {"0": config}, "per_device_dimensions_by_subunit": {"0": [1, 1, 11]}, "neurons_per_voxel": 1, "unit_id": 0, "group_id": 0,
+    });
+    let (status, made) = call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit));
+    println!("POST cortical_area {status} {made}");
+    assert_eq!((status, &made["message"], &made["unit_count"]), (200, &json!("Created 1 cortical areas"), &json!(1)));
+    // The old interface had neither, so they are left out if nothing was forgotten
+    assert!(made.get("forgotten_memories").is_none() && made.get("resized_twins").is_none(), "{made}");
+    let motor = made["cortical_id"].as_str().unwrap().to_string();
+    assert_eq!(call(address, "GET", "/v1/cortical_area/opu", None), (200, json!([motor])));
+    assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([3, 1, 11]));
+    let (status, wider) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": motor, "dev_count": 5})));
+    assert_eq!(status, 200, "{wider}");
+    assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([5, 1, 11]));
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": motor, "cortical_dimensions": [6, 1, 11]})));
+    let mut wanted = refusal(400, "A width of 6 can't be shared evenly by 5 channels");
+    wanted["error_data"] = json!({"ChannelsDontDivideWidth": {"width": 6, "channels": 5}});
+    assert_eq!((status, refused), (400, wanted));
+
+    // The keys Studio sends to resize, where the size of the area comes along with that of a channel
+    let studio = |total: [u32; 3]| json!({"cortical_id": motor, "dimensions": total, "cortical_dimensions_per_device": [1, 1, 11], "dev_count": 4});
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([5, 1, 11])));
+    assert_eq!((status, refused), (400, refusal(400, "The dimensions of the area are not those of a channel times the number of channels")));
+    let (status, resized) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&studio([4, 1, 11])));
+    assert_eq!(status, 200, "{resized}");
+    assert_eq!(geometry(address)[&motor]["cortical_dimensions"], json!([4, 1, 11]));
+
+    // To another group. The ID stays, unlike in the old core
+    let (status, moved) = call(address, "POST", "/v1/cortical_area/move_groups", Some(&json!({"requester_agent_id": "a program", "moves": [{"cortical_id": motor, "group_id": 7}]})));
+    println!("POST move_groups {status} {moved}");
+    assert_eq!((status, moved), (200, json!({"moved": [{"old_id": motor, "new_id": motor}]})));
+    let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": motor})));
+    assert_eq!(properties["group_id"], json!(7), "{properties}");
+    let (status, refused) = call(address, "POST", "/v1/cortical_area/move_groups", Some(&json!({"moves": [{"cortical_id": id, "group_id": 7}]})));
+    assert_eq!((status, refused), (409, refusal(409, "One of the areas is not of a sensor or motor unit")));
+
+    // Settings that only memory areas have, and a name that could be edited
+    let memory = json!({"cortical_id": motor, "cortical_name": "Renamed", "neuron_init_lifespan": 9, "temporal_depth": 3});
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&memory));
+    println!("PUT cortical_area (memory settings) {status} {refused}");
+    let mut wanted = refusal(400, "These can't be changed by editing an area, or are not known: neuron_init_lifespan, temporal_depth");
+    wanted["error_data"] = json!({"FieldsNotSupported": "neuron_init_lifespan, temporal_depth"});
+    assert_eq!((status, refused), (400, wanted));
+    assert_ne!(geometry(address)[&motor]["cortical_name"], "Renamed");
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // Delete one, then several, one of them twice
+    let (status, deleted) = call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": id})));
+    println!("DELETE cortical_area {status} {deleted}");
+    assert_eq!((status, &deleted), (200, &json!({"message": "Cortical area deleted", "modulators_without_driver": null})));
+    assert!(geometry(address).get(&id).is_none());
+    assert_visualization_follows_areas(address);
+    let mut names: Vec<String> = Vec::new();
+    for _ in 0..2 {
+        let (status, created) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+        assert_eq!(status, 200, "{created}");
+        names.push(created["cortical_id"].as_str().unwrap().to_string());
+    }
+    let (status, deleted) = call(address, "DELETE", "/v1/cortical_area/multi/cortical_area", Some(&json!({"cortical_ids": [names[0], names[1], names[0]]})));
+    println!("DELETE multi/cortical_area {status} {deleted}");
+    assert_eq!(status, 200);
+    assert_eq!(deleted, json!({"message": "Deleted 2 cortical areas", "cortical_ids": format!("{}, {}", names[0], names[1]), "modulators_without_driver": null}));
+    let after = geometry(address);
+    assert!(after.get(&names[0]).is_none() && after.get(&names[1]).is_none());
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// The call that deletes a mapping, and Power named in requests, against the real server while its bursts run
+#[test]
+fn a_mapping_is_deleted_over_http_and_power_can_be_named_in_a_request() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    const POWER: &str = "X19fcG93ZXI=";
+    let pairs = |address| -> Vec<(String, String)> {
+        let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+        assert_eq!(status, 200, "{list}");
+        list.as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect()
+    };
+    let before = pairs(address);
+    println!("mappings: {before:?}");
+    let (_, from_power) = before.iter().find(|(source, _)| source == POWER).expect("power has a mapping").clone();
+    let (from, to) = before.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
+
+    // Power named in a request is read: it answered 400 before
+    let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": POWER, "dst_cortical_area": from_power})));
+    println!("POST mapping_properties (power) {status} {rules}");
+    assert_eq!(status, 200, "{rules}");
+    assert_eq!(rules.as_array().unwrap().len(), 1);
+    let (status, afferents) = call(address, "POST", "/v1/cortical_mapping/efferents", Some(&json!({"cortical_area": POWER})));
+    assert_eq!(status, 200, "{afferents}");
+    assert_eq!(afferents["cortical_areas"], json!([from_power]));
+
+    // A mapping is deleted, with the reply of the old interface. The old interface names its fields in the URL query
+    let (status, deleted) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={from}&dst_cortical_area={to}"), None);
+    println!("DELETE mapping {status} {deleted}");
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(
+        deleted,
+        json!({"message": format!("Cortical mapping deleted from {from} to {to}"), "src_cortical_area": from, "dst_cortical_area": to, "synapse_count": 0, "modulators_without_driver": null})
+    );
+    let after = pairs(address);
+    assert_eq!(after.len() + 1, before.len());
+    assert!(!after.contains(&(from.clone(), to.clone())) && after.contains(&(POWER.to_string(), from_power.clone())));
+    let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    assert_eq!((status, &rules), (200, &json!([])));
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    // A pair that has no mapping is answered as a deleted one, as in the old interface, and changes nothing
+    let (status, again) = call(address, "DELETE", "/v1/cortical_mapping/mapping", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    println!("DELETE mapping (again) {status} {again}");
+    assert_eq!((status, again["synapse_count"].clone()), (200, json!(0)));
+    assert_eq!(pairs(address), after);
+
+    // An area that does not exist
+    let unknown = "AQDIAAMEBcg=";
+    for body in [json!({"src_cortical_area": unknown, "dst_cortical_area": to}), json!({"src_cortical_area": from, "dst_cortical_area": unknown})] {
+        let (status, error) = call(address, "DELETE", "/v1/cortical_mapping/mapping", Some(&body));
+        println!("DELETE mapping (unknown area) {status} {error}");
+        assert_eq!((status, &error), (400, &refusal(400, "A cortical area does not exist")));
+        assert_eq!(pairs(address), after);
+    }
+
+    // The query form with an unknown area or a missing field
+    let (status, error) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={unknown}&dst_cortical_area={to}"), None);
+    assert_eq!((status, &error), (400, &refusal(400, "A cortical area does not exist")));
+    let (status, error) = call(address, "DELETE", &format!("/v1/cortical_mapping/mapping?src_cortical_area={from}"), None);
+    println!("DELETE mapping (query, missing field) {status} {error}");
+    assert_eq!(status, 400);
+    assert_eq!(pairs(address), after);
+
+    // Power as the source of the mapping that goes
+    let (status, deleted) = call(address, "DELETE", "/v1/cortical_mapping/mapping", Some(&json!({"src_cortical_area": POWER, "dst_cortical_area": from_power})));
+    println!("DELETE mapping (power) {status} {deleted}");
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(deleted["message"], format!("Cortical mapping deleted from {POWER} to {from_power}"));
+    assert!(pairs(address).iter().all(|(source, _)| source != POWER));
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// The call that replaces the rules of a mapping, against the real server while its bursts run
+#[test]
+fn the_rules_of_a_mapping_are_replaced_over_http_and_what_the_genome_cannot_hold_is_refused() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    const POWER: &str = "X19fcG93ZXI=";
+    let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    assert_eq!(status, 200, "{list}");
+    let pairs: Vec<(String, String)> = list.as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
+    let (from, to) = pairs.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
+    let rule = |changes: Value| {
+        let mut rule = json!({
+            "morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false,
+            "plasticity_constant": 1, "ltp_multiplier": 1, "ltd_multiplier": 1, "plasticity_window": 30, "synaptic_delay_bursts": 1
+        });
+        for (key, value) in changes.as_object().unwrap() {
+            rule[key] = value.clone();
+        }
+        rule
+    };
+    let rules_of = |address| -> Vec<(String, f64)> {
+        let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+        assert_eq!(status, 200, "{rules}");
+        let mut rules: Vec<(String, f64)> =
+            rules.as_array().unwrap().iter().map(|rule| (rule["morphology_id"].as_str().unwrap().to_string(), rule["postSynapticCurrent_multiplier"].as_f64().unwrap())).collect();
+        rules.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rules
+    };
+    let stored = rules_of(address);
+    println!("stored: {stored:?}");
+
+    // Two rules replace the stored one, and the same two again change nothing
+    let body = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule(json!({"postSynapticCurrent_multiplier": -1.5})), rule(json!({}))]});
+    let (status, updated) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+    println!("PUT mapping_properties {status} {updated}");
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["message"], format!("Cortical mapping properties updated successfully from {from} to {to}"));
+    assert!(updated["synapse_count"].as_u64().unwrap() > 0 && updated["src_region"].is_null() && updated["dst_region"].is_null());
+    assert_eq!(rules_of(address), vec![("All to All".to_string(), -1.5), ("All to All".to_string(), 1.0)]);
+    let (status, again) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+    assert_eq!(status, 200);
+    // The same again is applied in place, and is the same otherwise
+    assert_eq!((again["apply_mode"].clone(), updated["apply_mode"].clone()), (json!("in_place"), json!("rebuilt")));
+    assert_eq!((again["message"].clone(), again["synapse_count"].clone()), (updated["message"].clone(), updated["synapse_count"].clone()));
+    assert_bursting(address);
+
+    // What the genome can't hold is refused by name, and the rules stay as they were
+    for (changes, name) in [
+        (json!({"synaptic_delay_bursts": 256}), "synaptic_delay_bursts must be from 1 to 255"),
+        (json!({"morphology_scalar": [2, 1, 1]}), "morphology_scalar must be [1, 1, 1]: the genome can't hold other scalars yet"),
+        (json!({"plasticity_flag": true, "plasticity_mode": "fancy"}), "plasticity_mode must be off or stdp (any case) or absent: the genome holds no other kind of learning"),
+        (json!({"plasticity_mode": "rstdp"}), "plasticity_mode must not be rstdp: the genome can't hold reward gated learning yet"),
+        (json!({"reward_source_area": POWER}), "reward_source_area, punishment_source_area and classifier_instance_reward must be absent: they are not applied at runtime"),
+        (json!({"morphology_id": "no such rule"}), "The mapping rules are invalid"),
+    ] {
+        let refused = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule(changes.clone())]});
+        let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&refused));
+        println!("PUT mapping_properties ({changes}) {status} {error}");
+        assert_eq!((status, &error), (400, &refusal(400, name)));
+        assert_eq!(rules_of(address), vec![("All to All".to_string(), -1.5), ("All to All".to_string(), 1.0)]);
+    }
+    // An unknown area
+    let unknown = "AQDIAAMEBcg=";
+    let (status, error) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": unknown, "dst_cortical_area": to, "mapping_string": [rule(json!({}))]})));
+    assert_eq!((status, &error), (400, &refusal(400, "A cortical area does not exist")));
+
+    // An empty list takes the mapping away
+    let (status, emptied) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": []})));
+    println!("PUT mapping_properties (empty) {status} {emptied}");
+    assert_eq!(status, 200, "{emptied}");
+    assert_eq!(emptied["synapse_count"], 0);
+    assert!(rules_of(address).is_empty());
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// Brain Visualizer's own body for a connection that doesn't learn: exactly five keys per rule, over real HTTP
+#[test]
+fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (status, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    assert_eq!(status, 200, "{list}");
+    let (from, to) = {
+        let pair = &list.as_array().unwrap()[0];
+        (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())
+    };
+    let rule = json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 2.5, "plasticity_flag": false, "synaptic_delay_bursts": 1});
+    let body = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule]});
+    let (status, updated) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&body));
+    println!("PUT mapping_properties {status} {updated}");
+    assert_eq!(status, 200, "{updated}");
+    let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    assert_eq!(status, 200, "{rules}");
+    let rules = rules.as_array().unwrap();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert_eq!(rules[0]["morphology_id"], "All to All");
+    assert_eq!(rules[0]["postSynapticCurrent_multiplier"], 2.5);
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// Starts the real designer brain server with the essentials genome, and waits for its bursts
+fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
+    let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let start = Instant::now();
+    loop {
+        let (status, body) = call(address, "GET", "/v1/burst_engine/status", None);
+        if status == 200 && body["active"] == json!(true) && burst_count(address) > 3 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the engine never answered: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (brain, address)
+}
+
+/// Rules that learn over HTTP, with the body Brain Visualizer sends: a learning PUT, a PUT that changes only the window and keeps the synapses,
+/// the way the Studio Trainer changes one setting (rules from the area properties, sent whole, `apply_mode` read, the area properties read
+/// again), and a refusal with status 400
+#[test]
+fn rules_that_learn_are_replaced_over_http_and_only_plasticity_settings_keep_the_synapses() {
+    const POWER: &str = "X19fcG93ZXI=";
+    let (mut brain, address) = start_server();
+    let (_, list) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    let pairs: Vec<(String, String)> = list.as_array().unwrap().iter().map(|pair| (pair[0].as_str().unwrap().to_string(), pair[1].as_str().unwrap().to_string())).collect();
+    let (from, to) = pairs.iter().find(|(source, _)| source != POWER).expect("a mapping between other areas").clone();
+    let put = |rules: Value| call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rules})));
+    // The text of the body, as Brain Visualizer writes it: decimals for the whole numbers
+    let bv: Value = serde_json::from_str(r#"[{"ltd_multiplier":1.0,"ltp_multiplier":2.0,"morphology_id":"All to All","morphology_scalar":[1,1,1],"plasticity_constant":5.0,"plasticity_flag":true,"plasticity_window":3,"postSynapticCurrent_multiplier":1.0,"synaptic_delay_bursts":1}]"#).unwrap();
+
+    let (status, learned) = put(bv.clone());
+    println!("PUT mapping_properties (learning) {status} {learned}");
+    assert_eq!(status, 200, "{learned}");
+    assert_eq!(learned["apply_mode"], "rebuilt");
+    let synapses = learned["synapse_count"].as_u64().unwrap();
+    assert!(synapses > 0);
+
+    // The window alone
+    let mut window = bv.clone();
+    window[0]["plasticity_window"] = json!(9);
+    let (status, changed) = put(window);
+    println!("PUT mapping_properties (window) {status} {changed}");
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!((changed["apply_mode"].clone(), changed["synapse_count"].clone()), (json!("in_place"), json!(synapses)));
+    let (_, again) = put(bv.clone());
+    assert_eq!(again["apply_mode"], "in_place");
+
+    // What the Trainer does: the fields it may change, the rules of the source area from the area properties, one setting changed, every rule
+    // sent whole, then the rules read again
+    let (status, schema) = call(address, "GET", "/v1/cortical_mapping/rule_schema", None);
+    println!("GET rule_schema {status} {schema}");
+    assert_eq!(status, 200, "{schema}");
+    assert_eq!(schema["fields"]["plasticity_window"], json!({"type": "integer", "min": 1.0, "max": 32767.0, "default": null, "plasticity_only": true}));
+    let read = || -> Value {
+        let (status, area) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": from})));
+        assert_eq!(status, 200, "{area}");
+        assert_eq!(area["cortical_id"], json!(from));
+        area["properties"]["cortical_mapping_dst"][&to].clone()
+    };
+    for (key, value) in [("plasticity_window", json!(5)), ("plasticity_constant", json!(7)), ("ltp_multiplier", json!(3)), ("ltd_multiplier", json!(2)), ("plasticity_eta", json!(0.1)), ("max_weight", json!(0.1)), ("plasticity_mode", json!("off")), ("plasticity_mode", json!("stdp"))] {
+        let mut rules = read();
+        rules[0][key] = value.clone();
+        let (status, reply) = put(rules);
+        println!("trainer: {key} = {value}: {status} {reply}");
+        assert_eq!(status, 200, "{key}: {reply}");
+        assert_eq!(reply["apply_mode"], "in_place", "{key}");
+        assert_eq!(reply["synapse_count"], json!(synapses), "{key}");
+        let stored = read()[0].clone();
+        println!("trainer: {key} reads back {}", stored[key]);
+        if key == "plasticity_mode" && value == json!("stdp") {
+            // After mode off the rule reads back with plasticity_flag false, and the flag decides. So a mode of stdp alone does not switch
+            // learning on again: a client has to send both
+            assert_eq!((stored["plasticity_flag"].clone(), stored[key].clone()), (json!(false), json!("off")));
+            // With the flag as well, learning is on again
+            let mut rules = read();
+            rules[0]["plasticity_flag"] = json!(true);
+            rules[0]["plasticity_mode"] = json!("stdp");
+            let (status, reply) = put(rules);
+            assert_eq!((status, reply["apply_mode"].clone()), (200, json!("in_place")));
+            assert_eq!((read()[0]["plasticity_flag"].clone(), read()[0]["plasticity_mode"].clone()), (json!(true), json!("stdp")));
+        } else {
+            assert_eq!(stored[key], value, "{key} reads back as written (flag {})", stored["plasticity_flag"]);
+        }
+    }
+
+    // A refusal is a 400 with the name of the field, and changes nothing
+    let mut refused = bv.clone();
+    refused[0]["plasticity_window"] = json!(0);
+    let (status, error) = put(refused);
+    assert_eq!((status, &error), (400, &refusal(400, "plasticity_window must be a whole number of bursts from 1 to 32767, as 3 or 3.0")));
+    let (status, error) = put(json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": true, "synaptic_delay_bursts": 1}]));
+    println!("PUT mapping_properties (left out) {status} {error}");
+    assert_eq!(status, 200, "numbers left out keep the stored ones: {error}");
+    // With nothing stored there is nothing to keep it from
+    let (status, emptied) = put(json!([]));
+    assert_eq!((status, emptied["apply_mode"].clone()), (200, json!("rebuilt")));
+    let (status, error) = put(json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 4.0, "plasticity_flag": true, "synaptic_delay_bursts": 1}]));
+    assert_eq!((status, &error), (400, &refusal(400, "plasticity_constant was left out of a connection that learns, and no stored connection from the same area to the same area with the same morphology_id learns or is switched off, to keep it from")));
+    assert_bursting(address);
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// Regions are made, changed, filled, nested and deleted with the bodies Brain Visualizer and the MCP server send. The bursts are never touched,
+/// unless areas are deleted with their region
+#[test]
+fn regions_are_made_changed_moved_and_deleted_over_http() {
+    let (mut brain, address) = start_server();
+    let regions = || call(address, "GET", "/v1/region/regions_members", None).1;
+    let find = |title: &str| {
+        let regions = regions();
+        regions.as_object().unwrap().iter().find(|(_, region)| region["title"] == json!(title)).map(|(id, region)| (id.clone(), region.clone())).expect("the region is there")
+    };
+    let parent_of = |id: &str| regions()[id]["parent_region_id"].clone();
+    let root = regions().as_object().unwrap().iter().find(|(_, region)| region["parent_region_id"].is_null()).unwrap().0.clone();
+
+    // As the MCP server makes one, and as Brain Visualizer does
+    let (status, outer) = call(address, "POST", "/v1/region/region", Some(&json!({"title": " Outer ", "parent_region_id": root, "region_type": "Undefined", "coordinate_2d": [1, 2], "coordinate_3d": [3, 4, 5]})));
+    println!("POST region {status} {outer}");
+    assert_eq!((status, &outer["title"], &outer["parent_region_id"], &outer["areas"]), (200, &json!("Outer"), &json!(root), &json!([])));
+    let outer = outer["region_id"].as_str().unwrap().to_string();
+    let area = |region: &str| {
+        let body = json!({"cortical_name": "A", "cortical_dimensions": [2, 2, 2], "coordinates_3d": [0, 0, 0], "brain_region_id": region});
+        let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&body));
+        assert_eq!(status, 200, "{made}");
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let moved = area(&outer);
+    let (status, inner) = call(address, "POST", "/v1/region/region", Some(&json!({"title": "Inner", "parent_region_id": outer, "coordinates_2d": [0, 0], "coordinates_3d": [0, 0, 0], "areas": [moved], "regions": []})));
+    assert_eq!((status, &inner["areas"]), (200, &json!([moved])), "{inner}");
+    let inner = inner["region_id"].as_str().unwrap().to_string();
+    assert_eq!(parent_of(&inner), json!(outer));
+    assert_eq!(regions()[&outer]["areas"], json!([]));
+    assert_eq!(geometry(address)[&moved]["parent_region_id"], json!(inner));
+
+    // Cloned, with the body Brain Visualizer sends
+    let mut clone = json!({"source_area_id": moved, "new_name": "B", "coordinates_3d": [5, 5, 5], "coordinates_2d": [1, 1], "parent_region_id": inner, "clone_cortical_mapping": true});
+    let (status, cloned) = call(address, "POST", "/v1/cortical_area/clone", Some(&clone));
+    println!("POST clone {status} {cloned}");
+    assert_eq!(status, 200);
+    let cloned = cloned["new_area_id"].as_str().unwrap().to_string();
+    assert_eq!((&geometry(address)[&cloned]["cortical_name"], &geometry(address)[&cloned]["parent_region_id"]), (&json!("B"), &json!(inner)));
+    clone["parent_region_id"] = json!(outer);
+    assert_eq!(call(address, "POST", "/v1/cortical_area/clone", Some(&clone)), (400, refusal(400, "parent_region_id is not the region of the source area, where the clone goes")));
+    assert_eq!(call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&json!({"cortical_id": cloned}))).0, 200);
+
+    // Changed. A blank title is no change
+    let (status, edited) = call(address, "PUT", "/v1/region/region", Some(&json!({"region_id": inner, "title": "Nested", "description": "Words", "coordinates_3d": [7, 8, 9]})));
+    assert_eq!((status, edited), (200, json!({"message": "Brain region updated", "region_id": inner})));
+    assert_eq!(call(address, "PUT", "/v1/region/region", Some(&json!({"region_id": inner, "title": " "}))).0, 200);
+    let (id, nested) = find("Nested");
+    assert_eq!((id, &nested["description"], &nested["coordinate_3d"]), (inner.clone(), &json!("Words"), &json!([7, 8, 9])));
+
+    // Moved: a region and an area at once, then only a position in the other form of the body
+    let (status, both) = call(address, "PUT", "/v1/region/relocate_members", Some(&json!({
+        &inner: {"parent_region_id": root, "coordinate_2d": [10, 11]},
+        &moved: {"parent_region_id": outer, "coordinate_2d": [12, 13]},
+    })));
+    println!("PUT relocate_members {status} {both}");
+    assert_eq!((status, &both["message"]), (200, &json!("Updated 2 objects")));
+    assert_eq!(parent_of(&inner), json!(root));
+    assert_eq!((&regions()[&inner]["coordinate_2d"], &regions()[&outer]["areas"]), (&json!([10, 11]), &json!([moved])));
+    let (status, position) = call(address, "PUT", "/v1/region/relocate_members", Some(&json!({"regions": {&inner: {"coordinate_3d": [1, 1, 1]}}})));
+    assert_eq!((status, position), (200, json!({"message": "Updated 1 objects", "region_ids": inner, "notices": [], "violations": []})));
+    assert_eq!((&regions()[&inner]["coordinate_3d"], parent_of(&inner)), (&json!([1, 1, 1]), json!(root)));
+
+    // What can't be done is refused, and nothing changes
+    let before = regions();
+    let unknown = "01890000-0000-7000-8000-000000000000";
+    for (method, path, body, wanted) in [
+        ("POST", "region", json!({"title": " ", "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "The title is blank")),
+        ("POST", "region", json!({"title": "X", "region_id": inner, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "There is a brain region with that region_id already")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": unknown, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "No brain region has the ID given as parent_region_id")),
+        ("POST", "region", json!({"title": "X", "parent_region_id": inner, "regions": [inner], "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]}), refusal(400, "A region would be inside itself")),
+        ("PUT", "region", json!({"region_id": unknown, "title": "X"}), refusal(400, "No brain region has that ID")),
+        ("PUT", "region", json!({"region_id": inner, "title": "X", "colour": "red"}), refusal(400, "The genome can't hold this yet: A field other than title, description, coordinate_2d, coordinate_3d, designated_inputs, designated_outputs, port_encoding and region_type")),
+        ("PUT", "relocate_members", json!({}), refusal(400, "Request cannot be empty")),
+        ("PUT", "relocate_members", json!({&inner: {}}), refusal(400, "An entry has none of parent_region_id, coordinate_2d and coordinate_3d")),
+        ("PUT", "relocate_members", json!({unknown: {"coordinate_2d": [0, 0]}}), refusal(400, "No brain region or cortical area has one of the IDs")),
+        ("PUT", "relocate_members", json!({&root: {"parent_region_id": inner}}), refusal(400, "The root region can't be moved or deleted")),
+        ("PUT", "relocate_members", json!({&moved: {"parent_region_id": root}}), refusal(400, &format!("Cortical area {moved} can't be in the root region. Move it to another region first, or delete the region with its members"))),
+        // Each is fine alone, but not both
+        ("PUT", "relocate_members", json!({&inner: {"parent_region_id": outer}, &outer: {"parent_region_id": inner}}), refusal(400, "A region would be inside itself")),
+        // The area would have to go to the root region
+        ("DELETE", "region", json!({"region_id": outer}), refusal(400, &format!("Cortical area {moved} can't be in the root region. Move it to another region first, or delete the region with its members"))),
+        ("DELETE", "region", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
+        ("DELETE", "region_and_members", json!({"region_id": root}), refusal(400, "The root region can't be moved or deleted")),
+        ("DELETE", "region_and_members", json!({"region_id": unknown}), refusal(404, "No brain region has that ID")),
+    ] {
+        let (status, error) = call(address, method, &format!("/v1/region/{path}"), Some(&body));
+        println!("{method} {path} {status} {error}");
+        let mut shown = error.clone();
+        shown.as_object_mut().map(|fields| fields.remove("error_data"));
+        assert_eq!((json!(status), &shown), (wanted["code"].clone(), &wanted), "{method} {path} {body}");
+        assert_eq!(regions(), before);
+    }
+    assert_bursting(address);
+
+    // Deleted: what was in it goes up one level
+    assert_eq!(call(address, "PUT", "/v1/region/relocate_members", Some(&json!({&inner: {"parent_region_id": outer}, &moved: {"parent_region_id": inner}}))).0, 200);
+    let (status, deleted) = call(address, "DELETE", "/v1/region/region", Some(&json!({"id": inner})));
+    assert_eq!((status, deleted), (200, json!({"message": "Brain region deleted", "region_id": inner})));
+    assert!(regions().get(&inner).is_none());
+    assert_eq!((&regions()[&outer]["areas"], &geometry(address)[&moved]["parent_region_id"]), (&json!([moved]), &json!(outer)));
+
+    // Deleted with everything in it, two levels deep
+    let (_, deep) = call(address, "POST", "/v1/region/region", Some(&json!({"title": "Deep", "parent_region_id": outer, "coordinate_2d": [0, 0], "coordinate_3d": [0, 0, 0]})));
+    let deep = deep["region_id"].as_str().unwrap().to_string();
+    let deep_area = area(&deep);
+    let (status, deleted) = call(address, "DELETE", "/v1/region/region_and_members", Some(&json!({"region_id": outer})));
+    println!("DELETE region_and_members {status} {deleted}");
+    assert_eq!((status, deleted), (200, json!({"message": "Brain region and its members deleted", "region_id": outer})));
+    for id in [&outer, &deep] {
+        assert!(regions().get(id).is_none());
+    }
+    for id in [&moved, &deep_area] {
+        assert!(geometry(address).get(id).is_none());
+    }
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// The lists and counts Studio and the MCP server read, and holding the bursts, in the shapes those programs read
+#[test]
+fn the_brain_is_listed_counted_and_held_over_http() {
+    let (mut brain, address) = start_server();
+    let connectome = |path: &str| {
+        let (status, body) = call(address, "GET", &format!("/v1/connectome/{path}"), None);
+        assert_eq!(status, 200, "{path}: {body}");
+        body
+    };
+    let unit = json!({"cortical_id": "omot", "cortical_type": "OPU", "device_count": 2, "coordinates_3d": [0, 0, 0], "data_type_configs_by_subunit": {"0": 5}});
+    let (status, made) = call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit));
+    assert_eq!(status, 200, "{made}");
+    let motor = made["cortical_id"].as_str().unwrap().to_string();
+
+    let areas = geometry(address);
+    let list = connectome("cortical_areas/list/detailed");
+    assert_eq!(list.as_object().unwrap().len(), areas.as_object().unwrap().len());
+    let (_, properties) = call(address, "POST", "/v1/cortical_area/cortical_area_properties", Some(&json!({"cortical_id": motor})));
+    assert_eq!(list[&motor], properties);
+    let types = connectome("cortical_area/list/types");
+    assert_eq!(types, json!({"mot": {"title": types["mot"]["title"], "cortical_ids": [motor], "group_ids": [0]}}));
+
+    // The list the Trainer draws its settings from, for every area and for one
+    let schema = |query: &str| call(address, "GET", &format!("/v1/cortical_area/parameter_schema{query}"), None);
+    let (status, every_area) = schema("");
+    assert_eq!(status, 200, "{every_area}");
+    let escaped = motor.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+    let (status, of_motor) = schema(&format!("?cortical_id={escaped}"));
+    assert_eq!(status, 200, "{of_motor}");
+    // Those of memory areas are not among those of a motor area
+    let keys_of = |schema: &Value, with_memory: bool| -> Vec<Value> {
+        schema["parameters"].as_array().unwrap().iter().filter(|parameter| with_memory || parameter["category"] != "Memory Tunables").map(|parameter| parameter["key"].clone()).collect()
+    };
+    assert_eq!(keys_of(&of_motor, true), keys_of(&every_area, false));
+    assert_eq!(keys_of(&every_area, true).len() - keys_of(&every_area, false).len(), 6);
+    let channels = of_motor["parameters"].as_array().unwrap().iter().find(|parameter| parameter["key"] == "dev_count").unwrap();
+    assert_eq!(channels["current_value"], 2);
+    println!("parameter_schema has {} bytes", every_area.to_string().len());
+    assert_eq!(schema("?cortical_id=Y19fX19fX18%3D").0, 400);
+
+    let voxels: u64 = areas.as_object().unwrap().values().map(|area| area["cortical_dimensions"].as_array().unwrap().iter().map(|side| side.as_u64().unwrap()).product::<u64>()).sum();
+    let stats = connectome("stats");
+    assert_eq!(stats, json!({"neuron_count": voxels, "cortical_area_count": areas.as_object().unwrap().len()}));
+    assert!(connectome("synapse_count").as_i64().unwrap() > 0);
+    let (_, pairs) = call(address, "GET", "/v1/cortical_mapping/mapping_list", None);
+    let mapped: usize = connectome("properties/mappings").as_object().unwrap().values().map(|to| to.as_array().unwrap().len()).sum();
+    assert_eq!(mapped, pairs.as_array().unwrap().len());
+
+    // Studio takes any answer to this one as a sign that FEAGI is alive
+    let version = json!(env!("CARGO_PKG_VERSION"));
+    assert_eq!(call(address, "GET", "/v1/system/version", None), (200, json!(version)));
+    assert_eq!(call(address, "GET", "/v1/system/versions", None), (200, json!({"feagi": version})));
+
+    for (hold, held, resume, resumed) in [
+        ("hold", None, "resume", None),
+        ("control", Some(json!({"action": "pause"})), "control", Some(json!({"action": "resume"}))),
+        ("stop", None, "start", None),
+    ] {
+        let (status, answer) = call(address, "POST", &format!("/v1/burst_engine/{hold}"), held.as_ref());
+        println!("POST {hold} {status} {answer}");
+        assert_eq!(status, 200);
+        let count = burst_count(address);
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(burst_count(address), count);
+        let (status, answer) = call(address, "POST", &format!("/v1/burst_engine/{resume}"), resumed.as_ref());
+        println!("POST {resume} {status} {answer}");
+        assert_eq!(status, 200);
+        assert_bursting(address);
+    }
+    assert_eq!(call(address, "POST", "/v1/burst_engine/control", Some(&json!({"action": "other"}))).0, 400);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// The health check gives the numbers of the running brain, the same as the calls that list them, and follows every edit
+#[test]
+fn the_health_check_gives_the_real_numbers_and_follows_edits() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let started_after = milliseconds_since_1970();
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let health = || {
+        let (status, body) = call(address, "GET", "/v1/system/health_check", None);
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+
+    // Until the genome is loaded nothing is made up
+    let start = Instant::now();
+    let first = loop {
+        let body = health();
+        if body["genome_state"] == "loaded" && body["burst_engine"] == json!(true) {
+            break body;
+        }
+        if body["genome_state"] == "loading" {
+            assert_eq!((&body["genome_loading"], &body["brain_readiness"], &body["cortical_area_count"]), (&json!(true), &json!(false), &json!(null)));
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the brain never got ready: {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    println!("GET health_check {first}");
+    assert_eq!((&first["genome_availability"], &first["brain_readiness"], &first["genome_loading"]), (&json!(true), &json!(true), &json!(false)));
+    let session = first["feagi_session"].as_u64().unwrap();
+    assert!((started_after..=milliseconds_since_1970()).contains(&session));
+    let loaded_at = first["genome_timestamp"].as_u64().unwrap();
+    assert!((started_after / 1000..=milliseconds_since_1970() / 1000).contains(&loaded_at));
+    assert!(session / 1000 <= loaded_at);
+    assert!((first["simulation_timestep"].as_f64().unwrap() - 0.001).abs() < 1e-9);
+    let (_, members) = call(address, "GET", "/v1/region/regions_members", None);
+    let root = first["brain_regions_root"].as_str().unwrap();
+    assert!(members.to_string().contains(root) && root != region, "{members}");
+
+    let assert_agrees_with_lists = |body: &Value| {
+        let (_, stats) = call(address, "GET", "/v1/connectome/stats", None);
+        let (_, synapses) = call(address, "GET", "/v1/connectome/synapse_count", None);
+        assert_eq!((&body["neuron_count"], &body["cortical_area_count"]), (&stats["neuron_count"], &stats["cortical_area_count"]));
+        assert_eq!(body["synapse_count"], synapses);
+    };
+    assert_agrees_with_lists(&first);
+    assert!(first["synapse_count"].as_i64().unwrap() > 0);
+
+    // The check right after an edit has it already
+    let create = json!({"cortical_name": "Counted", "cortical_dimensions": [2, 3, 4], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+    let (status, created) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&create));
+    assert_eq!(status, 200, "{created}");
+    let after = health();
+    assert_eq!(after["cortical_area_count"].as_i64().unwrap(), first["cortical_area_count"].as_i64().unwrap() + 1);
+    assert_eq!(after["neuron_count"].as_i64().unwrap(), first["neuron_count"].as_i64().unwrap() + 24);
+    assert_agrees_with_lists(&after);
+    let (status, rate) = call(address, "POST", "/v1/burst_engine/simulation_timestep", Some(&json!({"simulation_timestep": 0.02})));
+    assert_eq!(status, 200, "{rate}");
+    assert!((health()["simulation_timestep"].as_f64().unwrap() - 0.02).abs() < 1e-9);
+
+    // Paused, the engine is still alive and the brain ready
+    assert_eq!(call(address, "POST", "/v1/burst_engine/hold", None).0, 200);
+    let paused = health();
+    assert_eq!((&paused["burst_engine"], &paused["brain_readiness"]), (&json!(true), &json!(true)));
+    assert_eq!((&paused["feagi_session"], &paused["genome_num"], &paused["genome_timestamp"]), (&first["feagi_session"], &first["genome_num"], &first["genome_timestamp"]));
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// The essentials genome with one more region: an area that is an input port of it, one that is an output port, and a memory area that is
+/// an input port, in this order
+fn genome_with_ported_areas() -> (GenomeStorageLite<FIQ>, [String; 3]) {
+    let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap());
+    let root = *builder.get_root_region_id();
+    let named = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
+    let region = builder.add_brain_region(named("Ported"), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let mut interconnect = |name: &str| {
+        let mut generator = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
+            FIQ,
+            <CSTProcessingInterconnect as CorticalSubType>::NeuronLayoutDefault<FIQ>,
+        >();
+        generator.neuron_layout = NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([2, 2, 1, 1]));
+        let neurogenesis = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTProcessingInterconnect>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<FIQ>>(generator);
+        let spawning = CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ());
+        builder.add_cortical_area_with_spawning_request(named(name), Default::default(), region, spawning).unwrap()
+    };
+    let (fed, feeding) = (interconnect("Fed"), interconnect("Feeding"));
+    let memory_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(());
+    let memory = builder.add_cortical_area_with_spawning_request(named("memory"), Default::default(), region, memory_request).unwrap();
+    builder.set_region_ports(region, RegionPorts::new(vec![fed, memory], vec![feeding], Vec::new())).unwrap();
+    let ids = [fed, feeding, memory].map(|id| id.to_base_64().to_string());
+    (builder.export_as_storage_genome_lite(), ids)
+}
+
+/// Programs ask for the unit they need each time they start, at the size they need. An area of another size is resized and its
+/// connections are made again, unless memories would be forgotten
+#[test]
+fn asking_for_a_unit_that_exists_resizes_it_and_remakes_its_connections() {
+    // The areas the units connect to are in the genome, as they are connected across the edge of their region, so have to be its ports
+    let (genome, [fed, feeding, memory_area]) = genome_with_ported_areas();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    assert_bursting(address);
+
+    for (key, cortical_type) in [("imis", "IPU"), ("omis", "OPU")] {
+        let ask = |devices: u32, size: [u32; 3]| {
+            let unit = json!({
+                "cortical_id": key, "cortical_type": cortical_type, "group_id": 0, "device_count": devices, "coordinates_3d": [0, 0, 0],
+                "per_device_dimensions": size, "data_type_configs_by_subunit": {"0": 10},
+            });
+            call(address, "POST", "/v1/cortical_area/cortical_area", Some(&unit))
+        };
+        let (status, made) = ask(1, [4, 1, 10]);
+        assert_eq!(status, 200, "{made}");
+        let id = made["cortical_id"].as_str().unwrap();
+        let (from, to) = if cortical_type == "IPU" { (id, fed.as_str()) } else { (feeding.as_str(), id) };
+        let rule = json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+        let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rule});
+        let (status, mapped) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
+        assert_eq!((status, &mapped["synapse_count"]), (200, &json!(160)), "{mapped}");
+
+        let state = || {
+            let (_, synapses) = call(address, "GET", "/v1/connectome/synapse_count", None);
+            let (_, areas) = call(address, "GET", "/v1/connectome/cortical_areas/list/detailed", None);
+            (synapses, areas)
+        };
+        // The connection is 4 synapses for each neuron of the unit area
+        let synapses = || state().0.as_u64().unwrap();
+        let unit_area = || {
+            let areas = state().1;
+            areas[id].clone()
+        };
+        let others = synapses() - 160;
+        let name = unit_area()["cortical_name"].clone();
+        // The last one is as large as the first was, but split among two devices
+        for (devices, per_device, size) in [(1, [2, 1, 5], [2, 1, 5]), (1, [8, 1, 10], [8, 1, 10]), (2, [2, 1, 10], [4, 1, 10])] {
+            let (status, resized) = ask(devices, per_device);
+            println!("POST {key} of another size {status} {resized}");
+            let wanted = json!({"message": "Created 0 cortical areas, resized 1", "cortical_id": id, "cortical_ids": id, "unit_count": 1, "areas": []});
+            assert_eq!((status, resized), (200, wanted));
+            assert_eq!(synapses() - others, u64::from(size.iter().product::<u32>()) * 4);
+            let area = unit_area();
+            assert_eq!((&area["cortical_dimensions"], &area["dev_count"], &area["cortical_name"]), (&json!(size), &json!(devices), &name), "{area}");
+        }
+        let before = state();
+        let (status, again) = ask(2, [2, 1, 10]);
+        println!("POST {key} again {status} {again}");
+        assert_eq!(
+            (status, again),
+            (200, json!({"message": "Created 0 cortical areas", "cortical_id": "", "cortical_ids": "", "unit_count": 0, "areas": []})),
+        );
+        assert_eq!(state(), before);
+
+        // A unit area a memory area learns from is not resized, as the memories would be forgotten
+        if cortical_type == "IPU" {
+            let rule = json!([{"morphology_id": "episodic_memory", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+            let mapping = json!({"src_cortical_area": id, "dst_cortical_area": memory_area, "mapping_string": rule});
+            let (status, mapped) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
+            assert_eq!(status, 200, "{mapped}");
+            let before = state();
+            let (status, refused) = ask(1, [2, 1, 5]);
+            println!("POST {key} with memories {status} {refused}");
+            let message = refused["message"].as_str().unwrap_or_default();
+            assert_eq!(status, 400, "{refused}");
+            assert!(message.contains(id.trim_matches('"')) && message.contains("Memory areas would forget all their memories"), "{refused}");
+            assert_eq!(state(), before);
+        }
+    }
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+const CHANGE_HASHES: [&str; 5] = ["brain_regions_hash", "cortical_areas_hash", "brain_geometry_hash", "morphologies_hash", "cortical_mappings_hash"];
+
+/// The hashes of the health check say which part of the genome an edit changed, so that other programs read it again. Nothing else
+/// changes them
+#[test]
+fn the_health_check_says_which_part_of_the_genome_changed() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    let hashes = || {
+        let (_, body) = call(address, "GET", "/v1/system/health_check", None);
+        CHANGE_HASHES.map(|name| body[name].as_u64())
+    };
+    let start = Instant::now();
+    while hashes().contains(&None) {
+        assert!(start.elapsed() < Duration::from_secs(60), "the brain never got ready");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = hashes();
+    // Exact as a 64 bit floating point number, and never the 0 that means not known
+    assert!(first.iter().flatten().all(|hash| (1..1 << 53).contains(hash)), "{first:?}");
+    let mut before = first;
+    let mut changes = |what: &str, method: &str, path: &str, body: Value, wanted: &[&str]| {
+        let (status, reply) = call(address, method, path, Some(&body));
+        assert_eq!(status, 200, "{what}: {reply}");
+        let after = hashes();
+        let changed: Vec<&str> = (0..CHANGE_HASHES.len()).filter(|&index| before[index] != after[index]).map(|index| CHANGE_HASHES[index]).collect();
+        assert_eq!(changed, wanted, "{what}");
+        before = after;
+        reply
+    };
+
+    let create = json!({"cortical_name": "Watched", "cortical_dimensions": [2, 3, 4], "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+    let created = changes("a new area", "POST", "/v1/cortical_area/custom_cortical_area", create, &["brain_regions_hash", "cortical_areas_hash", "brain_geometry_hash"]);
+    let id = created["cortical_id"].as_str().unwrap().to_string();
+    let area = |changes: Value| {
+        let mut body = changes;
+        body["cortical_id"] = json!(id);
+        body
+    };
+    let path = "/v1/cortical_area/cortical_area";
+    changes("a name", "PUT", path, area(json!({"cortical_name": "Renamed"})), &["cortical_areas_hash"]);
+    changes("the same name", "PUT", path, area(json!({"cortical_name": "Renamed"})), &[]);
+    changes("a threshold", "PUT", path, area(json!({"neuron_fire_threshold": 2.5})), &["cortical_areas_hash"]);
+    changes("a position", "PUT", path, area(json!({"coordinates_3d": [7, 8, 9]})), &["brain_geometry_hash"]);
+    changes("a size", "PUT", path, area(json!({"cortical_dimensions": [3, 3, 3]})), &["brain_geometry_hash"]);
+    let rule = json!([{"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+    let mapping = |rules: Value| json!({"src_cortical_area": id, "dst_cortical_area": id, "mapping_string": rules});
+    changes("a mapping", "PUT", "/v1/cortical_mapping/mapping_properties", mapping(rule), &["cortical_mappings_hash"]);
+    changes("no mapping", "PUT", "/v1/cortical_mapping/mapping_properties", mapping(json!([])), &["cortical_mappings_hash"]);
+    let morphology = json!({"morphology_name": "Next", "morphology_type": "vectors", "morphology_parameters": {"vectors": [[1, 0, 0]]}});
+    changes("a morphology", "POST", "/v1/morphology/morphology", morphology, &["morphologies_hash"]);
+    changes("a region", "PUT", "/v1/region/region", json!({"region_id": region, "title": "Renamed"}), &["brain_regions_hash"]);
+    changes("a rate", "POST", "/v1/burst_engine/simulation_timestep", json!({"simulation_timestep": 0.002}), &[]);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+fn milliseconds_since_1970() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+/// Stopping learning, giving weights back their start and the counts of a memory area, with the paths and the keys of the old interface
+#[test]
+fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http() {
+    let (mut brain, address) = start_server();
+    let region = call(address, "GET", "/v1/region/regions_members", None).1.as_object().unwrap().iter().find(|(_, region)| !region["parent_region_id"].is_null()).map(|(id, _)| id.clone()).unwrap();
+    let create = |body: Value| {
+        let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&body));
+        assert_eq!(status, 200, "{made}");
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let from = create(json!({"cortical_name": "From", "cortical_dimensions": [2, 1, 1], "coordinates_3d": [0, 0, 0], "brain_region_id": region}));
+    let to = create(json!({"cortical_name": "To", "cortical_dimensions": [3, 1, 1], "coordinates_3d": [9, 0, 0], "brain_region_id": region}));
+    let memory = create(json!({"cortical_name": "Memory", "cortical_dimensions": [1, 1, 1], "coordinates_3d": [0, 9, 0], "brain_region_id": region, "sub_group_id": "MEMORY"}));
+    let rule = json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 4.0, "plasticity_flag": true, "plasticity_constant": 1.0,
+        "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "plasticity_window": 3, "synaptic_delay_bursts": 1});
+    let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": [rule]});
+    let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping));
+    assert_eq!(status, 200, "{body}");
+
+    // IDs in a query, with the characters of base 64 that a URL can't hold as they are
+    let query = |id: &str| id.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+    let frozen = json!({"src_cortical_area": from, "dst_cortical_area": to, "frozen": true});
+    assert_eq!(call(address, "PUT", "/v1/cortical_mapping/plasticity_frozen", Some(&frozen)), (200, frozen.clone()));
+    let path = format!("/v1/cortical_mapping/plasticity_frozen?src_cortical_area={}&dst_cortical_area={}", query(&from), query(&to));
+    assert_eq!(call(address, "GET", &path, None), (200, frozen));
+    let area_frozen = json!({"cortical_area": memory, "frozen": true});
+    assert_eq!(call(address, "PUT", "/v1/cortical_area/learning_frozen", Some(&area_frozen)), (200, area_frozen));
+    assert_eq!(call(address, "GET", "/v1/connectome/learning_frozen", None), (200, json!({"memory_areas": [memory], "mappings": [[from, to]]})));
+
+    let (status, reset) = call(address, "PUT", "/v1/cortical_mapping/reset_weights", Some(&json!({"src_cortical_area": from, "dst_cortical_area": to})));
+    assert_eq!((status, reset), (200, json!({"src_cortical_area": from, "dst_cortical_area": to, "synapses_reset": 6, "weight": 4.0})));
+    let (status, reset) = call(address, "PUT", "/v1/cortical_area/reset_weights", Some(&json!({"area_list": [to]})));
+    assert_eq!((status, reset), (200, json!({"results": [{"cortical_id": to, "mappings_reset": 1, "synapses_reset": 6}]})));
+
+    let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}&page=0&page_size=20", query(&memory)), None);
+    assert_eq!((status, &detail["total_memory_neuron_ids"], &detail["page_size"]), (200, &json!(0), &json!(20)), "{detail}");
+    let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}", query(&memory)), None);
+    assert_eq!((status, &detail["page_size"], &detail["memories"]), (200, &json!(20), &json!([])), "{detail}");
+    let (status, refused) = call(address, "GET", &format!("/v1/connectome/memory_neuron?cortical_id={}&number=1", query(&memory)), None);
+    assert!(status != 200 && refused["message"] == json!("The area has not formed a memory with that number"), "{status} {refused}");
+
+    // A connection that the memory area makes itself: added, changed and deleted
+    let mut learned = json!({"src_cortical_area": memory, "dst_cortical_area": to, "mapping_string": [{"morphology_id": "associative_memory",
+        "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": true, "plasticity_constant": 1.0,
+        "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "plasticity_window": 3, "synaptic_delay_bursts": 1}]});
+    for (window, mode) in [(3, "rebuilt"), (6, "in_place")] {
+        learned["mapping_string"][0]["plasticity_window"] = json!(window);
+        let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned));
+        assert_eq!((status, &body["apply_mode"]), (200, &json!(mode)), "{body}");
+        let (_, map) = call(address, "GET", "/v1/cortical_area/cortical_map_detailed", None);
+        assert_eq!(map[&memory][&to][0]["plasticity_window"], json!(window), "{map}");
+    }
+    learned["mapping_string"][0]["plasticity_flag"] = json!(false);
+    let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned));
+    assert_eq!((status, body), (400, refusal(400, "plasticity_flag must be true for the rule associative_memory. To stop its learning, use plasticity_frozen")));
+    learned["mapping_string"] = json!([]);
+    assert_eq!(call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&learned)).0, 200);
+    assert!(call(address, "GET", "/v1/cortical_area/cortical_map_detailed", None).1[&memory].is_null());
+
+    // A source of the memory area is only resized with a go, and the refusal says what would be forgotten
+    let input = json!({"src_cortical_area": from, "dst_cortical_area": memory, "mapping_string": [{"morphology_id": "episodic_memory", "morphology_scalar": [1, 1, 1],
+        "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false, "plasticity_constant": 1.0, "ltp_multiplier": 1.0, "ltd_multiplier": 1.0, "synaptic_delay_bursts": 1}]});
+    let (status, body) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&input));
+    assert_eq!(status, 200, "{body}");
+    let mut resize = json!({"cortical_id": from, "cortical_dimensions": [4, 1, 1]});
+    let (status, refused) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&resize));
+    assert_eq!((status, &refused["message"]), (400, &json!("Memory areas would forget all their memories: 1 listed, 0 more. Ask again with forget_memories to go on")), "{refused}");
+    let listed = &refused["error_data"]["ResizeForgetsMemories"]["memory_areas"];
+    assert_eq!((&listed[0]["cortical_id"], &listed[0]["memories"]), (&json!(memory), &json!(0)), "{refused}");
+    resize["forget_memories"] = json!(true);
+    let (status, body) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&resize));
+    assert_eq!((status, &body["resized_twins"], &body["forgotten_memories"]), (200, &json!([body["resized_twins"][0]]), &json!([{"cortical_id": memory, "memories": 0}])), "{body}");
+    assert_visualization_follows_areas(address);
+    assert_bursting(address);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// Programs written for the old core name its connectivity rules. A name stands for the built in rule that connects as the old
+/// one did, and between sizes where the old one paired other voxels it is refused
+#[test]
+fn the_old_names_of_the_connectivity_rules_are_taken() {
+    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap()).export_as_storage_genome_lite();
+    let region = genome.get_inner_brain_regions().keys().next().unwrap().to_uuid_string();
+    let address = free_address();
+    let mut zenoh = ZenohConfigurationBuilder::new();
+    zenoh.set_ws_server_bind(free_address());
+    let builder = DesignerBrainServerWorkerBuilder {
+        rest_server_socket: address,
+        rest_web_page_access: WebPageAccess::default(),
+        zenoh_configuration: zenoh.build().unwrap(),
+        initial_genome: GenomeStorageLiteOrFull::Lite(genome),
+        run_seed: 0,
+    };
+    let mut brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
+    assert_bursting(address);
+
+    let area = |name: &str, size: [u32; 3]| {
+        let custom = json!({"cortical_name": name, "cortical_dimensions": size, "coordinates_3d": [1, 2, 3], "brain_region_id": region});
+        let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&custom));
+        assert_eq!(status, 200, "{made}");
+        made["cortical_id"].as_str().unwrap().to_string()
+    };
+    let (from, to, smaller) = (area("from", [32, 2, 1]), area("to", [32, 2, 1]), area("smaller", [14, 2, 1]));
+    // The request as the old core takes it
+    let map = |to: &str, name: &str| {
+        let rule = json!([{"morphology_id": name, "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false}]);
+        let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rule});
+        call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping))
+    };
+
+    for name in ["sweeper", "first_to_last", "last_to_first", "rotator_z", "tile", "transpose_yz", "projector"] {
+        let (status, mapped) = map(&to, name);
+        assert_eq!(status, 200, "{name} {mapped}");
+    }
+    assert_eq!(map(&to, "projector").1["synapse_count"], json!(64));
+    let pair = json!({"src_cortical_area": from, "dst_cortical_area": to});
+    let (_, read) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&pair));
+    assert_eq!(read[0]["morphology_id"], json!("Projector"), "{read}");
+
+    let named = json!({"morphology_name": "projector"});
+    let (status, properties) = call(address, "POST", "/v1/morphology/morphology_properties", Some(&named));
+    assert_eq!((status, &properties["morphology_name"]), (200, &json!("projector")), "{properties}");
+    let (status, usage) = call(address, "POST", "/v1/morphology/morphology_usage", Some(&named));
+    assert_eq!((status, usage), (200, json!([[from, to]])));
+
+    // Between 32 and 14 the old projector paired other voxels, and these have no built in rule
+    let before = call(address, "GET", "/v1/connectome/synapse_count", None);
+    for (to, name) in [(&smaller, "projector"), (&to, "block_to_block"), (&to, "randomizer"), (&to, "all_to_0-0-0")] {
+        assert_eq!(map(to, name), (400, refusal(400, "The mapping rules are invalid")), "{name}");
+    }
+    assert_eq!(call(address, "GET", "/v1/connectome/synapse_count", None), before);
+    // Under its own name the rule of the new core connects any sizes
+    assert_eq!(map(&smaller, "Projector").0, 200);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}

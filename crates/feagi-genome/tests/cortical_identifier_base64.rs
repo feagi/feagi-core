@@ -1,6 +1,6 @@
 use core::str::FromStr;
 use feagi_basis::feagi_id::base_64::FeagiIDBase64Error;
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifierBase64, CorticalIdentifierParseError};
+use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64, CorticalIdentifierParseError};
 
 #[test]
 fn text_of_another_length_is_rejected() {
@@ -29,12 +29,18 @@ fn text_that_is_not_canonical_base64_of_8_bytes_is_rejected() {
 }
 
 #[test]
-fn text_of_an_invalid_identifier_is_rejected() {
+fn the_legacy_id_of_power_is_read_and_written_back() {
     // The legacy ID "___power"
-    assert!(matches!(
-        CorticalIdentifierBase64::from_str("X19fcG93ZXI="),
-        Err(FeagiIDBase64Error::Id(CorticalIdentifierParseError::InvalidCorticalType(95)))
-    ));
+    let text = "X19fcG93ZXI=";
+    let id = CorticalIdentifierBase64::from_str(text).expect("the ID of power can be read");
+    let identifier = CorticalIdentifier::from(id.clone());
+    assert_eq!(identifier.to_base_64().as_str(), text);
+    assert_eq!(identifier.to_bytes(), *b"___power");
+    assert_eq!(CorticalIdentifier::try_from_bytes(*b"___power").unwrap(), identifier);
+}
+
+#[test]
+fn text_of_an_invalid_identifier_is_rejected() {
     // [4, 0, 0, 0, 0, 0, 0, 0], as there is no cortical type 4
     assert!(matches!(
         CorticalIdentifierBase64::from_str("BAAAAAAAAAA="),

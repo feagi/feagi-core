@@ -1,0 +1,5 @@
+# The Rust version the new core is built with. It matches `rust-version` in Cargo.toml and
+# RUST_VERSION in .github/workflows/ci.yml. Change all three together.
+[toolchain]
+channel = "1.99"
+components = ["clippy", "rustfmt"]

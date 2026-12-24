@@ -37,13 +37,63 @@ serde = {workspace = true, features = ["alloc", "std"]} # Required by FeagiError
 heapless = {workspace = true, default-features = false, features = ["serde", "alloc"]}
 half = {workspace = true, default-features = false, features = ["serde", "alloc", "std"]}
 thiserror = {workspace = true, features = ["std"]}
+libm = {workspace = true, default-features = false}
 rayon = { workspace = true, default-features = false, optional = true}
 
 [dev-dependencies] # TODO move to workspace?
 criterion = { version = "0.8.2", features = ["html_reports"] }
 pollster = "1.0.3"
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
+# The memory tests step areas in parallel
+rayon = { workspace = true }
 
 [[bench]]
 name = "power_to_feagi_legacy_1m"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
+name = "memory_areas"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[test]]
+name = "input_sums"
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[test]]
+name = "chance_to_fire"
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[test]]
+name = "neuron_io"
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
+name = "synapse_shapes"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[test]]
+name = "modulator_dynamics"
+required-features = ["rayon"]
+
+[[test]]
+name = "modulator_recordings"
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
+name = "modulator_cost"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
+name = "kept_charges"
+harness = false
+required-features = ["rayon", "allow-reshape-edits"]
+
+[[bench]]
+name = "learned_links"
 harness = false
 required-features = ["rayon", "allow-reshape-edits"]

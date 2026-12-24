@@ -1,8 +1,15 @@
 use crate::basis::brain_region::BrainRegionID;
 use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
+use crate::basis::modulator::ModulatorID;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_io_units::UnitArea;
+use crate::data::containers::GenomeObjectCoordinate3D;
 
 /// A cortical area as held by a genome. `NeurogenesisTag` selects what form of neurogenesis it
 /// holds: the generator, the storage, or either
@@ -15,6 +22,16 @@ where
     pub(crate) positioning: GenomeObjectPositioning,
     pub(crate) parent_region: BrainRegionID,
     pub(crate) neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
+    /// What a sensor or motor area is for. None for any other area
+    pub(crate) unit_area: Option<UnitArea>,
+    /// The leak besides the leak share of the neuron model. None for an area that has only its share
+    pub(crate) leak: Option<LeakRegulationSettings>,
+    /// The modulators that act on it, in the order their effects are combined
+    pub(crate) modulators: Vec<ModulatorID>,
+    /// Whether visualizers draw it
+    pub(crate) visible: bool,
+    /// Free text of whoever made it, kept and given back. None for none
+    pub(crate) sub_group: Option<String>,
     _p: core::marker::PhantomData<FIQ>,
 }
 
@@ -28,14 +45,71 @@ where
         positioning: GenomeObjectPositioning,
         parent_id: BrainRegionID,
         neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
+        unit_area: Option<UnitArea>,
+        leak: Option<LeakRegulationSettings>,
+        modulators: Vec<ModulatorID>,
     ) -> Self {
         Self {
             metadata,
             positioning,
             parent_region: parent_id,
             neurogenesis,
+            unit_area,
+            leak,
+            modulators,
+            visible: true,
+            sub_group: None,
             _p: Default::default()
         }
+    }
+
+    /// What this area is for, if it is an area of a sensor or motor unit
+    pub fn get_unit_area(&self) -> Option<UnitArea> {
+        self.unit_area
+    }
+
+    /// The leak besides the leak share of the neuron model, if the area has one
+    pub fn get_leak(&self) -> Option<LeakRegulationSettings> {
+        self.leak
+    }
+
+    /// The area that plays back what a memory area saw in this one: with the settings and the layout of this area, named
+    /// `<name of this area>_twin` (spaces as `_`), to its right with a gap of a quarter of its width, in the same region, or in
+    /// that of the memory area if this one is in the root region. None for an area without voxels
+    pub(crate) fn new_replay_twin(
+        &self,
+        root_region: BrainRegionID,
+        memory_region: BrainRegionID,
+    ) -> Option<CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>> {
+        let CorticalLayoutContextEnum::Voxel(dimensions) = self.neurogenesis.get_layout_cortical_context::<FIQ>() else { return None };
+        let width = dimensions.as_slice()[0].quant_to_usize() as i64;
+        let [x, y, z] = self.positioning.position_3d.as_slice() else { return None };
+        let mut positioning = self.positioning;
+        positioning.position_3d = GenomeObjectCoordinate3D::new_from_array([x.saturating_add(width + (width + 3) / 4), *y, *z]);
+        Some(CorticalAreaContainer::new(
+            GenomeObjectMetadata::new(format!("{}_twin", self.metadata.name.replace(' ', "_")), String::new()),
+            positioning,
+            if self.parent_region == root_region { memory_region } else { self.parent_region },
+            self.neurogenesis.copy_neurogenesis_as_generator::<FIQ>(),
+            None,
+            self.leak,
+            Vec::new(),
+        ))
+    }
+
+    /// Whether visualizers draw it
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Its sub group, if it has one
+    pub fn get_sub_group(&self) -> Option<&str> {
+        self.sub_group.as_deref()
+    }
+
+    /// The modulators that act on it, in the order their effects are combined
+    pub fn get_modulators(&self) -> &[ModulatorID] {
+        &self.modulators
     }
 }
 
@@ -51,6 +125,11 @@ where
             .field("positioning", &self.positioning)
             .field("parent_region", &self.parent_region)
             .field("neurogenesis", &self.neurogenesis)
+            .field("unit_area", &self.unit_area)
+            .field("leak", &self.leak)
+            .field("modulators", &self.modulators)
+            .field("visible", &self.visible)
+            .field("sub_group", &self.sub_group)
             .finish()
     }
 }

@@ -9,7 +9,11 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRule
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
-#[derive(Debug)]
+/// What defines a synaptogenesis generator apart from its connectivity rule mapper: the axon bundle
+/// level data. This is what a genome file holds for a mapping entry, as the mapper is rebuilt from
+/// the rule and the two layouts
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub struct VoxelToVoxelSynaptogenesisGeneratorParameters<SM>
 where
     SM: SynapseV2VModelDefinition,
@@ -46,6 +50,29 @@ where
             parameters,
             _p: Default::default(),
         }
+    }
+}
+
+impl<FIQ, SM> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
+where
+    FIQ: FeagiIndexQuantization,
+    SM: SynapseV2VModelDefinition,
+{
+    /// Copies out the parameters, leaving the connectivity rule mapper behind. Rebuilt with
+    /// [`Self::new`] and a mapper
+    pub fn copy_parameters(&self) -> VoxelToVoxelSynaptogenesisGeneratorParameters<SM> {
+        self.parameters.clone()
+    }
+}
+
+impl<FIQ, SM> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>
+where
+    FIQ: FeagiIndexQuantization,
+    SM: SynapseV2VModelDefinition,
+{
+    /// Copies out the properties of the axon bundle, which is all a genome says about it
+    pub fn copy_properties(&self) -> SM::AxonBundleDataProperties {
+        self.parameters.axon_bundle_properties.clone()
     }
 }
 
@@ -89,7 +116,7 @@ where
         let source_layout = self.connectivity_rule_generator.source_layout();
         let destination_layout = self.connectivity_rule_generator.destination_layout();
         let internal = <SM::SynapseInternalGeneration<FIQ> as VoxelToVoxelSynapseInternalGeneration<FIQ, SM>>
-            ::generate_synapse_internal(synapse_mapping, source_layout, destination_layout);
+            ::generate_synapse_internal(synapse_mapping, source_layout, destination_layout, &self.parameters.axon_bundle_properties);
         let scratch = <SM::SynapseScratchGeneration<FIQ> as VoxelToVoxelSynapseScratchGeneration<FIQ, SM>>
             ::generate_synapse_scratch(synapse_mapping, source_layout, destination_layout);
         let variance = <SM::SynapseVarianceGeneration<FIQ> as VoxelToVoxelSynapseVarianceGeneration<FIQ, SM>>

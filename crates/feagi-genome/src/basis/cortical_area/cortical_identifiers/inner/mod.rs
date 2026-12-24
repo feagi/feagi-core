@@ -1,5 +1,6 @@
 pub mod inner_random;
 pub mod inner_definitive;
+pub mod inner_core_signal;
 
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIDType, CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
 use crate::basis::cortical_area::CorticalSubType;

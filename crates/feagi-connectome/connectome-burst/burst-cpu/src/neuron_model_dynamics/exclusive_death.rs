@@ -1,7 +1,10 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::shared_structs::NeuronRandom;
+use connectome_basis::modulation::FiringFactors;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
 use connectome_basis::neuron_models::neuron_models::exclusive_death::NMExclusiveDeathTrait;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
@@ -11,6 +14,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ
 for CPUParallelNeuronDynamics<FIQ, NMExclusiveDeathQuantKind> where NM: NMExclusiveDeathTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
+        _firing_factors: FiringFactors,
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
@@ -29,6 +33,8 @@ for CPUParallelNeuronDynamics<FIQ, NMExclusiveDeathQuantKind> where NM: NMExclus
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,
+        _spike_train: SpikeTrain<'_>,
+        _random: NeuronRandom,
     ) -> bool {
         // Death type is in a sense a motor in that it outputs, albiet a special channel
         false // TODO a bit better

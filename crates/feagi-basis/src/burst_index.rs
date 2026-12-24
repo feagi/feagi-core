@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Defines the burst index, the current "tick" that the burst engine is on. u16 only but
-/// has a range of 16k as it starts from 16k and goes to 32k before looping for optimization and
+/// has a range of 32k as it starts from 32k and goes to 65k before looping for optimization and
 /// rollover reasons
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Hash, Eq)]
 pub struct BurstIndex(u16);
@@ -35,8 +35,8 @@ impl Default for BurstIndex {
 
 /// Defines some delta (number of bursts) since some event. Used more commonly in models directly
 /// since we care about the time since something, not timestamps. Dependent on comparing 2
-/// 'BurstIndex's. The effective range is 1 (happened previous burst) to 16k, as the interval of
-/// `BurstIndex` is also 16k. A value of 0 indicates the current burst
+/// 'BurstIndex's. The effective range is 1 (happened previous burst) to 32k, as the interval of
+/// `BurstIndex` is also 32k. A value of 0 indicates the current burst
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Hash, Eq, Default)]
 pub struct BurstDelta(u16);
 

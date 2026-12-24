@@ -1,5 +1,7 @@
 //! Common data types and generic structs used around FEAGI.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
 pub extern crate feagi_basis_proc_common;
 
 #[cfg(feature = "alloc")]
@@ -89,6 +91,7 @@ pub mod misc;
 pub mod neurons;
 pub mod voxels;
 pub mod feagi_id;
+pub mod observability;
 pub mod target_frequency;
 // TODO future UI work, may need its own crate? or maybe not
 //pub mod ui_parameters;

@@ -3,10 +3,12 @@
 
 use crate::timing::std_impls::NPUTimings;
 use crate::worker_commands::{ConnectomeRequester, ConnectomeResponder, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-use burst_basis::connectome_editing::ConnectomeEditError;
+use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditTimeBudget};
 use burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationSupport};
 use burst_basis::burst_engine::BurstEngine;
+use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopNeuronIo};
+use crate::npu_workers::neuron_io_stage::NeuronIoStage;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
@@ -47,6 +49,8 @@ pub struct NeuronProcessorSingleEngineWorkerBuilder<
     pub initial_visualization_frequency: TargetFrequency,
     /// What the burst engine is initialized from
     pub engine_init_parameters: Engine::InitParameters,
+    /// Where input from outside of the brain comes from and where firing goes, if bodies can be connected
+    pub neuron_io: Option<BurstLoopNeuronIo<FIQ>>,
 }
 
 // This is STD thread only for the time being
@@ -54,7 +58,7 @@ impl<FIQ, VIS, Engine> FeagiWorkerBuilder<FeagiStdThreadSpawner> for NeuronProce
 where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport,
-    Engine: BurstEngine<FIQ, VIS>
+    Engine: BurstEngine<FIQ, VIS> + BurstEngineNeuronIo<FIQ>
 {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
     /// From `spawn_related_channel_pairs`, the visualization transmitter, handed to the engine, and
@@ -91,6 +95,7 @@ where
             initial_target_frequency,
             initial_visualization_frequency,
             engine_init_parameters,
+            neuron_io,
         } = self;
 
         let handle = spawner.spawn_worker(move || async move {
@@ -111,7 +116,7 @@ where
                 initial_target_frequency,
                 initial_visualization_frequency,
                 false);
-            burst_loop(cmd_responder, connectome_responder, handler).await
+            burst_loop(cmd_responder, connectome_responder, handler, NeuronIoStage::new(neuron_io)).await
         })?;
 
         match init_result_receiver.recv() {
@@ -196,8 +201,10 @@ where
                 NeuralProcessingUnitResultant::Resumed
             }
             NeuralProcessingUnitRequest::ConnectomeEdit(i, edit) => {
-                self.paused = true;
-                // NOTE: System will pause when edits are submitted, and must be unpaused after
+                // NOTE: System will pause when edits that change something are submitted, and must be unpaused after
+                if edit.pauses_bursting() {
+                    self.paused = true;
+                }
 
                 // index is irrelevant, just return it
                 NeuralProcessingUnitResultant::ConnectomeEdit(i, self.burst_engine.run_connectome_edit(edit).await)
@@ -257,18 +264,22 @@ async fn burst_loop<FIQ, VIS, Engine>(
     command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     connectome_responder: ConnectomeResponder<FIQ, SingleEngineIndexing>,
     handler: SingleEngineWorkerProcessor<FIQ, VIS, Engine>,
+    mut neuron_io: NeuronIoStage<FIQ>,
 ) where
     FIQ: FeagiIndexQuantization,
     VIS: BurstEngineVisualizationSupport,
-    Engine: BurstEngine<FIQ, VIS>,
+    Engine: BurstEngine<FIQ, VIS> + BurstEngineNeuronIo<FIQ>,
 {
     let mut command_router = FeagiWorkerCommandRouter::new(handler, command_responder);
     let mut timings = NPUTimings::new();
+    // The rate the engine was last told its time budget for, so it is only told again when that changes
+    let mut told_rate: Option<TargetFrequency> = None;
 
     loop {
         // Scheduled from the previous tick so the rate does not drift
         let burst_frequency = command_router.processor_mut().burst_frequency;
         timings.schedule_next_burst(burst_frequency);
+        tell_time_budget(&mut command_router.processor_mut().burst_engine, burst_frequency, &mut told_rate, false).await;
 
         loop {
             match try_handle_next(&mut command_router, &connectome_responder).await {
@@ -282,6 +293,8 @@ async fn burst_loop<FIQ, VIS, Engine>(
         // requests as they arrive
         if command_router.processor_mut().paused {
             while command_router.processor_mut().paused {
+                let processor = command_router.processor_mut();
+                neuron_io.while_paused(&mut processor.burst_engine, processor.burst_frequency);
                 match try_handle_next(&mut command_router, &connectome_responder).await {
                     ControlFlow::Continue(true) => {}
                     ControlFlow::Continue(false) => std::thread::sleep(PAUSED_POLL_INTERVAL),
@@ -291,15 +304,36 @@ async fn burst_loop<FIQ, VIS, Engine>(
             // Resumed. Burst now, and schedule the next tick from now rather than catching up
             let burst_frequency = command_router.processor_mut().burst_frequency;
             timings.schedule_next_burst_from_now(burst_frequency);
+            // Also starts the engine's schedule over, so the pause is not counted as running time
+            tell_time_budget(&mut command_router.processor_mut().burst_engine, burst_frequency, &mut told_rate, true).await;
         }
 
         let visualization_frequency = command_router.processor_mut().visualization_frequency;
         let send_visualization = timings.take_visualization_due(visualization_frequency);
 
-        command_router.processor_mut().burst_engine.run_burst(send_visualization).await;
+        let processor = command_router.processor_mut();
+        neuron_io.before_burst(&mut processor.burst_engine);
+        processor.burst_engine.run_burst(send_visualization).await;
+        neuron_io.after_burst(&processor.burst_engine, processor.burst_frequency);
 
         timings.wait_for_next_burst().await;
     }
+}
+
+/// Tells the engine how long a burst scheduled at `burst_frequency` may take, when that differs from the rate it
+/// was last told or when `always`. Goes straight to the engine, as it is the loop's own schedule and not an edit
+/// that should pause. The rate is only remembered once the engine answered without an error
+async fn tell_time_budget<FIQ, VIS, Engine>(engine: &mut Engine, burst_frequency: TargetFrequency, told_rate: &mut Option<TargetFrequency>, always: bool)
+where
+    FIQ: FeagiIndexQuantization,
+    VIS: BurstEngineVisualizationSupport,
+    Engine: BurstEngine<FIQ, VIS>,
+{
+    if !always && *told_rate == Some(burst_frequency) {
+        return;
+    }
+    let edit = ConnectomeEditTimeBudget(burst_frequency.duration_between_ticks());
+    *told_rate = engine.run_connectome_edit(edit.into()).await.is_ok().then_some(burst_frequency);
 }
 
 /// Handles up to one command and one connectome request, never waits. Continues with whether

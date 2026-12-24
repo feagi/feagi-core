@@ -1,5 +1,11 @@
+use crate::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
+use crate::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
+use crate::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
+use crate::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
+use crate::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::category_structs::{GenomeManagerRequesters, GenomeManagerResponders};
+use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 use crate::genome_worker::genome_server::worker_loop::{run_genome_manager, GenomeManagerCommandHandler};
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
@@ -22,7 +28,9 @@ const COMMAND_QUEUE_LENGTH: usize = 2;
 /// genome
 pub struct GenomeManagerWorkerBuilder<FIQ: FeagiIndexQuantization> {
     queue_lengths: WorkerChannelLengths,
-    initial_genome: GenomeStorageLiteOrFull<FIQ>
+    initial_genome: GenomeStorageLiteOrFull<FIQ>,
+    unit_areas: Option<UnitAreasResponder<FIQ>>,
+    brain_summary: Option<BrainSummaryResponder>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
@@ -30,8 +38,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeManagerWorkerBuilder<FIQ> {
     pub fn with_genome(initial_genome: GenomeStorageLiteOrFull<FIQ>) -> Self {
         Self {
             queue_lengths: Default::default(),
-            initial_genome 
-        } 
+            initial_genome,
+            unit_areas: None,
+            brain_summary: None,
+        }
+    }
+
+    /// Also answers which areas sensor and motor units have, and passes on what is stimulated by hand
+    pub fn with_unit_areas(mut self, unit_areas: UnitAreasResponder<FIQ>) -> Self {
+        self.unit_areas = Some(unit_areas);
+        self
+    }
+
+    /// Also answers how large the brain is and whether it runs
+    pub fn with_brain_summary(mut self, brain_summary: BrainSummaryResponder) -> Self {
+        self.brain_summary = Some(brain_summary);
+        self
     }
     
     // TODO verify
@@ -68,41 +90,65 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
     type WorkerCommandHandler = GenomeManagerCommandHandler;
     type WorkerStartError = GenomeManagerWorkerBuilderError;
 
+    /// Refuses a genome without cortical areas
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, inputs: Self::BuildInputs) -> Result<(FeagiWorker<FeagiStdThreadSpawner, Self::ChannelBackend, (), ()>, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
         
         let (responders, connectome) = inputs;
         let initial_genome = self.initial_genome;
+        if !initial_genome.has_cortical_areas() {
+            return Err(WorkerStartError::WorkerError(GenomeManagerWorkerBuilderError::GenomeWithoutCorticalAreas));
+        }
+        let unit_areas = self.unit_areas;
+        let brain_summary = self.brain_summary;
         let (cmd_requester, cmd_responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(COMMAND_QUEUE_LENGTH);
-        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome)).unwrap(); // TODO actual error handling
+        let handle = spawner.spawn_worker(move || run_genome_manager::<FIQ>(cmd_responder, responders, initial_genome, connectome, unit_areas, brain_summary)).unwrap(); // TODO actual error handling
         Ok((FeagiWorker::new(cmd_requester, handle), ()))
     }
 
     fn spawn_related_channel_pairs(&self) -> Self::RequiredChannelPairs {
+        let (agent_req, agent_res) = AgentRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.agent_request_queue_length);
         let (burst_engine_req, burst_engine_res) = BurstEngineRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.burst_engine_request_queue_length);
         let (connectome_req, connectome_res) = ConnectomeRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.connectome_request_queue_length);
         let (cortical_area_req, cortical_area_res) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.cortical_area_request_queue_length);
         let (cortical_mapping_req, cortical_mapping_res) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.cortical_mapping_request_queue_length);
         let (genome_req, genome_res) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.genome_queue_length);
+        let (modulator_req, modulator_res) = ModulatorRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.modulator_queue_length);
         let (morphology_req, morphology_res) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.morphology_queue_length);
         let (region_req, region_res) = RegionRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.region_queue_length);
 
+        let (evolution_req, evolution_res) = EvolutionRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.evolution_queue_length);
+        let (feagi_genome_req, feagi_genome_res) = FeagiGenomeRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.feagi_genome_queue_length);
+        let (neuroplasticity_req, neuroplasticity_res) = NeuroplasticityRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.neuroplasticity_queue_length);
+        let (training_req, training_res) = TrainingRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.training_queue_length);
         let requesters = GenomeManagerRequesters {
+            agent: agent_req,
             burst_engine: burst_engine_req,
             connectome: connectome_req,
             cortical_area: cortical_area_req,
             cortical_mapping: cortical_mapping_req,
             genome: genome_req,
+            modulator: modulator_req,
             morphology: morphology_req,
             region: region_req,
+            training: training_req,
+            neuroplasticity: neuroplasticity_req,
+            feagi_genome: feagi_genome_req,
+            evolution: evolution_req,
         };
         let responders = GenomeManagerResponders {
+            agent: agent_res,
             burst_engine: burst_engine_res,
             connectome: connectome_res,
             cortical_area: cortical_area_res,
             cortical_mapping: cortical_mapping_res,
             genome: genome_res,
+            modulator: modulator_res,
             morphology: morphology_res,
             region: region_res,
+            training: training_res,
+            neuroplasticity: neuroplasticity_res,
+            feagi_genome: feagi_genome_res,
+            evolution: evolution_res,
         };
         (requesters, responders)
     }
@@ -113,6 +159,8 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
 pub enum GenomeManagerWorkerBuilderError {
     #[error(transparent)]
     ThreadError(std::io::Error),
+    #[error("The genome has no cortical areas, only brain regions. A brain needs at least one area")]
+    GenomeWithoutCorticalAreas,
     #[error("Unknown Start Error")]
     UnknownError
 }
@@ -123,25 +171,37 @@ impl From<std::io::Error> for GenomeManagerWorkerBuilderError {
 
 /// How long the queue for each channel should be. Default values are probably fine at this time
 pub struct WorkerChannelLengths {
+    pub agent_request_queue_length: usize,
     pub burst_engine_request_queue_length: usize,
     pub connectome_request_queue_length: usize,
     pub cortical_area_request_queue_length: usize,
     pub cortical_mapping_request_queue_length: usize,
     pub genome_queue_length: usize,
+    pub modulator_queue_length: usize,
     pub morphology_queue_length: usize,
     pub region_queue_length: usize,
+    pub training_queue_length: usize,
+    pub neuroplasticity_queue_length: usize,
+    pub feagi_genome_queue_length: usize,
+    pub evolution_queue_length: usize,
 }
 
 impl Default for WorkerChannelLengths {
     fn default() -> Self {
         Self {
+            agent_request_queue_length: 8,
             burst_engine_request_queue_length: 8,
             connectome_request_queue_length: 8,
             cortical_area_request_queue_length: 8,
             cortical_mapping_request_queue_length: 8,
             genome_queue_length: 8,
+            modulator_queue_length: 8,
             morphology_queue_length: 8,
             region_queue_length: 8,
+            training_queue_length: 8,
+            neuroplasticity_queue_length: 8,
+            feagi_genome_queue_length: 8,
+            evolution_queue_length: 8,
         }
     }
 }

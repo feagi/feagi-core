@@ -44,17 +44,18 @@ fn asked_by(requests: impl FnOnce(&mut Requester, CorticalIdentifierBase64, Cort
 
 /// The properties as JSON, as that is what BV reads
 fn read(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64) -> Value {
-    let request = CorticalAreaRequests::CreateCorticalAreaProperties(CreateCorticalAreaPropertiesFeagiRequestMessage { cortical_id: cortical_id.clone() });
+    let request = CorticalAreaRequests::CreateCorticalAreaProperties(CreateCorticalAreaPropertiesFeagiRequestMessage { area: CorticalAreaIdOnly { cortical_id: cortical_id.clone() } });
     let CorticalAreaResponses::CreateCorticalAreaProperties(Ok(response)) = block_on_thread(requester.make_request(request)).unwrap() else {
         panic!("properties could not be read")
     };
-    serde_json::to_value(&response).unwrap()["properties"].clone()
+    serde_json::to_value(&response).unwrap()
 }
 
 /// Edits with the changes in `body`, by the keys BV sends. The ID is given separately as that of
 /// power can't be parsed from text yet
 fn edit(requester: &mut Requester, cortical_id: &CorticalIdentifierBase64, body: Value) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
-    let edit = CorticalAreaEdit { cortical_id: cortical_id.clone(), changes: serde_json::from_value(body).unwrap() };
+    let OwnCorticalAreaChanges { changes, others } = serde_json::from_value(body).unwrap();
+    let edit = CorticalAreaEdit { cortical_id: cortical_id.clone(), changes, others };
     let request = CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit });
     let CorticalAreaResponses::EditCorticalArea(result) = block_on_thread(requester.make_request(request)).unwrap() else { panic!("wrong response") };
     result.map(|response| response.result)
@@ -153,12 +154,24 @@ fn failed_edits_change_nothing() {
     assert!(asked.is_empty());
 }
 
+/// The same dimensions change nothing, and a density other than 1 is refused with the rest of the request not applied. Resizing to
+/// other dimensions is in `cortical_area_delete_resize_requests`, which has an engine to do it
 #[test]
-fn dimensions_and_density_are_not_edited() {
+fn the_same_dimensions_change_nothing_and_another_density_is_refused() {
     let asked = asked_by(|requester, marco, _| {
+        type Error = EditCorticalAreaFeagiRequestMessageError;
         let before = read(requester, &marco);
-        edit(requester, &marco, json!({"cortical_dimensions": [1, 2, 3], "cortical_neuron_per_vox_count": 9, "neurons_per_voxel": 9})).unwrap();
+        let dimensions = before["cortical_dimensions"].clone();
+        edit(requester, &marco, json!({"cortical_dimensions": dimensions, "cortical_neuron_per_vox_count": 1})).unwrap();
         assert_eq!(read(requester, &marco), before);
+        for other_density in [
+            json!({"cortical_dimensions": [1, 2, 3], "neurons_per_voxel": 9, "cortical_name": "Renamed"}),
+            json!({"cortical_dimensions": dimensions, "cortical_neuron_per_vox_count": 9}),
+            json!({"neurons_per_voxel": 9}),
+        ] {
+            assert!(matches!(edit(requester, &marco, other_density), Err(Error::DensityNotSupported)));
+            assert_eq!(read(requester, &marco), before);
+        }
     });
     assert!(asked.is_empty());
 }
@@ -199,10 +212,9 @@ fn several_areas_are_edited_one_by_one() {
         let edited = edit_multiple(requester, &[&marco, &polo], json!({
             "neuron_fire_threshold": 2.5,
             "coordinates_3d": [1, 2, 3],
-            "some_unknown_key": [1, 1, 1],
             polo.as_str(): {"coordinates_3d": [4, 5, 6]},
         })).unwrap();
-        assert_eq!(edited.cortical_ids, format!("{marco},{polo}"));
+        assert_eq!(edited.cortical_ids, format!("{marco}, {polo}"));
         assert_eq!(read(requester, &marco), with(marco_before, &json!({"neuron_fire_threshold": 2.5, "coordinates_3d": [1, 2, 3]})));
         assert_eq!(read(requester, &polo), with(polo_before, &json!({"neuron_fire_threshold": 2.5, "coordinates_3d": [4, 5, 6]})));
     });
@@ -240,4 +252,61 @@ fn invalid_edits_of_several_areas_change_nothing() {
         assert_eq!(read(requester, &marco), before);
     });
     assert!(asked.is_empty());
+}
+
+/// The keys an error says can't be changed
+fn refused_fields<T: core::fmt::Debug>(result: Result<T, EditCorticalAreaFeagiRequestMessageError>) -> String {
+    match result {
+        Err(EditCorticalAreaFeagiRequestMessageError::FieldsNotSupported(names)) => names.as_str().to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Also when they come with keys that could be changed, and at each place several areas can be edited from
+#[test]
+fn keys_that_cannot_be_changed_are_refused_by_name_and_nothing_changes() {
+    let asked = asked_by(|requester, marco, _| {
+        let polo = id_of(requester, "Polo");
+        let before = (read(requester, &marco), read(requester, &polo));
+        for (body, names) in [
+            (json!({"neuron_init_lifespan": 9}), "neuron_init_lifespan"),
+            (json!({"cortical_name": "Renamed", "neuron_fire_threshold": 2.5, "temporal_depth": 3, "ltm_eviction": "lru"}), "ltm_eviction, temporal_depth"),
+            (json!({"parent_region_id": "elsewhere"}), "parent_region_id"),
+            (json!({"leak_coefficent": 0.5}), "leak_coefficent"),
+            (json!({
+                "neuron_init_lifespan": 9, "neuron_lifespan_growth_rate": 9, "neuron_longterm_mem_threshold": 9, "temporal_depth": 9, "mp_learning_enabled": true,
+            }), "mp_learning_enabled, neuron_init_lifespan, neuron_lifespan_growth_rate and 2 more"),
+            (json!({"x".repeat(200): 1}), "1 with long names"),
+        ] {
+            assert_eq!(refused_fields(edit(requester, &marco, body.clone())), names);
+            assert_eq!(refused_fields(edit_multiple(requester, &[&polo, &marco], body.clone())), names);
+            assert_eq!(refused_fields(edit_multiple(requester, &[&polo, &marco], json!({"cortical_name": "Renamed", marco.as_str(): body}))), names);
+        }
+        // The changes of an area that isn't in the list
+        assert_eq!(refused_fields(edit_multiple(requester, &[&polo], json!({marco.as_str(): {"cortical_name": "Renamed"}}))), marco.as_str());
+        assert_eq!((read(requester, &marco), read(requester, &polo)), before);
+    });
+    assert!(asked.is_empty());
+}
+
+/// When BV undoes a deletion it sends what it had read of the area, with every number as a fraction
+#[test]
+fn keys_that_ask_for_nothing_are_accepted() {
+    asked_by(|requester, marco, _| {
+        let before = read(requester, &marco);
+        let mut all = before.clone();
+        // BV sends these without fractions, and not when undoing a deletion
+        for key in ["coordinates_3d", "coordinates_2d"] {
+            all.as_object_mut().unwrap().remove(key);
+        }
+        for value in all.as_object_mut().unwrap().values_mut() {
+            if let Some(number) = value.as_f64() {
+                *value = json!(number);
+            }
+        }
+        edit(requester, &marco, all).unwrap();
+        assert_eq!(read(requester, &marco), before);
+        edit(requester, &marco, json!({"modulators": null, "cortical_name": "Renamed"})).unwrap();
+        assert_eq!(read(requester, &marco), with(before, &json!({"cortical_name": "Renamed"})));
+    });
 }

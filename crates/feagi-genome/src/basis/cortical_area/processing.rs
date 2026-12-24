@@ -3,11 +3,15 @@ use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_genera
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
 use serde::{Deserialize, Serialize};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 // TODO this is very noisy in this file, yes, but these will be migrated to macros eventually
 
 //region Cortical Type
@@ -27,17 +31,21 @@ pub trait CorticalTypeProcessing: CorticalSubType<
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CTProcessingKind {
     Interconnect(CSTProcessingInterconnect),
+    Memory(CSTProcessingMemory),
+    ModulatorDriver(CSTProcessingModulatorDriver),
 }
 
 
 /// Data of subtype payload tag `S`, for any subtype of the Processing cortical type
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "S::Of<CSTProcessingInterconnect>: Serialize",
-    deserialize = "S::Of<CSTProcessingInterconnect>: Deserialize<'de>"
+    serialize = "S::Of<CSTProcessingInterconnect>: Serialize, S::Of<CSTProcessingMemory>: Serialize, S::Of<CSTProcessingModulatorDriver>: Serialize",
+    deserialize = "S::Of<CSTProcessingInterconnect>: Deserialize<'de>, S::Of<CSTProcessingMemory>: Deserialize<'de>, S::Of<CSTProcessingModulatorDriver>: Deserialize<'de>"
 ))]
 pub enum CTProcessingEnum<S: CSTPayloadTag> {
     Interconnect(S::Of<CSTProcessingInterconnect>),
+    Memory(S::Of<CSTProcessingMemory>),
+    ModulatorDriver(S::Of<CSTProcessingModulatorDriver>),
 }
 
 //region Cortical Subtype Enum Internal impls
@@ -47,6 +55,8 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
     pub fn read<V: CSTRead<S>>(&self, visitor: V) -> V::Out {
         match self {
             Self::Interconnect(data) => visitor.visit::<CSTProcessingInterconnect>(data),
+            Self::Memory(data) => visitor.visit::<CSTProcessingMemory>(data),
+            Self::ModulatorDriver(data) => visitor.visit::<CSTProcessingModulatorDriver>(data),
         }
     }
 
@@ -54,6 +64,8 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
     pub fn consume<V: CSTConsume<S>>(self, consumer: V) -> V::Out {
         match self {
             Self::Interconnect(data) => consumer.consume::<CSTProcessingInterconnect>(data),
+            Self::Memory(data) => consumer.consume::<CSTProcessingMemory>(data),
+            Self::ModulatorDriver(data) => consumer.consume::<CSTProcessingModulatorDriver>(data),
         }
     }
 
@@ -61,6 +73,8 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
     pub fn map<T: CSTPayloadTag, M: CSTMap<S, T>>(self, mapper: M) -> CTProcessingEnum<T> {
         match self {
             Self::Interconnect(data) => CTProcessingEnum::Interconnect(mapper.map::<CSTProcessingInterconnect>(data)),
+            Self::Memory(data) => CTProcessingEnum::Memory(mapper.map::<CSTProcessingMemory>(data)),
+            Self::ModulatorDriver(data) => CTProcessingEnum::ModulatorDriver(mapper.map::<CSTProcessingModulatorDriver>(data)),
         }
     }
 
@@ -68,6 +82,8 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
     pub fn map_ref<T: CSTPayloadTag, M: CSTMapRef<S, T>>(&self, mapper: M) -> CTProcessingEnum<T> {
         match self {
             Self::Interconnect(data) => CTProcessingEnum::Interconnect(mapper.map_ref::<CSTProcessingInterconnect>(data)),
+            Self::Memory(data) => CTProcessingEnum::Memory(mapper.map_ref::<CSTProcessingMemory>(data)),
+            Self::ModulatorDriver(data) => CTProcessingEnum::ModulatorDriver(mapper.map_ref::<CSTProcessingModulatorDriver>(data)),
         }
     }
 }
@@ -75,10 +91,14 @@ impl<S: CSTPayloadTag> CTProcessingEnum<S> {
 impl<S: CSTPayloadTag> Clone for CTProcessingEnum<S>
 where
     S::Of<CSTProcessingInterconnect>: Clone,
+    S::Of<CSTProcessingMemory>: Clone,
+    S::Of<CSTProcessingModulatorDriver>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
             Self::Interconnect(data) => Self::Interconnect(data.clone()),
+            Self::Memory(data) => Self::Memory(data.clone()),
+            Self::ModulatorDriver(data) => Self::ModulatorDriver(data.clone()),
         }
     }
 }
@@ -86,10 +106,14 @@ where
 impl<S: CSTPayloadTag> core::fmt::Debug for CTProcessingEnum<S>
 where
     S::Of<CSTProcessingInterconnect>: core::fmt::Debug,
+    S::Of<CSTProcessingMemory>: core::fmt::Debug,
+    S::Of<CSTProcessingModulatorDriver>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Interconnect(data) => f.debug_tuple("Interconnect").field(data).finish(),
+            Self::Memory(data) => f.debug_tuple("Memory").field(data).finish(),
+            Self::ModulatorDriver(data) => f.debug_tuple("ModulatorDriver").field(data).finish(),
         }
     }
 }
@@ -353,7 +377,6 @@ pub mod interconnect {
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -399,7 +422,6 @@ pub mod interconnect {
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
-            #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                 <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
                     FIQ,
@@ -416,7 +438,6 @@ pub mod interconnect {
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -455,7 +476,6 @@ pub mod interconnect {
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
-            #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                 <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
                     FIQ,
@@ -472,7 +492,6 @@ pub mod interconnect {
         use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -523,7 +542,6 @@ pub mod interconnect {
             }
 
             /// Storage is converted using this cortical subtype's default neuron internal data
-            #[cfg(feature = "alloc")]
             fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                 <Self as CorticalSubTypeNM<CSTProcessingInterconnect>>::spawn_neurogenesis_generator::<
                     FIQ,
@@ -537,6 +555,361 @@ pub mod interconnect {
     //endregion
 }
 
+pub mod modulator_driver;
+
+/// The memory area: neurons that remember the patterns their inputs fired in, and fire when a
+/// pattern comes again
+pub mod memory {
+    use crate::basis::cortical_area::cortical_identifiers::inner::inner_random::CorticalIdentifierInnerEncoderRandom;
+    use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
+    use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
+    use crate::basis::cortical_area::processing::{CTProcessingEnum, CorticalIdentifierProcessing, CorticalTypeProcessing};
+    use crate::basis::cortical_area::{
+        CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM, CorticalTypedEnum,
+        NeuronLayoutGateKeeperLinear, SizedLinearLayoutDefault,
+    };
+    #[cfg(feature = "alloc")]
+    use crate::basis::cortical_area::CorticalTypedStorageOrGenerator;
+    use core::num::NonZeroU16;
+    use feagi_basis::neurons::CorticalAreaNeuronPotential;
+    use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+    use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
+    use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters};
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+    #[cfg(feature = "alloc")]
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
+    use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
+        wrapped, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingTrait,
+    };
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
+    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use serde::{Deserialize, Serialize};
+
+    /// How many memory neurons an area has room for if nobody sets a cap. The previous engine shared as
+    /// many between all areas, so no area forgets earlier than it did there. This is the one place the
+    /// number is written
+    pub const MEMORIES_OF_AN_UNCAPPED_AREA: usize = 50_000;
+
+    /// The potentials of a memory area are those of the one quantization it has
+    type Potential = CorticalAreaNeuronPotential<f32>;
+
+    const DEFAULT_TEMPORAL_DEPTH: NonZeroU16 = match NonZeroU16::new(1) {
+        Some(value) => value,
+        None => unreachable!(),
+    };
+    const DEFAULT_INITIAL_LIFESPAN: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(9);
+    const DEFAULT_LIFESPAN_GROWTH: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(1);
+    const DEFAULT_LONGTERM_THRESHOLD: wrapped::Lifespan<u32> = wrapped::Lifespan::const_new(100);
+    const DEFAULT_PATTERN_FIRING_POTENTIAL: f32 = 1.5;
+    const DEFAULT_RECALL_THRESHOLD: f32 = 1.0;
+
+    /// What a new memory area gets: its universal properties (psp 1, not uniform, not from the
+    /// potential) and its memory settings (depth 1, lifespan 9, growth 1, long-term threshold 100,
+    /// no cap, makes room, firing potential 1.5, recall threshold 1, the rest 0)
+    pub fn default_memory_settings() -> (
+        NeuronModelUniversalCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>,
+        NMMemoryFireHashingDataCorticalProperties<NMMemoryFireHashingQuantStandard32Bit>,
+    ) {
+        let universal = NeuronModelUniversalCorticalProperties {
+            cortical_level_psp: Potential::QUANT_ONE,
+            is_psp_uniform: false,
+            is_psp_using_neuron_potential: false,
+        };
+        let properties = NMMemoryFireHashingDataCorticalProperties::new(
+            DEFAULT_TEMPORAL_DEPTH,
+            DEFAULT_INITIAL_LIFESPAN,
+            DEFAULT_LIFESPAN_GROWTH,
+            DEFAULT_LONGTERM_THRESHOLD,
+            None,
+            true,
+            Potential::new(DEFAULT_PATTERN_FIRING_POTENTIAL),
+            Potential::new(DEFAULT_RECALL_THRESHOLD),
+            Potential::QUANT_ZERO,
+            wrapped::Period::QUANT_ZERO,
+            0,
+            wrapped::Period::QUANT_ZERO,
+        );
+        (universal, properties)
+    }
+
+    //region CorticalSubType
+
+    /// Cortical SubType for areas of memory neurons. Each variant is a neuron model (and its
+    /// quantization) supported by this cortical subtype
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    pub enum CSTProcessingMemory {
+        MemoryFireHashing(NMMemoryFireHashingQuantKind),
+    }
+
+    impl CorticalSubType for CSTProcessingMemory {
+        type NeuronLayoutTag = NeuronLayoutTagLinear;
+
+        type NeuronLayoutDefault<FIQ: FeagiIndexQuantization> = SizedLinearLayoutDefault<FIQ, MEMORIES_OF_AN_UNCAPPED_AREA>;
+        type NeuronLayoutGateKeeper<FIQ: FeagiIndexQuantization> = NeuronLayoutGateKeeperLinear<FIQ, Self::NeuronLayoutDefault<FIQ>>;
+        type InnerCorticalIDEncoder = CorticalIdentifierInnerEncoderRandom;
+        const ALLOWED_REGIONS: CorticalAllowedRegions = CorticalAllowedRegions::InnerOnly;
+        const ALLOWED_TO_BE_ADDED_BY_AUGMENT: bool = false;
+
+        type SubTypeNMEnum<P: NMPayloadTag> = CSTProcessingMemoryNMEnum<P>;
+        type TypeEnum<S: CSTPayloadTag> = CTProcessingEnum<S>;
+
+        fn wrap<S: CSTPayloadTag>(data: S::Of<Self>) -> CTProcessingEnum<S> {
+            CTProcessingEnum::Memory(data)
+        }
+
+        fn wrap_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> CorticalIdentifier {
+            CorticalIdentifier::Processing(CorticalIdentifierProcessing::Memory(inner))
+        }
+
+        fn wrap_faux_cortical_identifier_inner(inner: CorticalIdentifierInner<Self::InnerCorticalIDEncoder>) -> FauxCorticalIdentifier {
+            FauxCorticalIdentifier::Processing(CorticalIdentifierProcessing::Memory(inner))
+        }
+
+        fn owns_cortical_identifier(id: &CorticalIdentifier) -> bool {
+            matches!(id, CorticalIdentifier::Processing(CorticalIdentifierProcessing::Memory(_)))
+        }
+
+        fn map_nm_payload<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMap<Self, P, Q>>(
+            data: CSTProcessingMemoryNMEnum<P>,
+            mapper: M,
+        ) -> CSTProcessingMemoryNMEnum<Q> {
+            match data {
+                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => CSTProcessingMemoryNMEnum::MemoryFireHashing(match quant_enum {
+                    NMMemoryFireHashingQuantEnum::Standard32Bit(v) => NMMemoryFireHashingQuantEnum::Standard32Bit(mapper.map::<NMMemoryFireHashingQuantStandard32Bit>(v)),
+                }),
+            }
+        }
+
+        fn map_nm_payload_ref<P: NMPayloadTag, Q: NMPayloadTag, M: CSTNMMapRef<Self, P, Q>>(
+            data: &CSTProcessingMemoryNMEnum<P>,
+            mapper: M,
+        ) -> CSTProcessingMemoryNMEnum<Q> {
+            match data {
+                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => CSTProcessingMemoryNMEnum::MemoryFireHashing(match quant_enum {
+                    NMMemoryFireHashingQuantEnum::Standard32Bit(v) => {
+                        NMMemoryFireHashingQuantEnum::Standard32Bit(mapper.map_ref::<NMMemoryFireHashingQuantStandard32Bit>(v))
+                    }
+                }),
+            }
+        }
+
+        fn get_layout_cortical_context<FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>>(
+            data: &CSTProcessingMemoryNMEnum<P>,
+        ) -> CorticalLayoutContextEnum<FIQ> {
+            match data {
+                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => quant_enum.get_layout_cortical_context(),
+            }
+        }
+
+        fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTProcessingMemoryNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
+            match self {
+                CSTProcessingMemory::MemoryFireHashing(kind) => match kind {
+                    NMMemoryFireHashingQuantKind::Standard32Bit(_) => {
+                        <NMMemoryFireHashingQuantStandard32Bit as CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>()
+                    }
+                },
+            }
+        }
+
+        const CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER: u8 = 1;
+    }
+
+    impl CorticalTypeProcessing for CSTProcessingMemory {}
+
+    impl From<CSTProcessingMemory> for NMKind {
+        fn from(value: CSTProcessingMemory) -> Self {
+            match value {
+                CSTProcessingMemory::MemoryFireHashing(m) => NMKind::MemoryFireHashing(m),
+            }
+        }
+    }
+
+    //endregion
+
+    //region SubType Neuron Model Enum
+
+    /// Data of neuron model payload tag `P`, for any neuron model / quant the Memory subtype
+    /// supports
+    #[derive(Serialize, Deserialize)]
+    #[serde(bound(
+        serialize = "NMMemoryFireHashingQuantEnum<P>: Serialize",
+        deserialize = "NMMemoryFireHashingQuantEnum<P>: Deserialize<'de>"
+    ))]
+    pub enum CSTProcessingMemoryNMEnum<P: NMPayloadTag> {
+        MemoryFireHashing(NMMemoryFireHashingQuantEnum<P>),
+    }
+
+    impl<P: NMPayloadTag> CSTProcessingMemoryNMEnum<P> {
+        /// The subtype, with the neuron model / quant of the data held
+        pub const fn kind(&self) -> CSTProcessingMemory {
+            match self {
+                Self::MemoryFireHashing(quant_enum) => CSTProcessingMemory::MemoryFireHashing(quant_enum.quant_kind()),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> Clone for CSTProcessingMemoryNMEnum<P>
+    where
+        NMMemoryFireHashingQuantEnum<P>: Clone,
+    {
+        fn clone(&self) -> Self {
+            match self {
+                Self::MemoryFireHashing(quant_enum) => Self::MemoryFireHashing(quant_enum.clone()),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> core::fmt::Debug for CSTProcessingMemoryNMEnum<P>
+    where
+        NMMemoryFireHashingQuantEnum<P>: core::fmt::Debug,
+    {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            match self {
+                Self::MemoryFireHashing(quant_enum) => f.debug_tuple("MemoryFireHashing").field(quant_enum).finish(),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> From<CSTProcessingMemoryNMEnum<P>> for NMEnum<P> {
+        fn from(value: CSTProcessingMemoryNMEnum<P>) -> Self {
+            match value {
+                CSTProcessingMemoryNMEnum::MemoryFireHashing(quant_enum) => NMEnum::MemoryFireHashing(quant_enum),
+            }
+        }
+    }
+
+    impl<P: NMPayloadTag> From<NMMemoryFireHashingQuantEnum<P>> for CSTProcessingMemoryNMEnum<P> {
+        fn from(value: NMMemoryFireHashingQuantEnum<P>) -> Self {
+            CSTProcessingMemoryNMEnum::MemoryFireHashing(value)
+        }
+    }
+
+    //endregion
+
+    //region Supported Neuron Models
+
+    impl CorticalSubTypeNM<CSTProcessingMemory> for NMMemoryFireHashingQuantStandard32Bit {
+        fn spawn_neurogenesis_generator<FIQ: FeagiIndexQuantization, Def: CorticalSubTypeLayoutDefault<FIQ, NeuronLayout = NeuronLayoutOf<FIQ, Self>>>() -> Self::NeurogenesisByGenerator<FIQ> {
+            let (universal_properties, cortical_properties) = default_memory_settings();
+            Self::NeurogenesisByGenerator {
+                universal_properties,
+                neuron_layout: Def::default_neuron_layout(),
+                cortical_properties,
+                cortical_internal: Default::default(),
+                cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
+                neuron_internal: Default::default(),
+            }
+        }
+
+        fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTProcessingMemoryNMEnum<P> {
+            CSTProcessingMemoryNMEnum::MemoryFireHashing(<Self as NeuronModel>::wrap::<P>(data))
+        }
+
+        /// Storage is converted using this cortical subtype's default neuron internal data
+        fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
+            <Self as CorticalSubTypeNM<CSTProcessingMemory>>::spawn_neurogenesis_generator::<FIQ, <CSTProcessingMemory as CorticalSubType>::NeuronLayoutDefault<FIQ>>().neuron_internal
+        }
+    }
+
+    //endregion
+
+    //region Checks Of A New Memory Area
+
+    /// Why a memory area can't be added to a genome
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MemoryAreaProblem {
+        /// The layout holds no slots
+        NoSlots,
+        /// The layout holds more slots than a memory area can number
+        TooManySlots,
+        /// A potential of the area is infinite or not a number
+        PotentialNotFinite,
+        /// The lifespan of a new memory, or the lifespan that makes one long-term, is 0
+        LifespanZero,
+        /// The refractory or the snooze period is not a whole number of bursts of 0 or more
+        PeriodNotWhole,
+    }
+
+    /// What every memory area added to a genome goes through, which does nothing for any other area.
+    /// Checks the number of slots, from 1 to `u32::MAX - 1`, that every potential is finite, that
+    /// neither the lifespan of a new memory nor the long-term threshold is 0, and that the refractory
+    /// and the snooze period are whole numbers of 0 or more. A
+    /// generator also gets its counters, its learning switch and its neuron data back to their
+    /// defaults, as a genome holds the design of a brain and no memories, and a clock or a birth
+    /// number from a file means nothing. Stored neuron data stays as it is
+    #[cfg(feature = "alloc")]
+    pub(crate) fn prepare_new_memory_area<FIQ: FeagiIndexQuantization>(neurogenesis: &mut CorticalTypedStorageOrGenerator<FIQ>) -> Result<(), MemoryAreaProblem> {
+        let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(model)) = neurogenesis else {
+            return Ok(());
+        };
+        // Both are matched in full, so that another model or quantization is checked before it compiles
+        match model {
+            CSTProcessingMemoryNMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(method)) => {
+                prepare_fire_hashing::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(method)
+            }
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    fn prepare_fire_hashing<FIQ: FeagiIndexQuantization, NM>(method: &mut NeurogenesisStorageOrGenerator<FIQ, NM>) -> Result<(), MemoryAreaProblem>
+    where
+        NM: NMMemoryFireHashingTrait + NeuronModel<NeurogenesisByGenerator<FIQ> = NeurogenesisGeneratorUniformDefault<FIQ, NM>>,
+    {
+        match method {
+            NeurogenesisStorageOrGenerator::Storage(storage) => check_memory_area::<FIQ, NM, _>(storage)?,
+            NeurogenesisStorageOrGenerator::Generator(generator) => {
+                check_memory_area::<FIQ, NM, _>(generator)?;
+                generator.cortical_internal = Default::default();
+                generator.neuron_internal = Default::default();
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "alloc")]
+    fn check_memory_area<FIQ: FeagiIndexQuantization, NM: NMMemoryFireHashingTrait, M: NeurogenesisMethod<FIQ, NM>>(
+        method: &M,
+    ) -> Result<(), MemoryAreaProblem> {
+        let slots = method.get_neuron_layout().get_number_neurons_to_allocate_for();
+        if slots.is_zero() {
+            return Err(MemoryAreaProblem::NoSlots);
+        }
+        if slots.quant_to_usize() >= u32::MAX as usize {
+            return Err(MemoryAreaProblem::TooManySlots);
+        }
+        let properties = method.get_model_cortical_properties();
+        let potentials = [
+            method.get_universal_cortical_properties().cortical_level_psp,
+            properties.pattern_firing_potential,
+            properties.recall_threshold,
+            properties.recall_threshold_limit,
+        ];
+        if potentials.iter().any(|potential| !potential.quant_to_f64().is_finite()) {
+            return Err(MemoryAreaProblem::PotentialNotFinite);
+        }
+        if properties.initial_lifespan.is_zero() || properties.longterm_threshold.is_zero() {
+            return Err(MemoryAreaProblem::LifespanZero);
+        }
+        let periods = [properties.refractory_period, properties.snooze_period].map(|period| period.quant_to_f64());
+        if periods
+            .iter()
+            .any(|period| !(period.is_finite() && *period >= 0.0 && *period % 1.0 == 0.0))
+        {
+            return Err(MemoryAreaProblem::PeriodNotWhole);
+        }
+        Ok(())
+    }
+
+    //endregion
+}
+
 //endregion
 
 //region CorticalIdentifier
@@ -544,7 +917,9 @@ pub mod interconnect {
 #[repr(C, u8)]
 #[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CorticalIdentifierProcessing {
-    Interconnect(CorticalIdentifierInner<<CSTProcessingInterconnect as CorticalSubType>::InnerCorticalIDEncoder>)
+    Interconnect(CorticalIdentifierInner<<CSTProcessingInterconnect as CorticalSubType>::InnerCorticalIDEncoder>),
+    Memory(CorticalIdentifierInner<<CSTProcessingMemory as CorticalSubType>::InnerCorticalIDEncoder>),
+    ModulatorDriver(CorticalIdentifierInner<<CSTProcessingModulatorDriver as CorticalSubType>::InnerCorticalIDEncoder>),
 }
 
 impl CorticalIdentifierProcessing {
@@ -555,10 +930,20 @@ impl CorticalIdentifierProcessing {
         debug_assert_eq!(bytes[0] % 128, 1);
         Ok(
             match bytes[1] {
-                0 => {
+                CSTProcessingInterconnect::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER => {
                     let [_, _, last_six @ ..] = bytes;
                     let inner = CorticalIdentifierInner::try_new_from_bytes(last_six)?;
                     CorticalIdentifierProcessing::Interconnect(inner)
+                },
+                CSTProcessingMemory::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER => {
+                    let [_, _, last_six @ ..] = bytes;
+                    let inner = CorticalIdentifierInner::try_new_from_bytes(last_six)?;
+                    CorticalIdentifierProcessing::Memory(inner)
+                },
+                CSTProcessingModulatorDriver::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER => {
+                    let [_, _, last_six @ ..] = bytes;
+                    let inner = CorticalIdentifierInner::try_new_from_bytes(last_six)?;
+                    CorticalIdentifierProcessing::ModulatorDriver(inner)
                 },
                 err => {
                     return Err(CorticalIdentifierParseError::InvalidCorticalSubtype(err))
@@ -572,7 +957,15 @@ impl CorticalIdentifierProcessing {
         let [_, subtype, inner_bytes @ ..] = bytes;
         match self {
             CorticalIdentifierProcessing::Interconnect(inner) => {
-                *subtype = 0;
+                *subtype = CSTProcessingInterconnect::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER;
+                inner.copy_to_bytes(inner_bytes);
+            }
+            CorticalIdentifierProcessing::Memory(inner) => {
+                *subtype = CSTProcessingMemory::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER;
+                inner.copy_to_bytes(inner_bytes);
+            }
+            CorticalIdentifierProcessing::ModulatorDriver(inner) => {
+                *subtype = CSTProcessingModulatorDriver::CORTICAL_IDENTIFIER_SUB_TYPE_IDENTIFIER;
                 inner.copy_to_bytes(inner_bytes);
             }
         }
@@ -583,6 +976,12 @@ impl CorticalIdentifierProcessing {
         match self {
             CorticalIdentifierProcessing::Interconnect(inner) => {
                 CorticalIdentifierProcessing::Interconnect(inner.reroll_inner(rng))
+            }
+            CorticalIdentifierProcessing::Memory(inner) => {
+                CorticalIdentifierProcessing::Memory(inner.reroll_inner(rng))
+            }
+            CorticalIdentifierProcessing::ModulatorDriver(inner) => {
+                CorticalIdentifierProcessing::ModulatorDriver(inner.reroll_inner(rng))
             }
         }
     }

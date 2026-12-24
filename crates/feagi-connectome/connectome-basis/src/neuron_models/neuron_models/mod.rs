@@ -9,7 +9,6 @@ pub mod memory_fire_hashing;
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-#[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 use crate::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutEnum, NeuronLayoutParameters};
 use crate::neuron_models::model_basis::NeuronModel;
@@ -124,7 +123,7 @@ pub trait NMNeurogenesisTagType<FIQ: FeagiIndexQuantization>: NMPayloadTag {
     /// `other_data` is only called if a storage is being converted
     fn copy_as_generator<NM: NeuronModel>(
         data: &Self::Of<NM>,
-        #[cfg(feature = "alloc")] other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
+        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
     ) -> NM::NeurogenesisByGenerator<FIQ>;
 }
 

@@ -4,7 +4,8 @@
 
 use crate::transport::rest::server::error::FeagiRestServerError;
 use crate::transport::rest::server::server_basis::routing::RestCategoryRoutes;
-use crate::transport::rest::server::server_basis::{build_router_with_routes, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
+use crate::transport::rest::server::server_basis::{build_router_with_routes, AsMessages, GroupRestRoutes, RestServerWorkerBuilder, HTTP_BUFFER_LEN};
+use crate::transport::rest::server::web_page_access::{WebPageAccess, WebPageAccessLayer};
 use core::future::Future;
 use core::marker::PhantomData;
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
@@ -38,26 +39,36 @@ const DEFAULT_ACCEPT_POLL_INTERVAL: core::time::Duration = core::time::Duration:
 ///
 /// Serves an endpoint for every message of every category in `Group`. The group's requesters
 /// and its categories' configurables are passed by value to `build_worker`, and are held by the
-/// server for as long as it runs
-pub struct StdRestServerBuilder<Group> {
+/// server for as long as it runs. `Forms` is how requests are read and replies are written
+pub struct StdRestServerBuilder<Group, Forms = AsMessages> {
     /// The endpoint to bind to
     socket_address: core::net::SocketAddr,
     /// How long the idle listener sleeps between checks for a connection or a request. Bounds
     /// how late a new connection is accepted and how long a `stop` waits while no connection is
     /// open. Shorter intervals wake the thread more often while idle
     pub accept_poll_interval: core::time::Duration,
+    /// Which web pages may use the server. Allowed pages get the cross-origin headers a browser
+    /// needs to read answers, and every other page is refused with 403 before anything is
+    /// acted on. Requests with no `Origin` header (programs) are not affected. Defaults to
+    /// this computer only
+    pub web_page_access: WebPageAccess,
+    /// The longest request body taken, in bytes. A longer one is answered with 413. With none, a
+    /// body has to fit the request buffer (`HTTP_BUFFER_LEN`) beside the request line and headers
+    pub max_body_len: Option<usize>,
     /// The OpenAPI document served at `OPEN_API_JSON_PATH`, built at compile time with
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
     pub open_api_json: Option<&'static str>,
-    _group: PhantomData<fn() -> Group>,
+    _group: PhantomData<fn() -> (Group, Forms)>,
 }
 
-impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group> {
+impl<Group, Forms> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group, Forms> {
     fn new(socket_address: core::net::SocketAddr) -> Self {
         StdRestServerBuilder {
             socket_address,
             accept_poll_interval: DEFAULT_ACCEPT_POLL_INTERVAL,
+            web_page_access: WebPageAccess::default(),
+            max_body_len: None,
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
             _group: PhantomData,
@@ -65,10 +76,10 @@ impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> fo
     }
 }
 
-impl<Group> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group>
+impl<Group, Forms: 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Forms>
 where
     Group: FeagiRequestCategoryGroup<FeagiRequestResponseChannelsAllocBackend>,
-    GroupRestRoutes<Group, FeagiRequestResponseChannelsAllocBackend>: RestCategoryRoutes + Send + 'static,
+    GroupRestRoutes<Group, FeagiRequestResponseChannelsAllocBackend>: RestCategoryRoutes<Forms> + Send + 'static,
 {
     type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
     /// The group whose categories are served, and the configurables of those categories
@@ -93,17 +104,23 @@ where
         let routes = group.into_nested_categories(configurables);
         let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
         let accept_poll_interval = self.accept_poll_interval;
+        let web_page_access = self.web_page_access;
+        let max_body_len = self.max_body_len;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
-            let router = build_router_with_routes(
+            let router = build_router_with_routes::<Forms, _>(
                 routes,
+                max_body_len,
                 #[cfg(feature = "open_api_endpoint")]
                 open_api_json,
             );
 
             // TODO delete me
             let router = route_brain_visualizer_startup(router);
+
+            // Last, so it covers every route, including the ones added just above
+            let router = router.layer(WebPageAccessLayer::new(web_page_access));
 
             run_rest_server(listener, requests, accept_poll_interval, router)
         })?;
@@ -186,9 +203,6 @@ const JSON_CONTENT_TYPE: &str = "application/json";
 // /// Brain Visualizer reads this body with `String.to_int()`, so the body is a JSON number.
 // const VISUALIZATION_SUPPRESSION_THRESHOLD_JSON: &str = "1";
 
-/// Brain Visualizer reads this body with `String.to_int()`, so the body is a JSON number.
-const PLASTICITY_QUEUE_DEPTH_JSON: &str = "1";
-
 const CONNECTION_INFO_JSON: &str =
     r#"{"websocket":{"enabled":true,"host":"127.0.0.1","endpoints":{"registration":"ws://127.0.0.1:9050","visualization":"ws://127.0.0.1:9050"}}}"#;
 
@@ -246,10 +260,6 @@ fn route_brain_visualizer_startup<R: picoserve::routing::PathRouter>(
             // "/v1/system/cortical_area_visualization_suppression_threshold",
             // get_service(json_file(VISUALIZATION_SUPPRESSION_THRESHOLD_JSON)),
         // )
-        .route(
-            "/v1/neuroplasticity/plasticity_queue_depth",
-            get_service(json_file(PLASTICITY_QUEUE_DEPTH_JSON)),
-        )
         .route("/v1/agent/capabilities/all", get_service(json_file(AGENT_CAPABILITIES_JSON)))
         .route("/v1/cortical_area/classifiers", get_service(json_file(CLASSIFIERS_JSON)))
 }

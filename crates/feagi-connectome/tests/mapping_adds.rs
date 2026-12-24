@@ -14,6 +14,7 @@ use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
@@ -44,7 +45,7 @@ fn layout() -> NeuronLayoutVoxel<FIQ> {
 
 /// An engine with 2 power areas of 4 neurons each
 fn engine_with_areas() -> Engine {
-    let mut engine: Engine = block_on_thread(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters, BurstEngineIndex(0), ())).unwrap();
+    let mut engine: Engine = block_on_thread(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), BurstEngineIndex(0), ())).unwrap();
     for _ in 0..2 {
         let generator = NeurogenesisGeneratorUniformDefault::<FIQ, NMExclusivePowerQuantFloat32> {
             universal_properties: NeuronModelUniversalCorticalProperties {
@@ -76,6 +77,7 @@ fn add_mapping(engine: &mut Engine, source: u16, destination: u16, synaptogenesi
         source_index: EngineCorticalIndex::new(source),
         destination_index: EngineCorticalIndex::new(destination),
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+        delay: SynapticDelay::SHORTEST,
     };
     match block_on_thread(engine.run_connectome_edit(add.into()))? {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),

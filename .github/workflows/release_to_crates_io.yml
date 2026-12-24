@@ -1,6 +1,9 @@
 # Copyright 2025 Neuraville Inc.
 # SPDX-License-Identifier: Apache-2.0
 
+# This still publishes the crates of the old core. Do not use it for the new core before it is
+# rewritten: only the outer `feagi-core` crate is meant to be published then.
+
 name: Release to crates.io
 
 permissions:

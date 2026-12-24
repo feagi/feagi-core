@@ -5,6 +5,9 @@ use crate::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMM
 pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
+pub mod pattern;
+pub mod lifecycle;
+pub mod replay;
 
 
 pub use data::*;
@@ -27,4 +30,13 @@ pub trait NMMemoryFireHashingTrait:
 {
     #[doc = " For handling timing"]
     type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+
+    #[doc = " For how long a memory lasts, in bursts. Whole numbers, so that taking 1 off always shortens it"]
+    type Lifespan: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+
+    #[doc = " For how many times in a row a neuron fired when recalled"]
+    type FireCount: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+
+    #[doc = " For the most neurons an area is set to hold"]
+    type NeuronCount: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 }

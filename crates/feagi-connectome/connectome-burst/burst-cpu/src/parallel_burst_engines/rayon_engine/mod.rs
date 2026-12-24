@@ -1,17 +1,101 @@
 
+mod measurements;
 mod connectome;
 mod allocator;
+mod memory;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_quantization_tests;
+mod memory_edits;
+mod memory_inspection;
+mod learning_edits;
+mod learned_links;
+mod learned_pieces;
+#[cfg(feature = "allow-reshape-edits")]
+mod learned_link_allocator;
+#[cfg(feature = "allow-reshape-edits")]
+mod learned_mapping_edits;
+#[cfg(feature = "allow-reshape-edits")]
+mod memory_allocator;
+mod modulation;
+mod leak_regulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
+#[cfg(feature = "allow-reshape-edits")]
+mod learned_slots;
+#[cfg(feature = "allow-reshape-edits")]
+mod area_removal;
+#[cfg(feature = "allow-reshape-edits")]
+mod area_resize;
+#[cfg(feature = "allow-reshape-edits")]
+mod memory_clear;
+#[cfg(feature = "allow-reshape-edits")]
+mod memory_depth;
+#[cfg(feature = "allow-reshape-edits")]
+mod bundle_removal;
+#[cfg(feature = "allow-reshape-edits")]
+mod bundle_plasticity;
+mod memory_limit;
+mod delayed_inputs;
+mod neuron_io;
+mod kept_charges;
+mod firing;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod plastic_synapses_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod chance_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod combined_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod kept_charges_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod twin_charge_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod delayed_inputs_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod area_removal_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_input_removal_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learning_edits_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_inspection_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod firing_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod area_resize_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod area_edit_fingerprint_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_clear_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_depth_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod bundle_removal_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod bundle_plasticity_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod fire_limit_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_slots_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_links_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_links_recordings_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_mapping_edits_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod learned_pieces_tests;
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
 use feagi_basis::BurstIndex;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::shared_structs::SeededRandom;
 
 
 pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> {
@@ -19,7 +103,9 @@ pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisu
     rayon_data: RayonConnectome<FIQ>,
     connectome_allocator: RayonConnectomeAllocator<FIQ>,
     burst_engine_index: BurstEngineIndex,
-    burst_index: BurstIndex
+    burst_index: BurstIndex,
+    /// What everything that neurons leave to chance starts from
+    run_random: SeededRandom,
 }
 
 impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> BurstEngine<FIQ, VIS> for CPURayonBurstEngine<FIQ, VIS> {
@@ -33,9 +119,11 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
        Ok(Self {
            visualizer_transmitter,
            rayon_data: Default::default(),
-           connectome_allocator: RayonConnectomeAllocator::default(),
+           connectome_allocator: RayonConnectomeAllocator::with_most_bytes(parameters.most_bytes),
            burst_engine_index: engine_index,
-           burst_index: BurstIndex::default()
+           burst_index: BurstIndex::default(),
+           // Engines number their neurons alike, so without its own index two of them would be in step
+           run_random: SeededRandom::from_seed(parameters.run_seed).with(CHANCE_OF_NEURONS).with(u32::from(engine_index.0)),
        })
     }
 
@@ -44,19 +132,43 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
     }
 
     async fn run_burst(&mut self, send_visualization: bool) {
+        let started = std::time::Instant::now();
 
-        // TODO cortical dynamics
-        self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index);
+        // Up to the phase of the modulators, everything reads their signals of the burst before
+        self.rayon_data.burst_phase_1_cortical_dynamics();
+        self.rayon_data.burst_phase_1b_kept_charges();
+        self.rayon_data.burst_phase_1c_graded_drivers();
+        self.rayon_data.burst_phase_1d_area_dynamics();
+        // The count of bursts and not the burst index, as that starts over every 32,769 bursts and neurons would then
+        // repeat what they did by chance. Only the low 32 bits of the count go in
+        let burst_random = self.run_random.with(self.rayon_data.bursts_run as u32);
+        self.rayon_data.burst_phase_2_neuron_dynamics(&self.burst_index, burst_random);
+        self.rayon_data.burst_phase_2c_memory_sources();
 
+        let mut is_firing_done = false;
         if send_visualization {
-            VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
-                self.rayon_data.burst_phase_3_visualization(visualization);
+            let written = VIS::try_write_visualization(&self.visualizer_transmitter, |visualization| {
+                self.rayon_data.burst_phase_3_firing(Some(visualization));
+                is_firing_done = true;
             });
+            // Closed means nobody is watching, which is not a skip
+            if matches!(written, Err(FeagiChannelTransmitError::ChannelFull)) {
+                self.rayon_data.measurements.count_visualization_skipped();
+            }
+        }
+        if !is_firing_done {
+            self.rayon_data.burst_phase_3_firing(None);
         }
 
-        // TODO axon bundle dynamics
+        self.rayon_data.burst_phase_4_axon_bundle_dynamics(&self.burst_index);
         self.rayon_data.burst_phase_5_synapse_dynamics(&self.burst_index);
+        self.rayon_data.burst_phase_5b_learned_links(&self.burst_index);
+        self.rayon_data.burst_phase_5c_learned_links(&self.burst_index);
+        self.rayon_data.burst_phase_5d_learned_links();
+        self.rayon_data.burst_phase_modulators();
         self.rayon_data.burst_phase_6_synapse_consolidation();
+
+        self.rayon_data.finish_burst(started);
 
         // Increment burst at the end after we send everything, because rollovers take a while to manage
         let rolled_over = self.burst_index.increment_with_rollover();
@@ -67,8 +179,29 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
 }
 
 
+/// Keeps the chance of neurons apart from anything else worked out from the same seed. Any number will do that
+/// nothing else is likely to add to a seed, such as a position
+const CHANCE_OF_NEURONS: u32 = 0x6E65_7572;
+
 // TODO put some thread allocation in here or something
-pub struct CPURayonBurstEngineInitParameters;
+/// What the arrays of the engine may hold in all, unless the init parameters say otherwise
+pub const DEFAULT_MOST_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CPURayonBurstEngineInitParameters {
+    /// Decides everything that is left to chance while running, such as if an excitable neuron fires. With the
+    /// same one, the same neurons of a genome fire by chance from its first burst on
+    pub run_seed: u64,
+    /// The most bytes the arrays of the engine may hold. Adding an area, adding a mapping and resizing an area are refused before the
+    /// first change when they would need more. This is where a device with little memory is given less than the default
+    pub most_bytes: u64,
+}
+
+impl Default for CPURayonBurstEngineInitParameters {
+    fn default() -> Self {
+        Self { run_seed: 0, most_bytes: DEFAULT_MOST_BYTES }
+    }
+}
 
 
 #[derive(Debug, thiserror::Error)]

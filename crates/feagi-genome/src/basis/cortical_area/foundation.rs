@@ -2,19 +2,23 @@ use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_genera
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
 use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::basis::cortical_area::foundation::signal::CSTFoundationSignal;
 #[cfg(feature = "alloc")]
 use crate::basis::cortical_area::CSTSpawningRequestTag;
 use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
 use serde::{Deserialize, Serialize};
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 //region Cortical Type
 
 pub const CORTICAL_TYPE_FOUNDATION_ID_BYTE: u8 = b'_'; // 95, using this for compatibility reasons
 
 /// These are the core cortical areas of FEAGI, that typically have some unique functionality
-/// that are highly specific and possibly integrate with underlying systems. This Cortical Type
-/// is unique in that pretty much every subtype has a specific single neuron model for it.
+/// that are highly specific and possibly integrate with underlying systems. Power has a neuron
+/// model of its own. The signal areas (Death, Pain and so on) run the legacy neuron model, and what
+/// is unique to them is their fixed ID.
 pub trait CorticalTypeFoundation: CorticalSubType<
     NeuronLayoutTag=NeuronLayoutTagVoxel, // Locked to voxel layout
 >
@@ -26,16 +30,18 @@ pub trait CorticalTypeFoundation: CorticalSubType<
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CTFoundationKind {
     Power(CSTFoundationPower),
+    Signal(CSTFoundationSignal),
 }
 
 /// Data of subtype payload tag `S`, for any subtype of the Foundation cortical type
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "S::Of<CSTFoundationPower>: Serialize",
-    deserialize = "S::Of<CSTFoundationPower>: Deserialize<'de>"
+    serialize = "S::Of<CSTFoundationPower>: Serialize, S::Of<CSTFoundationSignal>: Serialize",
+    deserialize = "S::Of<CSTFoundationPower>: Deserialize<'de>, S::Of<CSTFoundationSignal>: Deserialize<'de>"
 ))]
 pub enum CTFoundationEnum<S: CSTPayloadTag> {
     Power(S::Of<CSTFoundationPower>),
+    Signal(S::Of<CSTFoundationSignal>),
 }
 
 //region Cortical Subtype Enum Internal impls
@@ -45,6 +51,7 @@ impl<S: CSTPayloadTag> CTFoundationEnum<S> {
     pub fn read<V: CSTRead<S>>(&self, visitor: V) -> V::Out {
         match self {
             Self::Power(data) => visitor.visit::<CSTFoundationPower>(data),
+            Self::Signal(data) => visitor.visit::<CSTFoundationSignal>(data),
         }
     }
 
@@ -52,6 +59,7 @@ impl<S: CSTPayloadTag> CTFoundationEnum<S> {
     pub fn consume<V: CSTConsume<S>>(self, consumer: V) -> V::Out {
         match self {
             Self::Power(data) => consumer.consume::<CSTFoundationPower>(data),
+            Self::Signal(data) => consumer.consume::<CSTFoundationSignal>(data),
         }
     }
 
@@ -59,6 +67,7 @@ impl<S: CSTPayloadTag> CTFoundationEnum<S> {
     pub fn map<T: CSTPayloadTag, M: CSTMap<S, T>>(self, mapper: M) -> CTFoundationEnum<T> {
         match self {
             Self::Power(data) => CTFoundationEnum::Power(mapper.map::<CSTFoundationPower>(data)),
+            Self::Signal(data) => CTFoundationEnum::Signal(mapper.map::<CSTFoundationSignal>(data)),
         }
     }
 
@@ -66,6 +75,7 @@ impl<S: CSTPayloadTag> CTFoundationEnum<S> {
     pub fn map_ref<T: CSTPayloadTag, M: CSTMapRef<S, T>>(&self, mapper: M) -> CTFoundationEnum<T> {
         match self {
             Self::Power(data) => CTFoundationEnum::Power(mapper.map_ref::<CSTFoundationPower>(data)),
+            Self::Signal(data) => CTFoundationEnum::Signal(mapper.map_ref::<CSTFoundationSignal>(data)),
         }
     }
 }
@@ -73,10 +83,12 @@ impl<S: CSTPayloadTag> CTFoundationEnum<S> {
 impl<S: CSTPayloadTag> Clone for CTFoundationEnum<S>
 where
     S::Of<CSTFoundationPower>: Clone,
+    S::Of<CSTFoundationSignal>: Clone,
 {
     fn clone(&self) -> Self {
         match self {
             Self::Power(data) => Self::Power(data.clone()),
+            Self::Signal(data) => Self::Signal(data.clone()),
         }
     }
 }
@@ -84,10 +96,12 @@ where
 impl<S: CSTPayloadTag> core::fmt::Debug for CTFoundationEnum<S>
 where
     S::Of<CSTFoundationPower>: core::fmt::Debug,
+    S::Of<CSTFoundationSignal>: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Power(data) => f.debug_tuple("Power").field(data).finish(),
+            Self::Signal(data) => f.debug_tuple("Signal").field(data).finish(),
         }
     }
 }
@@ -122,6 +136,8 @@ pub type CTFoundationSpawningRequest<FIQ> = CTFoundationEnum<CSTSpawningRequestT
 //endregion
 
 //region Cortical SubTypes
+
+pub mod signal;
 
 /// Fires every burst
 pub mod power {
@@ -324,7 +340,6 @@ pub mod power {
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        #[cfg(feature = "alloc")]
         use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
@@ -366,7 +381,6 @@ pub mod power {
                         CSTFoundationPowerNMEnum::ExclusivePower(<Self as NeuronModel>::wrap::<P>(data))
                     }
 
-                    #[cfg(feature = "alloc")]
                     fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
                         NMExclusivePowerDataNeuronInternal::new()
                     }
@@ -391,13 +405,14 @@ pub mod power {
 #[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum CorticalIdentifierFoundation {
     Power(CorticalIdentifierInner<<CSTFoundationPower as CorticalSubType>::InnerCorticalIDEncoder>) = 0,
+    Signal(CorticalIdentifierInner<<CSTFoundationSignal as CorticalSubType>::InnerCorticalIDEncoder>) = 1,
 }
 
 impl CorticalIdentifierFoundation {
     /// Must be called from `CorticalIdentifier::try_from_bytes` as it assumes it called the
     /// correct inner!
     pub(super) fn try_from_cortical_identifier_bytes(bytes: [u8; 8]) -> Result<Self, CorticalIdentifierParseError> {
-        debug_assert_eq!(bytes[0] % 128, 0);
+        debug_assert_eq!(bytes[0] % 128, CORTICAL_TYPE_FOUNDATION_ID_BYTE % 128);
 
         // TODO hack for now because BV requires all core IDs to share the second byte currently. This must be commented out soon
 
@@ -406,6 +421,8 @@ impl CorticalIdentifierFoundation {
                 let inner = CorticalIdentifierInner::try_new_from_bytes(*b"___pwr")?;;
                 Ok(CorticalIdentifierFoundation::Power(inner))
             }
+            // The legacy ID of a signal area is its inner bytes after two `_`
+            [_, b'_', inner @ ..] => Ok(CorticalIdentifierFoundation::Signal(CorticalIdentifierInner::try_new_from_bytes(*inner)?)),
             _ => Err(CorticalIdentifierParseError::InvalidCorticalSubtype(bytes[1]))
         }
 
@@ -433,6 +450,11 @@ impl CorticalIdentifierFoundation {
             CorticalIdentifierFoundation::Power(inner) => {
                 *bytes = *b"___power";
             }
+            CorticalIdentifierFoundation::Signal(inner) => {
+                let [_, subtype, inner_bytes @ ..] = bytes;
+                *subtype = b'_';
+                inner.copy_to_bytes(inner_bytes);
+            }
         }
 
         /*
@@ -451,6 +473,7 @@ impl CorticalIdentifierFoundation {
     pub fn reroll_inner<RNG: CorticalIDInnerRNG>(self, rng: &RNG) -> Self {
         match self {
             CorticalIdentifierFoundation::Power(inner) => CorticalIdentifierFoundation::Power(inner.reroll_inner(rng)),
+            CorticalIdentifierFoundation::Signal(inner) => CorticalIdentifierFoundation::Signal(inner.reroll_inner(rng)),
         }
     }
 }

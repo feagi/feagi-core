@@ -1,6 +1,6 @@
 use core::fmt::Debug;
-use std::hash::Hash;
-use crate::collections::spatial::{verify_non_zero_axis, SpatialIndexerError};
+use core::hash::Hash;
+use crate::collections::spatial::{verify_axes_product_fits, verify_non_zero_axis, SpatialIndexerError};
 use crate::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriter, SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
 use crate::prelude::QuantizedUnsignedIntegerUnwrappedTrait;
 
@@ -330,6 +330,7 @@ impl<QI: QuantizedUnsignedIntegerUnwrappedTrait, const NUM_DIMS: usize> SpatialI
     fn deserialize_verified<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let serial = <Self as serde::Deserialize>::deserialize(deserializer)?;
         verify_non_zero_axis(&serial.dimensions).map_err(serde::de::Error::custom)?;
+        verify_axes_product_fits(&serial.dimensions).map_err(serde::de::Error::custom)?;
         Ok(serial)
     }
 }

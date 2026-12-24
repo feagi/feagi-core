@@ -34,6 +34,7 @@ alloc = [
 # Workspace Crates
 feagi-basis = { path = "../feagi-basis", default-features = false }
 feagi-connectome = {path = "../feagi-connectome", default-features = false}
+feagi-io-units = { path = "../feagi-io-units" }
 
 # External Crates
 paste = { workspace = true }
@@ -42,12 +43,15 @@ half = { workspace = true, features = ["serde"] }
 serde = { workspace = true, default-features = false, features = ["derive"] }
 base64 = { workspace = true, default-features = false }
 heapless = { workspace = true, default-features = false, features = ["serde"] }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["serde"] }
 rand = {workspace = true}
 serde_json = { workspace = true, optional = true}
+postcard = { workspace = true, features = ["alloc"] }
+crc32fast = { workspace = true }
 
 [dev-dependencies]
-postcard = { workspace = true, features = ["alloc"] }
+# A real burst worker, for the tests of how the genome manager reads it
+feagi-connectome = { path = "../feagi-connectome", features = ["burst-cpu", "allow-reshape-edits"] }
 
 [lints]
 workspace = true

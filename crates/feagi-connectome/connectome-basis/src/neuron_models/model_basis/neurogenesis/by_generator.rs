@@ -19,7 +19,6 @@ where
     fn set_editable_cortical_properties(&mut self, properties: NeuronModelEditableCorticalProperties<NM>);
 
     /// Any other fields needed to create this from a storage generator
-    #[cfg(feature = "alloc")]
     type OtherDataNeededForFromStorage;
 
     #[cfg(feature = "alloc")]
@@ -30,7 +29,6 @@ where
 }
 
 /// The other data the generator of neuron model `NM` needs to be created from storage
-#[cfg(feature = "alloc")]
 pub type NeurogenesisOtherDataForStorageOf<FIQ, NM> =
     <<NM as NeuronModel>::NeurogenesisByGenerator<FIQ> as NeurogenesisByGenerator<FIQ, NM>>::OtherDataNeededForFromStorage;
 

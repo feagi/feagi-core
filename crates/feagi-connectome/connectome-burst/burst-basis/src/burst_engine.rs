@@ -23,8 +23,8 @@ where
 
     /// Init the burst engine, creating it in the process. The engine keeps
     /// `visualization_transmitter` to publish visualization through (if relevant).
-    /// Timing is not the engine's
-    /// concern: whatever runs it decides when each burst runs and when visualization is sent
+    /// When a burst runs, and whether it sends visualization, is decided by whatever runs the engine. How long it
+    /// took is measured by the engine, with its own clock, as each kind of hardware does this differently.
     async fn init_burst_engine(
         parameters: Self::InitParameters,
         engine_index: BurstEngineIndex,

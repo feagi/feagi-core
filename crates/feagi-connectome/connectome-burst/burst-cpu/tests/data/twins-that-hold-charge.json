@@ -1,0 +1,17 @@
+[
+  {"name":"empty","threshold":1.0,"leak":0.0,"rest":0.0,"keeps_charge":true,"inputs":[],"replays":[3],"fires":[[3,1.0]]},
+  {"name":"left","threshold":1.0,"leak":0.0,"rest":0.0,"keeps_charge":true,"inputs":[[1,0.5]],"replays":[3],"fires":[[3,1.0]]},
+  {"name":"left, then the rest of the way","threshold":1.0,"leak":0.0,"rest":0.0,"keeps_charge":true,"inputs":[[1,0.5],[5,0.5]],"replays":[3],"fires":[[3,1.0],[5,1.0]]},
+  {"name":"left leaking, then input","threshold":1.0,"leak":0.5,"rest":0.0,"keeps_charge":true,"inputs":[[1,0.5],[5,0.9]],"replays":[3],"fires":[[3,1.0]]},
+  {"name":"input in the same burst","threshold":1.0,"leak":0.0,"rest":0.0,"keeps_charge":true,"inputs":[[3,0.25],[5,0.75]],"replays":[3],"fires":[[3,1.0],[5,1.0]]},
+  {"name":"left and input that stay below","threshold":1.0,"leak":0.0,"rest":2.0,"keeps_charge":true,"inputs":[[1,0.25],[3,0.25],[4,0.5],[5,1.0]],"replays":[3],"fires":[[3,1.0],[4,1.0]]},
+  {"name":"input that fires it anyway","threshold":1.0,"leak":0.0,"rest":2.0,"keeps_charge":true,"inputs":[[3,1.5],[4,2.0],[5,2.0],[6,2.0]],"replays":[3],"fires":[[3,1.5],[6,2.0]]},
+  {"name":"left and input that fire it anyway","threshold":1.0,"leak":0.0,"rest":2.0,"keeps_charge":true,"inputs":[[1,0.75],[3,0.5],[4,2.0],[5,2.0],[6,2.0]],"replays":[3],"fires":[[3,1.25],[6,2.0]]},
+  {"name":"a threshold above 1","threshold":5.0,"leak":0.0,"rest":2.0,"keeps_charge":true,"inputs":[[1,4.5],[4,5.0]],"replays":[3],"fires":[[3,1.0],[4,9.5]]},
+  {"name":"a threshold above 1 that input reaches","threshold":5.0,"leak":0.0,"rest":2.0,"keeps_charge":true,"inputs":[[1,4.5],[3,0.5],[4,5.0],[5,5.0],[6,5.0]],"replays":[3],"fires":[[3,5.0],[6,5.0]]},
+  {"name":"resting","threshold":1.0,"leak":0.0,"rest":3.0,"keeps_charge":true,"inputs":[[2,1.5],[3,2.0],[4,2.0],[5,2.0],[6,2.0],[7,2.0]],"replays":[3],"fires":[[2,1.5],[3,1.0],[7,2.0]]},
+  {"name":"keeps nothing, input stays below","threshold":1.0,"leak":0.0,"rest":2.0,"keeps_charge":false,"inputs":[[3,0.5],[4,1.0]],"replays":[3],"fires":[[3,1.0],[4,1.5]]},
+  {"name":"negative input","threshold":1.0,"leak":0.0,"rest":0.0,"keeps_charge":false,"inputs":[[3,-0.5]],"replays":[3],"fires":[[3,1.0]]},
+  {"name":"twice in a burst","threshold":1.0,"leak":0.0,"rest":0.0,"keeps_charge":true,"inputs":[[1,0.5],[5,0.5]],"replays":[3, 3],"fires":[[3,1.0],[5,1.0]]},
+  {"name":"two bursts in a row","threshold":1.0,"leak":0.0,"rest":0.0,"keeps_charge":true,"inputs":[[1,0.5],[6,0.5]],"replays":[3, 4],"fires":[[3,1.0],[4,1.0],[6,1.0]]}
+]

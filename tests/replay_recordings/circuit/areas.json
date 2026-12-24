@@ -1,0 +1,280 @@
+{
+ "areas": {
+  "X19fZGVhdGg=": {
+   "cortical_name": "Death",
+   "cortical_idx": 0,
+   "cortical_type": "core",
+   "cortical_group": "CORE",
+   "cortical_dimensions": [
+    1,
+    1,
+    1
+   ],
+   "coordinates_3d": [
+    0,
+    0,
+    -20
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 1,
+   "incoming_synapse_count": 0,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db846a5356a1",
+   "neuron_fire_threshold": 0.1,
+   "mapping_dst": []
+  },
+  "X19fZmF0aWc=": {
+   "cortical_name": "Fatigue",
+   "cortical_idx": 2,
+   "cortical_type": "core",
+   "cortical_group": "CORE",
+   "cortical_dimensions": [
+    1,
+    1,
+    1
+   ],
+   "coordinates_3d": [
+    0,
+    0,
+    -30
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 1,
+   "incoming_synapse_count": 0,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db846a5356a1",
+   "neuron_fire_threshold": 0.1,
+   "mapping_dst": []
+  },
+  "X19fZmVhcl8=": {
+   "cortical_name": "Fear",
+   "cortical_idx": 5,
+   "cortical_type": "core",
+   "cortical_group": "CORE",
+   "cortical_dimensions": [
+    1,
+    1,
+    1
+   ],
+   "coordinates_3d": [
+    0,
+    0,
+    -60
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 1,
+   "incoming_synapse_count": 0,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db846a5356a1",
+   "neuron_fire_threshold": 0.1,
+   "mapping_dst": []
+  },
+  "X19faG9wZV8=": {
+   "cortical_name": "Hope",
+   "cortical_idx": 6,
+   "cortical_type": "core",
+   "cortical_group": "CORE",
+   "cortical_dimensions": [
+    1,
+    1,
+    1
+   ],
+   "coordinates_3d": [
+    0,
+    0,
+    -70
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 1,
+   "incoming_synapse_count": 0,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db846a5356a1",
+   "neuron_fire_threshold": 0.1,
+   "mapping_dst": []
+  },
+  "X19fcG93ZXI=": {
+   "cortical_name": "Brain_Power",
+   "cortical_idx": 1,
+   "cortical_type": "core",
+   "cortical_group": "CORE",
+   "cortical_dimensions": [
+    1,
+    1,
+    1
+   ],
+   "coordinates_3d": [
+    0,
+    0,
+    0
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 1,
+   "incoming_synapse_count": 0,
+   "outgoing_synapse_count": 7,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db846a5356a1",
+   "neuron_fire_threshold": 1.0,
+   "mapping_dst": [
+    "Y0V2ZXJ5M18=",
+    "Y0V2ZXJ5Ml8="
+   ]
+  },
+  "X19fcGFpbl8=": {
+   "cortical_name": "Pain",
+   "cortical_idx": 3,
+   "cortical_type": "core",
+   "cortical_group": "CORE",
+   "cortical_dimensions": [
+    1,
+    1,
+    1
+   ],
+   "coordinates_3d": [
+    0,
+    0,
+    -40
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 1,
+   "incoming_synapse_count": 0,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db846a5356a1",
+   "neuron_fire_threshold": 0.1,
+   "mapping_dst": []
+  },
+  "X19fcGxlYXM=": {
+   "cortical_name": "Pleasure",
+   "cortical_idx": 4,
+   "cortical_type": "core",
+   "cortical_group": "CORE",
+   "cortical_dimensions": [
+    1,
+    1,
+    1
+   ],
+   "coordinates_3d": [
+    0,
+    0,
+    -50
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 1,
+   "incoming_synapse_count": 0,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db846a5356a1",
+   "neuron_fire_threshold": 0.1,
+   "mapping_dst": []
+  },
+  "Y0JvdGhfX18=": {
+   "cortical_name": "Both",
+   "cortical_idx": 7,
+   "cortical_type": "custom",
+   "cortical_group": "CUSTOM",
+   "cortical_dimensions": [
+    3,
+    2,
+    1
+   ],
+   "coordinates_3d": [
+    30,
+    0,
+    0
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 6,
+   "incoming_synapse_count": 12,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db856ec99c4b",
+   "neuron_fire_threshold": 2.0,
+   "mapping_dst": []
+  },
+  "Y0V2ZXJ5M18=": {
+   "cortical_name": "Every third burst",
+   "cortical_idx": 8,
+   "cortical_type": "custom",
+   "cortical_group": "CUSTOM",
+   "cortical_dimensions": [
+    3,
+    2,
+    1
+   ],
+   "coordinates_3d": [
+    20,
+    0,
+    0
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 6,
+   "incoming_synapse_count": 1,
+   "outgoing_synapse_count": 12,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db856ec99c4b",
+   "neuron_fire_threshold": 0.5,
+   "mapping_dst": [
+    "Y0JvdGhfX18=",
+    "Y0hlbGRCa18="
+   ]
+  },
+  "Y0V2ZXJ5Ml8=": {
+   "cortical_name": "Every second burst",
+   "cortical_idx": 9,
+   "cortical_type": "custom",
+   "cortical_group": "CUSTOM",
+   "cortical_dimensions": [
+    3,
+    2,
+    1
+   ],
+   "coordinates_3d": [
+    10,
+    0,
+    0
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 6,
+   "incoming_synapse_count": 6,
+   "outgoing_synapse_count": 12,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db856ec99c4b",
+   "neuron_fire_threshold": 2.0,
+   "mapping_dst": [
+    "Y0JvdGhfX18=",
+    "Y0hlbGRCa18="
+   ]
+  },
+  "Y0hlbGRCa18=": {
+   "cortical_name": "Held back",
+   "cortical_idx": 10,
+   "cortical_type": "custom",
+   "cortical_group": "CUSTOM",
+   "cortical_dimensions": [
+    3,
+    2,
+    1
+   ],
+   "coordinates_3d": [
+    40,
+    0,
+    0
+   ],
+   "neurons_per_voxel": 1,
+   "neuron_count": 6,
+   "incoming_synapse_count": 12,
+   "outgoing_synapse_count": 0,
+   "parent_region_id": "01a28cf3-dc97-7483-a701-db856ec99c4b",
+   "neuron_fire_threshold": 1.0,
+   "mapping_dst": []
+  }
+ },
+ "synapses_per_area_listed": {
+  "X19fZGVhdGg=": 0,
+  "X19fZmF0aWc=": 0,
+  "X19fZmVhcl8=": 0,
+  "X19faG9wZV8=": 0,
+  "X19fcG93ZXI=": 7,
+  "X19fcGFpbl8=": 0,
+  "X19fcGxlYXM=": 0,
+  "Y0JvdGhfX18=": 0,
+  "Y0V2ZXJ5M18=": 12,
+  "Y0V2ZXJ5Ml8=": 12,
+  "Y0hlbGRCa18=": 0
+ },
+ "neurons_total": 31
+}

@@ -1,0 +1,468 @@
+{
+ "version": "3.0",
+ "genome_title": "The core areas between ordinary areas",
+ "genome_schema_version": 7,
+ "physiology": {
+  "simulation_timestep": 0.025
+ },
+ "neuron_morphologies": {
+  "all_to_all": {
+   "class": "core",
+   "type": "patterns",
+   "parameters": {
+    "patterns": [
+     [
+      [
+       "?",
+       "?",
+       "?"
+      ],
+      [
+       "*",
+       "*",
+       "*"
+      ]
+     ]
+    ]
+   }
+  }
+ },
+ "blueprint": {
+  "_____10c-X19fcG93ZXI=-cx-__name-t": "Brain_Power",
+  "_____10c-X19fcG93ZXI=-cx-_group-t": "CORE",
+  "_____10c-X19fcG93ZXI=-cx-___bbx-i": 1,
+  "_____10c-X19fcG93ZXI=-cx-___bby-i": 1,
+  "_____10c-X19fcG93ZXI=-cx-___bbz-i": 1,
+  "_____10c-X19fcG93ZXI=-cx-_n_cnt-i": 1,
+  "_____10c-X19fcG93ZXI=-cx-rcordx-i": 0,
+  "_____10c-X19fcG93ZXI=-cx-rcordy-i": 0,
+  "_____10c-X19fcG93ZXI=-cx-rcordz-i": 0,
+  "_____10c-X19fcG93ZXI=-cx-2dcorx-i": 0,
+  "_____10c-X19fcG93ZXI=-cx-2dcory-i": 0,
+  "_____10c-X19fcG93ZXI=-cx-pspuni-b": true,
+  "_____10c-X19fcG93ZXI=-cx-dstmap-d": {
+   "Y0V2ZXJ5Ml8=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ],
+   "X19fZmF0aWc=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ],
+   "X19fcGxlYXM=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ],
+   "Y0hlbGRQYWk=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ]
+  },
+  "_____10c-X19fcG93ZXI=-nx-fire_t-f": 1.0,
+  "_____10c-X19fcG93ZXI=-nx-refrac-i": 0,
+  "_____10c-X19fcG93ZXI=-nx-pstcr_-f": 1.0,
+  "_____10c-X19fcG93ZXI=-nx-leak_c-f": 0.0,
+  "_____10c-X19fcG93ZXI=-nx-leak_v-f": 0.0,
+  "_____10c-X19fcG93ZXI=-nx-excite-f": 1.0,
+  "_____10c-X19fcG93ZXI=-nx-c_fr_c-i": 0,
+  "_____10c-X19fcG93ZXI=-nx-snooze-i": 0,
+  "_____10c-X19fcG93ZXI=-nx-ftincx-f": 0.0,
+  "_____10c-X19fcG93ZXI=-nx-ftincy-f": 0.0,
+  "_____10c-X19fcG93ZXI=-nx-ftincz-f": 0.0,
+  "_____10c-X19fcG93ZXI=-nx-mp_acc-b": false,
+  "_____10c-X19fcG93ZXI=-nx-mp_psp-b": false,
+  "_____10c-X19fZGVhdGg=-cx-__name-t": "Death",
+  "_____10c-X19fZGVhdGg=-cx-_group-t": "CORE",
+  "_____10c-X19fZGVhdGg=-cx-___bbx-i": 1,
+  "_____10c-X19fZGVhdGg=-cx-___bby-i": 1,
+  "_____10c-X19fZGVhdGg=-cx-___bbz-i": 1,
+  "_____10c-X19fZGVhdGg=-cx-_n_cnt-i": 1,
+  "_____10c-X19fZGVhdGg=-cx-rcordx-i": 0,
+  "_____10c-X19fZGVhdGg=-cx-rcordy-i": 0,
+  "_____10c-X19fZGVhdGg=-cx-rcordz-i": -20,
+  "_____10c-X19fZGVhdGg=-cx-2dcorx-i": 0,
+  "_____10c-X19fZGVhdGg=-cx-2dcory-i": 0,
+  "_____10c-X19fZGVhdGg=-cx-pspuni-b": true,
+  "_____10c-X19fZGVhdGg=-cx-dstmap-d": {
+   "X19fZmVhcl8=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ]
+  },
+  "_____10c-X19fZGVhdGg=-nx-fire_t-f": 3.0,
+  "_____10c-X19fZGVhdGg=-nx-refrac-i": 0,
+  "_____10c-X19fZGVhdGg=-nx-pstcr_-f": 500.0,
+  "_____10c-X19fZGVhdGg=-nx-leak_c-f": 0.1,
+  "_____10c-X19fZGVhdGg=-nx-leak_v-f": 0.0,
+  "_____10c-X19fZGVhdGg=-nx-excite-f": 1.0,
+  "_____10c-X19fZGVhdGg=-nx-c_fr_c-i": 0,
+  "_____10c-X19fZGVhdGg=-nx-snooze-i": 0,
+  "_____10c-X19fZGVhdGg=-nx-ftincx-f": 0.0,
+  "_____10c-X19fZGVhdGg=-nx-ftincy-f": 0.0,
+  "_____10c-X19fZGVhdGg=-nx-ftincz-f": 0.0,
+  "_____10c-X19fZGVhdGg=-nx-mp_acc-b": true,
+  "_____10c-X19fZGVhdGg=-nx-mp_psp-b": false,
+  "_____10c-X19fZmF0aWc=-cx-__name-t": "Fatigue",
+  "_____10c-X19fZmF0aWc=-cx-_group-t": "CORE",
+  "_____10c-X19fZmF0aWc=-cx-___bbx-i": 1,
+  "_____10c-X19fZmF0aWc=-cx-___bby-i": 1,
+  "_____10c-X19fZmF0aWc=-cx-___bbz-i": 1,
+  "_____10c-X19fZmF0aWc=-cx-_n_cnt-i": 1,
+  "_____10c-X19fZmF0aWc=-cx-rcordx-i": 0,
+  "_____10c-X19fZmF0aWc=-cx-rcordy-i": 0,
+  "_____10c-X19fZmF0aWc=-cx-rcordz-i": -30,
+  "_____10c-X19fZmF0aWc=-cx-2dcorx-i": 0,
+  "_____10c-X19fZmF0aWc=-cx-2dcory-i": 0,
+  "_____10c-X19fZmF0aWc=-cx-pspuni-b": true,
+  "_____10c-X19fZmF0aWc=-cx-dstmap-d": {
+   "X19fcGFpbl8=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ]
+  },
+  "_____10c-X19fZmF0aWc=-nx-fire_t-f": 0.1,
+  "_____10c-X19fZmF0aWc=-nx-refrac-i": 2,
+  "_____10c-X19fZmF0aWc=-nx-pstcr_-f": 500.0,
+  "_____10c-X19fZmF0aWc=-nx-leak_c-f": 0.0,
+  "_____10c-X19fZmF0aWc=-nx-leak_v-f": 0.0,
+  "_____10c-X19fZmF0aWc=-nx-excite-f": 1.0,
+  "_____10c-X19fZmF0aWc=-nx-c_fr_c-i": 0,
+  "_____10c-X19fZmF0aWc=-nx-snooze-i": 0,
+  "_____10c-X19fZmF0aWc=-nx-ftincx-f": 0.0,
+  "_____10c-X19fZmF0aWc=-nx-ftincy-f": 0.0,
+  "_____10c-X19fZmF0aWc=-nx-ftincz-f": 0.0,
+  "_____10c-X19fZmF0aWc=-nx-mp_acc-b": false,
+  "_____10c-X19fZmF0aWc=-nx-mp_psp-b": false,
+  "_____10c-X19fcGFpbl8=-cx-__name-t": "Pain",
+  "_____10c-X19fcGFpbl8=-cx-_group-t": "CORE",
+  "_____10c-X19fcGFpbl8=-cx-___bbx-i": 1,
+  "_____10c-X19fcGFpbl8=-cx-___bby-i": 1,
+  "_____10c-X19fcGFpbl8=-cx-___bbz-i": 1,
+  "_____10c-X19fcGFpbl8=-cx-_n_cnt-i": 1,
+  "_____10c-X19fcGFpbl8=-cx-rcordx-i": 0,
+  "_____10c-X19fcGFpbl8=-cx-rcordy-i": 0,
+  "_____10c-X19fcGFpbl8=-cx-rcordz-i": -40,
+  "_____10c-X19fcGFpbl8=-cx-2dcorx-i": 0,
+  "_____10c-X19fcGFpbl8=-cx-2dcory-i": 0,
+  "_____10c-X19fcGFpbl8=-cx-pspuni-b": true,
+  "_____10c-X19fcGFpbl8=-cx-dstmap-d": {
+   "X19faG9wZV8=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ],
+   "Y0hlbGRQYWk=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": -1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ]
+  },
+  "_____10c-X19fcGFpbl8=-nx-fire_t-f": 0.1,
+  "_____10c-X19fcGFpbl8=-nx-refrac-i": 0,
+  "_____10c-X19fcGFpbl8=-nx-pstcr_-f": 1.0,
+  "_____10c-X19fcGFpbl8=-nx-leak_c-f": 0.0,
+  "_____10c-X19fcGFpbl8=-nx-leak_v-f": 0.0,
+  "_____10c-X19fcGFpbl8=-nx-excite-f": 1.0,
+  "_____10c-X19fcGFpbl8=-nx-c_fr_c-i": 0,
+  "_____10c-X19fcGFpbl8=-nx-snooze-i": 0,
+  "_____10c-X19fcGFpbl8=-nx-ftincx-f": 0.0,
+  "_____10c-X19fcGFpbl8=-nx-ftincy-f": 0.0,
+  "_____10c-X19fcGFpbl8=-nx-ftincz-f": 0.0,
+  "_____10c-X19fcGFpbl8=-nx-mp_acc-b": false,
+  "_____10c-X19fcGFpbl8=-nx-mp_psp-b": false,
+  "_____10c-X19fcGxlYXM=-cx-__name-t": "Pleasure",
+  "_____10c-X19fcGxlYXM=-cx-_group-t": "CORE",
+  "_____10c-X19fcGxlYXM=-cx-___bbx-i": 1,
+  "_____10c-X19fcGxlYXM=-cx-___bby-i": 1,
+  "_____10c-X19fcGxlYXM=-cx-___bbz-i": 1,
+  "_____10c-X19fcGxlYXM=-cx-_n_cnt-i": 1,
+  "_____10c-X19fcGxlYXM=-cx-rcordx-i": 0,
+  "_____10c-X19fcGxlYXM=-cx-rcordy-i": 0,
+  "_____10c-X19fcGxlYXM=-cx-rcordz-i": -50,
+  "_____10c-X19fcGxlYXM=-cx-2dcorx-i": 0,
+  "_____10c-X19fcGxlYXM=-cx-2dcory-i": 0,
+  "_____10c-X19fcGxlYXM=-cx-pspuni-b": false,
+  "_____10c-X19fcGxlYXM=-cx-dstmap-d": {
+   "Y1NoYXJlZF8=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ]
+  },
+  "_____10c-X19fcGxlYXM=-nx-fire_t-f": 0.1,
+  "_____10c-X19fcGxlYXM=-nx-refrac-i": 0,
+  "_____10c-X19fcGxlYXM=-nx-pstcr_-f": 6.0,
+  "_____10c-X19fcGxlYXM=-nx-leak_c-f": 0.0,
+  "_____10c-X19fcGxlYXM=-nx-leak_v-f": 0.0,
+  "_____10c-X19fcGxlYXM=-nx-excite-f": 1.0,
+  "_____10c-X19fcGxlYXM=-nx-c_fr_c-i": 3,
+  "_____10c-X19fcGxlYXM=-nx-snooze-i": 0,
+  "_____10c-X19fcGxlYXM=-nx-ftincx-f": 0.0,
+  "_____10c-X19fcGxlYXM=-nx-ftincy-f": 0.0,
+  "_____10c-X19fcGxlYXM=-nx-ftincz-f": 0.0,
+  "_____10c-X19fcGxlYXM=-nx-mp_acc-b": false,
+  "_____10c-X19fcGxlYXM=-nx-mp_psp-b": false,
+  "_____10c-X19fZmVhcl8=-cx-__name-t": "Fear",
+  "_____10c-X19fZmVhcl8=-cx-_group-t": "CORE",
+  "_____10c-X19fZmVhcl8=-cx-___bbx-i": 1,
+  "_____10c-X19fZmVhcl8=-cx-___bby-i": 1,
+  "_____10c-X19fZmVhcl8=-cx-___bbz-i": 1,
+  "_____10c-X19fZmVhcl8=-cx-_n_cnt-i": 1,
+  "_____10c-X19fZmVhcl8=-cx-rcordx-i": 0,
+  "_____10c-X19fZmVhcl8=-cx-rcordy-i": 0,
+  "_____10c-X19fZmVhcl8=-cx-rcordz-i": -60,
+  "_____10c-X19fZmVhcl8=-cx-2dcorx-i": 0,
+  "_____10c-X19fZmVhcl8=-cx-2dcory-i": 0,
+  "_____10c-X19fZmVhcl8=-cx-pspuni-b": true,
+  "_____10c-X19fZmVhcl8=-cx-dstmap-d": {},
+  "_____10c-X19fZmVhcl8=-nx-fire_t-f": 0.1,
+  "_____10c-X19fZmVhcl8=-nx-refrac-i": 0,
+  "_____10c-X19fZmVhcl8=-nx-pstcr_-f": 500.0,
+  "_____10c-X19fZmVhcl8=-nx-leak_c-f": 0.0,
+  "_____10c-X19fZmVhcl8=-nx-leak_v-f": 0.0,
+  "_____10c-X19fZmVhcl8=-nx-excite-f": 1.0,
+  "_____10c-X19fZmVhcl8=-nx-c_fr_c-i": 0,
+  "_____10c-X19fZmVhcl8=-nx-snooze-i": 0,
+  "_____10c-X19fZmVhcl8=-nx-ftincx-f": 0.0,
+  "_____10c-X19fZmVhcl8=-nx-ftincy-f": 0.0,
+  "_____10c-X19fZmVhcl8=-nx-ftincz-f": 0.0,
+  "_____10c-X19fZmVhcl8=-nx-mp_acc-b": false,
+  "_____10c-X19fZmVhcl8=-nx-mp_psp-b": false,
+  "_____10c-X19faG9wZV8=-cx-__name-t": "Hope",
+  "_____10c-X19faG9wZV8=-cx-_group-t": "CORE",
+  "_____10c-X19faG9wZV8=-cx-___bbx-i": 1,
+  "_____10c-X19faG9wZV8=-cx-___bby-i": 1,
+  "_____10c-X19faG9wZV8=-cx-___bbz-i": 1,
+  "_____10c-X19faG9wZV8=-cx-_n_cnt-i": 1,
+  "_____10c-X19faG9wZV8=-cx-rcordx-i": 0,
+  "_____10c-X19faG9wZV8=-cx-rcordy-i": 0,
+  "_____10c-X19faG9wZV8=-cx-rcordz-i": -70,
+  "_____10c-X19faG9wZV8=-cx-2dcorx-i": 0,
+  "_____10c-X19faG9wZV8=-cx-2dcory-i": 0,
+  "_____10c-X19faG9wZV8=-cx-pspuni-b": true,
+  "_____10c-X19faG9wZV8=-cx-dstmap-d": {
+   "Y0FmdHJIb3A=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ]
+  },
+  "_____10c-X19faG9wZV8=-nx-fire_t-f": 0.1,
+  "_____10c-X19faG9wZV8=-nx-refrac-i": 0,
+  "_____10c-X19faG9wZV8=-nx-pstcr_-f": 500.0,
+  "_____10c-X19faG9wZV8=-nx-leak_c-f": 0.0,
+  "_____10c-X19faG9wZV8=-nx-leak_v-f": 0.0,
+  "_____10c-X19faG9wZV8=-nx-excite-f": 1.0,
+  "_____10c-X19faG9wZV8=-nx-c_fr_c-i": 0,
+  "_____10c-X19faG9wZV8=-nx-snooze-i": 0,
+  "_____10c-X19faG9wZV8=-nx-ftincx-f": 0.0,
+  "_____10c-X19faG9wZV8=-nx-ftincy-f": 0.0,
+  "_____10c-X19faG9wZV8=-nx-ftincz-f": 0.0,
+  "_____10c-X19faG9wZV8=-nx-mp_acc-b": false,
+  "_____10c-X19faG9wZV8=-nx-mp_psp-b": false,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-__name-t": "Every second burst",
+  "_____10c-Y0V2ZXJ5Ml8=-cx-_group-t": "CUSTOM",
+  "_____10c-Y0V2ZXJ5Ml8=-cx-___bbx-i": 1,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-___bby-i": 1,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-___bbz-i": 1,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-_n_cnt-i": 1,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-rcordx-i": 10,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-rcordy-i": 0,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-rcordz-i": 0,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-2dcorx-i": 0,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-2dcory-i": 0,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-pspuni-b": true,
+  "_____10c-Y0V2ZXJ5Ml8=-cx-dstmap-d": {
+   "X19fZGVhdGg=": [
+    {
+     "morphology_id": "all_to_all",
+     "morphology_scalar": [
+      1,
+      1,
+      1
+     ],
+     "postSynapticCurrent_multiplier": 1.0,
+     "synaptic_delay_bursts": 1,
+     "plasticity_flag": false
+    }
+   ]
+  },
+  "_____10c-Y0V2ZXJ5Ml8=-nx-fire_t-f": 1.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-refrac-i": 1,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-pstcr_-f": 1.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-leak_c-f": 0.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-leak_v-f": 0.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-excite-f": 1.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-c_fr_c-i": 0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-snooze-i": 0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-ftincx-f": 0.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-ftincy-f": 0.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-ftincz-f": 0.0,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-mp_acc-b": false,
+  "_____10c-Y0V2ZXJ5Ml8=-nx-mp_psp-b": false,
+  "_____10c-Y0FmdHJIb3A=-cx-__name-t": "After hope",
+  "_____10c-Y0FmdHJIb3A=-cx-_group-t": "CUSTOM",
+  "_____10c-Y0FmdHJIb3A=-cx-___bbx-i": 3,
+  "_____10c-Y0FmdHJIb3A=-cx-___bby-i": 2,
+  "_____10c-Y0FmdHJIb3A=-cx-___bbz-i": 1,
+  "_____10c-Y0FmdHJIb3A=-cx-_n_cnt-i": 1,
+  "_____10c-Y0FmdHJIb3A=-cx-rcordx-i": 20,
+  "_____10c-Y0FmdHJIb3A=-cx-rcordy-i": 0,
+  "_____10c-Y0FmdHJIb3A=-cx-rcordz-i": 0,
+  "_____10c-Y0FmdHJIb3A=-cx-2dcorx-i": 0,
+  "_____10c-Y0FmdHJIb3A=-cx-2dcory-i": 0,
+  "_____10c-Y0FmdHJIb3A=-cx-pspuni-b": true,
+  "_____10c-Y0FmdHJIb3A=-cx-dstmap-d": {},
+  "_____10c-Y0FmdHJIb3A=-nx-fire_t-f": 1.0,
+  "_____10c-Y0FmdHJIb3A=-nx-refrac-i": 0,
+  "_____10c-Y0FmdHJIb3A=-nx-pstcr_-f": 1.0,
+  "_____10c-Y0FmdHJIb3A=-nx-leak_c-f": 0.0,
+  "_____10c-Y0FmdHJIb3A=-nx-leak_v-f": 0.0,
+  "_____10c-Y0FmdHJIb3A=-nx-excite-f": 1.0,
+  "_____10c-Y0FmdHJIb3A=-nx-c_fr_c-i": 0,
+  "_____10c-Y0FmdHJIb3A=-nx-snooze-i": 0,
+  "_____10c-Y0FmdHJIb3A=-nx-ftincx-f": 0.0,
+  "_____10c-Y0FmdHJIb3A=-nx-ftincy-f": 0.0,
+  "_____10c-Y0FmdHJIb3A=-nx-ftincz-f": 0.0,
+  "_____10c-Y0FmdHJIb3A=-nx-mp_acc-b": false,
+  "_____10c-Y0FmdHJIb3A=-nx-mp_psp-b": false,
+  "_____10c-Y0hlbGRQYWk=-cx-__name-t": "Held back by pain",
+  "_____10c-Y0hlbGRQYWk=-cx-_group-t": "CUSTOM",
+  "_____10c-Y0hlbGRQYWk=-cx-___bbx-i": 3,
+  "_____10c-Y0hlbGRQYWk=-cx-___bby-i": 2,
+  "_____10c-Y0hlbGRQYWk=-cx-___bbz-i": 1,
+  "_____10c-Y0hlbGRQYWk=-cx-_n_cnt-i": 1,
+  "_____10c-Y0hlbGRQYWk=-cx-rcordx-i": 30,
+  "_____10c-Y0hlbGRQYWk=-cx-rcordy-i": 0,
+  "_____10c-Y0hlbGRQYWk=-cx-rcordz-i": 0,
+  "_____10c-Y0hlbGRQYWk=-cx-2dcorx-i": 0,
+  "_____10c-Y0hlbGRQYWk=-cx-2dcory-i": 0,
+  "_____10c-Y0hlbGRQYWk=-cx-pspuni-b": true,
+  "_____10c-Y0hlbGRQYWk=-cx-dstmap-d": {},
+  "_____10c-Y0hlbGRQYWk=-nx-fire_t-f": 1.0,
+  "_____10c-Y0hlbGRQYWk=-nx-refrac-i": 0,
+  "_____10c-Y0hlbGRQYWk=-nx-pstcr_-f": 1.0,
+  "_____10c-Y0hlbGRQYWk=-nx-leak_c-f": 0.0,
+  "_____10c-Y0hlbGRQYWk=-nx-leak_v-f": 0.0,
+  "_____10c-Y0hlbGRQYWk=-nx-excite-f": 1.0,
+  "_____10c-Y0hlbGRQYWk=-nx-c_fr_c-i": 0,
+  "_____10c-Y0hlbGRQYWk=-nx-snooze-i": 0,
+  "_____10c-Y0hlbGRQYWk=-nx-ftincx-f": 0.0,
+  "_____10c-Y0hlbGRQYWk=-nx-ftincy-f": 0.0,
+  "_____10c-Y0hlbGRQYWk=-nx-ftincz-f": 0.0,
+  "_____10c-Y0hlbGRQYWk=-nx-mp_acc-b": false,
+  "_____10c-Y0hlbGRQYWk=-nx-mp_psp-b": false,
+  "_____10c-Y1NoYXJlZF8=-cx-__name-t": "Shared by six",
+  "_____10c-Y1NoYXJlZF8=-cx-_group-t": "CUSTOM",
+  "_____10c-Y1NoYXJlZF8=-cx-___bbx-i": 3,
+  "_____10c-Y1NoYXJlZF8=-cx-___bby-i": 2,
+  "_____10c-Y1NoYXJlZF8=-cx-___bbz-i": 1,
+  "_____10c-Y1NoYXJlZF8=-cx-_n_cnt-i": 1,
+  "_____10c-Y1NoYXJlZF8=-cx-rcordx-i": 40,
+  "_____10c-Y1NoYXJlZF8=-cx-rcordy-i": 0,
+  "_____10c-Y1NoYXJlZF8=-cx-rcordz-i": 0,
+  "_____10c-Y1NoYXJlZF8=-cx-2dcorx-i": 0,
+  "_____10c-Y1NoYXJlZF8=-cx-2dcory-i": 0,
+  "_____10c-Y1NoYXJlZF8=-cx-pspuni-b": true,
+  "_____10c-Y1NoYXJlZF8=-cx-dstmap-d": {},
+  "_____10c-Y1NoYXJlZF8=-nx-fire_t-f": 1.0,
+  "_____10c-Y1NoYXJlZF8=-nx-refrac-i": 0,
+  "_____10c-Y1NoYXJlZF8=-nx-pstcr_-f": 1.0,
+  "_____10c-Y1NoYXJlZF8=-nx-leak_c-f": 0.0,
+  "_____10c-Y1NoYXJlZF8=-nx-leak_v-f": 0.0,
+  "_____10c-Y1NoYXJlZF8=-nx-excite-f": 1.0,
+  "_____10c-Y1NoYXJlZF8=-nx-c_fr_c-i": 0,
+  "_____10c-Y1NoYXJlZF8=-nx-snooze-i": 0,
+  "_____10c-Y1NoYXJlZF8=-nx-ftincx-f": 0.0,
+  "_____10c-Y1NoYXJlZF8=-nx-ftincy-f": 0.0,
+  "_____10c-Y1NoYXJlZF8=-nx-ftincz-f": 0.0,
+  "_____10c-Y1NoYXJlZF8=-nx-mp_acc-b": false,
+  "_____10c-Y1NoYXJlZF8=-nx-mp_psp-b": false
+ }
+}

@@ -569,22 +569,6 @@ define_request_message_category! {
                 processed: i32, "Number of operations processed",
             },
         },
-        "Resize": {
-            path: "resize",
-            description: "Resize a cortical area by changing its dimensions (not yet implemented)",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Reposition": {
-            path: "reposition",
-            description: "Move a cortical area to a new position (not yet implemented)",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
         "MappingRestrictions": {
             path: "mapping_restrictions",
             description: "Get mapping restrictions for specific cortical areas (POST version with a request body)",
@@ -661,22 +645,6 @@ define_request_message_category! {
                 NotImplemented: "This endpoint is not implemented",
             },
         },
-        "Coordinates3d": {
-            path: "coordinates_3d",
-            description: "Update the 3D position of a cortical area (not yet implemented)",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Coord3d": {
-            path: "coord_3d",
-            description: "Update the 3D coordinates of a cortical area, alternative endpoint (not yet implemented)",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     delete: {
         "CorticalArea": {
@@ -734,10 +702,6 @@ define_request_message_category! {
 // - POST mapping_restrictions_between_areas: always returned an empty map; old untyped ignored body omitted.
 // - PUT coord_2d: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
 // - PUT suppress_cortical_visibility: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
-// - PUT coordinates_3d: stub, returned {message: "Not yet implemented"}; untyped ignored body omitted.
-// - PUT coord_3d: stub, returned {message: "Not yet implemented"}; untyped ignored body omitted.
-// - POST resize: stub, returned {message: "Not yet implemented"}; untyped ignored body omitted.
-// - POST reposition: stub, returned {message: "Not yet implemented"}; untyped ignored body omitted.
 // - POST batch_operations: stub, always returned processed = 0; bare array body wrapped as `operations`, items untyped.
 // - DELETE bulk_delete: stub, always returned deleted_count = 0; bare ID array body wrapped as `cortical_ids`.
 // - Errors other than the listed ones were generic internal errors in the old code.

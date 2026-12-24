@@ -50,7 +50,7 @@ pub trait QuantizedSignedPercentageTrait:
     /// Converts to a percentage using another decimal quantization.
     fn to_quantization<ToQuant: QuantizedDecimalTrait>(self) -> PercentageSigned<ToQuant>;
 
-    /// Returns the inner 0.0 - 1.0 decimal contained.
+    /// Returns the inner -1.0 - 1.0 decimal contained.
     fn get_decimal(self) -> Self::DecimalQuant;
 }
 
@@ -58,7 +58,7 @@ pub trait QuantizedSignedPercentageTrait:
 pub trait QuantizedSignedPercentageUnwrappedTrait: QuantizedSignedPercentageTrait {}
 
 /// Internally uses a quantized decimal, but exposes methods to treat the value as a percentage
-/// from 0–100% (0.0–1.0).
+/// from -100–100% (-1.0–1.0).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Copy, Serialize, Deserialize)]
 #[serde(bound(deserialize = "D: QuantizedDecimalTrait"))]
 pub struct PercentageSigned<D: QuantizedDecimalTrait>(D);
@@ -71,7 +71,8 @@ impl<D: QuantizedDecimalTrait> QuantizedSignedPercentageTrait for PercentageSign
     const HUNDRED_PERCENT: Self = Self(D::QUANT_ONE);
 
     fn new_checked(value: D) -> Result<Self, DataValueQuantizationError> {
-        if value < D::QUANT_NEGATIVE_ONE || value > D::QUANT_ONE {
+        // Written so that values that cannot be compared (not a number) are rejected
+        if !(value >= D::QUANT_NEGATIVE_ONE && value <= D::QUANT_ONE) {
             return Err(DataValueQuantizationError::PercentageOutOfRange);
         }
         Ok(Self(value))
@@ -83,7 +84,7 @@ impl<D: QuantizedDecimalTrait> QuantizedSignedPercentageTrait for PercentageSign
 
     fn new_unchecked(value: D) -> Self {
         debug_assert!(
-            value >= D::QUANT_ZERO && value <= D::QUANT_ONE,
+            value >= D::QUANT_NEGATIVE_ONE && value <= D::QUANT_ONE,
             "Attempted to store out of range percentage!"
         );
         Self(value)

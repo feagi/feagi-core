@@ -5,6 +5,8 @@ use connectome_basis::visualization::BurstVisualizationData;
 #[cfg(feature = "alloc")]
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
 #[cfg(feature = "alloc")]
+use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
+#[cfg(feature = "alloc")]
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 
 /// Used by a burst engine to indicate visualization support. Only a marker; it never crosses
@@ -30,13 +32,19 @@ impl BurstEngineVisualizationSupport for () {
 pub trait BurstEngineVisualizationWriter<FIQ: FeagiIndexQuantization>: BurstEngineVisualizationSupport {
     /// Has `write` fill in a channel slot, then sends it. The slot may still hold older visualization,
     /// so everything must be overwritten. Never waits: without visualization support, a free slot, or
-    /// anything listening, `write` isn't called
-    fn try_write_visualization(transmitter: &Self::VisualizationTransmitter, write: impl FnOnce(&mut BurstVisualizationData<FIQ>));
+    /// anything listening, `write` isn't called. Says why it wasn't: `ChannelFull` is a skipped visualization,
+    /// `ChannelClosed` means nobody is watching. Without visualization support it is always `Ok(())`
+    fn try_write_visualization(
+        transmitter: &Self::VisualizationTransmitter,
+        write: impl FnOnce(&mut BurstVisualizationData<FIQ>),
+    ) -> Result<(), FeagiChannelTransmitError>;
 }
 
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> BurstEngineVisualizationWriter<FIQ> for () {
-    fn try_write_visualization(_transmitter: &(), _write: impl FnOnce(&mut BurstVisualizationData<FIQ>)) {}
+    fn try_write_visualization(_transmitter: &(), _write: impl FnOnce(&mut BurstVisualizationData<FIQ>)) -> Result<(), FeagiChannelTransmitError> {
+        Ok(())
+    }
 }
 
 /// Full visualization features are supported by this burst engine
@@ -67,11 +75,11 @@ where
     FIQ: FeagiIndexQuantization,
     Tx: FeagiChannelTransmitter<BurstVisualizationData<FIQ>> + Send + 'static
 {
-    fn try_write_visualization(transmitter: &Tx, write: impl FnOnce(&mut BurstVisualizationData<FIQ>)) {
+    fn try_write_visualization(transmitter: &Tx, write: impl FnOnce(&mut BurstVisualizationData<FIQ>)) -> Result<(), FeagiChannelTransmitError> {
         // Sent once the slot is dropped
-        if let Ok(mut slot) = transmitter.try_send_ref() {
-            write(&mut slot);
-        }
+        let mut slot = transmitter.try_send_ref()?;
+        write(&mut slot);
+        Ok(())
     }
 }
 

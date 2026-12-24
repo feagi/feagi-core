@@ -1,0 +1,44 @@
+//! Brings an old genome file to schema 7 with the chain of the published `feagi-evolutionary`
+//! (flat file to nested form, schema 2 to 7, unit clean-up), then reads it into typed structs.
+//! Never the loaded `RuntimeGenome`, which adds random region ids and seeds.
+
+use crate::constants::SCHEMA_VERSION_IN;
+use crate::error::MigrateError;
+use crate::input::{GenomeV7, OriginalHeader};
+use crate::report::ChainSummary;
+use feagi_evolutionary::genome::migrate_genome_value_to_current;
+
+/// A genome at schema 7
+pub struct Upgraded {
+    pub genome: GenomeV7,
+    /// What the chain drops from flat files, read from the original document
+    pub header: OriginalHeader,
+    pub chain: ChainSummary,
+}
+
+/// Runs the chain on the bytes of a genome file of any schema from 2 to 7
+pub fn upgrade_to_v7(bytes: &[u8]) -> Result<Upgraded, MigrateError> {
+    let original: serde_json::Value = serde_json::from_slice(bytes).map_err(MigrateError::NotJson)?;
+    let header: OriginalHeader = serde_json::from_slice(bytes).map_err(MigrateError::NotJson)?;
+    let (upgraded, result) = migrate_genome_value_to_current(original).map_err(|error| MigrateError::Chain(error.to_string()))?;
+    if result.to_version.0 != SCHEMA_VERSION_IN {
+        return Err(MigrateError::WrongSchema {
+            found: result.to_version.0,
+            expected: SCHEMA_VERSION_IN,
+        });
+    }
+    let genome: GenomeV7 = serde_json::from_value(upgraded).map_err(MigrateError::NotVersion7)?;
+    let names = |list: &[&'static str]| list.iter().map(|name| (*name).to_string()).collect::<Vec<String>>();
+    Ok(Upgraded {
+        genome,
+        header,
+        chain: ChainSummary {
+            from_version: result.from_version.0,
+            to_version: result.to_version.0,
+            migrators_applied: names(&result.migrators_applied),
+            normalizers_applied: names(&result.normalizers_applied),
+            advisory_warnings: result.advisory_warnings,
+            blocking_errors: result.blocking_errors,
+        },
+    })
+}

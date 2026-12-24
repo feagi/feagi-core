@@ -1,3 +1,8 @@
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMKind;
+use feagi_connectome::connectome_burst::burst_basis::metrics::BurstEngineMetrics;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
@@ -20,9 +25,10 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryMetrics};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryReplayAdd,
+    ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
@@ -35,6 +41,8 @@ use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 
 pub type FIQ = FeagiIndexQuantizationStandard;
+
+pub mod real_brain;
 
 #[allow(dead_code)] // Not every test file uses these
 pub const ROOT_NAME: &str = "Mapped Genome";
@@ -50,22 +58,44 @@ pub const VISUALIZATION_BYTES_PER_AREA: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConnectomeAsked {
     BurstRate(TargetFrequency),
-    AddCorticalArea,
+    AddCorticalArea { neuron_model: NMKind },
     AddMappingEntry,
     EditCorticalProperties,
     Resume,
+    AddMemoryInput { source_key: u64 },
+    AddMemoryReplay,
 }
 
 /// Stands in for the connectome worker a genome worker needs. Its thread ends once the genome worker
 /// drops the requester, giving everything it was asked to do, in order
 #[allow(dead_code)] // Not every test file starts a worker
 pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>, std::thread::JoinHandle<Vec<ConnectomeAsked>>) {
+    stand_in_connectome_with(StandInControls::default())
+}
+
+/// What a test sets on a stand in connectome while it runs
+#[allow(dead_code)] // Not every test file uses these
+#[derive(Clone, Default)]
+pub struct StandInControls {
+    /// What it answers a query for the metrics with
+    pub metrics: Arc<Mutex<BurstEngineMetrics>>,
+    /// Answers a cortical properties edit with the wrong kind of answer, so the genome manager can't resume it
+    pub refuse_property_edits: Arc<AtomicBool>,
+    /// Answers a query for the metrics with the wrong kind of answer, as an engine that is broken would
+    pub refuse_metrics: Arc<AtomicBool>,
+    /// Is gone as soon as the genome is loaded, which ends with a resume
+    pub gone_once_loaded: bool,
+}
+
+/// [`stand_in_connectome`], with `controls` to change what it answers
+#[allow(dead_code)] // Not every test file uses these
+pub fn stand_in_connectome_with(controls: StandInControls) -> (ConnectomeRequester<FIQ, SingleEngineIndexing>, std::thread::JoinHandle<Vec<ConnectomeAsked>>) {
     let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
     let connectome = std::thread::spawn(move || {
         let mut asked = Vec::new();
         let mut number_areas = 0;
         let mut number_mapping_entries = 0;
-        while block_on_thread(responder.async_process_next(async |request| match request {
+        while !(controls.gone_once_loaded && matches!(asked.last(), Some(ConnectomeAsked::Resume))) && block_on_thread(responder.async_process_next(async |request| match request {
             NeuralProcessingUnitRequest::BurstRate(rate) => {
                 asked.push(ConnectomeAsked::BurstRate(rate));
                 NeuralProcessingUnitResultant::BurstRate
@@ -74,8 +104,8 @@ pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>,
                 asked.push(ConnectomeAsked::Resume);
                 NeuralProcessingUnitResultant::Resumed
             }
-            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
-                asked.push(ConnectomeAsked::AddCorticalArea);
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(add))) => {
+                asked.push(ConnectomeAsked::AddCorticalArea { neuron_model: add.cortical_area_neurogenesis.kind() });
                 let added = ConnectomeReshapeResultantCorticalAreaAdd {
                     new_cortical_index: EngineCorticalIndex::quant_from_usize_unchecked(number_areas),
                     visualization_start_index: NeuronVisualizationVoxelByteIndex::quant_from_usize_unchecked(number_areas * VISUALIZATION_BYTES_PER_AREA),
@@ -96,10 +126,30 @@ pub fn stand_in_connectome() -> (ConnectomeRequester<FIQ, SingleEngineIndexing>,
                 number_mapping_entries += 1;
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))
             }
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryInputAdd(add))) => {
+                assert!(add.source_index.quant_to_usize() < number_areas && add.memory_index.quant_to_usize() < number_areas);
+                asked.push(ConnectomeAsked::AddMemoryInput { source_key: add.source_key });
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(ConnectomeReshapeResultantMemoryInputAdd.into()))
+            }
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryReplayAdd(add))) => {
+                assert!(add.twin_index.quant_to_usize() < number_areas && add.memory_index.quant_to_usize() < number_areas);
+                asked.push(ConnectomeAsked::AddMemoryReplay);
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(ConnectomeReshapeResultantMemoryReplayAdd.into()))
+            }
             NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::CorticalAreaProperties(edit)) => {
                 asked.push(ConnectomeAsked::EditCorticalProperties);
+                if controls.refuse_property_edits.load(Ordering::SeqCst) {
+                    return NeuralProcessingUnitResultant::Nothing;
+                }
                 let edited = ConnectomeEditResultantCorticalAreaProperties { engine_cortical_index: edit.engine_cortical_index };
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(edited.into()))
+            }
+            // The genome manager always has this one open. It is not recorded, so what the tests assert stays the same
+            NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::QueryMetrics(_)) => {
+                if controls.refuse_metrics.load(Ordering::SeqCst) {
+                    return NeuralProcessingUnitResultant::Nothing;
+                }
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(ConnectomeEditResultantQueryMetrics(*controls.metrics.lock().unwrap()).into()))
             }
             _ => panic!("the stand in connectome can't do this"),
         }))
@@ -134,6 +184,7 @@ pub fn builder_with_stored_mapping() -> (GenomeBuilder<FIQ>, CorticalMappingVoxe
             ConnectivityRuleIdentifier::AllToAll,
             stored_synaptogenesis(),
             None,
+            SynapticDelay::SHORTEST,
         )
         .unwrap();
     (builder, CorticalMappingVoxelToVoxelIdentifier { source: power_id, destination: power_id }, entry_id)

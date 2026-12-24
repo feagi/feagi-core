@@ -12,4 +12,6 @@ pub enum FeagiRequestResponseError {
     ResponderDroppedRequest,
     #[error("Feagi responder replied with a response that does not match the request!")]
     UnexpectedResponse,
+    #[error("Feagi request was not sent, as an earlier request of this requester is still open!")]
+    RequestAlreadyOpen,
 }

@@ -1,4 +1,6 @@
+pub mod plasticity;
 pub mod voxel_multiplier;
+pub mod voxel_plastic;
 
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};

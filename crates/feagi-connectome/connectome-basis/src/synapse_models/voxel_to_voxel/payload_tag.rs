@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorage;
 #[cfg(feature = "alloc")]
@@ -33,6 +33,25 @@ impl<FIQ: FeagiIndexQuantization> SMV2VDataTag for SMVoxelToVoxelSynaptogenesisG
 }
 
 impl<FIQ: FeagiIndexQuantization> SynaptogenesisTag<FIQ> for SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>{}
+
+/// Tag selecting only the parameters of the synaptogenesis generator of a voxel to voxel mapping
+/// entry, without its connectivity rule mapper. These hold what belongs to a brain and what is
+/// worked out as well, so a genome file does not store them. Resizing keeps them whole
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SMVoxelToVoxelSynaptogenesisGeneratorParametersTag;
+
+impl SMV2VDataTag for SMVoxelToVoxelSynaptogenesisGeneratorParametersTag {
+    type Of<SM: SynapseV2VModelDefinition> = VoxelToVoxelSynaptogenesisGeneratorParameters<SM>;
+}
+
+/// Tag selecting only what a genome says about an axon bundle: its properties. This is the form a
+/// genome file stores
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SMVoxelToVoxelSynaptogenesisPropertiesTag;
+
+impl SMV2VDataTag for SMVoxelToVoxelSynaptogenesisPropertiesTag {
+    type Of<SM: SynapseV2VModelDefinition> = SM::AxonBundleDataProperties;
+}
 
 /// Tag selecting the stored synapse data of a voxel to voxel mapping entry
 #[cfg(feature = "alloc")]

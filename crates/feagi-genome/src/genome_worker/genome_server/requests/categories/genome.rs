@@ -84,6 +84,8 @@ pub struct CorticalTemplate {
     pub description: String,
 }
 
+use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+
 define_request_message_category! {
     category_name: "Genome",
     base_path: "v1/genome",
@@ -149,6 +151,7 @@ define_request_message_category! {
             path: "cortical_template",
             description: "Get metadata about all sensory and motor cortical unit types, including per-subunit supported data types",
             alloc_only: true,
+            flatten: true,
             response: {
                 templates: HashMap<String, CorticalTemplate>, "Keyed by 'i'/'o' + cortical ID prefix",
             },
@@ -170,6 +173,14 @@ define_request_message_category! {
             },
             response: {
                 genome: serde_json::Value, "Region genome JSON",
+            },
+        },
+        "Diff": {
+            path: "diff",
+            description: "Always empty, as in the old interface",
+            alloc_only: true,
+            response: {
+                differences: Vec<String>,
             },
         },
     },
@@ -263,9 +274,6 @@ define_request_message_category! {
             path: "clone",
             description: "Clone the current genome with a new name, creating an independent copy",
             alloc_only: true,
-            payload: {
-                name: String, "Name of the copy",
-            },
             response: {
                 message: String,
             },
@@ -324,9 +332,6 @@ define_request_message_category! {
             path: "append-file",
             description: "Append structures to the genome from a file",
             alloc_only: true,
-            payload: {
-                file: String, "Genome file contents (UTF-8 JSON)",
-            },
             response: {
                 message: String,
             },
@@ -343,6 +348,30 @@ define_request_message_category! {
                 message: String,
                 cortical_area_count: u64,
                 brain_region_count: u64,
+            },
+        },
+        "Transform": {
+            path: "transform",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+        },
+        "Merge": {
+            path: "merge",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+        },
+        "ExportFormat": {
+            path: "export_format",
+            description: "Does nothing, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
             },
         },
     },
@@ -373,3 +402,20 @@ define_request_message_category! {
 // - Diff returned `differences: []` stub; element type unknown, kept as serde_json::Value.
 // - CorticalTemplate counts/config_value types inferred from the genomic context crate (usize -> u32, bitmask u16).
 // - Skipped POST /v1/feagi/genome/append: outside the genome base path and unimplemented (always errored).
+
+define_request_message_category! {
+    category_name: "FeagiGenome",
+    base_path: "v1/feagi/genome",
+    category_description: "A call of the old interface that only ever failed",
+    create: {
+        "Append": {
+            path: "append",
+            description: "Always fails, as in the old interface",
+            alloc_only: true,
+            response: {
+                message: String,
+            },
+            error: LegacyStubError,
+        },
+    },
+}
