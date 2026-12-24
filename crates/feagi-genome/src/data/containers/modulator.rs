@@ -47,10 +47,15 @@ pub enum ModulatorListError {
     WrongTarget(ModulatorID),
 }
 
-/// Checks a list for something that modulators of the kinds for `target` act on. None: no modulator acts on it, so only an empty list will do
+/// If modulators of this kind are listed on mappings
+pub(crate) fn acts_on_mappings(kind: ModulatorKind) -> bool {
+    kind.target() == ModulatorTarget::Mapping
+}
+
+/// Checks a list for something that takes the kinds `takes` says. One that takes none only allows an empty list
 pub(crate) fn check_modulator_list(
     list: &[ModulatorID],
-    target: Option<ModulatorTarget>,
+    takes: impl Fn(ModulatorKind) -> bool,
     kind_of: impl Fn(&ModulatorID) -> Option<ModulatorKind>,
 ) -> Result<(), ModulatorListError> {
     for (place, id) in list.iter().enumerate() {
@@ -58,7 +63,7 @@ pub(crate) fn check_modulator_list(
         if list[..place].contains(id) {
             return Err(ModulatorListError::ListedTwice(*id));
         }
-        if Some(kind.target()) != target {
+        if !takes(kind) {
             return Err(ModulatorListError::WrongTarget(*id));
         }
     }

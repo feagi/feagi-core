@@ -15,9 +15,10 @@ use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapp
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
 use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::{check_modulator_list, ModulatorContainer, ModulatorListError};
+use crate::data::containers::modulator::{acts_on_mappings, check_modulator_list, ModulatorContainer, ModulatorListError};
 use core::num::NonZeroU32;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorTarget};
+use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::{feagi_legacy, feagi_legacy_memory};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError};
@@ -697,8 +698,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
     /// Sets the modulators that act on an area, in the order their effects are combined. Nothing is changed on an error
     pub fn set_area_modulators(&mut self, area: CorticalIdentifier, modulators: Vec<ModulatorID>) -> Result<(), GenomeBuilderError> {
         let container = self.cortical_areas.get(&area).ok_or(GenomeBuilderError::MissingCorticalID(area))?;
-        let target = modulator_target_of_area(&area, &container.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties());
-        self.check_modulators(&modulators, target)?;
+        let kinds = modulator_kinds_of_area(&area, &container.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties());
+        self.check_modulators(&modulators, |kind| kinds.contains(&kind))?;
         self.cortical_areas.get_mut(&area).ok_or(GenomeBuilderError::MissingCorticalID(area))?.modulators = modulators;
         Ok(())
     }
@@ -711,7 +712,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         entry: MappingEntryID,
         modulators: Vec<ModulatorID>,
     ) -> Result<(), GenomeBuilderError> {
-        self.check_modulators(&modulators, Some(ModulatorTarget::Mapping))?;
+        self.check_modulators(&modulators, acts_on_mappings)?;
         let mapping = CorticalMappingVoxelToVoxelIdentifier { source, destination };
         let missing = GenomeBuilderError::MissingMappingEntry(entry);
         let Some(container) = self.mappings_voxel_to_voxel.get(&mapping).and_then(|mapping| mapping.get_mappings().get(&entry)) else { return Err(missing) };
@@ -730,7 +731,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         destination: CorticalIdentifier,
         modulators: Vec<ModulatorID>,
     ) -> Result<(), GenomeBuilderError> {
-        self.check_modulators(&modulators, Some(ModulatorTarget::Mapping))?;
+        self.check_modulators(&modulators, acts_on_mappings)?;
         self.verify_no_learning_into_rewards(&modulators)?;
         let identifier = CorticalMappingLearnedMappingIdentifier { source, destination };
         let learned = self.learned_mappings.get_mut(&identifier).ok_or(GenomeBuilderError::MissingLearnedMapping(source, destination))?;
@@ -738,8 +739,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
         Ok(())
     }
 
-    fn check_modulators(&self, modulators: &[ModulatorID], target: Option<ModulatorTarget>) -> Result<(), GenomeBuilderError> {
-        check_modulator_list(modulators, target, |id| self.modulators.get(id).map(|modulator| modulator.settings.kind()))
+    fn check_modulators(&self, modulators: &[ModulatorID], takes: impl Fn(ModulatorKind) -> bool) -> Result<(), GenomeBuilderError> {
+        check_modulator_list(modulators, takes, |id| self.modulators.get(id).map(|modulator| modulator.settings.kind()))
             .map_err(GenomeBuilderError::ModulatorListRefused)
     }
 
@@ -1174,12 +1175,15 @@ pub enum GenomeBuilderError {
     MissingLearnedMapping(CorticalIdentifier, CorticalIdentifier),
 }
 
-/// Which kinds of modulators act on an area. None if none does
-pub(crate) fn modulator_target_of_area(id: &CorticalIdentifier, properties: &NMEnum<NMCorticalPropertiesTag>) -> Option<ModulatorTarget> {
+/// The kinds of modulators an area can list, which its neuron model says
+pub(crate) fn modulator_kinds_of_area(id: &CorticalIdentifier, properties: &NMEnum<NMCorticalPropertiesTag>) -> &'static [ModulatorKind] {
     if CSTProcessingMemory::owns_cortical_identifier(id) {
-        return Some(ModulatorTarget::MemoryArea);
+        return feagi_legacy_memory::MODULATOR_KINDS;
     }
-    matches!(properties, NMEnum::FeagiLegacy(_)).then_some(ModulatorTarget::NeuronArea)
+    match properties {
+        NMEnum::FeagiLegacy(_) => feagi_legacy::MODULATOR_KINDS,
+        _ => &[],
+    }
 }
 
 /// Whether this is what a modulator makes to be its driver: a single neuron that fires in every burst its input reaches its threshold

@@ -17,6 +17,8 @@ use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
 use crate::neuron_model_dynamics::feagi_legacy_memory::replay::{pack_fired, ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
+use crate::neuron_model_dynamics::NeuronCPUAreaState;
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
@@ -136,12 +138,13 @@ pub struct RayonMemorySource<FIQ: FeagiIndexQuantization> {
 
 /// If the learning of a memory area is stopped: by the switch saved with the brain, or by a modulator through the list of the area. Phase 1
 /// (the area itself) and phase 5b (the step of learned mappings at either end, which 5c and 5d then follow) both ask this
-pub(super) fn is_learning_frozen<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
+pub(super) fn is_learning_frozen<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait + NeuronCPUAreaState>(
     area: &RayonTableCorticalElement<FIQ>,
     saved: &MemoryCorticalData<FIQ, NM>,
     levels: &ModulationLevels<'_>,
 ) -> bool {
-    saved.get(area.model_cortical_quant_start).is_some_and(|element| element.internal.is_learning_frozen) || levels.memory(area.modulation).is_frozen()
+    saved.get(area.model_cortical_quant_start).is_some_and(|element| element.internal.is_learning_frozen)
+        || MemoryModulation::of(levels.list(area.modulation).signals()).is_frozen()
 }
 
 /// A memory that a pattern made fire, for the burst the fire happens in. Learned mappings read these only for an end whose window is not longer
@@ -466,7 +469,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 
     /// One burst of this area: the pattern of the burst before, found or made, and its fire scheduled
     #[allow(clippy::too_many_arguments)]
-    fn step<NM: NMFeagiLegacyMemoryTrait>(
+    fn step<NM: NMFeagiLegacyMemoryTrait + NeuronCPUAreaState>(
         &mut self,
         fingerprints: &[FiringFingerprint],
         neurons: &MemoryNeuronData<FIQ, NM>,
@@ -490,7 +493,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
         let table = &fires.table.cortical_lookups[self.cortical_index];
         let gate = MemoryGate {
             is_frozen: is_learning_frozen(table, cortical, levels),
-            is_formation_blocked: levels.memory(table.modulation).formation().is_closed(),
+            is_formation_blocked: MemoryModulation::of(levels.list(table.modulation).signals()).formation().is_closed(),
         };
         // SAFETY: every area has its own cortical element of the memory model (the allocator gives each its own index), and only this
         // area's task touches it in phase 1. Phase 2 reads it, but it doesn't run now
@@ -582,7 +585,7 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryArea<FIQ> {
 
     /// Plays what recently fired memory neurons saw into every twin: a neuron that fired `k` bursts before the last plays window position `k`.
     /// `clock` is the area clock before this burst; a reused slot must not play the previous neuron's fires.
-    fn replay<Memory: NMFeagiLegacyMemoryTrait>(
+    fn replay<Memory: NMFeagiLegacyMemoryTrait + NeuronCPUAreaState>(
         &mut self,
         ctx: &PhaseOneReads<'_, FIQ>,
         neurons: &MemoryNeuronData<FIQ, Memory>,
@@ -822,7 +825,7 @@ fn play_into_twin<FIQ: FeagiIndexQuantization, Memory: NMFeagiLegacyMemoryTrait,
     }
 }
 
-impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait> RayonMemoryVector<FIQ, NM>
+impl<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait + NeuronCPUAreaState> RayonMemoryVector<FIQ, NM>
 where
     NM::MembranePotentialQuant: RayonInputSlotQuant,
     RayonDataNeuronModelElement<NM>: Send + Sync,

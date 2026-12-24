@@ -12,6 +12,7 @@ use burst_basis::connectome_reshaping::{
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use crate::modulator_dynamics::MappingModulation;
+use crate::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
 use connectome_basis::modulation::{ModulatorKind, ModulatorTiming};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelNeuronQuantIndex;
@@ -914,7 +915,7 @@ fn memory_levels_follow_their_drivers_without_a_memory_area() {
     let frozen: Vec<bool> = (0..7)
         .map(|_| {
             rig.run_burst();
-            rig.engine.rayon_data.modulation.levels().memory(ModulatorListIndex::<u16>::new(1)).is_frozen()
+            MemoryModulation::of(rig.engine.rayon_data.modulation.levels().list(ModulatorListIndex::<u16>::new(1)).signals()).is_frozen()
         })
         .collect();
     // The driver fires in burst 4, so the level of that burst is frozen

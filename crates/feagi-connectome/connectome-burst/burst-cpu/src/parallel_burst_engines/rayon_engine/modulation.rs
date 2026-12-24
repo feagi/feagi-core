@@ -6,7 +6,7 @@ use super::connectome::RayonConnectome;
 use super::connectome::{RayonDataNeuronMembranePotentialsCollection, RayonTableCorticalCollection};
 use super::firing::RayonFiring;
 use super::kept_charges::KeptCharges;
-use crate::modulator_dynamics::{step_modulator, ModulationLevels, ModulatorSignal};
+use crate::modulator_dynamics::{modulator_signal, step_modulator, ModulatedStrength, ModulationLevels, ModulatorSignal};
 #[cfg(feature = "allow-reshape-edits")]
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace, LearnedMappingModulation,
@@ -14,7 +14,9 @@ use burst_basis::connectome_reshaping::{
 };
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
-use connectome_basis::modulation::{ModulatedStrength, ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
+#[cfg(feature = "allow-reshape-edits")]
+use connectome_basis::neuron_models::neuron_models::{feagi_legacy, feagi_legacy_memory};
+use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 #[cfg(feature = "allow-reshape-edits")]
 use connectome_basis::neuron_models::neuron_models::NMKind;
@@ -113,7 +115,7 @@ impl RayonModulation {
             // The charge only matters if it is graded
             let fired_with = fired.map(|neuron| modulator.graded_start.map_or(0.0, |start| self.graded.charge(start + neuron)));
             let is_in_effect = step_modulator(&mut modulator.state, modulator.settings.timing(), fired_with);
-            signal.signal = modulator.settings.signal(is_in_effect, modulator.state.held_potential);
+            signal.signal = modulator_signal(&modulator.settings, is_in_effect, modulator.state.held_potential);
         }
     }
 }
@@ -159,37 +161,38 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         return Err(ConnectomeReshapeError::ModulationListUnknownModulator(*unknown));
     }
     // A list without any modulator that acts on its target would leave the target as if it had none, such as a gated mapping open
-    let check_list = |target: ModulatorTarget, list: usize| -> Result<(), ConnectomeReshapeError<FIQ>> {
+    let check_list = |takes: fn(ModulatorKind) -> bool, list: usize| -> Result<(), ConnectomeReshapeError<FIQ>> {
         let Some(place) = list.checked_sub(1) else {
             return Err(ConnectomeReshapeError::ModulationTargetListIsNone);
         };
-        let acts_on_target = |modulator: &ModulatorIndex<_>| step.modulators[modulator.quant_to_usize()].settings.kind().target() == target;
+        let acts_on_target = |modulator: &ModulatorIndex<_>| takes(step.modulators[modulator.quant_to_usize()].settings.kind());
         match step.lists.get(place) {
             Some(list) if list.iter().any(acts_on_target) => Ok(()),
             _ => Err(ConnectomeReshapeError::ModulationTargetListDoesNotFit),
         }
     };
+    let acts_on_mappings: fn(ModulatorKind) -> bool = |kind| kind.target() == ModulatorTarget::Mapping;
     for (area, list) in &step.areas {
-        let target = match area_of(area)?.neuron_model {
-            NMKind::FeagiLegacy(_) => ModulatorTarget::NeuronArea,
-            NMKind::FeagiLegacyMemory(_) => ModulatorTarget::MemoryArea,
+        let takes: fn(ModulatorKind) -> bool = match area_of(area)?.neuron_model {
+            NMKind::FeagiLegacy(_) => |kind| feagi_legacy::MODULATOR_KINDS.contains(&kind),
+            NMKind::FeagiLegacyMemory(_) => |kind| feagi_legacy_memory::MODULATOR_KINDS.contains(&kind),
             _ => return Err(ConnectomeReshapeError::ModulationNeuronModelHasNone(*area)),
         };
-        check_list(target, list.quant_to_usize())?;
+        check_list(takes, list.quant_to_usize())?;
     }
     for (mapping, list) in &step.mappings {
         // The allocator knows which slots hold an axon bundle. The table keeps what a removed one left in its slot
         if bundles.get(mapping.quant_to_usize()).and_then(Option::as_ref).is_none() {
             return Err(ConnectomeReshapeError::ModulationUnknownMapping(*mapping));
         }
-        check_list(ModulatorTarget::Mapping, list.quant_to_usize())?;
+        check_list(acts_on_mappings, list.quant_to_usize())?;
     }
     let mut learned_places = Vec::with_capacity(step.learned_mappings.len());
     for LearnedMappingModulation { source, destination, list } in &step.learned_mappings {
         let mut mappings = data.learned_mappings.mappings.iter();
         let place = mappings.position(|mapping| mapping.source == *source && mapping.destination == *destination);
         learned_places.push(place.ok_or(ConnectomeReshapeError::ModulationUnknownLearnedMapping(*source, *destination))?);
-        check_list(ModulatorTarget::Mapping, list.quant_to_usize())?;
+        check_list(acts_on_mappings, list.quant_to_usize())?;
     }
     // A target with two lists would leave it to the order which one counts
     if has_duplicates(step.areas.iter().map(|(area, _)| area.quant_to_usize()))
@@ -227,16 +230,12 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         modulators.push(Modulator { settings: *settings, state, driver, graded_start });
         signals.push(ModulatorSignal { kind: settings.kind(), signal });
     }
-    // The areas of the legacy neuron model that list one of these kinds
-    let areas_that_list = |kinds: [ModulatorKind; 2]| -> Vec<usize> {
-        let is_one = |modulator: &ModulatorIndex<_>| kinds.contains(&step.modulators[modulator.quant_to_usize()].settings.kind());
-        let is_legacy = |area: usize| matches!(areas[area].as_ref().unwrap().neuron_model, NMKind::FeagiLegacy(_));
-        let targets = step.areas.iter().map(|(area, list)| (area.quant_to_usize(), &step.lists[list.quant_to_usize() - 1]));
-        targets.filter(|(area, list)| is_legacy(*area) && list.iter().any(is_one)).map(|(area, _)| area).collect()
+    // Those with a modulator of their leak leak like an area with leak settings
+    let is_of_leak = |modulator: &ModulatorIndex<_>| {
+        matches!(step.modulators[modulator.quant_to_usize()].settings.kind(), ModulatorKind::Leak | ModulatorKind::ConstantLeak)
     };
-    // Those leak like an area with leak settings, and those have their factors worked out once per burst
-    let leaks_modulated = areas_that_list([ModulatorKind::Leak, ModulatorKind::ConstantLeak]);
-    let firing_modulated = areas_that_list([ModulatorKind::FiringThreshold, ModulatorKind::FiringProbability]);
+    let lists_one = |list: usize| step.lists[list - 1].iter().any(is_of_leak);
+    let leaks_modulated = step.areas.iter().filter(|(_, list)| lists_one(list.quant_to_usize())).map(|(area, _)| area.quant_to_usize()).collect();
 
     data.modulation = RayonModulation {
         modulators,
@@ -265,12 +264,6 @@ pub(super) fn replace<FIQ: FeagiIndexQuantization>(
         data.learned_mappings.mappings[place].modulation = target.list;
     }
     super::leak_regulation::set_modulated_areas(areas, leaks_modulated, data);
-    // An area that lost its list goes back to its own threshold and chance
-    for area in data.cortical_model_data.feagi_legacy_32_bit.iter_mut() {
-        area.scratch.firing_factors = None;
-    }
-    let firing_modulated = firing_modulated.into_iter().map(EngineCorticalIndex::quant_from_usize_unchecked).collect();
-    data.phase_1_cortical_dynamics.cortical_indexes_dynamics = QuantIndexedVector::from_vec(firing_modulated);
     //endregion
     Ok(ConnectomeReshapeResultantModulationReplace)
 }
@@ -302,7 +295,7 @@ impl RayonModulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulator_dynamics::{LeakModulation, MappingModulation, MemoryModulation};
+    use crate::modulator_dynamics::{LeakModulation, MappingModulation};
 
     #[test]
     fn list_zero_is_no_modulators() {
@@ -310,7 +303,7 @@ mod tests {
         let levels = modulation.levels();
         assert_eq!(levels.mapping(ModulatorListIndex::<u32>::NONE), MappingModulation::NONE);
         assert_eq!(levels.leak(ModulatorListIndex::<u32>::NONE), LeakModulation::NONE);
-        assert_eq!(levels.memory(ModulatorListIndex::<u32>::NONE), MemoryModulation::NONE);
+        assert_eq!(levels.list(ModulatorListIndex::<u32>::NONE).signals().count(), 0);
     }
 
     #[test]

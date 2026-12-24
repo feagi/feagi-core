@@ -667,6 +667,12 @@ impl Brain {
         assert_eq!(data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(), next);
         assert_eq!(data.phase_2_neuron_dynamics.neuron_flags.len(), next);
         assert_eq!(data.phase_6_consolidator_dynamics.neuron_inputs.len(), next);
+        // Every area runs its cortical level dynamics once: two places in this list would write the same data at the same time
+        let mut listed: Vec<usize> = data.phase_1_cortical_dynamics.cortical_indexes_dynamics.iter().map(|area| area.quant_to_usize()).collect();
+        listed.sort_unstable();
+        let mut places: Vec<usize> = live.iter().map(|(place, _)| *place).collect();
+        places.sort_unstable();
+        assert_eq!(listed, places, "every area listed once, and no removed one");
         // The neurons of each neuron model follow each other too
         for (is_memory, length) in [(false, data.neuron_model_data.feagi_legacy_32_bit.len()), (true, data.neuron_model_data.feagi_legacy_memory_32_bit.len())] {
             let mut ranges: Vec<(usize, usize)> = live
@@ -1146,6 +1152,32 @@ pub(super) fn clear_modulators(brain: &mut Brain) {
         learned_mappings: vec![],
     };
     edit(&mut brain.engine, replace.into());
+}
+
+/// The new area takes the place of the removed one, among the areas and in the list of those that run their cortical level dynamics
+#[test]
+fn an_area_in_the_place_of_a_removed_one_is_listed_once_and_runs_on_several_threads() {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    pool.install(|| {
+        let mut brain = Brain::without_chance();
+        small(&mut brain);
+        brain.run(20);
+        let place = brain.area(22);
+        brain.remove(22);
+        brain.check_integrity();
+        brain.add(23, 5, Kind::Relay, 1.0);
+        assert_eq!(brain.area(23), place, "the new area takes the place of the removed one");
+        brain.link(20, 23);
+        brain.check_integrity();
+        let fires = brain.run(20);
+        for id in [21, 23] {
+            let fired = fires.iter().any(|burst| burst.iter().any(|(area, neurons)| *area == id && !neurons.is_empty()));
+            assert!(fired, "area {id} never fires");
+        }
+        brain.resize(23, 7);
+        brain.check_integrity();
+        brain.run(20);
+    });
 }
 
 #[test]

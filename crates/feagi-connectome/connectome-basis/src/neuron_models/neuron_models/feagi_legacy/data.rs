@@ -1,4 +1,3 @@
-use crate::modulation::FiringFactors;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
@@ -123,14 +122,6 @@ pub struct NMFeagiLegacyDataCorticalScratch<NM: NMFeagiLegacyTrait> {
     /// area whose leak can change from burst to burst, when the area is edited
     #[serde(skip)]
     pub leaks_with_inputs: bool,
-    /// What modulators make of its threshold and excitability in this burst. The engine writes it before the neurons run, for areas that
-    /// list such modulators only
-    #[serde(skip)]
-    pub firing_factors: Option<FiringFactors>,
-    /// Bursts from one fire of a run to the next, where the fire limit does something. The engine sets this whenever
-    /// the properties of the area are set
-    #[serde(skip)]
-    pub fire_spacing: Option<wrapped::Period<NM::Period>>,
     #[serde(skip)]
     _p: ::core::marker::PhantomData<NM>,
 }
@@ -147,7 +138,10 @@ impl<NM: NMFeagiLegacyTrait> NMFeagiLegacyDataCorticalScratch<NM> {
 
 impl<NM: NMFeagiLegacyTrait> Default for NMFeagiLegacyDataCorticalScratch<NM> {
     fn default() -> Self {
-        Self { leaks_with_inputs: false, firing_factors: None, fire_spacing: None, _p: Default::default() }
+        Self {
+            leaks_with_inputs: false,
+            _p: Default::default(),
+        }
     }
 }
 
