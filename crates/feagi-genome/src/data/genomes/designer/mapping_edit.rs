@@ -49,8 +49,6 @@ pub(crate) enum DeleteMappingError<FIQ: FeagiIndexQuantization> {
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
     TwinUsedByAgent(CorticalIdentifier),
-    #[error("The connectome refuses to remove cortical area {0}, which plays back the memory input")]
-    TwinRefusedRemoval(CorticalIdentifier),
     #[error("The connectome refuses to remove an axon bundle of the mapping from {from} to {to}")]
     EngineRefusedRemoval { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -132,13 +130,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>],
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         self.leave_out_modulators(LeftOut::Mappings(pairs)).await?;
-        for bundle in bundles {
-            if let Err(error) = self.remove_axon_bundle(*bundle).await {
-                let _ = self.restore_modulators().await;
-                return Err(error);
-            }
+        let removed = self.remove_axon_bundles(bundles.to_vec()).await;
+        if removed.is_err() {
+            let _ = self.restore_modulators().await;
         }
-        Ok(())
+        removed
     }
 
     /// Asks the connectome, without pausing it, whether it removes every one of the axon bundles of a mapping, once its lists of modulators are
@@ -171,9 +167,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.memory_inputs.iter().any(|(input_id, input)| input_id.memory == *memory && input.twin == Some(*twin))
     }
 
-    /// Removes one axon bundle from the connectome only
-    async fn remove_axon_bundle(&mut self, bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundle }.into()).await? {
+    /// Removes these axon bundles from the connectome only, all or none
+    pub(super) async fn remove_axon_bundles(&mut self, bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        if bundles.is_empty() {
+            return Ok(());
+        }
+        match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundles }.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleRemove(_)) => Ok(()),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
@@ -181,7 +180,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Changes the genome as the connectome removed every axon bundle of the mapping: the mapping, the uses of its connectivity rules,
     /// and the connection noted on both areas if nothing else connects them
-    fn forget_mapping(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier) {
+    pub(super) fn forget_mapping(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier) {
         let Some((mapping, _)) = self.mappings_voxel_to_voxel.remove(pair) else { return };
         for entry in mapping.get_mappings().values() {
             if let Some((_, rule)) = self.connectivity_rules.get_mut(&entry.connectivity_rule_id()) {
@@ -276,8 +275,6 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
     TwinUsedByAgent(CorticalIdentifier),
-    #[error("The connectome refuses to remove cortical area {0}, which plays back the memory input")]
-    TwinRefusedRemoval(CorticalIdentifier),
     #[error(transparent)]
     BoardRule(#[from] BoardRuleError),
     #[error("Cortical area {0} has no voxels to connect, as it is a memory area")]
@@ -326,7 +323,6 @@ impl<FIQ: FeagiIndexQuantization> From<DeleteMappingError<FIQ>> for ReplaceMappi
             DeleteMappingError::CorticalAreaNotFound(id) => Self::CorticalAreaNotFound(id),
             DeleteMappingError::MemoryInputNotEditable { from, to } => Self::MemoryInputNotEditable { from, to },
             DeleteMappingError::TwinUsedByAgent(twin) => Self::TwinUsedByAgent(twin),
-            DeleteMappingError::TwinRefusedRemoval(twin) => Self::TwinRefusedRemoval(twin),
             DeleteMappingError::EngineRefusedRemoval { from, to } => Self::EngineRefusedRemoval { from, to },
             DeleteMappingError::EngineDamaged => Self::EngineDamaged,
             DeleteMappingError::Connectome(error) => Self::Connectome(error),
@@ -848,13 +844,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         if let Some(error) = refused {
             // The old mappings stay. The ones just added go
-            let mut undone: Result<(), GenomeConnectomeEditError<FIQ>> = Ok(());
-            for (_, bundle, _) in added.iter().flat_map(|(_, entries)| entries) {
-                if let Err(failure) = self.remove_axon_bundle(*bundle).await {
-                    undone = Err(failure);
-                    break;
-                }
-            }
+            let new_bundles = added.iter().flat_map(|(_, entries)| entries).map(|(_, bundle, _)| *bundle).collect();
+            let undone = self.remove_axon_bundles(new_bundles).await;
             let resumed = self.resume_after_edit(edit_paused).await;
             if let Err(failure) = undone {
                 return Err(failure.into());

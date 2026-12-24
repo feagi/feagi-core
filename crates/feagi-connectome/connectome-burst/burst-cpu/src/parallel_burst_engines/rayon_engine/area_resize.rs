@@ -11,11 +11,11 @@ use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_ne
 use crate::parallel_burst_engines::rayon_engine::memory_limit::{
     bytes_per_input_slot, bytes_per_neuron, bytes_per_spike_train, bytes_per_synapse, Estimate,
 };
-use burst_basis::connectome_editing::CorticalAreaRemovalRefusal;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler, ForgottenMemories, ResizeMemories, MOST_AREAS_PER_RESIZE,
 };
+use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
@@ -147,19 +147,25 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         data: &RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let may_forget = matches!(memories, ResizeMemories::Forget);
-        match self.removal_refusal(&area, data) {
-            // Whether its source is resized with it is looked at once all areas are known
-            Some(CorticalAreaRemovalRefusal::AreaIsTwin) if may_forget => (),
-            None => (),
-            Some(refusal) => {
-                return Err(match refusal {
-                    CorticalAreaRemovalRefusal::AreaMissing => ConnectomeReshapeError::ResizeAreaMissing(area),
-                    CorticalAreaRemovalRefusal::AreaIsTwin => ConnectomeReshapeError::ResizeAreaFeedsMemory(area),
-                    CorticalAreaRemovalRefusal::AreaDrivesModulator => ConnectomeReshapeError::ResizeAreaDrivesModulator(area),
-                    CorticalAreaRemovalRefusal::AreaHasModulatorList => ConnectomeReshapeError::ResizeAreaHasModulatorList(area),
-                    CorticalAreaRemovalRefusal::BundleHasMappingList => ConnectomeReshapeError::ResizeBundleHasMappingList(area),
-                });
-            }
+        let Some(details) = self.cortical_areas.get(area.quant_to_usize()).and_then(Option::as_ref) else {
+            return Err(ConnectomeReshapeError::ResizeAreaMissing(area));
+        };
+        if data.modulation.drives(area) {
+            return Err(ConnectomeReshapeError::ResizeAreaDrivesModulator(area));
+        }
+        let table = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        if table.modulation != ModulatorListIndex::NONE {
+            return Err(ConnectomeReshapeError::ResizeAreaHasModulatorList(area));
+        }
+        let has_list = |bundle: &EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>| {
+            data.table_axon_bundle.axon_bundle_lookups.get(*bundle).is_some_and(|table| table.modulation != ModulatorListIndex::NONE)
+        };
+        if details.incoming_axon_bundles.iter().chain(&details.outgoing_axon_bundles).any(has_list) || self.has_learned_mapping_list(area, data) {
+            return Err(ConnectomeReshapeError::ResizeBundleHasMappingList(area));
+        }
+        // Whether the source of a twin is resized with it is looked at once all areas are known
+        if !may_forget && data.memory_areas.is_twin(area) {
+            return Err(ConnectomeReshapeError::ResizeAreaFeedsMemory(area));
         }
         if self.area_details(&area)?.neuron_model != kind {
             return Err(ConnectomeReshapeError::ResizeOtherNeuronModel(area));

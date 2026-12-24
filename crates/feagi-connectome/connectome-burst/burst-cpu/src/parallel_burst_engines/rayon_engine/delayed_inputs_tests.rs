@@ -1,6 +1,7 @@
 //! Delays on a whole engine. What must have arrived at a neuron is worked out from nothing but the meaning of a
 //! delay, for every burst. All strengths are powers of two, so that a sum tells which inputs are in it
 
+use super::area_removal_tests::detach;
 use super::plastic_synapses_tests::{add_area, add_mapping, add_plastic_mapping_by, all_to_all, burst_index_before_end, fire, new_engine, run_burst, Area, Engine, Fiq};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
@@ -269,6 +270,7 @@ fn an_area_with_delayed_inputs_can_be_removed() {
     let mut replacement = None;
     for burst in 0..120 {
         if burst == REMOVED_BEFORE {
+            detach(&mut engine, removed.0);
             let remove = ConnectomeReshapeStepCorticalAreaRemove { area: removed.0 };
             assert!(block_on_thread(engine.run_connectome_edit(remove.into())).is_ok());
         }

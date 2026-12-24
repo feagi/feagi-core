@@ -7,12 +7,9 @@ use super::plastic_synapses_tests::Area;
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
-    ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditQueryMemoryArea, ConnectomeEditResultantEnum, CorticalAreaRemovalRefusal, MemoryAreaReport,
+    ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditQueryMemoryArea, ConnectomeEditResultantEnum, MemoryAreaReport,
 };
-use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepModulationReplace, ModulatorPlacement,
-};
-use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming};
+use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepMemoryInputRemove};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -67,11 +64,12 @@ fn the_brain_goes_on_as_one_that_never_had_the_input() {
         rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
             memory_case(true, |brain| {
                 let (source, twin) = (50, 52);
-                let twin_index = brain.area(twin);
-                assert_eq!(brain.check(twin_index), Some(CorticalAreaRemovalRefusal::AreaIsTwin));
+                assert!(matches!(
+                    brain.try_remove(twin),
+                    Err(ConnectomeReshapeError::CorticalAreaStillConnected(_))
+                ));
                 remove_input(brain, id::MEMORY, source);
                 brain.check_integrity();
-                assert_eq!(brain.check(twin_index), None);
                 brain.remove(twin);
                 brain.remove(source);
             });
@@ -151,25 +149,4 @@ fn every_refusal_changes_nothing() {
         assert_eq!(brain.state(), before);
     }
     assert_eq!(report(&mut brain, SOURCE), None, "not a memory area");
-}
-
-/// That an area is a twin is told last: whoever takes the memory input away first has to know what else stands in the way
-#[test]
-fn a_twin_with_a_list_of_modulators_is_refused_for_the_list() {
-    let mut brain = two_inputs();
-    brain.add_twin(id::TWIN_S, SOURCE, id::MEMORY);
-    let plan = ConnectomeReshapeStepModulationReplace {
-        modulators: vec![ModulatorPlacement {
-            settings: ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap(),
-            driver: Some(brain.area(id::INPUT)),
-            previous: None,
-        }],
-        lists: vec![vec![ModulatorIndex::new(0)]],
-        areas: vec![(brain.area(id::TWIN_S), ModulatorListIndex::new(1))],
-        mappings: vec![],
-        learned_mappings: vec![],
-    };
-    edit(&mut brain.engine, plan.into());
-    let twin = brain.area(id::TWIN_S);
-    assert_eq!(brain.check(twin), Some(CorticalAreaRemovalRefusal::AreaHasModulatorList));
 }

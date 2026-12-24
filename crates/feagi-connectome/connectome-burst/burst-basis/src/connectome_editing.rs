@@ -135,7 +135,6 @@ create_step_and_result_enums! {
     CorticalAreaProperties: ConnectomeEditCorticalAreaProperties<FIQ> => ConnectomeEditResultantCorticalAreaProperties<FIQ>,
     QueryMetrics: ConnectomeEditQueryMetrics => ConnectomeEditResultantQueryMetrics,
     TimeBudget: ConnectomeEditTimeBudget => ConnectomeEditResultantTimeBudget,
-    CheckRemovals: ConnectomeEditCheckRemovals<FIQ> => ConnectomeEditResultantCheckRemovals,
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
     QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
     QueryLearnedSynapseCounts: ConnectomeEditQueryLearnedSynapseCounts => ConnectomeEditResultantQueryLearnedSynapseCounts<FIQ>,
@@ -152,7 +151,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
     /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapseCounts(_) | Self::QueryMemoryArea(_) => {
+            Self::QueryMetrics(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapseCounts(_) | Self::QueryMemoryArea(_) => {
                 false
             }
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
@@ -217,28 +216,6 @@ pub struct ConnectomeEditResultantTimeBudget;
 //endregion
 
 //region Check Removals
-
-/// Why the engine would not remove a cortical area. Nothing is changed in any case
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CorticalAreaRemovalRefusal {
-    AreaMissing,
-    /// It plays back a memory area, so goes with it. Removing it alone is refused, so that a caller can treat it as free when its
-    /// owner goes too
-    AreaIsTwin,
-    AreaDrivesModulator,
-    AreaHasModulatorList,
-    BundleHasMappingList,
-}
-
-/// Asks if the engine would refuse to remove one cortical area. Changes nothing, so bursting does not pause for it
-#[derive(Debug, Clone, Copy)]
-pub struct ConnectomeEditCheckRemovals<FIQ: FeagiIndexQuantization> {
-    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-}
-
-/// None: the engine would remove it
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConnectomeEditResultantCheckRemovals(pub Option<CorticalAreaRemovalRefusal>);
 
 /// Why the engine would not remove one axon bundle. Nothing is changed in any case
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

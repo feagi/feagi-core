@@ -1,4 +1,4 @@
-//! Removes one axon bundle: cuts synapses, frees slots, unlists it, redoes input slots and output counts. Checked by `bundle_removal_tests`.
+//! Removes axon bundles: cuts synapses, frees slots, unlists them, redoes input slots and output counts. Checked by `bundle_removal_tests`.
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
@@ -7,6 +7,7 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantAxonBundleRemove, ConnectomeReshapeStep, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepHandler,
 };
 use connectome_basis::modulation::ModulatorListIndex;
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -20,10 +21,17 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeReshapeStepAxonBundleRemove<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
         // Before the first change
-        if let Some(refusal) = self.bundle_removal_refusal(&step.bundle, data) {
-            return Err(ConnectomeReshapeError::from_bundle_removal_refusal(step.bundle, refusal));
+        for bundle in &step.bundles {
+            if let Some(refusal) = self.bundle_removal_refusal(bundle, data) {
+                return Err(ConnectomeReshapeError::from_bundle_removal_refusal(*bundle, refusal));
+            }
         }
-        self.remove_bundle(step.bundle, data)
+        let mut places = step.bundles.clone();
+        places.sort_unstable_by_key(|bundle| bundle.quant_to_usize());
+        if let Some(twice) = places.windows(2).find(|pair| pair[0] == pair[1]) {
+            return Err(ConnectomeReshapeError::RemoveAxonBundleNamedTwice(twice[0]));
+        }
+        self.remove_bundles(&step.bundles, data)
     }
 }
 
@@ -47,19 +55,31 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 
     /// Everything was checked, so only a damaged connectome fails from here on
-    fn remove_bundle(
+    fn remove_bundles(
         &mut self,
-        bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+        bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>],
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<ConnectomeReshapeResultantAxonBundleRemove, ConnectomeReshapeError<FIQ>> {
-        let cuts = self.cut_synapses(&[bundle], data)?;
-        let cut = cuts.first().ok_or(ConnectomeReshapeError::UnknownFailure)?;
-        let (source, destination) = (cut.source, cut.destination);
+        let cuts = self.cut_synapses(bundles, data)?;
         self.free_bundles(&cuts, data)?;
-        // One lay-out and one count, also for a bundle from an area to itself. A removal leaves fewer inputs, so the plan can't fail
-        let plan = self.plan_input_slots(&destination, None, data)?;
-        self.lay_out_input_slots(&destination, plan, data)?;
-        self.recount_outgoing_connections(&source, data)?;
+        // One lay-out per destination and one count per source. A removal leaves fewer inputs, so a plan can't fail
+        for destination in each_once::<FIQ>(cuts.iter().map(|cut| cut.destination)) {
+            let plan = self.plan_input_slots(&destination, None, data)?;
+            self.lay_out_input_slots(&destination, plan, data)?;
+        }
+        for source in each_once::<FIQ>(cuts.iter().map(|cut| cut.source)) {
+            self.recount_outgoing_connections(&source, data)?;
+        }
         Ok(ConnectomeReshapeResultantAxonBundleRemove)
     }
+}
+
+/// The areas of the list, each once, by their index
+fn each_once<FIQ: FeagiIndexQuantization>(
+    areas: impl Iterator<Item = EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+) -> Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>> {
+    let mut areas: Vec<_> = areas.collect();
+    areas.sort_unstable_by_key(|area| area.quant_to_usize());
+    areas.dedup();
+    areas
 }

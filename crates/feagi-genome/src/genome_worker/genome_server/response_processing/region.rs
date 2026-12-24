@@ -419,7 +419,6 @@ fn region_and_members_error<FIQ: FeagiIndexQuantization>(error: DeleteBrainRegio
             // Only asked of areas that are deleted by themselves
             DeleteCorticalAreasError::AreaBelongsToModulator { area, .. } => EditRegionError::ModulatorUsedOutside { area: area.to_base_64(), users: 0 },
             DeleteCorticalAreasError::AreaUsedByAgent(_) => EditRegionError::AreaUsedByAgent,
-            DeleteCorticalAreasError::EngineRefusedRemoval(_) => EditRegionError::EngineRefusedRemoval,
             DeleteCorticalAreasError::EngineDamaged => EditRegionError::EngineDamaged,
             DeleteCorticalAreasError::Connectome(_) => EditRegionError::ConnectomeEditFailed,
         },

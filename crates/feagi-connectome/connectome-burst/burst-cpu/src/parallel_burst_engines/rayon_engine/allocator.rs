@@ -1,7 +1,7 @@
 use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
 use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
 use burst_basis::connectome_editing::{
-    ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
+    ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
     ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapseCounts, ConnectomeEditResultantQueryLearnedSynapseCounts, LearnedSynapseCounts, LEARNED_SYNAPSES_REPLY_CAPACITY, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
@@ -285,25 +285,6 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
             LearnedSynapseCounts { source: mapping.source, destination: mapping.destination, count: quant(report.links), limit: quant(report.most_links) }
         });
         Ok(ConnectomeEditResultantQueryLearnedSynapseCounts(counts.collect()))
-    }
-}
-
-/// Answers if removing an area would be refused. Changes nothing
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheckRemovals<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
-    async fn handle_edit(
-        &mut self,
-        edit: ConnectomeEditCheckRemovals<FIQ>,
-        data: &mut RayonConnectome<FIQ>,
-    ) -> Result<<ConnectomeEditCheckRemovals<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        #[cfg(feature = "allow-reshape-edits")]
-        let refusal = self.removal_refusal(&edit.area, data);
-        // Areas can only be added by reshaping, so without it there are none
-        #[cfg(not(feature = "allow-reshape-edits"))]
-        let refusal = {
-            let _ = (&edit, &data);
-            Some(burst_basis::connectome_editing::CorticalAreaRemovalRefusal::AreaMissing)
-        };
-        Ok(ConnectomeEditResultantCheckRemovals(refusal))
     }
 }
 
