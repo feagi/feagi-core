@@ -6,6 +6,10 @@
 #![recursion_limit = "256"]
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
 use feagi_basis::parallelism::block_on_thread;
@@ -27,7 +31,7 @@ use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWor
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
 use feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -110,12 +114,6 @@ fn http(address: SocketAddr, path: &str) -> (u16, String) {
     let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("response has a status line");
     let body = response.split_once("\r\n\r\n").map(|(_, body)| body.trim().to_string()).unwrap_or_default();
     (status, body)
-}
-
-/// A port nothing listens on right now
-fn free_address() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap()
 }
 
 /// Times `TIMED_CALLS` calls to the other category, in milliseconds

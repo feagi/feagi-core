@@ -2,6 +2,10 @@
 //! areas. Every reply has the fields of the old interface, the lists agree afterwards, and the bursts go on
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -26,14 +30,10 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::time::Instant;
 
 type FIQ = FeagiIndexQuantizationLegacy;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port")
-}
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {

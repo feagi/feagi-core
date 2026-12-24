@@ -5,10 +5,14 @@
 // Building the list is one call per variant
 #![allow(clippy::vec_init_then_push)]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
@@ -511,9 +515,7 @@ fn every_refusal_is_answered_as_recorded() {
             {}
         })
     });
-    let address = TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port");
+    let address = free_address();
     let configurables = RefusalsRequestCategory::EMPTY_CONFIGURABLES.expect("no configurables");
     let (mut server, ()) = StdRestServerBuilder::<Group, OldFormats>::new(address)
         .build_worker(&FeagiStdThreadSpawner, (requester, configurables))
