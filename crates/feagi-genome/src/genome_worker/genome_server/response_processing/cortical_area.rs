@@ -1218,7 +1218,8 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::DensityNotSupported => Error::DensityNotSupported,
         ResizeCorticalAreaError::TooManySynapses => Error::TooManySynapses,
         ResizeCorticalAreaError::EngineDamaged => Error::EngineDamaged,
-        ResizeCorticalAreaError::Connectome(error) => match too_large(&error) {
+        // The reply has no words for what the mappings had learned being lost, which the log says
+        ResizeCorticalAreaError::Connectome(error) | ResizeCorticalAreaError::TakenBack(error) => match too_large(&error) {
             Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
             None if matches!(&error, GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(ConnectomeReshapeError::TooManySynapses))) => Error::TooManySynapses,
             None => Error::ConnectomeEditFailed,

@@ -83,7 +83,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         if learned.is_some() || grows {
             let mut needed = self.add_spike_train_bytes(data.estimate_held(), &ends, bursts, data)?;
             if let Some(learned) = &learned {
-                let plan = self.plan_input_slots_with(&destination_index, None, learned, data)?;
+                let plan = self.plan_input_slots_with(&destination_index, learned, data)?;
                 needed = Self::add_layout_bytes(needed, &destination_index, &plan, data);
             }
             needed.check::<FIQ>(self.most_bytes())?;

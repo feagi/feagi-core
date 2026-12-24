@@ -21,7 +21,8 @@ use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
 };
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
-    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
 };
 use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
 use feagi_basis::feagi_id::feagi_id::FeagiID;
@@ -742,27 +743,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let memory_index = index_of(&this_id.memory, "Tried to insert a memory input with an invalid memory area");
         let twin_index = input.twin.map(|twin| index_of(&twin, "Tried to insert a memory input with an invalid twin area"));
 
-        let source_key = u64::from_le_bytes(this_id.source.to_bytes());
-        let add = ConnectomeReshapeStepMemoryInputAdd { source_index, memory_index, source_key };
-        match self.request_edit(add.into()).await? {
-            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryInputAdd(_)) => {}
-            _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
-        }
-        if let Some(twin_index) = twin_index {
-            let add = ConnectomeReshapeStepMemoryReplayAdd { source_index, memory_index, twin_index };
-            let refused = match self.request_edit(add.into()).await {
-                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryReplayAdd(_))) => None,
-                Ok(_) => Some(FeagiRequestResponseError::UnexpectedResponse.into()),
-                Err(error) => Some(error),
-            };
-            if let Some(error) = refused {
-                // The input goes again, as nothing of the genome names it
-                if !self.is_engine_damaged && self.remove_memory_input_from_connectome(source_index, memory_index).await.is_err() {
-                    self.is_engine_damaged = true;
-                }
-                return Err(error);
-            }
-        }
+        self.add_memory_input_to_connectome(this_id.source, source_index, memory_index, twin_index).await?;
 
         // Everything that walks connections sees the source feeding the memory area, and the memory area feeding its twin
         let mut connect = |from: &CorticalIdentifier, to: &CorticalIdentifier| {
@@ -788,16 +769,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let source_index = index_of(&this_id.source, "Tried to insert a learned mapping with an invalid source area");
         let destination_index = index_of(&this_id.destination, "Tried to insert a learned mapping with an invalid destination area");
 
-        let add = ConnectomeReshapeStepLearnedMappingAdd {
-            source_index,
-            destination_index,
-            properties: learned.properties.clone(),
-            delay: learned.delay,
-            most_links: learned.most_links,
-        };
-        let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingAdd(_)) = self.request_edit(add.into()).await? else {
-            return Err(FeagiRequestResponseError::UnexpectedResponse.into());
-        };
+        self.add_learned_mapping_to_connectome(source_index, destination_index, &learned, 0, false).await?;
 
         // Everything that walks connections sees the memory area feeding the destination
         self.cortical_areas.get_mut(&this_id.source).expect("Tried to connect an invalid area").1.outgoing_mappings.insert(this_id.destination);
@@ -866,6 +838,58 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.learned_mappings.is_empty() || self.learned_counts_read
     }
 
+    /// Adds a memory input, and its twin, to only the connectome. If the connectome refuses the twin, the input goes again
+    async fn add_memory_input_to_connectome(
+        &mut self,
+        source: CorticalIdentifier,
+        source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        memory_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        twin_index: Option<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let source_key = u64::from_le_bytes(source.to_bytes());
+        let add = ConnectomeReshapeStepMemoryInputAdd { source_index, memory_index, source_key };
+        match self.request_edit(add.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryInputAdd(_)) => {}
+            _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+        let Some(twin_index) = twin_index else { return Ok(()) };
+        let add = ConnectomeReshapeStepMemoryReplayAdd { source_index, memory_index, twin_index };
+        let error = match self.request_edit(add.into()).await {
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryReplayAdd(_))) => return Ok(()),
+            Ok(_) => FeagiRequestResponseError::UnexpectedResponse.into(),
+            Err(error) => error,
+        };
+        // The input goes again, as nothing of the genome names it
+        if !self.is_engine_damaged && self.remove_memory_input_from_connectome(source_index, memory_index).await.is_err() {
+            self.is_engine_damaged = true;
+        }
+        Err(error)
+    }
+
+    /// Adds a learned mapping to only the connectome. `links_refused` and `was_ever_full` are what one that is added again had counted
+    async fn add_learned_mapping_to_connectome(
+        &mut self,
+        source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        learned: &CorticalMappingLearnedMapping,
+        links_refused: u32,
+        was_ever_full: bool,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let add = ConnectomeReshapeStepLearnedMappingAdd {
+            source_index,
+            destination_index,
+            properties: learned.properties.clone(),
+            delay: learned.delay,
+            most_links: learned.most_links,
+            links_refused,
+            was_ever_full,
+        };
+        match self.request_edit(add.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingAdd(_)) => Ok(()),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
     /// Adds a mapping entry to only the connectome, giving the axon bundle index it is stored under there
     async fn add_mapping_entry_to_connectome(
         &mut self,
@@ -877,6 +901,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis, delay };
         match self.request_edit(add.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => Ok(added.mapping_axon_index),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
+    /// Adds mapping entries to only the connectome in one step, which refuses them all or none. Gives their axon bundle indexes in order
+    async fn add_mapping_entries_to_connectome(
+        &mut self,
+        mappings: Vec<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>>,
+    ) -> Result<Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>, GenomeConnectomeEditError<FIQ>> {
+        let number = mappings.len();
+        if number == 0 {
+            return Ok(Vec::new());
+        }
+        match self.request_edit(ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd { mappings }.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntriesAdd(added)) if added.mapping_axon_indexes.len() == number => {
+                Ok(added.mapping_axon_indexes)
+            }
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
     }

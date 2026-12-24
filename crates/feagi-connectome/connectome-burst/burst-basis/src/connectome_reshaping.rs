@@ -115,6 +115,7 @@ pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: Con
 create_step_and_result_enums! {
     CorticalAreaAdd: ConnectomeReshapeStepCorticalAreaAdd<FIQ> => ConnectomeReshapeResultantCorticalAreaAdd<FIQ>,
     VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
+    VoxelToVoxelMappingEntriesAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd<FIQ>,
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
     MemoryInputRemove: ConnectomeReshapeStepMemoryInputRemove<FIQ> => ConnectomeReshapeResultantMemoryInputRemove,
@@ -203,19 +204,21 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //region Resize Cortical Area
 
-/// The most areas one resize can give new neurons, and the most memory areas a resize or a new temporal depth can have forget. The results
-/// have room for this many
+/// The most memory areas a new temporal depth can have forget, as the result has room for this many
 pub const MOST_AREAS_PER_RESIZE: usize = 32;
 
-/// Gives areas new neurons and their bundles new synapses with fresh state. Areas and bundles keep their indexes and list places.
+/// Gives an area new neurons with fresh state. The area keeps its index and settings, and nothing may be attached to it.
 /// An error changes nothing.
 pub struct ConnectomeReshapeStepCorticalAreaResize<FIQ: FeagiIndexQuantization> {
-    /// Each area once, with its new neurons, which must be of the neuron model it has. A source of a memory area comes with every twin it
-    /// has, at the same size
-    pub areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>)>,
-    /// Each axon bundle of the areas exactly once, with its synapses for the new sizes
-    pub mappings: Vec<ResizeMapping<FIQ>>,
-    pub memories: ResizeMemories,
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Of the neuron model the area has, which also fixes the type of its layout
+    pub cortical_area_neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
+}
+
+/// Where the area's old neurons were in the visualization, and where its new ones start
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantCorticalAreaResize<FIQ: FeagiIndexQuantization> {
+    pub moved: ConnectomeReshapeResultantVisualizationMoved<FIQ>,
 }
 
 /// What a step does with memories that can't stay. For a resize, those of the memory areas that watch an area it resizes, as they name its
@@ -226,23 +229,6 @@ pub enum ResizeMemories {
     Refuse,
     /// Forget every memory of those areas, and of the memory areas that watch them in turn, with everything learned at either end of them
     Forget,
-}
-
-/// An axon bundle of a resized area, with its synapses at the new size and the delay it has from now on, which may be another one
-pub type ResizeMapping<FIQ> = (
-    EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>,
-    SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
-    SynapticDelay,
-);
-
-/// What a resize did
-#[derive(Debug)]
-pub struct ConnectomeReshapeResultantCorticalAreaResize<FIQ: FeagiIndexQuantization> {
-    /// Of each area in the order of the step: what its old neurons freed in the visualization, one after the other, and where it starts
-    /// once the step is done
-    pub moved: heapless::Vec<ConnectomeReshapeResultantVisualizationMoved<FIQ>, MOST_AREAS_PER_RESIZE>,
-    /// The memory areas that forgot
-    pub forgotten: heapless::Vec<ForgottenMemories<FIQ>, MOST_AREAS_PER_RESIZE>,
 }
 
 /// A memory area that holds no memories any more
@@ -287,6 +273,23 @@ pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuant
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
     pub mapping_axon_index: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>
+}
+
+//endregion
+
+//region Add several voxel-to-voxel Cortical Mapping Entries
+
+/// Adds several axon bundles, laying out the inputs of each destination once. All checks come before the first change, so an error
+/// changes nothing
+pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd<FIQ: FeagiIndexQuantization> {
+    /// Get their indexes in this order. None changes nothing
+    pub mappings: Vec<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd<FIQ: FeagiIndexQuantization> {
+    /// In the order of the step's mappings
+    pub mapping_axon_indexes: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
 }
 
 //endregion
@@ -403,6 +406,10 @@ pub struct ConnectomeReshapeStepLearnedMappingAdd<FIQ: FeagiIndexQuantization> {
     pub delay: SynapticDelay,
     /// The most links it holds. None: the default, which is in `learned_links.rs`
     pub most_links: Option<NonZeroU32>,
+    /// What a mapping removed and added again had counted: the new links it had no room for
+    pub links_refused: u32,
+    /// And if it was ever full. False and 0 for a new mapping
+    pub was_ever_full: bool,
 }
 
 /// Nothing to tell: the mapping is there
@@ -524,42 +531,16 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     PlasticityReplaceBundleNotPlastic(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("Axon bundle {0} can't learn with these settings: {1}. Nothing was changed")]
     PlasticityReplaceInvalidSettings(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, SMV2VPlasticPropertiesError),
-    #[error("Cortical area {0} can't be resized, as it does not exist. Nothing was changed")]
-    ResizeAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized to another neuron model. Nothing was changed")]
     ResizeOtherNeuronModel(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a memory area, which has no size, or it is a source or a twin of one, whose memories may not be forgotten. Nothing was changed")]
-    ResizeAreaFeedsMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is named twice in the resize. Nothing was changed")]
-    ResizeAreaNamedTwice(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a twin of an area to resize, and has to be resized with it. Nothing was changed")]
-    ResizeTwinMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a twin, and can only be resized with its source. Nothing was changed")]
-    ResizeTwinAlone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a twin, and would have another size than its source. Nothing was changed")]
-    ResizeTwinDiffers(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("A resize takes one to {MOST_AREAS_PER_RESIZE} areas, and has as many memory areas forget at the most. Nothing was changed")]
-    ResizeNumberOfAreas,
+    #[error("Cortical area {0} is a memory area, which has no size. Nothing was changed")]
+    ResizeMemoryArea(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} is not a memory area with these properties, so it can't get a temporal depth. Nothing was changed")]
     TemporalDepthAreaNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Memory area {0} can't get another temporal depth, as it holds memories, and they may not be forgotten. Nothing was changed")]
     TemporalDepthForgetsMemories(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("More than {MOST_AREAS_PER_RESIZE} memory areas would forget with memory area {0}. Nothing was changed")]
     TemporalDepthTooManyAreas(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be resized, as it drives a modulator. Nothing was changed")]
-    ResizeAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be resized, as it has a list of modulators. Nothing was changed")]
-    ResizeAreaHasModulatorList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be resized, as an axon bundle of it has a list of modulators. Nothing was changed")]
-    ResizeBundleHasMappingList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Axon bundle {0} is not one of the area to resize. Nothing was changed")]
-    ResizeBundleNotOfArea(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
-    #[error("Axon bundle {0} is named twice in the resize. Nothing was changed")]
-    ResizeBundleNamedTwice(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
-    #[error("Axon bundle {0} of the area to resize is not named. Nothing was changed")]
-    ResizeBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
-    #[error("The connectivity rule of axon bundle {0} does not have the layouts of the two areas at their new size. Nothing was changed")]
-    ResizeMapperLayoutDiffers(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The neurogenesis of area {0} does not match its layout. Nothing was changed")]
     ResizeInvalidNeurogenesis(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Area {0} would have more neurons than can be indexed. Nothing was changed")]

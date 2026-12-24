@@ -388,11 +388,9 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
     );
     assert_eq!(everything(&mut brain), before);
 
-    // With the go, the size and the threshold go in one step
-    brain.steps_sent();
+    // With the go, the size and the threshold go together
     let changes = json!({"cortical_dimensions": [5, 2, 1], "forget_memories": true, "neuron_fire_threshold": 0.5});
     let reply = brain.edit(&source, changes).unwrap();
-    assert_eq!(brain.steps_sent(), 1);
     assert_eq!(reply["forgotten_memories"], json!([{"cortical_id": memory, "memories": held}]));
     assert_eq!(reply["resized_twins"], json!([twin]));
     assert_eq!(brain.area_properties(&source)["neuron_fire_threshold"].as_f64(), Some(0.5));

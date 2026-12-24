@@ -64,7 +64,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         self.free_bundles(&cuts, data)?;
         // One lay-out per destination and one count per source. A removal leaves fewer inputs, so a plan can't fail
         for destination in each_once::<FIQ>(cuts.iter().map(|cut| cut.destination)) {
-            let plan = self.plan_input_slots(&destination, None, data)?;
+            let plan = self.plan_input_slots(&destination, data)?;
             self.lay_out_input_slots(&destination, plan, data)?;
         }
         for source in each_once::<FIQ>(cuts.iter().map(|cut| cut.source)) {

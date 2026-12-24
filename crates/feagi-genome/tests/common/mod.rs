@@ -28,6 +28,7 @@ use feagi_connectome::connectome_basis::visualization::{NeuronVisualizationVoxel
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryMetrics};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryReplayAdd,
+    ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd,
     ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepEnum,
 };
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
@@ -124,6 +125,19 @@ pub fn stand_in_connectome_with(controls: StandInControls) -> (ConnectomeRequest
                     mapping_axon_index: EngineAxonBundleIndex::quant_from_usize_unchecked(number_mapping_entries),
                 };
                 number_mapping_entries += 1;
+                NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))
+            }
+            NeuralProcessingUnitRequest::ConnectomeEdit(
+                engine,
+                ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntriesAdd(add)),
+            ) => {
+                asked.push(ConnectomeAsked::AddMappingEntry);
+                let mut added = ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd { mapping_axon_indexes: Vec::new() };
+                for mapping in &add.mappings {
+                    assert!(mapping.source_index.quant_to_usize() < number_areas && mapping.destination_index.quant_to_usize() < number_areas);
+                    added.mapping_axon_indexes.push(EngineAxonBundleIndex::quant_from_usize_unchecked(number_mapping_entries));
+                    number_mapping_entries += 1;
+                }
                 NeuralProcessingUnitResultant::ConnectomeEdit(engine, Ok(added.into()))
             }
             NeuralProcessingUnitRequest::ConnectomeEdit(engine, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryInputAdd(add))) => {

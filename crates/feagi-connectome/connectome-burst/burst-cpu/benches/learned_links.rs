@@ -380,6 +380,8 @@ fn with_learned_mapping(kind: BrainKind, target: u32, limit: Option<u32>) -> Eng
         properties: settings(),
         delay: SynapticDelay::SHORTEST,
         most_links: limit.and_then(core::num::NonZeroU32::new),
+        links_refused: 0,
+        was_ever_full: false,
     };
     assert!(pollster::block_on(engine.run_connectome_edit(add.into())).is_ok());
     // Every burst with a new memory adds DESTINATION_NEURONS links, until the mapping is full
