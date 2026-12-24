@@ -510,6 +510,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 number: session.get(),
                 kind: UnitAreasQuestionKind::Find,
                 units: request.units.to_vec(),
+                unit_names: Vec::new(),
                 stimulated_areas: request.stimulated_areas.to_vec(),
                 creation,
             };

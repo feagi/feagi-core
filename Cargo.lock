@@ -1060,6 +1060,7 @@ name = "feagi-io-units"
 version = "0.1.1"
 dependencies = [
  "feagi-basis",
+ "heapless 0.9.3",
  "postcard",
  "serde",
  "serde_json",

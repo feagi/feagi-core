@@ -83,6 +83,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
             number,
             kind: UnitAreasQuestionKind::Find,
             units: units.to_vec(),
+            unit_names: Vec::new(),
             stimulated_areas: Vec::new(),
             creation: self.creates_missing_areas.then(|| CreationLimits {
                 motor_rate_hz,

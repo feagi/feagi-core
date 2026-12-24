@@ -3,6 +3,7 @@
 use crate::coders::unit::columns_needed;
 use crate::coding::{Frames, Placement};
 use crate::definition::{AllowedFrames, AreaNameRule, OwnPlace};
+use crate::given_name::GivenName;
 use crate::placement::area_positions;
 use crate::unit_area::{Unit, UnitArea, UnitAreaRole};
 use core::fmt;
@@ -389,6 +390,7 @@ impl CheckedUnit {
                 let name = match (place, area.name) {
                     (Some(place), _) => AreaName::Fixed(place.name),
                     (None, AreaNameRule::Fixed(text)) => AreaName::Fixed(text),
+                    (None, AreaNameRule::Ending(ending)) => AreaName::Ending { name: definition.name, ending },
                     (None, AreaNameRule::Titled(title)) => AreaName::Titled {
                         unit_name: definition.name,
                         title,
@@ -411,10 +413,9 @@ impl CheckedUnit {
     }
 }
 
-/// The name of a new area. Prints as the unit, the group and the area, as the unit, a title and
-/// the group, or as a fixed text.
+/// The name of a new area: made from the table of units, or from the name an agent gave the unit.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum AreaName {
+pub enum AreaName<'a> {
     Numbered {
         unit_name: &'static str,
         group: u16,
@@ -426,14 +427,35 @@ pub enum AreaName {
         group: u16,
     },
     Fixed(&'static str),
+    /// The name of the unit or the given name, and what the area is for
+    Ending {
+        name: &'a str,
+        ending: &'static str,
+    },
+    /// The given name, for the only area of a unit
+    Given(&'a str),
+    /// The given name and the number of the area
+    GivenNumbered {
+        given: &'a str,
+        area: u8,
+    },
+    /// The given name and what the area is for
+    GivenTitled {
+        given: &'a str,
+        title: &'static str,
+    },
 }
 
-impl fmt::Display for AreaName {
+impl fmt::Display for AreaName<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Numbered { unit_name, group, area } => write!(f, "{unit_name}-{group}-{area}"),
             Self::Titled { unit_name, title, group } => write!(f, "{unit_name} ({title}) Unit {group}"),
             Self::Fixed(text) => f.write_str(text),
+            Self::Ending { name, ending } => write!(f, "{name} {ending}"),
+            Self::Given(given) => f.write_str(given),
+            Self::GivenNumbered { given, area } => write!(f, "{given}-{area}"),
+            Self::GivenTitled { given, title } => write!(f, "{given} ({title})"),
         }
     }
 }
@@ -445,7 +467,7 @@ pub struct NewArea {
     size: [u32; 3],
     position: [i32; 3],
     firing_threshold: f32,
-    name: AreaName,
+    name: AreaName<'static>,
 }
 
 impl NewArea {
@@ -466,7 +488,24 @@ impl NewArea {
         self.firing_threshold
     }
 
-    pub const fn name(&self) -> AreaName {
+    /// The name when the agent gave the unit none.
+    pub const fn name(&self) -> AreaName<'static> {
         self.name
+    }
+
+    /// The name when the agent named the unit `given`.
+    pub fn name_from<'a>(&self, given: &'a GivenName) -> AreaName<'a> {
+        let given = given.as_str();
+        let unit = match self.unit_area.role() {
+            UnitAreaRole::Sensor { unit, .. } => Unit::Sensor(unit),
+            UnitAreaRole::Motor { unit } => Unit::Motor(unit),
+        };
+        let area = self.unit_area.area();
+        match self.name {
+            AreaName::Titled { title, .. } => AreaName::GivenTitled { given, title },
+            AreaName::Ending { ending, .. } => AreaName::Ending { name: given, ending },
+            _ if unit.definition().areas.len() == 1 => AreaName::Given(given),
+            _ => AreaName::GivenNumbered { given, area },
+        }
     }
 }

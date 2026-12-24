@@ -1,8 +1,8 @@
 use core::num::NonZeroU16;
 use feagi_io_units::request::Axis;
 use feagi_io_units::{
-    AllowedFrames, AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout, Placement, RequestError, SensorUnit, Unit,
-    UnitAreaRole, ValueCount,
+    AllowedFrames, AreaCoding, CorticalUnitSpawnRequest, Frames, GivenName, GivenNameError, MotorUnit, PercentageLayout, Placement,
+    RequestError, SensorUnit, Unit, UnitAreaRole, ValueCount, MAX_GIVEN_NAME_BYTES,
 };
 
 const INFRARED: Unit = Unit::Sensor(SensorUnit::Infrared);
@@ -406,4 +406,13 @@ fn what_the_old_encoder_does_with_the_combination() {
     assert_eq!((columns(0, 0.5), columns(0, -0.5)), (vec![0], vec![1]));
     assert_eq!((columns(1, 0.5), columns(1, -0.5)), (vec![2], vec![3]));
     assert!(columns(1, 0.5).iter().chain(&columns(1, -0.5)).all(|x| *x >= area_width));
+}
+
+#[test]
+fn a_given_name_that_shows_nothing_or_does_not_fit_is_refused() {
+    let error = |name: &str| GivenName::new(name).unwrap_err();
+    assert_eq!([error(""), error("  "), error("\u{200B}")], [GivenNameError::Empty; 3]);
+    assert_eq!([error("a\nb"), error("a\tb"), error("a\u{2028}b")], [GivenNameError::NotShown; 3]);
+    assert_eq!(error(&"é".repeat(49)), GivenNameError::TooLong);
+    assert_eq!(GivenName::new(&"é".repeat(48)).unwrap().as_str().len(), MAX_GIVEN_NAME_BYTES);
 }
