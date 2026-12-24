@@ -58,7 +58,7 @@ pub mod interop {
 /// What a sensor or motor unit is, to ask for one
 #[cfg(feature = "std")]
 pub mod io_units {
-    pub use feagi_io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+    pub use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};
 }
 
 /// Converts genomes of the old FEAGI
@@ -71,11 +71,19 @@ pub mod migrator {
 #[cfg(feature = "std")]
 pub mod pns {
     pub mod agent {
-        pub use feagi_agent_loop::agent::{AgentEvent, FeagiAgent};
+        pub use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, NotConfirmed, ValueShape};
+    }
+
+    pub mod connection {
+        pub use feagi_agent_loop::connection::ConnectionError;
+    }
+
+    pub mod frames {
+        pub use feagi_agent_loop::frames::FrameError;
     }
 
     pub mod registration {
-        pub use feagi_agent_loop::registration::FeagiAgentIdentifier;
+        pub use feagi_agent_loop::registration::{FeagiAgentIdentifier, RegistrationRefusal};
     }
 
     pub mod safe_stop {
