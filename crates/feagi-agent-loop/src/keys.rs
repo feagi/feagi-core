@@ -21,10 +21,10 @@ fn key(parts: core::fmt::Arguments<'_>) -> Key {
     key
 }
 
-/// The key a brain answers registrations on
+/// The key a brain answers registrations on. Another one than `feagi_pns` uses, whose messages differ
 pub fn registration_key(brain: FeagiNodeID) -> Key {
     let brain = Base64EncodedFeagiNodeID::from(brain);
-    key(format_args!("{FEAGI_KEY_ROOT}/{}/{REGISTRATION}", brain.as_str()))
+    key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/{REGISTRATION}", brain.as_str()))
 }
 
 /// The key an agent sends its sensor frames to a brain on

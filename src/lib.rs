@@ -14,7 +14,8 @@ pub mod runtimes;
 pub extern crate feagi_basis;
 
 // What programs outside this repository use of the inner crates. A module has the name of its crate without
-// `feagi_`, keeps the paths of that crate, and holds only what a program uses today
+// `feagi_`, keeps the paths of that crate, and holds only what a program uses today.
+// `pns` is the exception: it hands out `feagi_agent_loop`, the agent that stands beside `feagi_pns`
 
 /// The number types a brain is indexed with
 #[cfg(feature = "alloc")]
