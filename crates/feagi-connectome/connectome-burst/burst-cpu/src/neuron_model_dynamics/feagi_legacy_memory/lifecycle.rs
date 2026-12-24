@@ -287,14 +287,14 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
         let known = self.index.find(pattern, |slot| neurons.neuron(slot).pattern);
         match known {
             Some(slot) => {
-                self.counters.matched += 1;
+                self.counters.matched = self.counters.matched.saturating_add(1);
                 if !gate.is_frozen {
                     let neuron = self.neurons.neuron_mut(slot);
                     neuron.last_match = now;
                     neuron.matches = neuron.matches.saturating_add(1);
                     if neuron.state == MemoryNeuronState::ShortTerm {
                         // Stops where taking 1 off would no longer change the number
-                        let most = wrapped::Period::const_new(<NM::Period as QuantizedDecimalUnwrappedTrait>::MOST_WHOLE);
+                        let most = wrapped::Period::const_new(<NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER);
                         let room = most - neuron.lifespan;
                         neuron.lifespan = if neuron.lifespan_growth < room {
                             neuron.lifespan + neuron.lifespan_growth
@@ -306,7 +306,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
                 MemoryStepOutcome::Matched(slot)
             }
             None if gate.is_frozen || gate.is_formation_blocked => {
-                self.counters.blocked += 1;
+                self.counters.blocked = self.counters.blocked.saturating_add(1);
                 MemoryStepOutcome::Blocked
             }
             None => self.create(pattern, settings, now, on_removed),
@@ -327,7 +327,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
         };
         if self.counters.in_use as usize >= limit {
             if !settings.makes_room {
-                self.counters.no_room += 1;
+                self.counters.no_room = self.counters.no_room.saturating_add(1);
                 return MemoryStepOutcome::NoRoom;
             }
             // One neuron goes and one comes, also in an area that holds more than its limit (the limit was lowered): the number of neurons
@@ -335,16 +335,16 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
             match self.pick_victim(now) {
                 Some(victim) => {
                     self.remove_neuron(victim, MemoryRemovalReason::MadeRoom, on_removed);
-                    self.counters.evicted += 1;
+                    self.counters.evicted = self.counters.evicted.saturating_add(1);
                 }
                 None => {
-                    self.counters.no_room += 1;
+                    self.counters.no_room = self.counters.no_room.saturating_add(1);
                     return MemoryStepOutcome::NoRoom;
                 }
             }
         }
         let Some(slot) = self.take_lowest_free_slot() else {
-            self.counters.no_room += 1;
+            self.counters.no_room = self.counters.no_room.saturating_add(1);
             return MemoryStepOutcome::NoRoom;
         };
         *self.neurons.neuron_mut(slot) = MemoryNeuron {

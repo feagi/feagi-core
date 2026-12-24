@@ -169,7 +169,7 @@ fn simulate() -> (Vec<u8>, u64, u64) {
             first_of_slot: &area.first_of_slot,
         })
         .collect();
-    let matched = areas.iter().map(|area| area.storage.counters.matched).sum();
+    let matched = areas.iter().map(|area| u64::from(area.storage.counters.matched)).sum();
     let in_use = areas.iter().map(|area| u64::from(area.storage.counters.in_use)).sum();
     (serde_json::to_vec(&views).expect("serializable"), matched, in_use)
 }
