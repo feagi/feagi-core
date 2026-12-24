@@ -5,7 +5,10 @@ use crate::runtimes::brain_server::request_system::{
     ReadBeaconSubscribersFeagiRequestMessageResponse, ReadCorticalAreaTypesFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
 };
 use crate::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, AgentQuestionRequesters, PeripheralWorker, PeripheralWorkerStartError};
+use core::convert::Infallible;
+use core::future::{pending, poll_fn, Future};
 use core::ops::ControlFlow;
+use core::pin::{pin, Pin};
 use std::collections::HashMap;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::block_on_thread;
@@ -295,15 +298,34 @@ fn system_response(request: &SystemRequests, health: &mut HealthReporter) -> Sys
     }
 }
 
-/// Answers commands and system requests until stopped (or its handle is dropped), then waits
-/// for the workers it runs to exit
-async fn server_runtime(
-    command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
-    handler: DesignerBrainServerCommandHandler,
+/// Answers the calls that wait on another worker. It is polled beside the rest of this worker's work, so the health check and
+/// commands are answered while one waits. Each category with such calls has a loop of its own here, which owns the responder, takes
+/// one request after another with `async_process_next` and then pends. `polled_beside` joins several. None of them is dropped before
+/// the worker stops, so no request is received and then dropped
+async fn answer_slow_calls() -> Infallible {
+    pending().await
+}
+
+/// Runs `work` to its end, moving `beside` on each time `work` is polled
+async fn polled_beside<Output>(work: impl Future<Output = Output>, mut beside: Pin<&mut impl Future<Output = Infallible>>) -> Output {
+    let mut work = pin!(work);
+    poll_fn(|context| {
+        // It never ends
+        let _ = beside.as_mut().poll(context);
+        work.as_mut().poll(context)
+    })
+    .await
+}
+
+/// Answers commands and system requests until stopped (or its handle is dropped). A stop is handled in here, and waits for the REST
+/// server, which may wait for a slow call. Returning drops the slow calls and their responders, which fails what still waits for them
+async fn serve_until_stopped(
+    commands: &mut FeagiWorkerCommandRouter<ChannelBackend, DesignerBrainServerCommandHandler>,
+    slow_calls: impl Future<Output = Infallible>,
 ) {
-    let mut commands = FeagiWorkerCommandRouter::new(handler, command_responder);
+    let mut slow_calls = pin!(slow_calls);
     loop {
-        let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
+        let ControlFlow::Continue(mut busy) = polled_beside(commands.try_handle_next(), slow_calls.as_mut()).await else {
             break;
         };
 
@@ -313,6 +335,16 @@ async fn server_runtime(
             std::thread::sleep(IDLE_POLL_INTERVAL);
         }
     }
+}
+
+/// Answers commands and system requests until stopped (or its handle is dropped), then waits
+/// for the workers it runs to exit
+async fn server_runtime(
+    command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
+    handler: DesignerBrainServerCommandHandler,
+) {
+    let mut commands = FeagiWorkerCommandRouter::new(handler, command_responder);
+    serve_until_stopped(&mut commands, answer_slow_calls()).await;
 
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder goes first, so a REST request
