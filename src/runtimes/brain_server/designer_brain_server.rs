@@ -467,7 +467,8 @@ mod file_worker_stop_tests {
         let (steps, step_responder) = create_load_step_channels::<FIQ>();
         let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
         let (genome, copies) = create_genome_copy_channels::<FIQ>();
-        let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+        let (_access_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
         let builder = GenomeFileWorkerBuilder::<FIQ, OldUploads>::new(None);
         let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
         let (mut worker, ()) = builder
