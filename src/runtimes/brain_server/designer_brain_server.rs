@@ -59,7 +59,7 @@ const FEAGI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The quantization of the brain server's connectome. Genome files and the migrator use the same one, so that the
 /// server can start from them
-type FIQ = FeagiIndexQuantizationLegacy;
+pub(super) type FIQ = FeagiIndexQuantizationLegacy;
 
 /// How the burst engine publishes visualization
 type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;
@@ -572,9 +572,23 @@ mod stalled_save_test;
 #[cfg(all(test, feature = "old-formats"))]
 mod tests {
     use super::*;
-    use crate::runtimes::brain_server::old_formats::{OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses};
+    use crate::runtimes::brain_server::old_formats::{
+        create_old_calls_to, OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses,
+    };
     use core::task::Poll;
-    use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaRequestCategory;
+    use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+        CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory,
+    };
+
+    /// The old calls that are sent on to these areas. Nothing answers about mappings and rules
+    fn old_calls_to(
+        cortical_areas: FeagiCategoryRequester<CorticalAreaRequestCategory, ChannelBackend>,
+    ) -> (FeagiCategoryRequester<OldAreaEditRequestCategory, ChannelBackend>, OldCallsWork) {
+        let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((old_edits, _, _), work) = create_old_calls_to(cortical_areas, mappings, rules);
+        (old_edits, work)
+    }
 
     fn old_edit(name: &str) -> OldAreaEditRequests {
         let body = format!(r#"{{"cortical_id": "X19fcG93ZXI=", "cortical_name": "{name}"}}"#);
@@ -599,8 +613,8 @@ mod tests {
     /// Two edits are answered in the order they came
     #[test]
     fn old_edits_wait_for_the_genome_beside_the_rest_of_the_work() {
-        let (old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(2);
         let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(2);
+        let (old_requester, work) = old_calls_to(cortical_areas);
         let (sent, answered) = std::sync::mpsc::channel();
         let asking = std::thread::spawn(move || {
             let mut old_requester = old_requester;
@@ -609,7 +623,7 @@ mod tests {
                 sent.send(response).expect("the test waits for it");
             }
         });
-        let mut slow_calls = pin!(OldCallsWork { old_edits, cortical_areas }.answer());
+        let mut slow_calls = pin!(work.answer());
         block_on_thread(polled_beside(
             async {
                 for _ in 0..1000 {
@@ -638,12 +652,12 @@ mod tests {
     /// The genome answers from another thread, so this ends only if every wake-up arrives through its channel
     #[test]
     fn an_old_edit_is_answered_to_work_that_only_waits_for_it() {
-        let (mut old_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (mut old_requester, work) = old_calls_to(cortical_areas);
         let genome_side = std::thread::spawn(move || {
             block_on_thread(genome.async_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request))).expect("asked");
         });
-        let mut slow_calls = pin!(OldCallsWork { old_edits, cortical_areas }.answer());
+        let mut slow_calls = pin!(work.answer());
         let response = block_on_thread(polled_beside(old_requester.make_request(old_edit("First")), slow_calls.as_mut())).expect("answered");
         assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
         genome_side.join().expect("the genome thread did not panic");

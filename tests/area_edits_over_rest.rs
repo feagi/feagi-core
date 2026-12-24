@@ -18,6 +18,9 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag:
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
+    ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters,
+};
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::brain_region_ports::RegionPorts;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
@@ -510,7 +513,10 @@ fn a_rule_with_only_the_keys_bv_sends_is_accepted_over_http() {
 /// Starts the real designer brain server with the essentials genome, and waits for its bursts
 fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
     let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
-    let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    start_server_with(GenomeBuilder::init_essentials_genome(frequency).export_as_storage_genome_lite())
+}
+
+fn start_server_with(genome: GenomeStorageLite<FIQ>) -> (DesignerBrainServerWorker, SocketAddr) {
     let address = free_address();
     let mut zenoh = ZenohConfigurationBuilder::new();
     zenoh.set_ws_server_bind(free_address());
@@ -1244,6 +1250,170 @@ fn the_old_names_of_the_connectivity_rules_are_taken() {
     assert_eq!(call(address, "GET", "/v1/connectome/synapse_count", None), before);
     // Under its own name the rule of the new core connects any sizes
     assert_eq!(map(&smaller, "Projector").0, 200);
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// The old name of each rule, with the one it has now
+const RULE_NAMES: [(&str, &str); 9] = [
+    ("projector", "Projector"),
+    ("transpose_xy", "Transpose XY"),
+    ("transpose_yz", "Transpose YZ"),
+    ("transpose_xz", "Transpose XZ"),
+    ("last_to_first", "Last to First"),
+    ("first_to_last", "First to Last"),
+    ("sweeper", "Sweeper"),
+    ("tile", "Tile"),
+    ("rotator_z", "Rotator Z"),
+];
+
+/// New areas of these sizes
+fn areas_of_sizes<const COUNT: usize>(address: SocketAddr, sizes: [[u32; 3]; COUNT]) -> [String; COUNT] {
+    let regions = call(address, "GET", "/v1/region/regions_members", None).1;
+    // Not in the root region, which takes no custom areas
+    let region = regions.as_object().unwrap().iter().find(|(_, region)| !region["parent_region_id"].is_null()).unwrap().0;
+    let mut place = 0;
+    sizes.map(|size| {
+        place += 40;
+        let custom = json!({"cortical_name": format!("area {place}"), "cortical_dimensions": size, "coordinates_3d": [place, 2, 3], "brain_region_id": region});
+        let (status, made) = call(address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&custom));
+        assert_eq!(status, 200, "{made}");
+        made["cortical_id"].as_str().unwrap().to_string()
+    })
+}
+
+fn map_with(address: SocketAddr, from: &str, to: &str, names: &[&str]) -> (u16, Value) {
+    let rule = |name: &&str| json!({"morphology_id": name, "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1, "plasticity_flag": false});
+    let rules: Vec<Value> = names.iter().map(rule).collect();
+    let mapping = json!({"src_cortical_area": from, "dst_cortical_area": to, "mapping_string": rules});
+    call(address, "PUT", "/v1/cortical_mapping/mapping_properties", Some(&mapping))
+}
+
+/// The names of the rules between two areas
+fn mapped_names(address: SocketAddr, from: &str, to: &str) -> Vec<String> {
+    let pair = json!({"src_cortical_area": from, "dst_cortical_area": to});
+    let (status, rules) = call(address, "POST", "/v1/cortical_mapping/mapping_properties", Some(&pair));
+    assert_eq!(status, 200, "{rules}");
+    rules.as_array().unwrap().iter().map(|rule| rule["morphology_id"].as_str().unwrap().to_string()).collect()
+}
+
+/// Every old name makes the connections of the rule it stands for, and is refused between sizes where the old rule paired other voxels
+#[test]
+fn every_old_rule_name_connects_as_its_rule_or_is_refused() {
+    let (mut brain, address) = start_server();
+    let [from, same, flat, turned, deep] = areas_of_sizes(address, [[32, 2, 1], [32, 2, 1], [14, 2, 1], [2, 14, 1], [1, 2, 14]]);
+    let invalid = (400, refusal(400, "The mapping rules are invalid"));
+
+    for (old, now) in RULE_NAMES {
+        let (status, by_old) = map_with(address, &from, &same, &[old]);
+        assert_eq!(status, 200, "{old}: {by_old}");
+        assert_eq!(mapped_names(address, &from, &same), [now], "{old}");
+        // The same connections stay
+        let (status, by_now) = map_with(address, &from, &same, &[now]);
+        assert_eq!((status, &by_now["synapse_count"], &by_now["apply_mode"]), (200, &by_old["synapse_count"], &json!("in_place")), "{old}");
+    }
+
+    // 32 voxels scaled to 14 along the axis the rule scales
+    for (old, now, to) in [
+        ("projector", "Projector", &flat),
+        ("transpose_yz", "Transpose YZ", &flat),
+        ("transpose_xy", "Transpose XY", &turned),
+        ("transpose_xz", "Transpose XZ", &deep),
+    ] {
+        assert_eq!(map_with(address, &from, to, &[old]), invalid, "{old}");
+        // One that is refused refuses the rest
+        assert_eq!(map_with(address, &from, to, &["sweeper", old]), invalid, "{old}");
+        assert!(mapped_names(address, &from, to).is_empty(), "{old}");
+        assert_eq!(map_with(address, &from, to, &[now]).0, 200, "{now}");
+        assert_eq!(map_with(address, &from, to, &[]).0, 200);
+    }
+    // The other rules scale nothing, so their sizes don't matter
+    for (old, now) in &RULE_NAMES[4..] {
+        let by_old = map_with(address, &from, &flat, &[old]);
+        assert_eq!(map_with(address, &from, &flat, &[]).0, 200);
+        assert_eq!(by_old, map_with(address, &from, &flat, &[now]), "{old}");
+    }
+    // An area that is gone is refused as such, not for the name
+    let gone = json!({"cortical_id": deep});
+    assert_eq!(call(address, "DELETE", "/v1/cortical_area/cortical_area", Some(&gone)).0, 200);
+    let (status, refused) = map_with(address, &from, &deep, &["projector"]);
+    assert_eq!((status, refused), (400, refusal(400, "A cortical area does not exist")));
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// Each call that names a rule answers for the old name as for the current one. Only a read says the name that was asked for
+#[test]
+fn every_rule_call_takes_the_old_names() {
+    let (mut brain, address) = start_server();
+    let [from, to] = areas_of_sizes(address, [[4, 4, 1], [4, 4, 1]]);
+    let vectors = json!({"vectors": [[0, 0, 0]]});
+    let new_rule = |name: &str| json!({"morphology_name": name, "morphology_type": "vectors", "morphology_parameters": vectors});
+    let (status, made) = call(address, "POST", "/v1/morphology/morphology", Some(&new_rule("mine")));
+    assert_eq!(status, 200, "{made}");
+    let (_, listed) = call(address, "GET", "/v1/morphology/morphology_list", None);
+
+    for (old, now) in RULE_NAMES {
+        assert_eq!(map_with(address, &from, &to, &[old]).0, 200, "{old}");
+        let named = |name: &str| json!({"morphology_name": name});
+        let read = |name: &str| call(address, "POST", "/v1/morphology/morphology_properties", Some(&named(name)));
+        let (status, mut expected) = read(now);
+        assert_eq!((status, &expected["morphology_name"]), (200, &json!(now)));
+        expected["morphology_name"] = json!(old);
+        assert_eq!(read(old), (200, expected.clone()));
+        assert_eq!(call(address, "GET", &format!("/v1/morphology/info/{old}"), None), (200, expected));
+        let usage = call(address, "POST", "/v1/morphology/morphology_usage", Some(&named(old)));
+        assert_eq!(usage, (200, json!([[from, to]])), "{old}");
+
+        let rename = |from: &str, to: &str| json!({"old_morphology_id": from, "new_morphology_id": to});
+        for (method, path, by_old, by_now) in [
+            ("PUT", "morphology", new_rule(old), new_rule(now)),
+            ("DELETE", "morphology", named(old), named(now)),
+            ("PUT", "rename", rename(old, "other"), rename(now, "other")),
+            ("PUT", "rename", rename("mine", &format!(" {old} ")), rename("mine", now)),
+            ("PUT", "rename", rename("missing", old), rename("missing", now)),
+            ("POST", "morphology", new_rule(old), new_rule(now)),
+        ] {
+            let path = format!("/v1/morphology/{path}");
+            let (status, reply) = call(address, method, &path, Some(&by_old));
+            assert!(status >= 400, "{method} {path} {by_old}: {reply}");
+            assert_eq!((status, reply), call(address, method, &path, Some(&by_now)), "{method} {path} {by_old}");
+        }
+    }
+    assert_eq!(call(address, "GET", "/v1/morphology/morphology_list", None), (200, listed));
+
+    block_on_thread(brain.stop()).expect("the brain server stops");
+    brain.join().expect("the brain server did not panic");
+}
+
+/// A rule of the genome's own that has an old name is the one that is meant
+#[test]
+fn a_rule_of_the_genome_with_an_old_name_comes_first() {
+    let mut genome = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(1000.0).unwrap());
+    let metadata = GenomeObjectMetadata { name: "projector".to_string(), description: String::new() };
+    genome
+        .add_connectivity_rule_with_typed_parameters::<ConnectivityRuleMapperRandomizer<FIQ>>(metadata, ConnectivityRuleRandomizerParameters { seed: 1 }, None)
+        .unwrap();
+    let (mut brain, address) = start_server_with(genome.export_as_storage_genome_lite());
+    let [from, to] = areas_of_sizes(address, [[32, 2, 1], [14, 2, 1]]);
+
+    let (status, mapped) = map_with(address, &from, &to, &["projector"]);
+    assert_eq!(status, 200, "{mapped}");
+    assert_eq!(mapped_names(address, &from, &to), ["projector"]);
+    let (status, read) = call(address, "GET", "/v1/morphology/info/projector", None);
+    assert_eq!((status, &read["class"]), (200, &json!("custom")), "{read}");
+    let (status, usage) = call(address, "POST", "/v1/morphology/morphology_usage", Some(&json!({"morphology_name": "Projector"})));
+    assert_eq!((status, usage), (200, json!([])));
+
+    assert_eq!(map_with(address, &from, &to, &[]).0, 200);
+    let rename = json!({"old_morphology_id": "projector", "new_morphology_id": "own"});
+    let (status, renamed) = call(address, "PUT", "/v1/morphology/rename", Some(&rename));
+    assert_eq!(status, 200, "{renamed}");
+    // The name is free again, so it stands for the built in rule
+    let (status, read) = call(address, "GET", "/v1/morphology/info/projector", None);
+    assert_eq!((status, &read["class"]), (200, &json!("core")), "{read}");
 
     block_on_thread(brain.stop()).expect("the brain server stops");
     brain.join().expect("the brain server did not panic");

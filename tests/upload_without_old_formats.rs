@@ -102,6 +102,16 @@ fn a_genome_file_uploads_and_an_old_genome_is_refused() {
         let (status, reply) = call(address, "PUT", "/v1/cortical_area/cortical_area", edit.as_bytes());
         assert!(status == 400 && reply.contains("FieldsNotSupported"), "{old}: {reply}");
     }
+    let (status, reply) = call(address, "GET", "/v1/morphology/info/projector", &[]);
+    assert!(status >= 400 && reply.contains("MorphologyNotFound"), "{status} {reply}");
+    let (status, reply) = call(address, "GET", "/v1/morphology/info/Projector", &[]);
+    assert_eq!(status, 200, "{reply}");
+    for (name, expected) in [("projector", 400), ("Projector", 200)] {
+        let rule = format!(r#"{{"morphology_id":"{name}","morphology_scalar":[1,1,1],"postSynapticCurrent_multiplier":1.0,"plasticity_flag":false}}"#);
+        let mapping = format!(r#"{{"src_cortical_area":"X19fcG93ZXI=","dst_cortical_area":"X19fcG93ZXI=","mapping_string":[{rule}]}}"#);
+        let (status, reply) = call(address, "PUT", "/v1/cortical_mapping/mapping_properties", mapping.as_bytes());
+        assert_eq!(status, expected, "{name}: {reply}");
+    }
     block_on_thread(worker.stop()).expect("the brain server stops");
     worker.join().expect("the brain server did not panic");
 }

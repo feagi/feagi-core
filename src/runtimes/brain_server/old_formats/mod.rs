@@ -1,6 +1,6 @@
 //! What the brain server reads and writes as the old interface did, so that its programs go on working: how the REST server reads and
-//! answers, as [`OldFormats`] says, and the two old edit calls of cortical areas, which the brain server worker turns into the genome's
-//! edit. Nothing else depends on it
+//! answers, as [`OldFormats`] says, the two old edit calls of cortical areas, which the brain server worker turns into the genome's
+//! edit, and the old names of connectivity rules, which it turns into the current ones. Nothing else depends on it
 
 mod area_edits;
 mod area_words;
@@ -11,6 +11,7 @@ mod genome_upload;
 mod old_genomes;
 mod in_properties;
 mod old_leak;
+mod old_rule_names;
 mod own_calls;
 mod refusals;
 mod replies;
@@ -18,6 +19,8 @@ mod requests;
 
 pub use area_edits::OldAreaEditRequestCategory;
 pub(crate) use own_calls::{create_old_calls, old_call_configurables, OldCallRequesters, OldCallsWork};
+#[cfg(test)]
+pub(crate) use own_calls::create_old_calls_to;
 #[cfg(test)]
 pub use area_edits::{EditCorticalAreaFeagiRequestMessage as OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
 

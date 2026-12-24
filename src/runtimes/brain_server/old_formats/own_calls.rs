@@ -1,36 +1,67 @@
-//! The calls that are answered here, as the genome has no such calls. The brain server worker answers them, beside its other work
+//! The calls that are answered here, as the genome has no such calls, or doesn't know the names in them. The brain server worker answers
+//! them, beside its other work
 
 use core::convert::Infallible;
-use core::future::pending;
+use core::future::{pending, poll_fn, Future};
+use core::pin::{pin, Pin};
+use core::task::Poll;
 
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{CorticalMappingRequestCategory, MorphologyRequestCategory};
 use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
 use feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
 use super::area_edits::{answer, CorticalAreas, OldAreaEditRequestCategory, OldAreaEditRequests};
+use super::old_rule_names::{answer_mapping, answer_rule, Mappings, Rules};
 use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
 
-/// How many old edit calls can be queued on the brain server worker at once
-const OLD_EDIT_QUEUE_LENGTH: usize = 8;
+/// How many calls of a category can be queued on the brain server worker at once, as on the genome manager
+const QUEUE_LENGTH: usize = 8;
+
+type Channels = FeagiRequestResponseChannelsAllocBackend;
 
 /// What the REST server sends these calls to. It stands before the genome manager's, as the paths are the same
-pub(crate) type OldCallRequesters = FeagiCategoryRequester<OldAreaEditRequestCategory, FeagiRequestResponseChannelsAllocBackend>;
+pub(crate) type OldCallRequesters = (
+    FeagiCategoryRequester<OldAreaEditRequestCategory, Channels>,
+    FeagiCategoryRequester<CorticalMappingRequestCategory, Channels>,
+    FeagiCategoryRequester<MorphologyRequestCategory, Channels>,
+);
 
 /// What answers these calls. Each of them waits on the genome manager
 pub(crate) struct OldCallsWork {
-    pub(crate) old_edits: FeagiCategoryResponder<OldAreaEditRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    pub(crate) cortical_areas: CorticalAreas,
+    old_edits: FeagiCategoryResponder<OldAreaEditRequestCategory, Channels>,
+    mapping_calls: FeagiCategoryResponder<CorticalMappingRequestCategory, Channels>,
+    rule_calls: FeagiCategoryResponder<MorphologyRequestCategory, Channels>,
+    cortical_areas: CorticalAreas,
+    mappings: Mappings,
+    rules: Rules,
 }
 
-pub(crate) fn create_old_calls(genome: &GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>) -> (OldCallRequesters, OldCallsWork) {
-    let (requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(OLD_EDIT_QUEUE_LENGTH);
-    (requester, OldCallsWork { old_edits, cortical_areas: genome.cortical_area.clone() })
+pub(crate) fn create_old_calls(genome: &GenomeManagerRequesters<Channels>) -> (OldCallRequesters, OldCallsWork) {
+    create_old_calls_to(genome.cortical_area.clone(), genome.cortical_mapping.clone(), genome.morphology.clone())
 }
 
-pub(crate) fn old_call_configurables() -> &'static <OldAreaEditRequestCategory as FeagiRequestCategory>::Configurables {
-    OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.expect("the category of old edit calls declares no configurables")
+/// As [`create_old_calls`], with only what the calls are sent on to
+pub(crate) fn create_old_calls_to(cortical_areas: CorticalAreas, mappings: Mappings, rules: Rules) -> (OldCallRequesters, OldCallsWork) {
+    let (edit_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
+    let (mapping_requester, mapping_calls) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
+    let (rule_requester, rule_calls) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
+    let work = OldCallsWork { old_edits, mapping_calls, rule_calls, cortical_areas, mappings, rules };
+    ((edit_requester, mapping_requester, rule_requester), work)
+}
+
+pub(crate) fn old_call_configurables() -> (
+    &'static <OldAreaEditRequestCategory as FeagiRequestCategory>::Configurables,
+    &'static <CorticalMappingRequestCategory as FeagiRequestCategory>::Configurables,
+    &'static <MorphologyRequestCategory as FeagiRequestCategory>::Configurables,
+) {
+    (
+        OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.expect("the category of old edit calls declares no configurables"),
+        CorticalMappingRequestCategory::EMPTY_CONFIGURABLES.expect("the category of mappings declares no configurables"),
+        MorphologyRequestCategory::EMPTY_CONFIGURABLES.expect("the category of morphologies declares no configurables"),
+    )
 }
 
 /// As the genome's own edits
@@ -45,9 +76,42 @@ impl OldCallsWork {
     /// another with `async_process_next` and then pends. It is not dropped before the worker stops, so no request is received and then
     /// dropped
     pub(crate) async fn answer(self) -> Infallible {
-        let Self { old_edits, mut cortical_areas } = self;
+        let Self { old_edits, mapping_calls, rule_calls, cortical_areas, mut mappings, rules } = self;
+        let (mut edited_areas, mut mapped_areas) = (cortical_areas.clone(), cortical_areas);
+        let (mut mapping_rules, mut rules) = (rules.clone(), rules);
         // Only a closed channel fails, and then nothing more comes
-        while old_edits.async_process_next(async |request| answer(&mut cortical_areas, request).await).await.is_ok() {}
-        pending().await
+        let edits = pin!(async {
+            while old_edits.async_process_next(async |request| answer(&mut edited_areas, request).await).await.is_ok() {}
+            pending::<Infallible>().await
+        });
+        let mapping = pin!(async {
+            while mapping_calls
+                .async_process_next(async |request| answer_mapping(&mut mappings, &mut mapping_rules, &mut mapped_areas, request).await)
+                .await
+                .is_ok()
+            {}
+            pending::<Infallible>().await
+        });
+        let naming = pin!(async {
+            while rule_calls.async_process_next(async |request| answer_rule(&mut rules, request).await).await.is_ok() {}
+            pending::<Infallible>().await
+        });
+        side_by_side(edits, mapping, naming).await
     }
+}
+
+/// Moves all three on each time it is polled, so that none waits for another
+async fn side_by_side(
+    mut first: impl Future<Output = Infallible> + Unpin,
+    mut second: impl Future<Output = Infallible> + Unpin,
+    mut third: impl Future<Output = Infallible> + Unpin,
+) -> Infallible {
+    poll_fn(|context| {
+        // They never end
+        let _ = Pin::new(&mut first).poll(context);
+        let _ = Pin::new(&mut second).poll(context);
+        let _ = Pin::new(&mut third).poll(context);
+        Poll::Pending
+    })
+    .await
 }
