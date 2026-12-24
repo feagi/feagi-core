@@ -216,6 +216,18 @@ pub enum ChangeSnapshot {
     Areas(BTreeMap<String, CorticalAreaInfo>),
 }
 
+/// Where a change was made
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeOrigin {
+    Local,
+    /// Made on another brain and repeated here
+    Replayed {
+        /// When it was made there
+        made: SystemTime,
+    },
+}
+
 /// One recorded change
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GenomeChange {
@@ -224,7 +236,9 @@ pub struct GenomeChange {
     pub change_id: GenomeChangeID,
     /// Shared by the changes of one request
     pub group_id: GenomeChangeID,
+    /// When it was recorded here
     pub time: SystemTime,
+    pub origin: ChangeOrigin,
     pub operation: GenomeChangeOperation,
     pub before: Option<ChangeSnapshot>,
     pub after: Option<ChangeSnapshot>,
@@ -290,6 +304,32 @@ impl ChangeLog {
         self.latest_sequence.map_or(1, |latest| latest.saturating_add(1))
     }
 
+    /// Whether a change of this ID is held
+    pub fn contains(&self, change_id: GenomeChangeID) -> bool {
+        self.entries.iter().any(|stored| stored.change.change_id == change_id)
+    }
+
+    /// The number of the newest change, `None` if no change was recorded
+    pub fn latest(&self) -> Option<u32> {
+        self.latest_sequence
+    }
+
+    /// Marks what was recorded after `latest` as the repeat of a change made on another brain, and gives the number of the
+    /// entry that now has its ID. A change made only in part has its entries under new IDs, so it isn't taken as held
+    pub fn mark_replayed(&mut self, latest: Option<u32>, change_id: GenomeChangeID, group_id: GenomeChangeID, made: SystemTime, whole: bool) -> Option<u32> {
+        let mut first = None;
+        for stored in self.entries.iter_mut().filter(|stored| Some(stored.change.sequence) > latest) {
+            let change = &mut stored.change;
+            if whole && first.is_none() {
+                change.change_id = change_id;
+                first = Some(change.sequence);
+            }
+            change.group_id = group_id;
+            change.origin = ChangeOrigin::Replayed { made };
+        }
+        first
+    }
+
     /// Records an edit that was made
     pub fn record(&mut self, operation: GenomeChangeOperation, before: Option<ChangeSnapshot>, after: Option<ChangeSnapshot>) {
         self.record_in(None, operation, before, after);
@@ -317,6 +357,7 @@ impl ChangeLog {
             change_id,
             group_id: group.unwrap_or(change_id),
             time: SystemTime::now(),
+            origin: ChangeOrigin::Local,
             operation,
             before,
             after,
@@ -425,6 +466,26 @@ mod tests {
         let held: Vec<u32> = log.since(0, MAX_ENTRIES).changes.iter().map(|change| change.sequence).collect();
         assert_eq!(held, [3, 4]);
         assert!(log.bytes <= MAX_BYTES && log.since(0, 1).gap);
+    }
+
+    #[test]
+    fn a_change_made_in_part_is_not_taken_as_held() {
+        let mut log = ChangeLog::default();
+        log.record(deleted(), None, None);
+        let (change_id, group_id) = (GenomeChangeID::new_now(), GenomeChangeID::new_now());
+        let latest = log.latest();
+        log.record(deleted(), None, None);
+        assert_eq!(log.mark_replayed(latest, change_id, group_id, SystemTime::UNIX_EPOCH, false), None);
+        assert!(!log.contains(change_id));
+        let changes = log.since(0, MAX_ENTRIES).changes;
+        assert_eq!(changes[0].origin, ChangeOrigin::Local);
+        assert_eq!(
+            changes[1].origin,
+            ChangeOrigin::Replayed {
+                made: SystemTime::UNIX_EPOCH
+            }
+        );
+        assert_eq!(changes[1].group_id, group_id);
     }
 
     #[test]

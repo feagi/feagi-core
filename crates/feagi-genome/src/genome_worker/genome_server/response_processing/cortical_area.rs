@@ -294,13 +294,16 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaResponses::CreateMultiCorticalAreaProperties(Ok(CreateMultiCorticalAreaPropertiesFeagiRequestMessageResponse { areas }))
                 }
                 CorticalAreaRequests::CreateCorticalArea(m) => {
-                    CorticalAreaResponses::CreateCorticalArea(create_unit_areas(graph, changes, m).await)
+                    CorticalAreaResponses::CreateCorticalArea(match named_unit(m) {
+                        Ok(unit) => create_unit_areas(graph, changes, unit, &UnitWanted::from(m), None).await,
+                        Err(error) => Err(error),
+                    })
                 }
                 CorticalAreaRequests::CreateCustomCorticalArea(m) => {
-                    CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, changes, m).await)
+                    CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, changes, m, None).await)
                 }
                 CorticalAreaRequests::CreateClone(m) => {
-                    CorticalAreaResponses::CreateClone(clone_and_record(graph, changes, m).await)
+                    CorticalAreaResponses::CreateClone(clone_and_record(graph, changes, m, None).await)
                 }
                 CorticalAreaRequests::CreateMoveGroups(m) => {
                     CorticalAreaResponses::CreateMoveGroups(move_groups(graph, changes, m))
@@ -355,13 +358,14 @@ fn interconnect_request<FIQ: FeagiIndexQuantization>(
     CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ())
 }
 
-async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
+pub(super) async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &CreateCustomCorticalAreaFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
 ) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
     let before = area_ids(graph);
-    let result = make_custom_cortical_area(graph, request).await;
+    let result = make_custom_cortical_area(graph, request, id).await;
     let areas = new_areas(graph, &before);
     let is_memory = request.sub_group_id.as_ref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP));
     let made_as = if is_memory { AreaOrigin::Memory } else { AreaOrigin::Custom };
@@ -373,6 +377,7 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
 async fn make_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &CreateCustomCorticalAreaFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
 ) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
     use CreateCustomCorticalAreaFeagiRequestMessageError as Error;
 
@@ -390,10 +395,10 @@ async fn make_custom_cortical_area<FIQ: FeagiIndexQuantization>(
 
     let created = if request.sub_group_id.as_ref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP)) {
         let spawning_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(());
-        graph.create_cortical_area(metadata, positioning, parent_region, spawning_request).await
+        graph.create_cortical_area(metadata, positioning, parent_region, spawning_request, id).await
     } else {
         let dimensions = voxel_dimensions::<FIQ>(request.cortical_dimensions).ok_or(Error::InvalidInput)?;
-        graph.create_cortical_area(metadata, positioning, parent_region, interconnect_request(dimensions)).await
+        graph.create_cortical_area(metadata, positioning, parent_region, interconnect_request(dimensions), id).await
     };
     let cortical_id = created
         .map_err(|error| match error {
@@ -440,19 +445,25 @@ async fn set_psp_of_new_area<FIQ: FeagiIndexQuantization>(
     Ok(())
 }
 
-async fn clone_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn clone_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &CreateCloneFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
 ) -> Result<CreateCloneFeagiRequestMessageResponse, CreateCloneFeagiRequestMessageError> {
     let before = area_ids(graph);
-    let result = clone_cortical_area(graph, request).await;
-    let areas = new_areas(graph, &before);
+    let result = clone_cortical_area(graph, request, id).await;
+    let mut areas = new_areas(graph, &before);
     if areas.is_empty() {
         return result;
     }
     let group = ChangeLog::new_group();
     let source_id = request.source_area_id;
+    // A twin comes with the mapping that needs it, whose entry has its ID, as when that mapping is made by itself
+    areas.retain(|info| {
+        let id = CorticalIdentifier::from(info.cortical_id);
+        !graph.memory_inputs.values().any(|input| input.twin == Some(id))
+    });
     let copies: Vec<CorticalIdentifier> = areas.iter().map(|info| CorticalIdentifier::from(info.cortical_id)).collect();
     record_created_areas(changes, Some(group), areas.into_iter().map(|info| (info, AreaOrigin::Clone { source_id })).collect());
     for (source, destination) in mapping_pairs(graph, |_| true) {
@@ -467,6 +478,7 @@ async fn clone_and_record<FIQ: FeagiIndexQuantization>(
 async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &CreateCloneFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
 ) -> Result<CreateCloneFeagiRequestMessageResponse, CreateCloneFeagiRequestMessageError> {
     use CreateCloneFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.source_area_id).ok_or(Error::CorticalAreaNotFound)?;
@@ -490,7 +502,7 @@ async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
         Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
         None => otherwise,
     };
-    let clone = graph.clone_cortical_area(source, metadata, positioning, request.clone_cortical_mapping).await.map_err(|error| match error {
+    let clone = graph.clone_cortical_area(source, metadata, positioning, request.clone_cortical_mapping, id).await.map_err(|error| match error {
         CloneCorticalAreaError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         CloneCorticalAreaError::NotCustomArea(_) => Error::NotCustomArea,
         CloneCorticalAreaError::MemoryInputNotCloneable(_) => Error::MemoryInputNotCloneable,
@@ -516,19 +528,54 @@ fn unit_size<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_
     Some((dimensions_and_density(area).0.as_arr(), area.get_unit_area()?.channels()))
 }
 
+/// What is asked of a unit beside which unit it is, by a program or by a repeated change. The fields are as in the request for a unit
+pub(super) struct UnitWanted<'a> {
+    pub device_count: u32,
+    pub coordinates_3d: [i32; 3],
+    pub coordinates_2d: Option<[Option<i32>; 2]>,
+    pub name: Option<&'a str>,
+    pub data_type_configs_by_subunit: &'a HashMap<u8, WrittenNumber>,
+    pub group: u16,
+    pub neurons_per_voxel: Option<u32>,
+    pub per_device_dimensions: Option<[u32; 3]>,
+    pub per_device_dimensions_by_subunit: Option<&'a HashMap<u8, [u32; 3]>>,
+    pub forget_memories: Option<bool>,
+    pub psp_uniform_distribution: Option<bool>,
+}
+
+impl<'a> From<&'a CreateCorticalAreaFeagiRequestMessage> for UnitWanted<'a> {
+    fn from(request: &'a CreateCorticalAreaFeagiRequestMessage) -> Self {
+        Self {
+            device_count: request.device_count.0,
+            coordinates_3d: request.coordinates_3d,
+            coordinates_2d: request.coordinates_2d,
+            name: request.cortical_name.as_deref(),
+            data_type_configs_by_subunit: &request.data_type_configs_by_subunit,
+            group: request.unit_id.or(request.group_id).unwrap_or(0),
+            neurons_per_voxel: request.neurons_per_voxel,
+            per_device_dimensions: request.per_device_dimensions,
+            per_device_dimensions_by_subunit: request.per_device_dimensions_by_subunit.as_ref(),
+            forget_memories: request.forget_memories,
+            psp_uniform_distribution: request.psp_uniform_distribution.or(request.neuron_psp_uniform_distribution),
+        }
+    }
+}
+
 // The error is that of the call, as of the function it wraps
 #[allow(clippy::result_large_err)]
-async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
+pub(super) async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
-    request: &CreateCorticalAreaFeagiRequestMessage,
+    unit: Unit,
+    wanted: &UnitWanted<'_>,
+    ids: Option<&[(u8, CorticalIdentifier)]>,
 ) -> Result<CreateCorticalAreaFeagiRequestMessageResponse, CreateCorticalAreaFeagiRequestMessageError> {
     let before = area_ids(graph);
     // A create of a unit may resize the areas of the unit
     let mut sizes: Vec<(CorticalIdentifier, UnitSize, CorticalAreaInfo)> =
         before.iter().filter_map(|id| Some((*id, unit_size(graph, id)?, cortical_area_info(graph, id)?))).collect();
     sizes.sort_by_cached_key(|(id, _, _)| id.to_base_64().as_str().to_string());
-    let result = make_unit_areas(graph, request).await;
+    let result = make_unit_areas(graph, unit, wanted, ids).await;
     let areas = new_areas(graph, &before);
     // Those that got another size, also if the call failed after that
     sizes.retain(|(id, size, _)| unit_size(graph, id).is_some_and(|now| now != *size));
@@ -539,7 +586,7 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
         let resize = CorticalAreaChanges {
             cortical_dimensions: Some(CorticalDimensions::Array(dimensions)),
             dev_count: channels.map(|channels| u32::from(channels.get())),
-            forget_memories: request.forget_memories,
+            forget_memories: wanted.forget_memories,
             ..CorticalAreaChanges::default()
         };
         let operation = GenomeChangeOperation::UpdateCorticalArea { cortical_id: cortical_id.to_base_64(), changes: resize };
@@ -553,14 +600,14 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
             let (area, _) = graph.get_cortical_area(&CorticalIdentifier::from(info.cortical_id))?;
             let unit_area = area.get_unit_area()?;
             let origin = AreaOrigin::Unit {
-                unit_key: request.cortical_id.clone(),
+                unit_key: unit_codes::unit_key(unit).into(),
                 group_id: unit_area.group(),
                 subunit: unit_area.area(),
-                device_count: request.device_count.0,
+                device_count: wanted.device_count,
                 per_device_dimensions: dimensions_per_channel(area),
                 data_type_config: unit_codes::coding_number(unit_area.coding()),
-                unit_position: request.coordinates_3d,
-                unit_name: request.cortical_name.clone(),
+                unit_position: wanted.coordinates_3d,
+                unit_name: wanted.name.map(str::to_string),
             };
             Some((info, origin))
         })
@@ -572,19 +619,21 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
 /// Makes the areas of a sensor or motor unit in the root region
 async fn make_unit_areas<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
-    request: &CreateCorticalAreaFeagiRequestMessage,
+    unit: Unit,
+    wanted: &UnitWanted<'_>,
+    ids: Option<&[(u8, CorticalIdentifier)]>,
 ) -> Result<CreateCorticalAreaFeagiRequestMessageResponse, CreateCorticalAreaFeagiRequestMessageError> {
     use CreateCorticalAreaFeagiRequestMessageError as Error;
 
-    let spawn_request = unit_request(request)?;
+    let spawn_request = unit_request(unit, wanted)?;
     let place = NewUnitPlace {
         parent_region: *graph.root_brain_region.0.get_root_id(),
-        anchor: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
-        position_2d: position_2d_if_defined(request.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
+        anchor: GenomeObjectCoordinate3D::new_from_array(wanted.coordinates_3d.map(i64::from)),
+        position_2d: position_2d_if_defined(wanted.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
     };
-    let name = request.cortical_name.as_deref().map(str::trim).filter(|name| !name.is_empty());
-    let memories = resize_memories(request.forget_memories);
-    let made = match graph.create_cortical_unit(spawn_request, place, name, memories).await {
+    let name = wanted.name.map(str::trim).filter(|name| !name.is_empty());
+    let memories = resize_memories(wanted.forget_memories);
+    let made = match graph.create_cortical_unit(spawn_request, place, name, memories, ids).await {
         Ok(made) => made,
         Err(CreateCorticalUnitError::Resize { id, error }) => return Err(Error::ResizeRefused { cortical_id: id.to_base_64(), reason: resize_error(error) }),
         Err(CreateCorticalUnitError::ForgetsMemories { id, forgetting }) => {
@@ -599,13 +648,12 @@ async fn make_unit_areas<FIQ: FeagiIndexQuantization>(
                 None => Error::CreationFailed,
             })
         }
-        Err(CreateCorticalUnitError::Create(_)) => return Err(Error::CreationFailed),
+        Err(CreateCorticalUnitError::Create(_) | CreateCorticalUnitError::IdsDontFit) => return Err(Error::CreationFailed),
     };
     let UnitAreasMade { created, resized, for_memories } = made;
     let (forgotten_memories, resized_twins) = forgotten_and_twins(&for_memories);
-    let is_uniform = request.psp_uniform_distribution.or(request.neuron_psp_uniform_distribution);
     for id in &created {
-        set_psp_of_new_area(graph, id, is_uniform).await.map_err(|error| match error {
+        set_psp_of_new_area(graph, id, wanted.psp_uniform_distribution).await.map_err(|error| match error {
             EditCorticalAreaFeagiRequestMessageError::EngineDamaged => Error::EngineDamaged,
             _ => Error::CreationFailed,
         })?;
@@ -627,8 +675,8 @@ async fn make_unit_areas<FIQ: FeagiIndexQuantization>(
     })
 }
 
-/// What a request for a unit asks for. The sizes and frames are checked later, by the table of units
-fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<CorticalUnitSpawnRequest, CreateCorticalAreaFeagiRequestMessageError> {
+/// The unit a request names by its type and key
+fn named_unit(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Unit, CreateCorticalAreaFeagiRequestMessageError> {
     use CreateCorticalAreaFeagiRequestMessageError as Error;
 
     let unit = match request.cortical_type.as_str() {
@@ -637,24 +685,31 @@ fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Corti
         _ => return Err(Error::InvalidCorticalType),
     }
     .ok_or(Error::UnknownUnit)?;
-    let channels = channel_count(request.device_count.0).ok_or(Error::InvalidDeviceCount)?;
-    if request.neurons_per_voxel.is_some_and(|density| density != 1) {
+    Ok(unit)
+}
+
+/// What a request for a unit asks for. The sizes and frames are checked later, by the table of units
+fn unit_request(unit: Unit, wanted: &UnitWanted<'_>) -> Result<CorticalUnitSpawnRequest, CreateCorticalAreaFeagiRequestMessageError> {
+    use CreateCorticalAreaFeagiRequestMessageError as Error;
+
+    let channels = channel_count(wanted.device_count).ok_or(Error::InvalidDeviceCount)?;
+    if wanted.neurons_per_voxel.is_some_and(|density| density != 1) {
         return Err(Error::DensityNotSupported);
     }
 
-    let (frames, placement) = requested_coding(unit, &request.data_type_configs_by_subunit)?;
+    let (frames, placement) = requested_coding(unit, wanted.data_type_configs_by_subunit)?;
     let mut spawn_request = CorticalUnitSpawnRequest::new(unit)
-        .with_group(request.unit_id.or(request.group_id).unwrap_or(0))
+        .with_group(wanted.group)
         .with_channels(channels)
         .with_frames(frames)
         .with_placement(placement);
     let areas_of_unit = unit.definition().areas.len();
-    let sizes_by_subunit = request.per_device_dimensions_by_subunit.as_ref();
+    let sizes_by_subunit = wanted.per_device_dimensions_by_subunit;
     if let Some(&subunit) = sizes_by_subunit.and_then(|sizes| sizes.keys().find(|&&subunit| usize::from(subunit) >= areas_of_unit)) {
         return Err(Error::NoSuchSubunit { subunit });
     }
     for area in 0..areas_of_unit as u8 {
-        if let Some(size) = sizes_by_subunit.and_then(|sizes| sizes.get(&area).copied()).or(request.per_device_dimensions) {
+        if let Some(size) = sizes_by_subunit.and_then(|sizes| sizes.get(&area).copied()).or(wanted.per_device_dimensions) {
             spawn_request = spawn_request.with_channel_size(area, size).map_err(Error::UnitRefused)?;
         }
     }
@@ -727,7 +782,7 @@ fn unit_type_metadata(unit: Unit) -> CorticalTypeMetadata {
     }
 }
 
-async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn delete_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     cortical_id: &CorticalIdentifierBase64,
@@ -825,7 +880,7 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
     })
 }
 
-fn move_groups<FIQ: FeagiIndexQuantization>(
+pub(super) fn move_groups<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &CreateMoveGroupsFeagiRequestMessage,
@@ -1465,7 +1520,7 @@ fn made_of(changes: &CorticalAreaChanges, done: StepsDone) -> CorticalAreaChange
 /// [`change_cortical_area`], recorded. A call that asks for no change makes no entry, and one that failed half way records what was made
 // The error is that of the call, as of the function it wraps
 #[allow(clippy::result_large_err)]
-async fn change_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn change_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     log: &mut ChangeLog,
     group_id: Option<GenomeChangeID>,

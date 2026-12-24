@@ -328,7 +328,14 @@ stub_errors::LegacyStubError::MissingShock 400 {"code":400,"message":"Missing 's
 stub_errors::LegacyStubError::MissingConfig 400 {"code":400,"message":"Missing 'config' field"}
 stub_errors::LegacyStubError::RewardStrengthRetired 400 {"code":400,"message":"Reward strength is each Reward modulator's magnitude_percent; update the modulator"}
 stub_errors::LegacyStubError::PunishmentStrengthRetired 400 {"code":400,"message":"Punishment strength is each Reward modulator's magnitude_percent; update the modulator"}
-stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"Not yet implemented"}
+stub_errors::LegacyStubError::NotYetImplemented 500 {"code":500,"message":"This isn't available yet"}
 stub_errors::LegacyStubError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 FeagiUnexpectedError::UnexpectedError 500 {"code":500,"message":"Unexpected Error"}
 FeagiUnexpectedError::NotImplemented 501 {"code":501,"message":"This request is not implemented"}
+genome::ApplyChangeError::NotImplemented 501 {"code":501,"message":"This isn't available yet"}
+genome::ApplyChangeError::NotFound 409 {"code":409,"message":"This change history entry can't be repeated, because something it needs is not in this brain. The brain is unchanged"}
+genome::ApplyChangeError::Taken 409 {"code":409,"message":"This change history entry can't be repeated, because this brain already has something with the same name or ID. The brain is unchanged"}
+genome::ApplyChangeError::Refused 409 {"code":409,"message":"This change history entry can't be repeated in this brain. The brain is unchanged"}
+genome::ApplyChangeError::NothingToChange 409 {"code":409,"message":"This change history entry changes nothing in this brain. The brain is unchanged"}
+genome::ApplyChangeError::PartlyMade 500 {"code":500,"message":"This change history entry was only partly repeated. Look at the brain to see what changed. If it doesn't run, load it again"}
+genome::ApplyChangeError::EngineFailed 500 {"code":500,"message":"This change history entry could not be repeated. Look at the brain to see whether anything changed. If it doesn't run, load it again"}

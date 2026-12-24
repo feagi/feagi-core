@@ -2,10 +2,11 @@
 //!
 //! Converted from the old `genome` endpoints.
 
-use crate::genome_worker::genome_server::change_log::GenomeChange;
+use crate::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation};
 use crate::basis::brain_region_ports::PortSizes;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
+use std::time::SystemTime;
 
 /// Summary of an amalgamation that is waiting for a destination
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -85,6 +86,39 @@ pub struct CorticalTemplate {
 }
 
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+
+/// What replaying a change did
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeApplyStatus {
+    Applied,
+    /// A change of this ID is held, so nothing was done
+    AlreadyApplied,
+}
+
+/// Why a change was not replayed, or not all of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum ApplyChangeError {
+    #[error("This isn't available yet")]
+    NotImplemented,
+    #[error("This change history entry can't be repeated, because something it needs is not in this brain. The brain is unchanged")]
+    NotFound,
+    #[error("This change history entry can't be repeated, because this brain already has something with the same name or ID. The brain is unchanged")]
+    Taken,
+    #[error("This change history entry can't be repeated in this brain. The brain is unchanged")]
+    Refused,
+    #[error("This change history entry changes nothing in this brain. The brain is unchanged")]
+    NothingToChange,
+    #[error("This change history entry was only partly repeated. Look at the brain to see what changed. If it doesn't run, load it again")]
+    PartlyMade,
+    /// The connectome did not take it, so it isn't known what was changed
+    #[error("This change history entry could not be repeated. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
+    EngineFailed,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ApplyChangeError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
 
 define_request_message_category! {
     category_name: "Genome",
@@ -204,6 +238,23 @@ define_request_message_category! {
         },
     },
     create: {
+        "ChangesApply": {
+            path: "changes/apply",
+            description: "Repeat an entry of another brain's change history in this brain, under the same IDs",
+            alloc_only: true,
+            payload: {
+                change_id: GenomeChangeID, "ID of the change history entry. If this brain already has the entry, nothing changes",
+                group_id: GenomeChangeID, "The same ID for all entries made by one request",
+                time: SystemTime, "When the entry was made",
+                operation: GenomeChangeOperation, "What was done",
+                after: Option<ChangeSnapshot>, "The settings after the change, if `operation` doesn't include them",
+            },
+            response: {
+                status: ChangeApplyStatus, "`applied` or `already_applied`",
+                sequence: Option<u32>, "The number of the new change history entry in this brain, if one was made",
+            },
+            error: ApplyChangeError,
+        },
         "AmalgamationDestination": {
             path: "amalgamation_destination",
             description: "Confirm the pending amalgamation by placing it into a new brain region at the given origin",

@@ -3,6 +3,7 @@
 use super::cortical_area::modulator_user_info;
 use super::cortical_mapping::shortest_decimal;
 use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation};
+use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::modulator::ModulatorContainer;
 use crate::data::genomes::designer::{EditModulatorError, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser};
@@ -78,7 +79,7 @@ pub(crate) async fn modulator_response<FIQ: FeagiIndexQuantization>(
                 .map(|(id, _)| usage_of(graph.users_of_modulator(&id)))
                 .ok_or(ReadModulatorUsageFeagiRequestMessageError::ModulatorNotFound),
         ),
-        ModulatorRequests::CreateModulator(m) => ModulatorResponses::CreateModulator(create_and_record(graph, changes, m).await),
+        ModulatorRequests::CreateModulator(m) => ModulatorResponses::CreateModulator(create_and_record(graph, changes, m, None).await),
         ModulatorRequests::EditModulator(m) => ModulatorResponses::EditModulator(change_and_record(graph, changes, m).await),
         ModulatorRequests::EditModulatorRename(m) => ModulatorResponses::EditModulatorRename(rename_and_record(graph, changes, m)),
         ModulatorRequests::DeleteModulator(m) => ModulatorResponses::DeleteModulator(delete_and_record(graph, changes, m).await),
@@ -86,12 +87,13 @@ pub(crate) async fn modulator_response<FIQ: FeagiIndexQuantization>(
     responder.try_process_next(answer).await.is_ok()
 }
 
-async fn create_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn create_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &CreateModulatorFeagiRequestMessage,
+    driver_id: Option<CorticalIdentifier>,
 ) -> Result<CreateModulatorFeagiRequestMessageResponse, WriteModulatorError> {
-    let created = create_modulator(graph, request).await?;
+    let created = create_modulator(graph, request, driver_id).await?;
     let write = created.modulator.clone();
     // The driver is made with the modulator if none was asked for
     if let Some(driver_cortical_id) = write.driver_cortical_id {
@@ -104,7 +106,7 @@ async fn create_and_record<FIQ: FeagiIndexQuantization>(
     Ok(created)
 }
 
-async fn change_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn change_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &EditModulatorFeagiRequestMessage,
@@ -118,7 +120,7 @@ async fn change_and_record<FIQ: FeagiIndexQuantization>(
     Ok(changed)
 }
 
-fn rename_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) fn rename_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &EditModulatorRenameFeagiRequestMessage,
@@ -131,7 +133,7 @@ fn rename_and_record<FIQ: FeagiIndexQuantization>(
     Ok(renamed)
 }
 
-async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+pub(super) async fn delete_and_record<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
     request: &DeleteModulatorFeagiRequestMessage,
@@ -227,6 +229,7 @@ fn asked_settings(asked: &ModulatorInfo) -> Result<ModulatorSettings, WriteModul
 async fn create_modulator<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &CreateModulatorFeagiRequestMessage,
+    driver_id: Option<CorticalIdentifier>,
 ) -> Result<CreateModulatorFeagiRequestMessageResponse, WriteModulatorError> {
     let name = request.name.modulator_id.trim();
     if name.is_empty() {
@@ -234,7 +237,7 @@ async fn create_modulator<FIQ: FeagiIndexQuantization>(
     }
     let settings = asked_settings(&request.settings)?;
     let driver = request.settings.driver_cortical_id.map(Into::into);
-    let id = graph.create_modulator(name.to_string(), settings, driver).await.map_err(write_error)?;
+    let id = graph.create_modulator(name.to_string(), settings, driver, driver_id).await.map_err(write_error)?;
     let modulator = modulator_info(&graph.get_modulators()[&id]);
     Ok(CreateModulatorFeagiRequestMessageResponse { modulator })
 }

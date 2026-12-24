@@ -101,11 +101,11 @@ pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
                     }
                 }
                 RegionRequests::CreateRegion(m) => {
-                    RegionResponses::CreateRegion(create_and_record(graph, changes, &m.region).map(|region| CreateRegionFeagiRequestMessageResponse { region }))
+                    RegionResponses::CreateRegion(create_and_record(graph, changes, &m.region, None).map(|region| CreateRegionFeagiRequestMessageResponse { region }))
                 }
                 RegionRequests::CreateClone(m) => RegionResponses::CreateClone(clone_region(graph, amalgamations, m)),
                 RegionRequests::EditRegion(m) => {
-                    RegionResponses::EditRegion(edit_and_record(graph, changes, &m.edit).map(|edited| EditRegionFeagiRequestMessageResponse { edited }))
+                    RegionResponses::EditRegion(edit_and_record(graph, changes, &m.edit, None).map(|edited| EditRegionFeagiRequestMessageResponse { edited }))
                 }
                 RegionRequests::EditRelocateMembers(m) => {
                     RegionResponses::EditRelocateMembers(
@@ -215,7 +215,7 @@ pub(super) fn find_region(id: &str) -> Result<BrainRegionID, EditRegionError> {
     BrainRegionID::try_from_uuid_str(id).map_err(|_| EditRegionError::RegionNotFound)
 }
 
-pub(super) fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, new: &NewRegion) -> Result<CreatedRegion, EditRegionError> {
+pub(super) fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, new: &NewRegion, given: Option<RegionPortsEdit>) -> Result<CreatedRegion, EditRegionError> {
     let title = new.title.trim();
     if title.is_empty() {
         return Err(EditRegionError::BlankTitle);
@@ -237,7 +237,10 @@ pub(super) fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesig
     }
     let positioning = GenomeObjectPositioning { position_2d: position_2d(new.coordinate_2d), position_3d: position_3d(new.coordinate_3d) };
     // Read first, so that a value that can't be read makes nothing
-    let ports = ports_edit(new.designated_inputs.as_ref(), new.designated_outputs.as_ref(), new.port_encoding.as_ref(), EntryForm::Stored)?;
+    let ports = match given {
+        Some(ports) => ports,
+        None => ports_edit(new.designated_inputs.as_ref(), new.designated_outputs.as_ref(), new.port_encoding.as_ref(), EntryForm::Stored)?,
+    };
     let report = graph
         .create_brain_region(id, GenomeObjectMetadata::new(title.to_string(), String::new()), positioning, parent, &members, ports)
         .map_err(region_error)?;
@@ -259,17 +262,21 @@ pub(super) fn create_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesig
 
 /// Changes what was given. A blank title is as if not given, as in the old core. All or nothing: only the ports can be refused once
 /// the request was read, and they are changed first
-pub(super) fn edit_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, edit: &RegionEdit) -> Result<RegionChanged, EditRegionError> {
+pub(super) fn edit_region<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, edit: &RegionEdit, given: Option<RegionPortsEdit>) -> Result<RegionChanged, EditRegionError> {
     if edit.others.0.values().any(|value| *value == Unread::Given) {
         return Err(EditRegionError::FieldNotSupported(UnsupportedRegionField::Other));
     }
-    let ports = ports_edit(edit.designated_inputs.as_ref(), edit.designated_outputs.as_ref(), edit.port_encoding.as_ref(), EntryForm::Stated)?;
+    let asks_ports = given.is_some() || edit.designated_inputs.is_some() || edit.designated_outputs.is_some() || edit.port_encoding.is_some();
+    let ports = match given {
+        Some(ports) => ports,
+        None => ports_edit(edit.designated_inputs.as_ref(), edit.designated_outputs.as_ref(), edit.port_encoding.as_ref(), EntryForm::Stated)?,
+    };
     let id = find_region(&edit.region_id)?;
     let is_root = graph.is_root_region_id(&id).ok_or(EditRegionError::RegionNotFound)?;
     if is_root && (edit.coordinate_2d.is_some() || edit.coordinate_3d.is_some()) {
         return Err(EditRegionError::RootRegion);
     }
-    if edit.designated_inputs.is_some() || edit.designated_outputs.is_some() || edit.port_encoding.is_some() {
+    if asks_ports {
         change_ports(graph, &id, ports)?;
     }
     let metadata = match graph.inner_brain_regions.get_mut(&id) {
