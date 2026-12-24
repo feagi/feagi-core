@@ -3,7 +3,7 @@
 use super::format::{
     known, Coder, Entry, Field, FrameName, Item, LegacyRegistration, Loose, PositioningName, ServoBlock, TaggedCoder, UnitDefinition, Units,
 };
-use super::{MOTOR_KEYS, SENSOR_KEYS};
+use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
 use core::num::NonZeroU16;
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 
@@ -57,11 +57,17 @@ impl LegacyRegistration {
         let mut import = LegacyImport::default();
         let motors = self.output_units_and_decoder_properties.as_ref().and_then(Option::as_ref);
         read_entries(&mut import, motors, |key| {
-            MOTOR_KEYS.iter().find(|(name, _)| *name == key).map(|(_, unit)| Unit::Motor(*unit))
+            MotorUnit::ALL
+                .iter()
+                .find(|motor| motor_key(**motor) == key)
+                .map(|motor| Unit::Motor(*motor))
         });
         let sensors = self.input_units_and_encoder_properties.as_ref().and_then(Option::as_ref);
         read_entries(&mut import, sensors, |key| {
-            SENSOR_KEYS.iter().find(|(name, _)| *name == key).map(|(_, unit)| Unit::Sensor(*unit))
+            SensorUnit::ALL
+                .iter()
+                .find(|sensor| sensor_key(**sensor) == key)
+                .map(|sensor| Unit::Sensor(*sensor))
         });
         import
     }
@@ -210,7 +216,11 @@ fn tagged(coder: Option<&Coder>) -> Option<&TaggedCoder> {
 }
 
 fn first_depth(items: &[Item]) -> Option<u32> {
-    match items.first() {
+    depth_at(items, 0)
+}
+
+fn depth_at(items: &[Item], place: usize) -> Option<u32> {
+    match items.get(place) {
         Some(Item::Depth(depth)) => Some(depth.get()).filter(|depth| *depth > 0),
         _ => None,
     }
@@ -246,25 +256,17 @@ fn sensor_size(sensor: SensorUnit, area: usize, coder: Option<&Coder>) -> [u32; 
     size
 }
 
-/// The names of the nine pictures of Segmented Vision, in the order of the areas
-const SEGMENTS: [&str; 9] = [
-    "lower_left",
-    "lower_middle",
-    "lower_right",
-    "middle_left",
-    "center",
-    "middle_right",
-    "upper_left",
-    "upper_middle",
-    "upper_right",
-];
+fn picture_size(coder: Option<&Coder>) -> Option<[u32; 3]> {
+    let (Coder::Picture(block) | Coder::Tagged(TaggedCoder::CartesianPlane(block))) = coder? else {
+        return None;
+    };
+    let resolution = &block.image_resolution;
+    non_zero([resolution.width, resolution.height, block.color_channel_layout.count()?])
+}
 
 fn encoder_size(area: usize, coder: Option<&Coder>, template: [u32; 3]) -> Option<[u32; 3]> {
     let segments = match coder? {
-        Coder::Picture(block) | Coder::Tagged(TaggedCoder::CartesianPlane(block)) => {
-            let resolution = &block.image_resolution;
-            return non_zero([resolution.width, resolution.height, block.color_channel_layout.count()?]);
-        }
+        Coder::Picture(_) | Coder::Tagged(TaggedCoder::CartesianPlane(_)) => return picture_size(coder),
         Coder::Segments(block) | Coder::Tagged(TaggedCoder::SegmentedImageFrame(block)) => block,
         Coder::Tagged(TaggedCoder::AudioSpectrum(block)) => return non_zero([block.bin_count, block.phase_steps, 1]),
         Coder::Tagged(TaggedCoder::MiscData(block)) => return non_zero([block.width, block.height, block.depth]),
@@ -275,7 +277,7 @@ fn encoder_size(area: usize, coder: Option<&Coder>, template: [u32; 3]) -> Optio
         _ => return None,
     };
     let resolution = segments.segment_xy_resolutions.get(*SEGMENTS.get(area)?)?;
-    let colors = if area == 4 {
+    let colors = if area == CENTER_SEGMENT {
         &segments.center_color_channel
     } else {
         &segments.peripheral_color_channels
@@ -305,7 +307,8 @@ fn pointer_width(coder: Option<&Coder>) -> Option<u32> {
     }
 }
 
-/// The old core took only the decoder settings that fit the kind of motor
+/// Only the decoder settings that fit the kind of motor count. As in the old core, that of rotary motors doesn't:
+/// programs send 10 for areas that are 9 deep
 fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Coder>) -> [u32; 3] {
     let unit = Unit::Motor(motor);
     let template = template(unit, area);
@@ -315,9 +318,11 @@ fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Code
     let size = match (motor, tagged(coder)) {
         (MotorUnit::MidiOutput, _) => midi_size(unit, area, coder),
         (MotorUnit::AudioOutput, Some(TaggedCoder::AudioSpectrum(block))) => dimensions([block.bin_count, block.phase_steps, 1]),
-        (MotorUnit::CountOutput, Some(TaggedCoder::Percentage(items))) => with_depth(first_depth(items)),
+        (MotorUnit::CountOutput | MotorUnit::AnalogGpioOutput, Some(TaggedCoder::Percentage(items))) => with_depth(first_depth(items)),
+        (MotorUnit::Gaze, Some(TaggedCoder::GazeProperties(items))) => with_depth(depth_at(items, area)),
+        (MotorUnit::SimpleVisionOutput, _) => picture_size(coder).and_then(dimensions),
         (MotorUnit::Muscle, Some(TaggedCoder::Muscle(items))) => with_depth(first_depth(items)),
-        (MotorUnit::MiscOutput | MotorUnit::ObjectSegmentationOutput, Some(TaggedCoder::MiscData(block)))
+        (MotorUnit::MiscOutput | MotorUnit::TextOutput | MotorUnit::ObjectSegmentationOutput, Some(TaggedCoder::MiscData(block)))
         | (MotorUnit::PoseEstimation, Some(TaggedCoder::PoseEstimation(block))) => dimensions([block.width, block.height, block.depth]),
         (MotorUnit::SpatialPointer | MotorUnit::AngularPointer, Some(TaggedCoder::SpatialPointer(block) | TaggedCoder::AngularPointer(block))) => {
             (block.depth > 0).then(|| {
