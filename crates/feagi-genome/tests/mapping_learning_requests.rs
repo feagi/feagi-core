@@ -1,8 +1,5 @@
 #![cfg(feature = "std")]
-//! Replacing the rules of a mapping with rules that learn, through the genome manager with a real burst engine behind it: what Brain
-//! Visualizer sends is accepted, the numbers come back as typed, a change of only the plasticity settings keeps what the synapses learned
-//! (the checksum of every weight and trace is the same before and after the call, in every burst the engine runs), numbers left out keep
-//! the stored value, and each refusal names its field and changes nothing
+//! Rules that learn, through the genome manager with a real engine: BV's requests, kept weights, kept numbers and refusals.
 
 mod common;
 

@@ -1,11 +1,5 @@
-//! How pattern connectivity rules are written outside of the core: in the JSON of the REST API, and in genomes
-//! of the old core. Each axis is either a number or a text, like `"?+1"` or `"1..98"`. [`PatternElementValue`]
-//! lists the texts and what they mean. Inside the core, a pattern is always a [`ConnectivityRulePatternParameters`].
-//!
-//! An exception: the migrator reads the same texts and uses these types too, so that they are not written twice.
-//! Other structs of the migrator belong into the migrator.
-//!
-//! Only for JSON, as a format like postcard cannot tell a number from a text
+//! Pattern rule JSON and old genome format (also used by the migrator): each axis a number or text like `"?+1"` or `"1..98"`.
+//! JSON only, as postcard can't tell a number from a text.
 
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,

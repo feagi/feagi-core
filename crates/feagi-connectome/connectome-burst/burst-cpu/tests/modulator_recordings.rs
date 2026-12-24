@@ -1,17 +1,5 @@
-//! Circuits recorded with the old engine (`RustNPU`, in the comparison program), replayed on the new one. Each file holds the circuit,
-//! what plays into it, and the fires of the old engine
-//!
-//! The old engine made a driver fire for as long as the effect lasted. Here it fires as its input makes it, and the modulator counts. So the
-//! fires of the old driver are compared with the signal, burst by burst, and those of all other areas with the fires here
-//!
-//! 1. `modulators-gate.json`: a gate whose driver follows its input
-//! 2. `modulators-gain-with-gate.json`: a gain and a gate, on mappings of the same circuit
-//! 3. `modulators-duration-5.json`: a gate whose driver fires for a duration of 5 bursts
-//! 4. `modulators-firing.json`: a threshold that follows the charge of its driver, and a chance to fire of 0
-//! 5. `modulators-leak.json`: both kinds of leak, on areas whose leak regulates itself
-//! 6. `modulators-reward.json`: rewards and a learning rate on a mapping that waits for reward, with its weights
-//!
-//! 4 to 6 have durations, pauses, and strengths that follow the charge of the driver
+//! Replays circuits recorded with the old engine (`RustNPU`). Old driver fires are compared with the signal here, other areas' fires with
+//! fires; files are `modulators-*.json`.
 
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};

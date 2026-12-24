@@ -1,12 +1,5 @@
-//! Episodic-control metric pack — balance-duration / success-rate / return aggregates.
-//!
-//! Aggregates closed-loop [`EpisodeTrajectory`]s into the embodied/control metrics named in
-//! design Section 5.8. The **headline** metric is `mean_episode_length` (mean balance
-//! duration); `success_rate`, `mean_return`, and `duration_stddev` are reported alongside.
-//!
-//! `success_threshold_steps` is a pinned `EvaluationSpec` parameter supplied at construction —
-//! it is never hardcoded here, so the success definition is part of the run's comparability
-//! provenance (`evaluation_protocol_version` = `ctrl-pendulum-v1`).
+//! Episodic metrics: headline `mean_episode_length`, plus success rate, return and duration stddev.
+//! `success_threshold_steps` comes from the `EvaluationSpec`.
 
 use std::collections::BTreeMap;
 

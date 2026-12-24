@@ -13,9 +13,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 /// most 2 axes are swapped
 const OTHER_AXIS: [u8; 3] = [0, 1, 2];
 
-/// Connectivity Generator (Voxel to Voxel) that scales the source area onto the destination area,
-/// each axis on its own. Several source voxels share a destination voxel along an axis that gets
-/// smaller, and a source voxel connects to several along one that gets larger. No User Parameters
+/// Voxel to voxel rule that scales the source area onto the destination, each axis on its own. No user parameters.
 #[derive(Debug, Clone)]
 pub struct ConnectivityRuleMapperProjector<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,
@@ -122,12 +120,8 @@ pub(super) fn scaled_blocks<FIQ: FeagiIndexQuantization>(
 
 //region Internal
 
-/// The positions on a destination axis that a position on a source axis is scaled to. None if the
-/// destination has no positions.
-///
-/// Every position of the longer one of the two axes belongs to exactly one of the shorter one: its
-/// position times the shorter length, divided by the longer one, rounded down. In whole numbers, so that
-/// it is the same on every platform, and no position can be lost to rounding
+/// The destination axis positions a source position scales to (position times shorter length / longer, rounded down, in integers).
+/// None if the destination has no positions.
 fn scaled_positions<N: QuantizedUnsignedIntegerTrait>(source_position: N, source_length: N, destination_length: N) -> Range<N> {
     if destination_length.is_zero() {
         N::QUANT_ZERO..N::QUANT_ZERO

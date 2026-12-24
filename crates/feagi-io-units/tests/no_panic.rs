@@ -82,9 +82,7 @@ fn random_bytes_decode_without_a_panic() {
     assert!(requests > 100 && areas > 100 && listed >= 50, "the strings should reach the checks");
 }
 
-/// A size for one area, in the five forms the brief names: within the limits, at a limit, next to a
-/// limit, or any number. `frames` lets about half of the sizes of an area with variants take a width
-/// that a variant has.
+/// A random area size: within, at or next to a limit, or any number; `frames` gives about half the variant areas a variant width.
 fn random_size(random: &mut XorShift, area: &feagi_io_units::AreaDefinition, frames: Frames) -> [u32; 3] {
     let mut size = [0u32; 3];
     let kind = random.below(10);

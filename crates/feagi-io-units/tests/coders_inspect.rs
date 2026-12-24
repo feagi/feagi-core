@@ -40,10 +40,7 @@ fn voxels_outside_the_area_are_refused() {
     assert_eq!(voxel_meaning(&l, 0, 8), Err(CoderError::DepthOutOfRange { z: 8, depth: 8 }));
 }
 
-/// Proven by running the old core: hovering over a voxel of the second or a later channel
-/// of an area with several values named the wrong channel, because the old core divided the column by
-/// the width of a channel times the number of values (or by 2 when signed). It is divided by the
-/// columns of a channel.
+/// The old core named the wrong channel when hovering an area with several values; divide by the columns of a channel.
 #[test]
 fn the_channel_of_a_voxel_with_several_values_is_the_right_one() {
     // three unsigned values, three channels: column 3 is the first value of channel 1.

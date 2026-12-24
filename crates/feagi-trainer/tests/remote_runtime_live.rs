@@ -1,8 +1,4 @@
-//! Samples go into a running brain and its answers come back out: the real brain server, started
-//! here on free ports, and the runtime a remote run uses.
-//!
-//! The brain has a Count Input area and a Count Output area, and every voxel of the first drives
-//! the same voxel of the second. The frames are made by the Count Input coder. Pleasure drives the last voxel of the output.
+//! Samples through a real brain server on free ports with the remote runtime: Count Input voxels drive Count Output one to one.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};

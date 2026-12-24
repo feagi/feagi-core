@@ -7,13 +7,7 @@ use serde::{Deserialize, Serialize};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 
-/// What a pattern says about one axis (X, Y or Z) of the source or of the destination.
-///
-/// On the destination side it gives the positions to connect to, where "the source" is the position
-/// of the source voxel on the same axis. On the source side it selects which voxels take part: only
-/// `Number` and `NumberRange` narrow that down, all others select every position. Positions outside
-/// an area are left out, they are not an error.
-///
+/// What a pattern says about one axis; on the source side only `Number` and `NumberRange` narrow. Positions outside an area are left out.
 /// Saved by position in this list, so only ever append to it!
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PatternElementValue {
@@ -70,9 +64,7 @@ pub struct ConnectivityRuleMapperPattern<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectivityRuleMapperPattern<FIQ> {
-    /// Drops the pairs of patterns that connect nothing, counts the voxel pairs the rest connects
-    /// (and those skipped), and validates that the resulting number of neuron pairs fits the synapse
-    /// index quantization
+    /// Drops pattern pairs that connect nothing, counts voxel pairs connected and skipped, and checks the neuron pairs fit the synapse index.
     fn new(
         source_layout: NeuronLayoutVoxel<FIQ>,
         destination_layout: NeuronLayoutVoxel<FIQ>,
@@ -265,12 +257,7 @@ impl ConnectivityRulePatternPair {
     }
 }
 
-/// Everything the given pairs of patterns connect, as blocks that never overlap.
-///
-/// As the axes are independent, this cuts the destination one axis at a time, wherever any of the
-/// pairs starts or ends. Along each stretch between two cuts the same pairs apply, and only those
-/// are looked at for the axes after it. So each connection ends up in a single block, no matter how
-/// many pairs make it, and nothing must be remembered to avoid making it again
+/// Everything the pattern pairs connect, as blocks that never overlap, so each connection is made once.
 fn connected_blocks<N: QuantizedUnsignedIntegerTrait>(
     pattern_pairs: &[ConnectivityRulePatternPair],
     source_size: [N; 3],
@@ -341,9 +328,7 @@ fn destination_stretches<'a, N: QuantizedUnsignedIntegerTrait>(
     })
 }
 
-/// The destination positions on the X axis that any of the pairs connect this source position to. In
-/// ascending order, without overlaps. As no axis is left after this one, which pairs apply where does
-/// not matter anymore
+/// The X destinations any pair connects this source position to, ascending and without overlaps.
 fn destination_runs<N: QuantizedUnsignedIntegerTrait>(
     pattern_pairs: &[&ConnectivityRulePatternPair],
     source_position: N,

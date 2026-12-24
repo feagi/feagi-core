@@ -1,7 +1,4 @@
-//! Explicit configuration for the Hillenbrand vowel adapter.
-//!
-//! Speaker groups, the vowel subset, the held-out fraction of each chosen group, and the
-//! split ids are all supplied by the caller. Nothing here is inferred from the files.
+//! Explicit configuration of the Hillenbrand vowel adapter; nothing is inferred from the files.
 
 use serde::{Deserialize, Serialize};
 
@@ -54,9 +51,7 @@ pub struct HillenbrandVowelsConfig {
     pub dataset_name: String,
     /// Groups to load. Any non-empty mix of the three groups.
     pub speaker_groups: Vec<SpeakerGroup>,
-    /// Vowel codes to keep, in class-id order. Each code must be two lowercase letters and
-    /// must appear in the dataset's own `vowdata.dat` header. [`VOWEL_CODES`] is the published
-    /// inventory of that header, not a second list the files are checked against.
+    /// Vowel codes to keep, in class-id order; each two lowercase letters and in the dataset's `vowdata.dat` header.
     pub vowel_codes: Vec<String>,
     /// Seed for the per-group speaker shuffle. The same seed assigns the same speakers.
     pub split_seed: u64,

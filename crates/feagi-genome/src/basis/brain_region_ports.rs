@@ -1,7 +1,4 @@
-//! The ports of a brain region: the areas marked as its inputs and outputs, and what each one carries.
-//!
-//! An area is a port of a region on a side if the region lists it on that side, and it is a member of
-//! the region or a direct child region has it as a port on that side.
+//! The ports of a brain region: an area listed on a side that is a member, or a port on that side of a direct child region.
 
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_io_units::{AreaCoding, Frames, Placement, ValueCount};

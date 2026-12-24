@@ -1,6 +1,5 @@
-//! The board rule: a connection crosses the edge of a brain region only from an output port to an input port, at every edge between its
-//! two areas and the lowest region that holds both. Edits are refused only for what they would add, so this works on a copy of what it
-//! needs, on which an edit is tried before the genome or the connectome is changed
+//! Board rule: connections cross a region edge only from an output port to an input port. Edits are tried on this copy and refused only for
+//! violations they would add.
 
 use super::{GenomeDesigner, RegionMember};
 use crate::basis::brain_region::BrainRegionID;
@@ -251,9 +250,7 @@ impl Board {
         self.check_added_since(&before)
     }
 
-    /// Moves members to other regions, all of which are on the board, and marks the moved areas as ports where their connections cross
-    /// an edge. An area that is moved leaves the lists of the region it was in. Gives what this did to ports, in plain words. Refused if
-    /// violations would be added that marking the moved areas can't avoid
+    /// Moves members to other regions and marks ports, returning the port changes in words. Refused if it adds violations ports can't avoid.
     pub(super) fn move_members(&mut self, moves: &[(RegionMember, BrainRegionID)]) -> Result<Vec<String>, BoardRuleError> {
         let before = self.violations();
         let mut notices = Vec::new();
@@ -332,9 +329,7 @@ impl Board {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// The connections the board rule is about, and which say what a port carries: mappings with at least one rule, memory inputs and
-    /// learned mappings, and from a memory area to its twins. Making a twin is not judged, as only new wires given to
-    /// [`Board::check_new_wires`] are, but the connection it has is, as any other
+    /// The connections the board rule judges: mappings with rules, memory inputs, learned mappings and twins (making a twin is not judged).
     pub(super) fn judged_connections(&self) -> Vec<(CorticalIdentifier, CorticalIdentifier)> {
         self.mappings_voxel_to_voxel
             .iter()

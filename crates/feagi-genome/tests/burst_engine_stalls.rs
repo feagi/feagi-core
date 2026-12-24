@@ -1,8 +1,6 @@
 #![cfg(feature = "std")]
 
-//! A real burst worker behind a real genome manager. An engine that hangs or panics inside `run_burst` must not hold
-//! up reads: they still answer, and the burst count stands still. Reads never pause the engine, and a genome load
-//! starts the count over
+//! A hung or panicking `run_burst` must not block reads; the burst count stands still and a genome load restarts it.
 
 mod common;
 

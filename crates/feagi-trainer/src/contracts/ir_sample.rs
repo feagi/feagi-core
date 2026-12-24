@@ -1,8 +1,4 @@
-//! `IRSample` v1 — the canonical intermediate representation a sample is normalized into.
-//!
-//! Adapters convert source formats into `IRSample`; encoder selectors then map an
-//! `IRSample` into a FEAGI sensory payload. This decouples source-data complexity from
-//! FEAGI runtime integration (design Section 5.3, Appendix B).
+//! `IRSample` v1: the canonical form adapters produce and encoders turn into FEAGI sensory payloads.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,11 +7,7 @@ use super::common::{DatasetVersionId, MetadataMap, Modality, OutputType, SampleI
 /// Wire/format version of the `IRSample` contract.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Optional spatial frame for dense/structured targets (Appendix B.4).
-///
-/// The authoritative coordinate transform lives inside the selected FEAGI coder's
-/// properties; this record exposes a named frame plus opaque properties purely so
-/// evaluation can align predictions to targets without re-implementing the transform.
+/// Optional spatial frame for structured targets; the coder's properties hold the real transform, this is for evaluation alignment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoordinateFrame {
     /// Identifier of the coordinate frame (e.g. image pixel frame, world frame).
@@ -24,10 +16,7 @@ pub struct CoordinateFrame {
     pub properties: serde_json::Value,
 }
 
-/// The typed payload carried by a sample.
-///
-/// A typed union over modalities. Only the variants needed by current adapters are
-/// modeled; new payload kinds are added additively as adapters land.
+/// The typed payload of a sample; new kinds are added additively.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Payload {
@@ -37,13 +26,7 @@ pub enum Payload {
     Text(String),
     /// Raw bytes (e.g. an encoded image), interpreted per modality + adapter.
     Bytes(Vec<u8>),
-    /// One time-window of analog samples in the adapter's chosen scale.
-    ///
-    /// `samples` is interleaved channel-major in time: length equals
-    /// `channel_ids.len() * time_points`. With `normalize = none` these are physical
-    /// units. Min-max modes map them to `[0, 1]` for population Z-bin encoders.
-    /// Stream infer uses the same shape for a full episode and lists score ticks in
-    /// `hold_ends`.
+    /// A window of analog samples, interleaved, length `channel_ids.len() * time_points`; physical units or `[0, 1]` for min-max.
     TimeSeries {
         /// Sampling rate of the window in Hz (provenance; encoding uses `samples` only).
         sample_rate_hz: f64,
@@ -66,12 +49,7 @@ pub struct HoldEnd {
     pub class_id: u32,
 }
 
-/// The typed ground-truth target for a sample, selected by `OutputType`.
-///
-/// Replaces the legacy scalar-only `label`. Structured targets
-/// (segmentation/pose/keypoints/bbox) are introduced additively alongside their FEAGI
-/// coders and metric packs (Appendix B.6); this v1 models the classification/regression
-/// subset exercised by the IRIS slice and tabular tasks.
+/// Typed ground truth, selected by `OutputType`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TypedTarget {
@@ -120,10 +98,7 @@ pub struct IRSample {
     pub target: Option<TypedTarget>,
     /// Structured-output task type for this sample.
     pub output_type: OutputType,
-    /// Optional spatial frame for dense/structured targets (Appendix B.4).
-    ///
-    /// The authoritative spatial transform lives in the selected coder's properties; this
-    /// is exposed only for evaluation alignment.
+    /// Optional spatial frame for structured targets, for evaluation alignment only.
     pub coordinate_frame: Option<CoordinateFrame>,
     /// Optional acquisition timestamp, Unix epoch milliseconds.
     pub timestamp: Option<i64>,

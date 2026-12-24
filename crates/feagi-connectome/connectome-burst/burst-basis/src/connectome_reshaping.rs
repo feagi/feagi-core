@@ -171,9 +171,8 @@ pub struct ConnectomeReshapeResultantVisualizationMoved<FIQ: FeagiIndexQuantizat
 
 //region Remove Axon Bundle
 
-/// Removes one axon bundle: its synapses are cut out of every array, its slot and its synapse model's slot are freed, and it leaves the
-/// lists of both its areas. The destination's input slots are laid out again and the source's outputs counted again. Neurons, areas and
-/// other axon bundles keep their indexes. Every check comes before the first change, so an error changes nothing
+/// Removes one axon bundle, its synapses and slots. Neurons, areas and other bundles keep their indexes.
+/// All checks come before the first change, so an error changes nothing.
 pub struct ConnectomeReshapeStepAxonBundleRemove<FIQ: FeagiIndexQuantization> {
     pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
 }
@@ -186,10 +185,8 @@ pub struct ConnectomeReshapeResultantAxonBundleRemove;
 
 //region Replace Plasticity Of An Axon Bundle
 
-/// Gives one plastic axon bundle new plasticity settings. Its synapses, their weights and traces, its place in lists and whether learning
-/// is frozen stay. The caller keeps `start_weight` and `is_inhibitory` as they were: the synapses already have their weights, and learning
-/// never turns an inhibitory bundle into an excitatory one. A weight above a lowered `max_weight` comes down at its next learning step.
-/// Every check comes before the first change, so an error changes nothing
+/// Gives a plastic axon bundle new plasticity settings, keeping synapses, weights and freeze; keep `start_weight` and `is_inhibitory` as they were.
+/// An error changes nothing. A weight above a lowered `max_weight` comes down at its next learning step.
 pub struct ConnectomeReshapeStepAxonBundlePlasticityReplace<FIQ: FeagiIndexQuantization> {
     pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
     pub properties: SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
@@ -209,10 +206,8 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 /// have room for this many
 pub const MOST_AREAS_PER_RESIZE: usize = 32;
 
-/// Gives areas new neurons, and every axon bundle that enters or leaves one of them new synapses. The areas and their axon bundles keep
-/// their indexes, and each axon bundle keeps its place in the lists of both its areas, as the order of inputs decides the last digit of a
-/// sum. The new neurons and synapses go to the end of their arrays, with a fresh state. Every check comes before the first change,
-/// so an error changes nothing
+/// Gives areas new neurons and their bundles new synapses with fresh state. Areas and bundles keep their indexes and list places.
+/// An error changes nothing.
 pub struct ConnectomeReshapeStepCorticalAreaResize<FIQ: FeagiIndexQuantization> {
     /// Each area once, with its new neurons, which must be of the neuron model it has. A source of a memory area comes with every twin it
     /// has, at the same size
@@ -261,10 +256,8 @@ pub struct ForgottenMemories<FIQ: FeagiIndexQuantization> {
 
 //region Set Temporal Depth
 
-/// Gives a memory area new properties, for when they have another temporal depth. Its window starts empty, and the spike trains kept for it
-/// get the new length. If it holds memories, they are forgotten, and with them those of the memory areas that watch it, and that watch
-/// those in turn, with everything learned at either end of them. If it holds none, nothing is forgotten anywhere. Every check comes before
-/// the first change, so an error changes nothing
+/// Gives a memory area new temporal depth properties. If it holds memories they are forgotten, as are those of areas watching it, in turn,
+/// with what was learned at their ends. An error changes nothing.
 pub struct ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ: FeagiIndexQuantization> {
     pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// All of them, with the new depth. Must be of the neuron model the area has
@@ -396,10 +389,8 @@ pub struct ConnectomeReshapeResultantLeakRegulationSet;
 
 //region Add Learned Mapping
 
-/// Adds a learned mapping from a memory area to another area. It starts without links: the engine makes them while the brain runs, when
-/// memories of the source and neurons of the destination fire together, and they learn like the synapses of a plastic axon bundle. It is no
-/// axon bundle and has no connectivity rule. Takes one input slot of every neuron of the destination. A pair of areas has at most one.
-/// Every check comes before the first change, so an error changes nothing
+/// Adds a learned mapping from a memory area; links form as both fire. Takes one input slot per destination neuron, one per pair of areas at most.
+/// An error changes nothing.
 pub struct ConnectomeReshapeStepLearnedMappingAdd<FIQ: FeagiIndexQuantization> {
     /// Must be a memory area
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -436,9 +427,8 @@ pub struct ConnectomeReshapeResultantLearnedMappingRemove;
 
 //region Replace Settings of Learned Mapping
 
-/// Gives a learned mapping other settings, and keeps what it learned: its links with their weights and traces, and whether it is frozen.
-/// Its limit and its list of modulators stay too. What its links sent before still arrives when it would have. Every check comes before the
-/// first change, so an error changes nothing
+/// Gives a learned mapping new settings, keeping its links, weights, traces, freeze, limit, modulator list and input still on its way.
+/// An error changes nothing.
 pub struct ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ: FeagiIndexQuantization> {
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,

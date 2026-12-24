@@ -1,12 +1,5 @@
-//! Image-frame encoder selector over FEAGI's vision coders.
-//!
-//! Selects FEAGI's picture coder, or its segmentation coder for a sharp center and a coarse
-//! surround, and writes an RGB PNG as neuron voxels. When
-//! `encoder_profile.segmentation_teacher` is set, also writes the sample mask onto the
-//! Object Segmentation Input IPU (`iseg`, W×H×1). Each labeled pixel's potential is
-//! `(class_id + 1) / class_count`. Ignore-label pixels are omitted.
-//! A class teacher (`encoder_profile.teacher`) is clamped on Train only; val/test write an
-//! empty teacher so the class IPU does not receive labels during evaluation.
+//! Image-frame encoder: picture or segmentation coder, plus optional segmentation mask (`(class_id + 1) / class_count`).
+//! Class teachers are written on Train only.
 
 use feagi_io_units::{
     ColourSpace, Colours, CorticalUnitSpawnRequest, Frames, GazeState, PictureLayout, PictureShape, Segmentation, SensorUnit, Unit, UnitCoder, Voxel,

@@ -1,10 +1,5 @@
-//! Parser for `timedata.dat` (or `timedata.dat.txt`).
-//!
-//! Column roles are read from the header lines (`Name = meaning`). The column order is
-//! read from the title line. A missing header or a missing role is an error. A time column
-//! may omit its unit: the loader then takes the unit from `vowdata.dat` and checks every
-//! token. A header that states a unit for only some columns is an error. The numbers are
-//! never assumed.
+//! Parser for `timedata.dat(.txt)`: roles from header lines, order from the title line; missing ones are errors.
+//! A time unit omitted everywhere comes from `vowdata.dat`; units for only some columns are an error.
 
 use std::collections::BTreeMap;
 
@@ -209,10 +204,7 @@ pub fn parse_timedata(text: &str) -> Result<TimedataFile, String> {
     Ok(TimedataFile { unit, rows, row_issues })
 }
 
-/// Converts a header time into a sample index.
-///
-/// Milliseconds and seconds land on the nearest sample (`round`, half away from zero).
-/// A sample-unit value must already be a whole sample.
+/// Header time to sample index: ms and s round to the nearest (half away from zero); sample values must be whole.
 pub fn time_to_sample_index(value: f64, unit: TimedataUnit, sample_rate_hz: u32) -> Result<u64, String> {
     if !value.is_finite() || value < 0.0 {
         return Err(format!("timedata value {value} is not a finite value >= 0"));

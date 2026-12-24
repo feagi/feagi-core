@@ -1,7 +1,4 @@
-//! 16-bit mono PCM WAV reader for Hillenbrand token files.
-//!
-//! The published recordings are 16 kHz, 16-bit, mono PCM. This reader takes the rate and
-//! the sample count from the file. It does not convert other layouts.
+//! Reader for 16-bit mono PCM WAV only; rate and sample count come from the file.
 
 /// Mono PCM samples in `[-1, 1]` and the rate stored in the WAV header.
 #[derive(Debug, Clone, PartialEq)]

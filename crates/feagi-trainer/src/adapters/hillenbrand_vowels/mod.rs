@@ -1,14 +1,5 @@
-//! Hillenbrand vowel adapter.
-//!
-//! Reads an unpacked tree. Wav tokens may sit flat in the root or in `men/`, `women/`, and
-//! `kids/`. The group comes from the filename. The Trainer does not download the archive.
-//! Files that cannot be placed are listed on the validation report and are not emitted.
-//! Held-out speakers are chosen inside each selected group, and no speaker is in both splits.
-//!
-//! Vowel codes and the duration unit come from `vowdata.dat`. Timedata may omit a unit.
-//! `End - Start` is checked against the vowdata duration for every shared token, within 1 ms.
-//! A disagreement refuses the load. Tokens listed in `misid.dat` are left out unless
-//! `include_misidentified` is set.
+//! Hillenbrand vowel adapter for an unpacked tree (not downloaded); held-out speakers never appear in both splits.
+//! Durations must match `vowdata.dat` within 1 ms; `misid.dat` tokens are excluded unless `include_misidentified`.
 
 mod catalog;
 mod config;

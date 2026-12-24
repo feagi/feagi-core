@@ -1,6 +1,4 @@
-//! Looking at the memories of a memory area one by one: what each is, what it saw, and what it is linked to. Nothing here changes anything,
-//! so bursting does not pause for it. A memory is named by its birth number, which is never given to another one, and never by its slot,
-//! which is. Every answer is a page of a fixed size, so it needs no allocation
+//! Read-only paged inspection of memory area memories, no pause or allocation. A memory is named by its never reused birth number, not its slot.
 
 use crate::connectome_editing::MemoryAreaReport;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;

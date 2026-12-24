@@ -8,9 +8,7 @@ use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
 };
 use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 
-/// Connectivity Generator (Voxel to Voxel) that fills the destination with the source. If the source has more
-/// voxels than the destination, it is folded into it: every destination size along an axis, it starts over.
-/// Otherwise it is repeated side by side until the destination is full. No User Parameters
+/// Voxel to voxel rule filling the destination with the source: a larger source folds over, a smaller repeats side by side. No user parameters.
 #[derive(Debug, Clone)]
 pub struct ConnectivityRuleMapperTile<FIQ: FeagiIndexQuantization> {
     source_layout: NeuronLayoutVoxel<FIQ>,

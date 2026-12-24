@@ -1,11 +1,5 @@
-//! One row per applied push: how far the body leaned in the push direction, how long it took to
-//! settle, and whether it stayed up.
-//!
-//! A push is any applied pulse, scheduled (`body_push` event) or random (the perturbation plan),
-//! counted when it is applied. Each push's window runs from its start to the next push or to the
-//! end of the attempt. The lean is read from the signed torso-frame or world components the
-//! controller reports, projected on the push direction, so a positive value always leans toward
-//! where the push sent the body. The tracker is generic: it knows directions, not bodies.
+//! One row per push (scheduled or random): lean toward the push, settle time and whether it stayed up.
+//! A window lasts until the next push or the attempt's end.
 
 use std::collections::VecDeque;
 
@@ -106,9 +100,7 @@ impl PushDir {
         Self::Torso([forward, left])
     }
 
-    /// Direction of a torque `[tx, ty]` about the world horizontal axes. A positive torque about
-    /// an axis leans the body so the tilt vector reads `-t` on the same component, so the push
-    /// direction on `(x, y)` is `-t / |t|`.
+    /// Push direction `-t / |t|` on `(x, y)` of a torque `[tx, ty]` about world horizontal axes.
     pub fn from_world_torque(torque: [f64; 2]) -> Self {
         let norm = torque[0].hypot(torque[1]);
         if norm <= 0.0 {

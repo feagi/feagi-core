@@ -19,11 +19,7 @@ use feagi_io_units::UnitAreaRole;
 
 type Generator<FIQ> = <NMFeagiLegacyQuantStandard32Bit as NeuronModel>::NeurogenesisByGenerator<FIQ>;
 
-/// The generator of a new area of a unit: FEAGI legacy neurons at 32 bits, as many voxels as `size`
-/// and one neuron in each, and the firing threshold the unit says.
-///
-/// A new unit starts this way whatever the defaults of its area type are: those are for areas made
-/// by hand, and differ in the refractory period and in holding the charge.
+/// A new unit's area generator: FEAGI legacy 32 bit neurons, one per voxel of `size`, with the unit's firing threshold.
 fn generator<FIQ: FeagiIndexQuantization>(mut generator: Generator<FIQ>, size: [u32; 3], firing_threshold: f32) -> Generator<FIQ> {
     let [x, y, z] = size.map(|side| side as usize);
     generator.universal_properties = NeuronModelUniversalCorticalProperties {

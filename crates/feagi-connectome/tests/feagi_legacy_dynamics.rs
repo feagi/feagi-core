@@ -247,9 +247,7 @@ fn a_fire_limit_snoozes_after_the_rest() {
     assert_eq!(run(&limited, &[1.0; 16]).0, "1_1_1___1_1_1___");
 }
 
-/// The rests between fires have no input here. They don't end the run, and a rest that ends at the limit
-/// does: the third fire is followed by a rest of 1 (no snooze), which ends the run, so the limit never blocks.
-/// The area needs no spike train for it
+/// A rest without snooze that ends at the limit ends the run, so the limit never blocks and no spike train is needed.
 #[test]
 fn a_rest_without_a_snooze_makes_the_limit_do_nothing() {
     let limited = Properties { consecutive_fire_count_max: 3, refractory_period: Period::new(1.0), ..properties() };
@@ -300,9 +298,7 @@ fn a_blocked_neuron_keeps_and_leaks_its_charge_if_it_accumulates() {
     assert_eq!(run(&not_accumulating, &[1.0; 4]), ("111_".to_string(), 0.0));
 }
 
-/// With a chance of 0.5 a neuron at its limit is blocked whatever chance says, and a neuron without luck has
-/// its count start again. So the count is never above the limit, a burst without a fire always leaves it at
-/// 0, and every fire adds exactly one
+/// A neuron at its limit is blocked whatever chance says; the count never exceeds the limit and resets on a burst without a fire.
 #[test]
 fn the_limit_comes_before_chance_and_no_luck_starts_the_count_again() {
     let limited = Properties { consecutive_fire_count_max: 2, excitability: potential(0.5), is_accumulating_charge: false, ..properties() };

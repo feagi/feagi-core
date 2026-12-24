@@ -1,13 +1,5 @@
-//! Resume contract shared by the run engines ("pause and save, resume later").
-//!
-//! A run paused at an attempt / sample / batch boundary reports where it stopped
-//! ([`ResumeExport`]); a later session passes that back as [`ResumeFrom`] and the engine
-//! continues at the same unit index with the same seeds. The unit is whatever the engine
-//! iterates (an attempt, a sample, a batch). `engine_state` is opaque JSON owned by the engine
-//! that exported it; engines with no state beyond the unit index leave it `Null`.
-//!
-//! The default [`ResumeFrom`] starts at unit 0 with no state, so callers that do not resume
-//! behave exactly as before.
+//! Pause and resume contract: [`ResumeExport`] is passed back as [`ResumeFrom`] to continue at the same unit.
+//! `engine_state` is opaque JSON, `Null` if unused.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,9 +71,7 @@ pub struct ResumeExport {
     /// Engine state to pass back (`Null` when the engine has none).
     #[serde(default)]
     pub engine_state: Value,
-    /// True when the segment ended before every planned unit ran (a pause-stop or a skip). A
-    /// partial segment is not a finished run: hosts keep its scorecard out of history until the
-    /// later segments are merged (or the run is ended on purpose).
+    /// True when the segment ended early; hosts keep its scorecard out of history until the rest is merged.
     #[serde(default)]
     pub partial: bool,
 }
@@ -97,11 +87,7 @@ impl ResumeExport {
     }
 }
 
-/// Engine state of the dataset and stream engines: the predictions of the earlier segments.
-///
-/// Final metrics are computed over every prediction of the run, so carrying the records (and
-/// scoring the merged list at the end) makes a split run equal an unsplit one for any metric
-/// pack. The cost is a state that grows with the number of scored samples.
+/// Earlier segments' predictions (dataset and stream engines), so split runs score like unsplit; grows with samples.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PredictionState {
     /// Prediction records of the segments already run, in visit order.

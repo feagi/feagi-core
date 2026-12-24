@@ -241,9 +241,7 @@ fn a_different_growth_is_found_as_a_difference() {
     assert!(differences(&trace.rows, &run::<Model>(&changed)) > 0);
 }
 
-/// The old order is: long-term check, then reward promotion, then the pattern, then ageing. `promote` before `step` puts the promotion
-/// before the check, which can only matter if the check would have converted the same neuron, and then both give a long-term neuron
-/// with the same lifespan. Without the check, the neuron is long-term before it can age
+/// `promote` before `step` promotes before the long-term check; a converted neuron ends long-term with the same lifespan either way.
 #[test]
 fn promote_before_step_matches_the_old_order() {
     let pattern = pattern_of(&[7]);

@@ -1,7 +1,4 @@
-//! Runs the std REST server with each web page access setting and makes HTTP requests with and
-//! without an `Origin` header to it.
-//!
-//! Run with:
+//! HTTP tests of every web page access setting, with and without `Origin`.
 //! `cargo test -p feagi-interop --features std,transport_rest --test rest_server_web_page_access`
 
 #![cfg(all(feature = "std", feature = "transport_rest"))]

@@ -1,13 +1,5 @@
-//! Inputs on their way to neurons, for the areas a mapping with a longer delay than the shortest enters.
-//! Nothing is stored or done for the others.
-//!
-//! Synapses don't know of delays: each writes to its input slot in the burst its source fires. Every
-//! neuron of such an area has a ring with a place for each of the next bursts. It moves what is in its
-//! slots to the place of the burst it arrives in, and takes what arrives now. So only the neuron itself
-//! writes to its ring, and what a synapse sends is fixed when its source fires.
-//!
-//! Each area keeps which place of its rings belongs to the burst being run, and moves it on by one after each
-//! burst. Nothing depends on a count of bursts
+//! Inputs on their way to neurons of areas entered by a delay longer than the shortest. Each neuron has a ring with a place per coming burst,
+//! written only by that neuron. Each area keeps which place is the current burst; nothing depends on a burst count.
 
 use super::connectome::{RayonDataNeuronInputSlotsCollection, RayonInputSlotQuant};
 use crate::shared_structs::{NeuronInputSlotIndex, NeuronInputSlots};
@@ -63,9 +55,8 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         }
     }
 
-    /// Moves what the synapses of a neuron sent in this burst to where it arrives, then takes what arrives
-    /// now: the sum, and if there was any input. `neuron` is its index within the area. Must run once per burst for every neuron of the area, and not for the same one
-    /// in parallel!
+    /// Stores this burst's input at its arrival place, then returns what arrives now (sum, and whether any). `neuron` is the index in its area.
+    /// Must run once per burst for every neuron of the area, and not for the same one in parallel!
     // Not inlined, so that the loop over the neurons of all other areas stays as small as it was
     #[inline(never)]
     pub fn take_arriving<Q: RayonInputSlotQuant>(
@@ -104,12 +95,9 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
         )
     }
 
-    /// Empties the ring of one neuron, its places and their flags, so what was on its way to the neuron before doesn't reach one that takes
-    /// its slot. `neuron` is its index within the area. Does nothing for a neuron the area has no places for
-    ///
+    /// Empties one neuron's ring so input on its way doesn't reach a successor in the slot; no-op without places.
     /// # Safety
-    /// Nothing may read or write the ring of this neuron at the same time. `take_arriving` does both, in phase 6 only, and the caller has
-    /// to be in a phase where no neuron of the area takes its input, with no other task touching this neuron
+    /// Call in a phase where no neuron of the area takes input (not phase 6), with no other task touching this neuron.
     pub unsafe fn forget_neuron<Q: RayonInputSlotQuant>(&self, area: DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>, neuron: usize) {
         let Some(area) = self.areas.get(area) else {
             return;

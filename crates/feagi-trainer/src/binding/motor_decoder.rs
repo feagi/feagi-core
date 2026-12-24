@@ -1,15 +1,4 @@
-//! Continuous motor decoder selector over FEAGI's motor coders.
-//!
-//! Reads per-channel activations from an OPU area via FEAGI's native count/percentage output
-//! coder and maps them to a **normalized** continuous action (each component in `[-1, 1]`) for
-//! embodied/control tasks (plan Phase 1d). Like [`ClassDecoder`](crate::binding::ClassDecoder)
-//! it implements no spike-coding math beyond configuring/driving the native coder and mapping
-//! its output into the typed contract.
-//!
-//! Separation of concerns: the decoder is **environment-agnostic** — it emits a normalized
-//! action. Scaling/clamping that action to the environment's actuator `ctrlrange` is the
-//! closed-loop executor's job (using `Environment::action_bounds`), so the same decoder serves
-//! any actuator range.
+//! Continuous motor decoder giving a normalized action in `[-1, 1]`; the executor scales it to actuator ranges.
 
 use feagi_io_units::{MotorUnit, Unit};
 
@@ -62,11 +51,7 @@ impl ContinuousMotorDecoder {
         }
     }
 
-    /// Pure mapping from per-channel activations (`[0, 1]`) to a normalized action (`[-1, 1]`).
-    ///
-    /// Channel layout is dimension-major: dimension `d` occupies channel `d`
-    /// (`BipolarSingleChannel`) or channels `2d` (negative) and `2d + 1` (positive)
-    /// (`BipolarOpposingPair`).
+    /// Activations `[0, 1]` to actions `[-1, 1]`: dimension `d` is channel `d`, or `2d` (negative) and `2d + 1` (positive) for opposing pairs.
     fn normalize(&self, activations: &[f64]) -> Result<Vec<f64>, TrainerError> {
         let expected = self.channel_count() as usize;
         if activations.len() != expected {

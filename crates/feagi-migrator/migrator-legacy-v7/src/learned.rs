@@ -1,7 +1,4 @@
-//! Learned connections: an `associative_memory` rule from a memory area becomes a learned mapping of the new core.
-//! Its numbers are read as the numbers of connections that learn are (`plastic.rs`), through the same bridge, and
-//! the connection is made associative here. A connection the old core would not make, or whose modulators are not carried,
-//! is skipped with its own reason.
+//! Converts `associative_memory` rules from memory areas to learned mappings; refused or unsupported ones are skipped with a reason.
 
 use crate::constants::*;
 use crate::input::{ConnectionV7, RuleV7};
@@ -61,12 +58,8 @@ fn settings_of(rule: &RuleV7, modulators: &ModulatorPlan) -> Result<LearnedSetti
     })
 }
 
-/// Judges the learned connections of one pair of areas, by their place in the list of the pair. The old core keeps one set of
-/// settings per pair, from the last rule, so the last rule's settings hold for the whole pair: rules with the same settings
-/// make one mapping, and rules with other settings are all skipped. A connection that is skipped for itself (no window, a
-/// number refused, modulators) cannot be told which settings it would have had, so if any rule of the pair is skipped for
-/// itself, the readable rules of that pair are skipped too, with `SKIP_CONNECTION_LEARNED_PAIR_DIFFERS`. The old core reads
-/// only the dictionary form, so a connection in another form is not one of the pair
+/// Judges one pair's learned connections: the last rule's settings hold for all; differing settings, or a readable rule beside one skipped
+/// for itself, are skipped.
 pub fn judge_learned_pair(connections: &[ConnectionV7], modulators: &ModulatorPlan) -> BTreeMap<usize, LearnedVerdict> {
     let mut verdicts = BTreeMap::new();
     let mut any_skipped_for_itself = false;

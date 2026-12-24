@@ -1,7 +1,5 @@
-//! The agent side: gives sensor values to a brain and gets motor values back. Finds a brain by itself, and registers
-//! again whenever the connection was lost
-//!
-//! Nothing runs in the background. [`FeagiAgent::next_event`] does all the work, so it has to be called often
+//! The agent side: sends sensor values, gets motor values, finds a brain and re-registers after a lost connection.
+//! Nothing runs in the background: call [`FeagiAgent::next_event`] often.
 
 use crate::connection::{Connection, ConnectionError};
 use crate::frames::{place_of, BrainHeader, BrainState, FrameAreas, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};

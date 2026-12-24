@@ -1,8 +1,4 @@
-//! The spectrum and MIDI coders against recorded answers of the old core.
-//!
-//! `data/old_sound_coders.json` holds what the old audio spectrum encoder and decoder, the old MIDI input encoder
-//! and the old MIDI output decoder (`feagi-sensorimotor`, old core commit 1e7c21b9) answered for chosen inputs. The
-//! file is written by a program that contains only the old code. Every voxel, value and flag is compared bit for bit.
+//! Spectrum and MIDI coders against old core answers in `data/old_sound_coders.json`, bit for bit.
 
 mod common;
 

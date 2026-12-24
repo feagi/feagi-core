@@ -1,11 +1,5 @@
-//! Reach-and-hold co-agent loop.
-//!
-//! The embodiment controller owns the arm and the scene object. This module
-//! samples nothing in the simulator: it asks the controller to begin an
-//! attempt, steps one burst so the brain can read its own sensors, and scores
-//! fingertip distance. During training it also sends pain or pleasure for a
-//! distance change. Death and a fence exit end the attempt. The session
-//! continues until the train and test seeds are done.
+//! Reach-and-hold loop: the brain senses itself and fingertip distance is scored; training gives Pain or Pleasure.
+//! Death and a fence exit end an attempt.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -311,11 +305,8 @@ fn median_u32(values: &[u32]) -> f64 {
 /// train-phase pain or pleasure for a change in fingertip distance.
 pub type ReachCoachWrite = CoachWrite;
 
-/// Pain or pleasure for one distance change, or nothing when the distance is unchanged.
-///
-/// Closer is pleasure. Farther is pain. The magnitude is the change divided by the
-/// farther of the two distances, so it lies in `(0, 1]`. The first sample of an
-/// attempt has no previous distance and must not call this.
+/// Pleasure when closer, Pain when farther, change over the farther distance, in `(0, 1]`; None if unchanged.
+/// Never call on an attempt's first sample.
 pub fn reach_distance_affect(previous_mm: f64, current_mm: f64) -> Result<Option<RewardSignal>, TrainerError> {
     for (label, value) in [("previous", previous_mm), ("current", current_mm)] {
         if !value.is_finite() || value < 0.0 {
@@ -453,12 +444,7 @@ pub fn reach_phase_scorecard(
     }
 }
 
-/// Run the train phase, then the test phase.
-///
-/// `coach` advances one burst, and during training sends pain or pleasure for a
-/// distance change. This function does not touch the simulator and does not
-/// write the object location. Each attempt emits one progress event, and each
-/// phase emits one aggregate metric update. The test phase steps only.
+/// Runs train then test; `coach` rewards only in training, and nothing writes the object location.
 pub fn run_reach_hold(
     config: &ReachHoldConfig,
     probe: &mut dyn ReachProbe,
@@ -525,13 +511,8 @@ pub fn run_reach_phase(
 ) -> Result<ReachPhaseReport, TrainerError> {
     run_reach_phase_from(run, &ResumeFrom::default(), probe, coach, events, cancel, data).map(|(report, _)| report)
 }
-/// Run one phase from `resume.first_index` (the seeds before it ran in earlier segments).
-///
-/// Returns the report of the attempts run in this segment and the [`ResumeExport`] for the next
-/// one: `units_done` counts attempts across segments and `partial` is set when a skip ended the
-/// segment early. The engine is stateless per seed, so the export carries no engine state;
-/// attempt indices, progress counts and the data rows continue from `first_index`. Merge the
-/// segments' attempts with `from_attempts` for the whole-phase report.
+/// Runs one phase from `resume.first_index`; returns this segment's report and export (`partial` if skipped early).
+/// Merge segments with `from_attempts`.
 pub fn run_reach_phase_from(
     run: &ReachPhaseRun<'_>,
     resume: &ResumeFrom,

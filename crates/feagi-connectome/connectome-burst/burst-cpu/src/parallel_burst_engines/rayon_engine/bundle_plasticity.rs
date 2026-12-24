@@ -1,6 +1,4 @@
-//! Giving one plastic axon bundle new plasticity settings in place. Its properties and the scratch made from them are overwritten. The
-//! weights and traces of its synapses, whether it is frozen, its list of modulators and its place in every list stay as they are.
-//! `bundle_plasticity_tests` compares a brain after the step with one that had the new settings from the start
+//! Gives a plastic axon bundle new plasticity settings in place; weights, traces, freeze and lists stay. Checked by `bundle_plasticity_tests`.
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonSynapseModel};

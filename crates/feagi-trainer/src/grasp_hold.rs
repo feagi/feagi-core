@@ -1,14 +1,5 @@
-//! Grasp-and-hold co-agent loop (Grab and hold, and Lift).
-//!
-//! The embodiment controller owns the body and the scene object. This module samples nothing
-//! in the simulator for the brain: it asks the controller to begin an attempt (the object is
-//! placed once on its support, then free), steps one burst so the brain can read its own
-//! sensors, and judges only behavior: is the object grasped, or held up off its support. During
-//! training it sends pain or pleasure for ground gained (a new best distance, first contact,
-//! a new best height) and pain when the object is dropped or knocked off. Bursts are counted
-//! from the controller's physics steps, not from polls.
-//!
-//! The attempt loop, phase loop and HTTP client are the shared ones in [`crate::attempt_loop`].
+//! Grasp-and-hold loop: the brain senses through its own body; only behavior is judged (grasped or held up).
+//! Training gives Pleasure for new bests and Pain for drops; bursts are counted from physics steps.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -447,19 +438,8 @@ fn pain(magnitude: f64) -> RewardSignal {
     }
 }
 
-/// Fold one controller sample into the attempt.
-///
-/// `sample.seq` is the controller's physics-step counter. With N steps per burst
-/// (`steps_per_burst`, not necessarily whole), `k = floor((seq - last_burst_seq) / N)` new
-/// bursts have elapsed since the last counted burst; the first sample counts as one burst. A
-/// sample with `k = 0` changes nothing but the sequence. The first bursts fill the settle
-/// window, which counts toward neither the hold nor the cap; the object's height at its end
-/// is the resting height. Terminal and fence samples are always processed.
-///
-/// The signals are the train-phase reward (reward B) and are empty when `train_affect` is
-/// false: pleasure for a new best distance (the fractional improvement), pleasure 1.0 on first
-/// contact, pleasure for a new best height (Lift; gain over the lift height, capped at 1) and
-/// pain 1.0 on Dropped or KnockedOff. A repeat of a level already reached pays nothing.
+/// Folds one sample, counting elapsed bursts from `seq`; settle bursts count toward neither hold nor cap.
+/// Rewards (only with `train_affect`): Pleasure for new best distance, first contact, new best height; Pain 1.0 on Dropped or KnockedOff.
 pub fn observe_grasp_sample(
     open: &OpenGraspAttempt,
     sample: &GraspSample,
@@ -790,10 +770,8 @@ pub fn grasp_phase_metrics(phase: &GraspPhaseReport) -> BTreeMap<String, f64> {
     metrics
 }
 
-/// Scorecard for one grasp phase. Train and test share dataset identity so a protocol
-/// evaluation can compare them.
-/// Pass verdict of one grasp phase. `None` unless `is_test_phase`, a `request` is given and
-/// enough attempts ran (see [`Verdict::evaluate`](crate::contracts::Verdict::evaluate)).
+/// Verdict of one grasp phase; `None` unless `is_test_phase`, a `request` and enough attempts
+/// ([`Verdict::evaluate`](crate::contracts::Verdict::evaluate)).
 pub fn grasp_phase_verdict(
     phase: &GraspPhaseReport,
     is_test_phase: bool,
@@ -851,11 +829,7 @@ pub fn grasp_phase_scorecard(
     }
 }
 
-/// Run the train phase, then the test phase.
-///
-/// `coach` advances one burst and, during training only, sends pain or pleasure. The test
-/// phase steps only. Each attempt emits one progress event and each phase one aggregate
-/// metric update.
+/// Runs train then test; `coach` advances one burst and rewards only in training.
 pub fn run_grasp_hold(
     config: &GraspHoldConfig,
     probe: &mut dyn GraspProbe,
@@ -931,10 +905,7 @@ pub fn run_grasp_phase(
     run_grasp_phase_from(run, &ResumeFrom::default(), probe, coach, events, cancel, data).map(|(report, _)| report)
 }
 
-/// Run one phase from `resume.first_index` (the seeds before it ran in earlier segments).
-///
-/// Returns the report of the attempts run in this segment and the [`ResumeExport`] for the next
-/// one, as `run_reach_phase_from` does.
+/// Runs one phase from `resume.first_index`, returning this segment's report and the next [`ResumeExport`].
 pub fn run_grasp_phase_from(
     run: &GraspPhaseRun<'_>,
     resume: &ResumeFrom,
@@ -1205,11 +1176,7 @@ impl AttemptRules for GraspRules<'_, '_> {
     }
 }
 
-/// HTTP client for a grasp session on a controller control server.
-///
-/// Placement uses `begin_reach_attempt` with `placement: "free_on_support"`. Each poll takes
-/// the fence flag and terminal from `poll_reach_outcome` (the first grasping body is the
-/// watched body) and the readings from one `measure` call.
+/// HTTP client for a grasp session: places with `free_on_support`, polls fence and terminal, reads one `measure`.
 pub struct HttpGraspProbe {
     control: HttpControl,
     object_body: String,

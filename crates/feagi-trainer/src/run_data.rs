@@ -1,17 +1,5 @@
-//! Run data sink: the dataset every Trainer run can produce.
-//!
-//! A run writes **declared tables** of per-step or per-sample values, plus an **event log**,
-//! through a [`RunDataSink`]. A host turns that into files, a manifest and a data dictionary.
-//!
-//! # Contract
-//!
-//! - A table is declared (name, description, ordered columns with optional units) before its
-//!   first row. Declaring the same name again with identical columns is a no-op.
-//! - A row carries one [`RunDataValue`] per declared column, in declaration order.
-//! - An event carries a time stamp ([`EventTime`], every part optional), a `kind` and a
-//!   `label`. Event kinds and labels are data chosen by whoever produces them. The sink adds
-//!   no meaning to them and does not validate or interpret them.
-//! - The sink never fails a run: a sink that cannot store a value records the problem itself.
+//! Run data: declared tables and an event log through a [`RunDataSink`]. Declare before rows; one value per column, in order.
+//! The sink never fails a run.
 
 /// One column of a table.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,9 +130,7 @@ pub struct RecordedEvent {
     pub label: String,
 }
 
-/// In-memory sink for tests and small hosts. A row whose length differs from its declaration,
-/// a row for an undeclared table and a conflicting re-declaration are recorded in
-/// [`errors`](Self::errors) and never panic.
+/// In-memory sink; bad rows and conflicting declarations go to [`errors`](Self::errors), never panic.
 #[derive(Debug, Default, Clone)]
 pub struct RecordingRunDataSink {
     /// Declared tables, in declaration order.

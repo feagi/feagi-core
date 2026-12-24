@@ -1,6 +1,4 @@
-//! Removing one axon bundle. The synapses are cut out of every array, the slots are freed, and the bundle leaves the lists of its two
-//! areas. The destination's input slots are laid out again and the source's outgoing connections counted again. These are the functions
-//! that removing an area uses. `bundle_removal_tests` compares a brain after a removal with one that was made without the bundle
+//! Removes one axon bundle: cuts synapses, frees slots, unlists it, redoes input slots and output counts. Checked by `bundle_removal_tests`.
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;

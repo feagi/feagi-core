@@ -1,11 +1,5 @@
-//! The leak of areas that is not just a fixed share: a constant leak, a leak that modulators change, and a leak that tunes itself
-//!
-//! Such an area leaks in phase 6, where its inputs are added up, and not at the end of the neuron step in phase 2. A homeostat
-//! there already knows if its neuron fired in this burst. Modulators of the leak act with their signals of the burst before, as
-//! all others do, which is one burst later than in the previous engine. Every neuron leaks exactly once per burst, in the one
-//! phase or in the other
-//!
-//! Nothing here runs per area and burst. What an area needs is written when it is edited, and the rest is worked out by each neuron
+//! Constant, modulated and self-tuning leak. Such areas leak in phase 6 instead of phase 2, still exactly once per neuron and burst.
+//! Leak modulators act with the previous burst's signals, one burst later than in the previous engine.
 
 use super::allocator::CorticalAreaDetails;
 use super::connectome::RayonConnectome;
@@ -74,10 +68,8 @@ impl RayonLeakRegulation {
         self.bursts += 1;
     }
 
-    /// Leaks one neuron of an area with the regulation `index`. Its homeostat first takes in whether the neuron fired. `modulation`
-    /// is what the modulators of the area make of it in this burst
-    ///
-    /// Must be called exactly once per neuron and burst, and not for the same neuron in parallel
+    /// Leaks one neuron with regulation `index`; its homeostat first takes in whether it fired.
+    /// Must be called exactly once per neuron and burst, and not for the same neuron in parallel.
     pub(super) fn leak<Q: QuantizedUnsignedIntegerUnwrappedTrait, P: QuantizedDecimalUnwrappedTrait>(
         &self,
         index: LeakRegulationIndex<Q>,
@@ -125,10 +117,8 @@ fn regulation_of(base_leak: f32, constant_leak: f32, homeostat: Option<LeakHomeo
     LeakRegulation::new(base_leak, constant_leak, homeostat)
 }
 
-/// Makes the table of areas again from what was set, and tells every area where it leaks. What a homeostat measured stays if its
-/// settings stay. If only the leak coefficient of the area changed, the leak of its neurons starts again from the new one
-///
-/// Everything was checked when it was set, so this cannot fail
+/// Rebuilds the area table and tells every area where it leaks; cannot fail. Homeostat state stays if its settings stay.
+/// If only an area's leak coefficient changed, its neurons' leak restarts from the new one.
 fn rebuild<FIQ: FeagiIndexQuantization>(data: &mut RayonConnectome<FIQ>, areas: &[Option<CorticalAreaDetails<FIQ>>]) {
     let RayonConnectome { leak_regulation, table_cortical, cortical_model_data, .. } = data;
     let old_areas = std::mem::take(&mut leak_regulation.areas);

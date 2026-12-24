@@ -1,9 +1,4 @@
-//! Class-id encoding for single-layer (`W×H×1`) class maps.
-//!
-//! Object segmentation input, object segmentation output, and classifier
-//! detection twins carry one voxel per pixel. The class is the potential:
-//! `(class_id + 1) / class_count`, always in `(0, 1]`. Zero means unlabeled,
-//! so the Misc codec's `[-1, 1]` range and near-zero cutoff both hold.
+//! Class ids in `W×H×1` maps: potential `(class_id + 1) / class_count` in `(0, 1]`; 0 is unlabeled.
 
 use crate::error::TrainerError;
 
@@ -20,9 +15,7 @@ pub fn encode_class_potential(class_id: u32, class_count: u32) -> Result<f32, Tr
     Ok((class_id + 1) as f32 / class_count as f32)
 }
 
-/// Class id carried by `potential`, or `None` when it names no class.
-///
-/// Rounds to the nearest class so values that picked up float error still decode.
+/// The class id of `potential`, rounded to the nearest, or `None`.
 pub fn decode_class_potential(potential: f32, class_count: u32) -> Option<u32> {
     if class_count == 0 || class_count > MAX_CLASS_COUNT || !potential.is_finite() {
         return None;

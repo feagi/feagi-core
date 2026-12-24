@@ -1,7 +1,4 @@
-//! WFDB format codec (header, format 16/212 signal files, MIT annotations).
-//!
-//! This is a *format* reader, not a MIT-BIH-specific adapter. Any WFDB archive whose
-//! signals and annotations are fully mapped by [`TimeSeriesPackageConfig`] can be ingested.
+//! WFDB format reader (header, 16/212 signals, MIT annotations) for any archive mapped by [`TimeSeriesPackageConfig`].
 
 use std::collections::BTreeMap;
 use std::fs;

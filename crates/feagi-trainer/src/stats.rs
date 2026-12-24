@@ -1,16 +1,4 @@
-//! Multi-seed repeat aggregation — publication-credible scoring over N independent rollouts.
-//!
-//! A single rollout yields point-estimate metrics. Because the connectome is pinned and the
-//! FEAGI runtime is deterministic by construction (ADR-003), the only honest way to obtain a
-//! distribution is to vary the *sample ordering*: reward-modulated plasticity makes the learning
-//! trajectory order-dependent, so re-planning the sampler order with a derived seed and re-running
-//! the full train+eval produces genuinely different final brains and therefore a spread of
-//! scores. This module turns those per-repeat metric maps into per-metric
-//! [`MetricStat`](crate::contracts::MetricStat)s (mean / sample stddev / Student's-t confidence
-//! interval).
-//!
-//! Everything here is pure and deterministic: given the same per-repeat inputs and confidence
-//! level it returns the same statistics, with no I/O and no wall-clock reads.
+//! Statistics over N repeats that vary sample order by seed: mean, sample stddev and Student t interval; pure.
 
 use std::collections::BTreeMap;
 
@@ -20,11 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::contracts::MetricStat;
 use crate::error::TrainerError;
 
-/// Configuration for an N-seed repeated run.
-///
-/// `repeats` is the number of independent rollouts (the `N`); `confidence_level` is the
-/// two-sided interval coverage (e.g. `0.95`). Both are supplied by the caller (resolved from run
-/// configuration) rather than defaulted in logic, so no credibility-bearing value is hardcoded.
+/// `repeats` rollouts and two-sided `confidence_level`, both from the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RepeatConfig {
     /// Number of independent repeats; must be `>= 1`.
@@ -34,11 +18,7 @@ pub struct RepeatConfig {
 }
 
 impl RepeatConfig {
-    /// Validates the configuration, returning an explicit error rather than coercing.
-    ///
-    /// # Errors
-    /// [`TrainerError::Config`] when `repeats == 0` or `confidence_level` is not a finite value
-    /// strictly inside `(0, 1)`.
+    /// Returns [`TrainerError::Config`] if `repeats == 0` or `confidence_level` is not strictly inside `(0, 1)`.
     pub fn validate(&self) -> Result<(), TrainerError> {
         if self.repeats == 0 {
             return Err(TrainerError::Config("RepeatConfig.repeats must be >= 1".to_string()));
@@ -60,26 +40,13 @@ pub struct RepeatedRolloutOutcome {
     pub metric_stats: BTreeMap<String, MetricStat>,
 }
 
-/// Derives the seed for repeat index `r` from the run's base seed.
-///
-/// Repeats walk consecutive seeds (`base`, `base + 1`, …) so the whole sweep is reproducible
-/// from the single base seed recorded in the run spec (plan Section 9). Uses wrapping addition so
-/// a base near `u64::MAX` cannot panic.
+/// The seed of repeat `r`: `base_seed + r`, wrapping.
 pub fn repeat_seed(base_seed: u64, repeat_index: u32) -> u64 {
     base_seed.wrapping_add(repeat_index as u64)
 }
 
-/// Runs `config.repeats` independent rollouts via `run_once` and aggregates their metrics.
-///
-/// `run_once(seed)` must execute one full train+eval rollout against a freshly-reset brain
-/// (the caller is responsible for restoring the pinned connectome between repeats) using `seed`
-/// to plan the sampler order, and return that rollout's metric map. This indirection keeps the
-/// orchestrator transport-agnostic: it works identically over the deterministic stub and a live
-/// remote runtime.
-///
-/// # Errors
-/// Propagates the first error from `config.validate()` or any `run_once` call, and any
-/// aggregation error (see [`aggregate_metric_stats`]).
+/// Runs `run_once(seed)` per repeat and aggregates; `run_once` MUST start from a fresh brain.
+/// Returns the first config, run or [`aggregate_metric_stats`] error.
 pub fn run_repeated<F>(config: &RepeatConfig, base_seed: u64, mut run_once: F) -> Result<RepeatedRolloutOutcome, TrainerError>
 where
     F: FnMut(u64) -> Result<BTreeMap<String, f64>, TrainerError>,
@@ -102,17 +69,8 @@ where
     })
 }
 
-/// Aggregates per-repeat metric maps into per-metric [`MetricStat`]s.
-///
-/// Every repeat must report the **same** metric keys (a differing key set is a programming error,
-/// not a recoverable condition) and every value must be finite. For `n == 1` the standard
-/// deviation is `0.0` and the confidence interval collapses to the point estimate (a single
-/// sample carries no spread). For `n > 1` the interval is `mean ± t * stddev / sqrt(n)` with the
-/// Student's-t critical value at `df = n - 1`.
-///
-/// # Errors
-/// [`TrainerError::Evaluation`] on empty input, a metric-key mismatch across repeats, or a
-/// non-finite metric value; [`TrainerError::Config`] on an invalid `confidence_level`.
+/// Per-metric [`MetricStat`]s; all repeats need the same finite metrics, `n == 1` collapses to the point.
+/// [`TrainerError::Evaluation`] for empty, mismatched or non-finite input, [`TrainerError::Config`] for a bad confidence level.
 pub fn aggregate_metric_stats(per_repeat: &[BTreeMap<String, f64>], confidence_level: f64) -> Result<BTreeMap<String, MetricStat>, TrainerError> {
     validate_confidence_level(confidence_level)?;
 

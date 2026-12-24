@@ -4,9 +4,7 @@
 /// Bursts per word of a spike train
 pub const BURSTS_PER_WORD: u32 = u32::BITS;
 
-/// The last bursts of one neuron: bit 0 of the first word is the burst that ran last, bit 31 the burst 31
-/// before it, and bit 0 of the next word the one before that. Bursts further back than its words reach
-/// count as silent
+/// The last bursts of one neuron: bit 0 of word 0 is the last burst, bit 0 of word 1 is 32 bursts before it. Further back counts as silent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpikeTrain<'a> {
     words: &'a [u32],

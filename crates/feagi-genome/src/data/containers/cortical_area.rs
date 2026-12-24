@@ -73,9 +73,8 @@ where
         self.leak
     }
 
-    /// The area that plays back what a memory area saw in this one: with the settings and the layout of this area, named
-    /// `<name of this area>_twin` (spaces as `_`), to its right with a gap of a quarter of its width, in the same region, or in
-    /// that of the memory area if this one is in the root region. None for an area without voxels
+    /// The twin that replays what a memory area saw here: same settings and layout, named `<name>_twin`, a quarter width to the right.
+    /// None for an area without voxels.
     pub(crate) fn new_replay_twin(
         &self,
         root_region: BrainRegionID,

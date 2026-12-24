@@ -1,13 +1,5 @@
-//! Learning freeze for brain-only evaluation phases.
-//!
-//! FEAGI keeps learning-freeze switches as brain-instance runtime state (never in the genome):
-//! `PUT /v1/cortical_mapping/plasticity_frozen` per mapping, `PUT /v1/cortical_area/learning_frozen`
-//! per memory area, and `GET /v1/connectome/learning_frozen` for every switch that is on.
-//! [`LearningFreeze`] reads the prior switches, freezes every plastic mapping and, unless the
-//! scope is [`LearningFreezeScope::MappingsOnly`], every memory area, and on
-//! [`PlasticityControl::restore`] (or drop) switches back exactly what it froze, so
-//! a switch that was already on before the phase stays on. No rule or genome is rewritten, and
-//! learned weights and memory neurons are kept.
+//! Freezes plastic mappings and memory areas (runtime switches, not genome) for brain-only phases.
+//! [`PlasticityControl::restore`] or drop unfreezes only what it froze; learning is kept.
 
 use std::collections::BTreeSet;
 
@@ -25,10 +17,7 @@ pub trait PlasticityControl {
     fn restore(&mut self) -> Result<(), TrainerError>;
 }
 
-/// Which learning switches a freeze turns off.
-///
-/// `All` is the existing evaluation freeze: every plastic mapping and every memory area.
-/// `MappingsOnly` freezes plastic mappings and leaves memory areas learning.
+/// `All` freezes every plastic mapping and memory area; `MappingsOnly` leaves memory areas learning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LearningFreezeScope {

@@ -320,9 +320,8 @@ async fn burst_loop<FIQ, VIS, Engine>(
     }
 }
 
-/// Tells the engine how long a burst scheduled at `burst_frequency` may take, when that differs from the rate it
-/// was last told or when `always`. Goes straight to the engine, as it is the loop's own schedule and not an edit
-/// that should pause. The rate is only remembered once the engine answered without an error
+/// Tells the engine the burst time budget when the rate changed or `always`, without pausing it.
+/// The rate is remembered only after the engine answered without error.
 async fn tell_time_budget<FIQ, VIS, Engine>(engine: &mut Engine, burst_frequency: TargetFrequency, told_rate: &mut Option<TargetFrequency>, always: bool)
 where
     FIQ: FeagiIndexQuantization,

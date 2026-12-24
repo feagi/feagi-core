@@ -1,14 +1,5 @@
-//! Tabular CSV adapter — maps delimited numeric rows into class-labeled `IRSample`s.
-//!
-//! Scope: simple comma-separated values with one header row, numeric feature columns, and a
-//! string/numeric label column resolved against an explicit class-label list. Quoted/escaped
-//! CSV fields are out of scope for this slice (they would be a future enhancement); rows with
-//! the wrong column count, unparseable features, or unknown labels are explicit errors — the
-//! adapter never silently drops or coerces data.
-//!
-//! All configuration is explicit (no inferred defaults), satisfying the no-fallback rule.
-//! `class_keep_percents` keeps the first `floor(count * percent / 100)` rows per class.
-//! Empty keeps every row; omitted labels keep 100%. Preview row counts stay unfiltered.
+//! CSV adapter (one header, numeric features, no quoting); bad rows and unknown labels are errors, nothing inferred.
+//! `class_keep_percents` keeps the first `floor(count * percent / 100)` rows per class (omitted 100%); previews unfiltered.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -65,10 +56,7 @@ impl TabularCsvAdapter {
         Self { config }
     }
 
-    /// Non-cryptographic, deterministic 64-bit content fingerprint (local-use only).
-    ///
-    /// Uses the standard library's fixed-key hasher so the value is stable across runs and
-    /// platforms. A cryptographic content hash can replace this without a contract change.
+    /// Non-cryptographic 64-bit content fingerprint, stable across runs and platforms; local use only.
     fn fingerprint(bytes: &[u8]) -> String {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hasher);

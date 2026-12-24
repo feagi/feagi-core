@@ -1,6 +1,4 @@
-//! The old interface answered a refused request with `{"code", "message"}` and a status per kind of refusal. Where
-//! the error holds data, callers act on it, so it follows as `error_data`. The fields of that data are written in the
-//! order of their names, so where a type declares another order, it is listed here again
+//! The old refusal replies: `{"code", "message", "error_data"}` with a status per kind; `error_data` fields in name order.
 
 use std::io::Write;
 

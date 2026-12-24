@@ -1,8 +1,5 @@
 #![cfg(feature = "std")]
-//! Creating, moving, resizing and deleting cortical areas through the genome manager, with a real burst engine behind it. After each call
-//! the lists of areas and mappings, the regions and the places in the visualization are those the engine has, and a refused call changes
-//! nothing and leaves the engine bursting. A core area can't be named here: the text of its ID is refused when a request is read, which
-//! the unit tests of the designer cover as `CoreAreaNotDeletable` and `CoreAreaNotResizable`
+//! Area create, move, resize and delete through the genome manager with a real engine; refused calls change nothing.
 
 mod common;
 

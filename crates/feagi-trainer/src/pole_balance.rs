@@ -1,11 +1,5 @@
-//! Pole-balance co-agent loop.
-//!
-//! The embodiment controller owns the cart and the pole. This module homes
-//! nothing itself: it asks the controller to begin an attempt, writes the
-//! upright goal into the goal area through the caller, and scores how long
-//! the pole stays within the tilt limit. An attempt ends when the tilt
-//! exceeds that limit, the attempt cap is reached, or death or a misc reset
-//! fires. The phase score is the mean share of the cap spent upright.
+//! Pole-balance loop: asks the controller for attempts and scores time within the tilt limit.
+//! The phase score is the mean share of the cap spent upright.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -264,9 +258,7 @@ fn median_u32(values: &[u32]) -> f64 {
     }
 }
 
-/// Named metrics for one finished phase.
-///
-/// `success_rate` is the mean share of the attempt cap spent upright.
+/// Named metrics of one finished phase; `success_rate` is the mean share of the cap spent upright.
 pub fn pole_phase_metrics(phase: &PolePhaseReport) -> BTreeMap<String, f64> {
     let mut metrics = BTreeMap::new();
     metrics.insert("success_rate".to_string(), phase.success_rate);
@@ -376,13 +368,8 @@ pub fn run_pole_phase(
     run_pole_phase_from(run, &ResumeFrom::default(), probe, present_goal, events, cancel, data).map(|(report, _)| report)
 }
 
-/// Run one phase from `resume.first_index` (the seeds before it ran in earlier segments).
-///
-/// Returns the report of the attempts run in this segment and the [`ResumeExport`] for the next
-/// one: `units_done` counts attempts across segments and `partial` is set when a skip ended the
-/// segment early. The engine is stateless per seed, so the export carries no engine state;
-/// attempt indices, progress counts and the data rows continue from `first_index`. Merge the
-/// segments' attempts with `from_attempts` for the whole-phase report.
+/// Runs one phase from `resume.first_index`; returns this segment's report and export (`partial` if skipped early).
+/// Merge segments with `from_attempts`.
 pub fn run_pole_phase_from(
     run: &PolePhaseRun<'_>,
     resume: &ResumeFrom,

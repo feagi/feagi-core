@@ -1,6 +1,4 @@
-//! Removing one axon bundle. A brain after a removal is the brain of one that was made without the bundle: every area with the same
-//! charges, neuron values, flags, number of inputs and outputs, every other bundle with the same synapses and weights, and the same fires
-//! in the bursts that follow. The helpers are those of the tests of removing an area
+//! Axon bundle removal tests: a brain after removal must behave and hold the same as one made without the bundle.
 
 use super::area_removal_tests::{
     compare_runs, id, refusals, some_fire_everywhere, Brain, Bundle, Kind, RemoveError, Refusals, FREE_SOURCE, GAIN_FROM, GAIN_TO,

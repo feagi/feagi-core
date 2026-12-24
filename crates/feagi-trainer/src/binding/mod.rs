@@ -1,26 +1,5 @@
-//! FEAGI binding layer — the runtime abstraction and the encoder/decoder/reward axes.
-//!
-//! This module is the seam between the Trainer and a live FEAGI runtime. It is deliberately
-//! decoupled from any concrete neuron-data representation: [`runtime::FeagiRuntime`] exchanges
-//! associated `SensoryFrame`/`MotorFrame` types, and the encoder/decoder plugins are generic
-//! over those frames. That insulation lets the binding survive the in-flight NPU/quantization
-//! refactor (which changes the concrete neuron-voxel types) without touching this contract.
-//!
-//! The encoder/decoder plugins are **selectors** over FEAGI's native coders (ADR-002,
-//! Appendix B.1) — they configure and record a coder choice; they implement no spike-coding
-//! math. The reward axis maps correctness/outcome onto FEAGI's native affect channels
-//! (Pain/Pleasure/Fear/Hope) and is a first-class versioned axis (Appendix D.2).
-//!
-//! This slice (3b-1) provides the abstraction, the encoding-scheme registry (Appendix E),
-//! and a concrete `RewardPolicy`. The concrete coder-backed selectors and the
-//! `FeagiRuntime` implementations (remote/embedded) land alongside the pinned connectome.
-//!
-//! PARKED submodules (ADR-014/ADR-015): `environment` (the `Environment`/`StepOutcome` seam),
-//! the env-sourced `reward::{EnvironmentRewardPolicy, SurvivalReward}`, and the env-driving use
-//! of `motor_decoder`/`encoder::ObservationEncoder` belonged to the superseded "Topology C —
-//! Trainer drives the sim" model. The live embodied path is the parallel co-agent model
-//! (controller owns physics; Trainer injects training signals on disjoint cortical I/O). These
-//! items are retained for a possible trainer-owned, no-controller sim path only.
+//! Trainer-to-FEAGI seam: [`runtime::FeagiRuntime`], encoder and decoder selectors over FEAGI coders, and the reward axis.
+//! `environment`, env rewards and observation encoding are PARKED (ADR-014/015).
 
 pub mod class_decoder;
 pub mod class_potential;

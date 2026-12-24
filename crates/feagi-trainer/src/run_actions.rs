@@ -1,8 +1,4 @@
-//! Scheduled actions: timed changes to the running brain that any run can carry.
-//!
-//! A [`ScheduledEvent`] names an action and the time it is applied. The runner decides what
-//! "time" is measured from; the caller supplies an [`ApplyEvent`] callback that performs the
-//! action, so this module holds no transport and no task logic.
+//! Scheduled actions: timed brain changes applied by the caller's [`ApplyEvent`]; no transport or task logic.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,10 +18,7 @@ pub enum ScheduledAction {
     },
     /// Set one parameter of an area.
     SetAreaParameter { area: String, key: String, value: serde_json::Value },
-    /// Force-fire `voxels` of an area on every FEAGI burst for `bursts` bursts, or for `seconds`
-    /// of wall-clock time converted with the burst interval. Exactly one of the two is given.
-    /// Nothing is stored, so there is nothing to restore; a hold in progress is stopped when the
-    /// next attempt starts ([`ScheduledAction::AttemptStart`]) and when the phase ends.
+    /// Force-fire `voxels` for `bursts` bursts or `seconds` (exactly one); a hold stops at the next attempt start and phase end.
     StimulateArea {
         area: String,
         voxels: Vec<[u32; 3]>,
@@ -38,9 +31,7 @@ pub enum ScheduledAction {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         hold: bool,
     },
-    /// A timed push on the body, sized as a fraction of its weight. Only the balance-on-feet
-    /// runner applies it (it measures the body); every other applier rejects it. The N or N*m
-    /// used is computed at run time from the model and written to the run's event log.
+    /// A timed push as a fraction of body weight; only the balance-on-feet runner applies it, others reject it.
     BodyPush {
         /// Push as a force or as a torque about the body's horizontal axes.
         kind: BodyPushKind,
@@ -54,10 +45,7 @@ pub enum ScheduledAction {
         #[serde(alias = "durationS")]
         duration_s: f64,
     },
-    /// A sinusoidal push on the body for `cycles` whole cycles at `frequency_hz`, with a one-cycle
-    /// ramp in and out, sized like [`ScheduledAction::BodyPush`]. Only the balance-on-feet runner
-    /// applies it (the controller computes the wave per physics step); every other applier rejects
-    /// it. Each segment writes a row to the `vibration` table.
+    /// A sinusoidal push of `cycles` whole cycles with one-cycle ramps; only the balance-on-feet runner applies it.
     BodyVibration {
         /// Drive as a force or as a torque about the body's horizontal axes.
         kind: BodyPushKind,
@@ -114,10 +102,7 @@ impl BodyPushAxis {
     }
 }
 
-/// World-frame `(torque, force)` of a [`ScheduledAction::BodyPush`] and the magnitude in N or
-/// N*m. `mass_kg` is the whole-body mass, `gravity` the gravity magnitude, `height_m` the
-/// torso's reset height. A force pushes toward the axis; a torque tips the top toward it
-/// (`up x direction`, z up).
+/// World-frame `(torque, force)` and magnitude (N or N*m) of a body push. A force pushes toward the axis, a torque tips toward it (z up).
 pub fn body_push_wrench(
     kind: BodyPushKind,
     axis: BodyPushAxis,

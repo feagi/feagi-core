@@ -1,12 +1,4 @@
-//! The 7 to 8 step of the genome migrator: the genome of the old FEAGI at schema 7 becomes a
-//! genome of the new core, built with `GenomeBuilder`, with a report of what converted and what
-//! was skipped and why.
-//!
-//! Only what the new core supports today converts. A skipped part never stops the conversion;
-//! the original file stays untouched and is converted again as the core grows. Adding a feature
-//! later means one new arm in `areas.rs` or `rules.rs`, and one skip reason removed.
-//!
-//! Everything here needs the feature `legacy-genomes`, which brings in the old crates.
+//! The 7 to 8 genome migration with a report; unsupported parts are skipped and the original is untouched. Needs `legacy-genomes`.
 
 #![cfg(feature = "legacy-genomes")]
 
@@ -817,9 +809,7 @@ struct InputOutcome {
     twin_refused: bool,
 }
 
-/// A connection that the old core reads as a memory rule, or that touches a memory area. None for
-/// every other connection. The three feeding rules make an input, the replay rules to a twin make
-/// its link, everything else around a memory area does nothing in the old core or is not here yet
+/// A connection the old core reads as a memory rule or that touches a memory area, else None.
 #[allow(clippy::too_many_arguments)]
 fn memory_connection(
     plan: &MemoryPlan,

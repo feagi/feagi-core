@@ -1,13 +1,5 @@
-//! One audio-imitation run: held-out clips, two arms, body sound in and out.
-//!
-//! Phase lengths are whole bursts from [`seconds_to_whole_bursts`](crate::attempt_loop::seconds_to_whole_bursts).
-//! The target phase queues PCM on the body's world-sound input. The attempt phase reads the
-//! body's output clip since a mark and scores it with [`score_spectral_sequence`](crate::metrics::score_spectral_sequence).
-//! The frozen arm uses [`LearningFreezeScope::MappingsOnly`].
-//!
-//! A second sensory source whose frame count rises during the run stops the run. The burst
-//! engine exposes those counts per source, not per cortical area, so any second source counts.
-//! When the body cannot read the counts, the report records that gap and the run continues.
+//! One audio-imitation run over held-out clips and two arms (frozen: `MappingsOnly`), scored spectrally.
+//! A second sensory source with rising frame counts stops the run; a body that can't report counts is noted.
 
 use std::path::Path;
 

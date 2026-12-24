@@ -452,9 +452,7 @@ fn kind_of(name: &str) -> ModulatorKind {
     }
 }
 
-/// The traces played through bursts: drivers are neurons that fire at the recorded bursts, and the target of the
-/// mapping holds what it received. The recorded burst `b` is burst `b + FIRST_DRIVER_BURST` here, since nothing can fire
-/// before it. In the bursts before, no driver fires, as in the first rows of every trace
+/// The golden traces bit for bit through real bursts; recorded burst `b` is burst `b + FIRST_DRIVER_BURST` here.
 #[test]
 fn the_golden_traces_come_out_bit_for_bit_through_real_bursts() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/modulators-golden-traces.json");

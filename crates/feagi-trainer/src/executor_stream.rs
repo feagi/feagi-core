@@ -1,8 +1,4 @@
-//! Sample-by-sample stream rollout (dual Misc IPU).
-//!
-//! Train streams Misc A + teacher Misc B and never collects the OPU. Infer drives A only
-//! and scores the Misc OPU at each hold end when a motor frame arrives; a silent OPU is a
-//! warning, not a failed run. The trainer does not inject Pain/Pleasure.
+//! Stream rollout on two Misc IPUs: train streams A and teacher B; infer drives A and scores each hold end (silence warns).
 
 use std::collections::BTreeMap;
 
@@ -63,14 +59,8 @@ where
     )
 }
 
-/// Same as [`run_stream_rollout_with_events`], continuing from `resume` ("pause and save, resume
-/// later").
-///
-/// Train mode resumes at sample `first_index` (a whole number of batches); infer mode at hold
-/// `first_index` (the ticks after the previous hold end are replayed). With
-/// `resume.boundary_stop` a skip is honoured only at the batch / hold boundary, so the segment
-/// never ends in the middle of one. Infer carries the earlier holds' predictions in the engine
-/// state, so a split run scores like an unsplit one.
+/// [`run_stream_rollout_with_events`] from `resume`: train at sample `first_index` (whole batches), infer at hold `first_index`.
+/// `boundary_stop` skips only at batch or hold ends; split runs score like unsplit.
 #[allow(clippy::too_many_arguments)]
 pub fn run_stream_rollout_with_events_from<R, E, D, RP, M>(
     run_id: &RunId,

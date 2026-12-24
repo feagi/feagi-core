@@ -1,14 +1,4 @@
-//! Genome changes during a run, written to the run's event log.
-//!
-//! FEAGI keeps a change ledger of every structural genome change. [`GenomeChangeSink`] wraps a
-//! [`RunDataSink`]: when a row of the watched table (the attempts table) arrives, it asks a
-//! [`GenomeChangeSource`] for the changes recorded since the last look and writes one
-//! `genome_change` event per change, tagged with the episode (attempt) number of that row. A
-//! change is therefore tied to the attempt during which, or just before which, it was seen.
-//!
-//! The source is a trait so the host supplies the transport (this crate has no REST client).
-//! A source that fails is logged once in [`GenomeChangeSink::failure`] and then ignored: the
-//! run never fails over this.
+//! Writes FEAGI's genome change ledger to the run event log, tagged with the attempt. A failing source is logged once, never fails the run.
 
 use crate::run_data::{EventTime, RunDataSink, RunDataValue, TableSpec};
 use serde_json::Value;

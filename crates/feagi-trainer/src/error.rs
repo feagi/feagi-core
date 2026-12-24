@@ -1,8 +1,4 @@
-//! Error type shared across the FEAGI Trainer engine layers.
-//!
-//! Errors are structured and explicit (no silent coercion, no fallbacks). Foreign error
-//! types are converted to owned messages at the boundary so the public API does not leak
-//! third-party types — this keeps the surface stable and Rust/RTOS-migration friendly.
+//! Structured Trainer error; foreign errors become owned messages so no third-party types leak.
 
 use thiserror::Error;
 
@@ -38,9 +34,7 @@ pub enum TrainerError {
     #[error("runtime error: {0}")]
     Runtime(String),
 
-    /// A call failed in a way that may succeed when repeated: the peer reported a retryable
-    /// error, or its connection dropped before any response byte (a restart). A caller with a
-    /// recovery budget discards the work in flight and tries again; with none, it fails.
+    /// May succeed if repeated (retryable peer error or connection dropped before any response): retry within a budget, else fail.
     #[error("transient error: {0}")]
     Transient(String),
 

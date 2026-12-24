@@ -1,15 +1,5 @@
-//! One row per applied body vibration segment: how strongly the body swayed at the drive
-//! frequency (gain and phase lag), the same measure over a quiet stretch just before it, and
-//! whether the body stayed up.
-//!
-//! A segment is a `body_vibration` event: a sinusoidal wrench the controller computes from sim
-//! time at every physics step, with a one-cycle ramp in and out. The sway is the lean projected
-//! on the drive direction (the shared [`PushDir`] projection, in degrees). Its amplitude and
-//! phase at the drive frequency come from a single-bin DFT over WHOLE drive cycles after a
-//! settle of [`SETTLE_CYCLES`] cycles and before the ramp-out, so neither ramp leaks into the
-//! bin. The floor is the same bin over a window of the same length ending where the segment
-//! starts, so gain and floor have the same resolution. The tracker is generic: it knows
-//! directions and frequencies, not bodies.
+//! One row per vibration segment: sway gain and phase lag at the drive frequency (whole cycles after [`SETTLE_CYCLES`]),
+//! the same for a quiet stretch before (the floor), and whether it stayed up.
 
 use crate::push_tracker::{Lean, PushDir};
 use crate::run_data::{ColumnSpec, RunDataValue, TableSpec};
@@ -333,9 +323,8 @@ impl VibrationTracker {
     }
 }
 
-/// Single-bin DFT at `frequency_hz` of the samples with `w0 <= t < w1`, phase measured against
-/// `sin(2 pi f (t - t_ref))`. `None` when the window is not fully and evenly sampled (fewer than
-/// four samples per cycle, or a gap of more than one and a half sample spacings at either end).
+/// Single-bin DFT at `frequency_hz` over `w0 <= t < w1`, phase against `sin(2 pi f (t - t_ref))`.
+/// `None` unless fully and evenly sampled.
 fn bin(signals: &[(f64, f64)], frequency_hz: f64, t_ref: f64, w0: f64, w1: f64) -> Option<Bin> {
     if w1 <= w0 {
         return None;
