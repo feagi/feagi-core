@@ -68,6 +68,7 @@ pub trait PotentialLoops: QuantizedDecimalUnwrappedTrait {
 
 impl PotentialLoops for f16 {}
 impl PotentialLoops for bf16 {}
+#[cfg(not(esp_32_s3_vector_instructions))]
 impl PotentialLoops for f32 {}
 
 /// What every version of a loop has to give, bit for bit. Only which bits a NaN has and the sign of a 0 are left open

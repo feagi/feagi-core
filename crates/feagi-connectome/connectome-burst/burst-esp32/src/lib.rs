@@ -1,6 +1,8 @@
 //! This library holds burst engine definitions for the family of ESP32 devices.
 
 #![cfg_attr(not(test), no_std)]
+// Rust has no stable way to write instructions of these chips
+#![cfg_attr(esp_32_s3_vector_instructions, feature(asm_experimental_arch))]
 
 // NOTE: Should NOT be exported by NPU
 /// The original ESP32 chip (Why Expressif, did you give this product the same name as the family???)

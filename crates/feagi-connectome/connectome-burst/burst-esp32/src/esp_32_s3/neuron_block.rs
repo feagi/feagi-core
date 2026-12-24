@@ -22,6 +22,16 @@ impl NeuronMask {
         }
     }
 
+    #[cfg(esp_32_s3_vector_instructions)]
+    pub(super) const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    #[cfg(esp_32_s3_vector_instructions)]
+    pub(super) const fn bits(self) -> u32 {
+        self.0
+    }
+
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -89,10 +99,14 @@ impl Not for NeuronMask {
     }
 }
 
-/// Where the lowest bit is that is set. `bits` must not be 0.
+/// Where the lowest bit is that is set. `bits` must not be 0. The chip has an instruction for it that Rust doesn't use there, so
+/// `trailing_zeros` takes about 25
 #[inline(always)]
 pub(super) fn lowest_bit(bits: u32) -> u32 {
     debug_assert!(bits != 0);
+    #[cfg(esp_32_s3_vector_instructions)]
+    return super::vector_instructions::lowest_bit(bits);
+    #[cfg(not(esp_32_s3_vector_instructions))]
     bits.trailing_zeros()
 }
 

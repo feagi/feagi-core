@@ -1,4 +1,5 @@
-//! The burst engine of the ESP32-S3. So far it has the rules of neurons and synapses
+//! The burst engine of the ESP32-S3. The program must switch on the units for decimals and vectors on its core (`CPENABLE`, bits
+//! 0 and 3). Nothing else there may use the vector unit, no interrupt either: its registers aren't saved, so numbers would go wrong
 
 pub mod neuron_block;
 pub mod neuron_model_dynamics;
@@ -6,3 +7,5 @@ pub mod potential_loops;
 pub mod seeded_random;
 pub mod spike_train;
 pub mod synapse_dynamics;
+#[cfg(esp_32_s3_vector_instructions)]
+mod vector_instructions;
