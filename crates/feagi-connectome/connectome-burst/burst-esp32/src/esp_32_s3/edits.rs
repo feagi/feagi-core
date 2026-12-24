@@ -277,6 +277,19 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditReset
     }
 }
 
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditAreaReset<FIQ>, S3Connectome<FIQ>> for S3ConnectomeAllocator {
+    async fn handle_edit(
+        &mut self,
+        edit: ConnectomeEditAreaReset<FIQ>,
+        data: &mut S3Connectome<FIQ>,
+    ) -> Result<ConnectomeEditResultantAreaReset<FIQ>, ConnectomeEditError<FIQ>> {
+        Err(match data.neurons.table_cortical.get(edit.area) {
+            Some(_) => ConnectomeEditError::GeneralEngineFailure("This engine can't put the neurons of an area to rest yet", false),
+            None => ConnectomeEditError::InvalidCorticalAreaIndex(edit.area),
+        })
+    }
+}
+
 fn does_not_learn<FIQ: FeagiIndexQuantization>(is_there: bool) -> ConnectomeEditError<FIQ> {
     if is_there {
         ConnectomeEditError::LearningTargetDoesNotLearn

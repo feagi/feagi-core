@@ -10,7 +10,7 @@ use super::on_computer::{S3ConnectomeFiller, S3FillingError};
 use super::saving::{S3ConnectomeMemory, S3NeuronModelMemory};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
-    AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties,
+    AxonBundleRemovalRefusal, ConnectomeEditAreaReset, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties,
     ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditHandler,
 };
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
@@ -1265,6 +1265,15 @@ fn a_refused_edit_says_why() {
     let another_model = edit(0, NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(of_power)));
     assert!(matches!(another_model, Err(ConnectomeEditError::MismatchedNeuronModel(index)) if index == area(0)));
     assert!(edit(0, of_legacy(plain)).is_ok());
+
+    let mut reset = |index| {
+        let edit = ConnectomeEditAreaReset { area: area(index) };
+        block_on_thread(engine.connectome_allocator.handle_edit(edit, &mut engine.connectome)).unwrap_err()
+    };
+    let error = reset(0);
+    assert!(matches!(error, ConnectomeEditError::GeneralEngineFailure(_, false)), "{error:?}");
+    assert!(error.to_string().contains("to rest yet"), "{error}");
+    assert!(matches!(reset(1), ConnectomeEditError::InvalidCorticalAreaIndex(index) if index == area(1)));
 }
 
 #[test]
