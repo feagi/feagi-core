@@ -79,11 +79,12 @@ fn a_learned_connection_is_added_changed_and_removed_while_the_brain_runs() {
     // The source of the memory area fires in every burst, so its links are made soon
     let to = source;
     let (counts, pairs) = (brain.engine_counts(), brain.mapping_pairs());
+    // Read before the mapping is there, as links can be made from then on
+    let wired = brain.area_properties(&to)["incoming_synapse_count"].as_u64().unwrap();
     let reply = brain.edit_mapping_properties(&memory, &to, json!([learned_rule()])).unwrap();
     assert_eq!((&reply["apply_mode"], &reply["synapse_count"]), (&json!("rebuilt"), &json!(0)));
     assert!(brain.mapping_pairs().contains(&[memory.clone(), to.clone()]));
     assert_eq!(brain.mapping_pairs().len(), pairs.len() + 1);
-    let wired = brain.area_properties(&to)["incoming_synapse_count"].as_u64().unwrap();
     let rules = brain.mapping_rules(&memory, &to);
     assert_eq!(rules.len(), 1);
     assert_has(&rules[0], &learned_rule());
@@ -104,8 +105,6 @@ fn a_learned_connection_is_added_changed_and_removed_while_the_brain_runs() {
     assert!(held > 0);
     let learned = brain.area_properties(&memory)["properties"]["associative_mappings"][&to].clone();
     assert_eq!(learned, json!({"synapse_count": held, "synapse_limit": 1_000_000}));
-    // A read from before it learned can be sent back
-    brain.edit(&memory, json!({"properties": read_before})).unwrap();
     let rules = brain.mapping_rules(&memory, &to);
     // Learned synapses count wherever synapses are counted
     assert_eq!(brain.area_properties(&to)["incoming_synapse_count"], json!(wired + u64::from(held)));

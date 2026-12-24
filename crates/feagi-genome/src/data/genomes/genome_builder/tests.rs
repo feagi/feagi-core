@@ -122,10 +122,21 @@ pub(crate) fn add_interconnect(
         .unwrap()
 }
 
+/// A brain saved while the totals were `u64` loads unchanged: postcard writes a whole number the same way at both widths
+#[test]
+fn counters_saved_with_wider_totals_load_unchanged() {
+    #[derive(Serialize)]
+    struct Before(u32, u32, u32, u32, u32, u32, u32, u64, u64, u64, u64);
+    let saved = postcard::to_allocvec(&Before(1, 2, 3, 4, 5, 6, 7, 8, 9, 300, u64::from(u32::MAX))).unwrap();
+    let counters: MemoryCounters = postcard::from_bytes(&saved).unwrap();
+    assert_eq!((counters.evicted, counters.no_room, counters.blocked, counters.matched), (8, 9, 300, u32::MAX));
+    assert_eq!(postcard::to_allocvec(&counters).unwrap(), saved);
+}
+
 /// Counters that are none of their defaults, which can only be made through what they save as
 pub(crate) fn counters_not_default() -> MemoryCounters {
     #[derive(Serialize)]
-    struct Mirror(u32, u32, u32, u32, u32, u32, u32, u64, u64, u64, u64);
+    struct Mirror(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
     let bytes = postcard::to_allocvec(&Mirror(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)).unwrap();
     let counters: MemoryCounters = postcard::from_bytes(&bytes).unwrap();
     assert_ne!(counters, MemoryCounters::default());
