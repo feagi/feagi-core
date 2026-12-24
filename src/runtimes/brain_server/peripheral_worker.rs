@@ -1,5 +1,6 @@
 //! Connects bodies to the brain: registration, sensor frames in, motor frames out, and agent stimulation. Never waits on another.
 
+use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
 use super::request_agents::{
     AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, ReadAllCapabilitiesFeagiRequestMessage,
@@ -14,7 +15,10 @@ use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::quantization::quantizable::QuantizedElementBase;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+    FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
+};
 use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
@@ -33,8 +37,9 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
 use feagi_basis::feagi_info;
 use feagi_basis::observability::component;
 use feagi_genome::basis::cortical_unit::{AreaCoding, Unit, UnitArea, UnitAreaRole};
+use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, CreationLimits,
+    is_above_burst_rate, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, CreationLimits,
     UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -42,13 +47,13 @@ use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, Zeno
 use feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
 };
-use feagi_pns::frames::{place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES, VOXEL_BYTES};
-use feagi_pns::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
-use feagi_pns::registration::{
+use feagi_agent_loop::frames::{place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES, VOXEL_BYTES};
+use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
+use feagi_agent_loop::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
     MAX_REGISTRATION_BYTES, MAX_VOXELS_OF_AGENT,
 };
-use feagi_pns::registry::{MAX_AGENTS, is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
+use feagi_agent_loop::registry::{MAX_AGENTS, is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
@@ -135,10 +140,47 @@ struct WaitingRegistration {
     request: AgentRegistrationRequest,
 }
 
+/// How many registrations over REST can wait to be kept. One is asked for at a time
+const KEEP_CAPACITY: usize = 1;
+
+/// A registration over REST to keep
+#[derive(Default)]
+pub(super) struct KeptRegistration(pub(super) Option<StoredAgent>);
+
+/// The registration can be read now
+#[derive(Default)]
+pub(super) struct Kept;
+
+impl Recyclable for KeptRegistration {
+    fn new_for_recycler() -> Self {
+        Self::default()
+    }
+}
+
+impl Recyclable for Kept {
+    fn new_for_recycler() -> Self {
+        Self
+    }
+}
+
+/// Has a registration kept, and waits until it is
+pub(super) type RegistrationKeeper = FeagiRequesterAlloc<KeptRegistration, Kept>;
+
 /// Where the questions of programs about the agents come in
 pub struct AgentQuestions {
+    /// None: nothing is registered except over the network
+    keeper: Option<FeagiResponderAlloc<KeptRegistration, Kept>>,
     registered_agents: FeagiCategoryResponder<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     agent_input: FeagiCategoryResponder<AgentInputRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+    /// Asked by the health check
+    numbers: Option<AgentNumbersResponder>,
+}
+
+impl AgentQuestions {
+    pub(crate) fn with_agent_numbers(mut self, numbers: AgentNumbersResponder) -> Self {
+        self.numbers = Some(numbers);
+        self
+    }
 }
 
 /// Asks about the agents. For the REST server
@@ -153,10 +195,21 @@ pub fn create_agent_question_channels() -> (AgentQuestionRequesters, AgentQuesti
     (
         (list_requester, input_requester),
         AgentQuestions {
+            keeper: None,
             registered_agents,
             agent_input,
+            numbers: None,
         },
     )
+}
+
+impl AgentQuestions {
+    /// For whoever takes registrations over REST
+    pub(super) fn add_keeper(&mut self) -> RegistrationKeeper {
+        let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(KEEP_CAPACITY);
+        self.keeper = Some(responder);
+        requester
+    }
 }
 
 pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
@@ -266,6 +319,7 @@ async fn run_peripheral_worker<FIQ: FeagiIndexQuantization>(
         busy |= handler.pass_input_on();
         busy |= handler.release_areas();
         busy |= handler.send_brain_frames();
+        busy |= handler.keep_registrations().await;
         busy |= handler.answer_questions().await;
         if !busy {
             std::thread::sleep(if handler.must_watch() {
@@ -311,6 +365,22 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         busy
     }
 
+    /// Keeps what was registered over REST. Before the questions, so that they are answered with it
+    async fn keep_registrations(&mut self) -> bool {
+        let Some(keeper) = &self.questions.keeper else { return false };
+        let (stored, agents) = (&mut self.stored_agents, &self.agents);
+        keeper
+            .try_process_next(async |KeptRegistration(agent)| {
+                if let Some(agent) = agent {
+                    let connected = agents.agents();
+                    stored.keep(agent, |key| connected.iter().any(|agent| key_of(agent) == *key));
+                }
+                Kept
+            })
+            .await
+            .is_ok()
+    }
+
     /// Answers what programs ask about the agents. An empty or closed channel just has nothing to answer
     async fn answer_questions(&self) -> bool {
         let agents = self.agents.agents();
@@ -334,6 +404,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
                 RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
                     units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()).unwrap_or_default(),
+                    as_sent: stored.find(&asked.agent_id).and_then(|agent| agent.as_sent.clone()),
                     agent_id: asked.agent_id.clone(),
                 }))
             }
@@ -348,7 +419,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
             AgentInputRequests::Nothing => AgentInputRequestCategory::not_implemented_response(&request),
         });
-        count.await.is_ok() || has_listed
+        let has_counted = count.await.is_ok();
+        let mut has_numbered = false;
+        if let Some(numbers) = &self.questions.numbers {
+            let answer = async |_question| AgentNumbers {
+                connected: u32::try_from(agents.len()).unwrap_or(u32::MAX),
+                hash: agent_hash(agents, stored),
+            };
+            has_numbered = numbers.try_process_next(answer).await.is_ok();
+        }
+        has_numbered || has_counted || has_listed
     }
 
     /// Ends what the brain still does for agents that were removed
@@ -557,10 +637,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             created: made_places,
             ..
         } = answer;
-        // A burst rate is not exact as a float
-        let is_too_fast = request
-            .motor_rate_hz
-            .is_some_and(|rate| f64::from(rate) > bursts_per_second * (1.0 + 1e-6));
+        let is_too_fast = request.motor_rate_hz.is_some_and(|rate| is_above_burst_rate(rate, bursts_per_second));
         // The size of a stimulated area is only known now
         let sizes = found.iter().map(|area| area.size).chain(stimulated.iter().map(|area| area.size));
         let voxels = sizes.map(|size| size.iter().map(|side| u64::from(*side)).product::<u64>());
@@ -613,6 +690,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             key: AgentKey::new(&request.agent_id, request.agent_node_id),
             name: request.agent_id.as_str().to_owned(),
             units: request.units.to_vec(),
+            as_sent: None,
         };
         let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
@@ -848,7 +926,18 @@ fn has_strengths(unit_area: &UnitArea) -> bool {
     }
 }
 
-/// Collects the motor areas of all agents, each once
+/// Of the connected agents and what they registered. An agent that left counts no more, though its registration can still
+/// be read
+fn agent_hash<Link>(there: &[RegisteredAgent<Link>], stored: &AgentStore) -> u64 {
+    let mut hash = PartHash::default();
+    for agent in stored.all() {
+        if there.iter().any(|other| key_of(other) == agent.key) {
+            hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.as_sent));
+        }
+    }
+    hash.finish()
+}
+
 fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
     AgentKey::new(agent.id(), agent.node_id())
 }
@@ -865,9 +954,11 @@ fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessag
         has_sensors,
         has_motors,
         units: (asked.include_units == Some(true)).then(|| agent.units.clone()),
+        as_sent: agent.as_sent.clone().filter(|_| asked.include_units == Some(true)),
     })
 }
 
+/// Collects the motor areas of all agents, each once
 fn watch_motors<FIQ: FeagiIndexQuantization>(agents: &[RegisteredAgent<AreaLink<FIQ>>], watched: &mut Vec<WatchedArea<FIQ>>) {
     let areas = agents.iter().flat_map(|agent| agent.areas());
     for area in areas.filter(|area| area.direction == AreaDirection::Motor) {
@@ -986,7 +1077,7 @@ fn frame_stats<Link>(agent: &RegisteredAgent<Link>) -> AgentFrameStats {
 }
 
 /// Random, so that frames of an earlier run of the brain are told apart too
-fn new_session() -> NonZeroU32 {
+pub(super) fn new_session() -> NonZeroU32 {
     let [a, b, c, d, ..] = FeagiNodeID::new_random().into_id_bytes();
     NonZeroU32::new(u32::from_le_bytes([a, b, c, d])).unwrap_or(NonZeroU32::MIN)
 }

@@ -1,5 +1,4 @@
-//! What programs ask of the brain by hand, under the path the old core had for agents. Agents themselves register over the
-//! network, not here
+//! What programs ask of the brain by hand, under the path the old core had for agents. Agents register elsewhere
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;

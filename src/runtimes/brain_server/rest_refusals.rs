@@ -1,7 +1,7 @@
 //! What the brain server's REST server refuses without asking a worker. The genome manager says on a signal where it is
 //! with its brain. A request can still reach it just after a change, and it answers that safely itself
 
-use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
+use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_system::SystemRequestCategory;
 use crate::runtimes::brain_server::old_formats::OldAreaEditRequestCategory;
 use core::cell::{Cell, RefCell};
@@ -127,7 +127,9 @@ refuses_nothing!(
     TrainingRequestCategory,
     SystemRequestCategory,
     RegisteredAgentsRequestCategory,
-    AgentInputRequestCategory
+    AgentInputRequestCategory,
+    // Answered by the brain server itself, which says why it could not
+    AgentRegistrationRequestCategory
 );
 
 #[cfg(test)]

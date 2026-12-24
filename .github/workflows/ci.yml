@@ -106,7 +106,7 @@ jobs:
 
       # Every set listed here builds today. Add a set once it builds, and it stays that way.
       # Not listed because they fail today:
-      # - anything above feagi-basis and feagi-interop without `alloc`, except feagi-pns and feagi-genome
+      # - anything above feagi-basis and feagi-interop without `alloc`, except feagi-agent-loop and feagi-genome
       # - feagi-migrator alone
       # - for the small chip, everything but feagi-basis and feagi-io-units. The other crates lack `#![no_std]`
       # - for the web, anything with the feature `std`, as its random numbers need to be told where to come from
@@ -142,7 +142,10 @@ jobs:
           --example designer_brain_server
           -p feagi-pns --no-default-features
           -p feagi-pns --no-default-features --features alloc
-          -p feagi-pns --example simple_agent --features std
+          -p feagi-pns --features std
+          -p feagi-agent-loop --no-default-features
+          -p feagi-agent-loop --no-default-features --features alloc
+          -p feagi-agent-loop --example simple_agent --features std
           --example sensor_to_motor_brain
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features alloc
@@ -151,7 +154,7 @@ jobs:
           --target wasm32-unknown-unknown -p feagi-basis --no-default-features --features alloc
           --target wasm32-unknown-unknown -p feagi-io-units
           --target wasm32-unknown-unknown -p feagi-interop --no-default-features --features alloc
-          --target wasm32-unknown-unknown -p feagi-pns --no-default-features --features alloc
+          --target wasm32-unknown-unknown -p feagi-agent-loop --no-default-features --features alloc
           --target wasm32-unknown-unknown -p feagi-connectome --no-default-features --features alloc
           --target wasm32-unknown-unknown -p feagi-genome --features alloc
           SETS

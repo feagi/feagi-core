@@ -40,9 +40,9 @@ use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount};
-use feagi_pns::connection::Connection;
-use feagi_pns::frames::{BrainHeader, FrameAreas};
-use feagi_pns::registration::FeagiAgentIdentifier;
+use feagi_agent_loop::connection::Connection;
+use feagi_agent_loop::frames::{BrainHeader, FrameAreas};
+use feagi_agent_loop::registration::FeagiAgentIdentifier;
 use feagi_trainer::adapters::TimeSeriesPackageAdapter;
 use feagi_trainer::binding::run_units::{count_output_units, join_units, population_encoder_units};
 use feagi_trainer::binding::{

@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
 use feagi_io_units::CorticalUnitSpawnRequest;
-use feagi_pns::connection::{Connection, ConnectionError};
-use feagi_pns::frames::{areas_bytes, place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
-use feagi_pns::registration::{
+use feagi_agent_loop::connection::{Connection, ConnectionError};
+use feagi_agent_loop::frames::{areas_bytes, place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
+use feagi_agent_loop::registration::{
     check_units, AcceptedRegistration, CorticalIdBytes, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, StimulatedAreas,
     MAX_STIMULATED_AREAS_OF_AGENT, MAX_UNITS_OF_AGENT,
 };
@@ -669,7 +669,7 @@ mod tests {
     use std::num::NonZeroU16;
 
     use feagi_io_units::{SensorUnit, Unit, Voxel};
-    use feagi_pns::frames::{BrainHeader, BrainState};
+    use feagi_agent_loop::frames::{BrainHeader, BrainState};
 
     use super::*;
 
@@ -748,7 +748,7 @@ mod tests {
         frame.insert(count_input(2), vec![Voxel::new(2, 0, 3, 0.5)]);
         let mut areas = areas();
         let bytes = areas.write(HEADER, &frame, &[]).unwrap();
-        let (_, mut read) = feagi_pns::frames::read_sensor_frame(bytes).unwrap();
+        let (_, mut read) = feagi_agent_loop::frames::read_sensor_frame(bytes).unwrap();
         let area = read.next().unwrap();
         assert_eq!(area.number, 0);
         let voxels: Vec<_> = area.voxels_in([3, 1, 4]).collect();
@@ -797,7 +797,7 @@ mod tests {
         rewards.add(&pleasure(0.125)).unwrap();
         for _copy in 0..2 {
             let bytes = areas.write(HEADER, &VoxelFrame::new(), &rewards.carried).unwrap();
-            let (_, mut read) = feagi_pns::frames::read_sensor_frame(bytes).unwrap();
+            let (_, mut read) = feagi_agent_loop::frames::read_sensor_frame(bytes).unwrap();
             // Numbered after the one area of the units
             let area = read.next().unwrap();
             assert_eq!((area.number, area.voxels().collect::<Vec<_>>()), (2, vec![(0, 0.75)]));

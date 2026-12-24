@@ -4,7 +4,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInput, BurstInputArea, NeuronSignal};
-use feagi_pns::registry::is_newer;
+use feagi_agent_loop::registry::is_newer;
 
 type AreaIndex<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 

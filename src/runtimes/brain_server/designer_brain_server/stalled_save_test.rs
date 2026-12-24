@@ -48,6 +48,8 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (genome_manager_requesters, _genome_manager_responders) = manager.spawn_related_channel_pairs();
     let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
     let (agent_question_requesters, _agent_questions) = create_agent_question_channels();
+    let (registration_requester, _registrations) = AgentRegistrationRequestCategory::spawn_alloc_requester_responser_pair(REGISTRATION_QUEUE_LENGTH);
+    let (agent_numbers_requester, _agent_numbers_responder) = create_agent_numbers_channels();
 
     let (old_edit_requester, _old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(OLD_EDIT_QUEUE_LENGTH);
 
@@ -78,18 +80,19 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
         GenomeManagerConfigurables::without_configurables(),
         SystemRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         (RegisteredAgentsRequestCategory::EMPTY_CONFIGURABLES.unwrap(), AgentInputRequestCategory::EMPTY_CONFIGURABLES.unwrap()),
+        AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
     );
     let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, OldFormats>::new(address)
         .with_refusals(BrainRefusals::new(state_listener))
-        .build_worker(&spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters), configurables))
+        .build_worker(&spawner, (((genome_file_requester, upload_requester), old_edit_requester, genome_manager_requesters, system_requester, agent_question_requesters, registration_requester), configurables))
         .unwrap();
 
     // Answers the health check as the brain server worker does
     let (health_done, stop_health) = mpsc::channel::<()>();
     let health = std::thread::spawn(move || {
-        let mut health = HealthReporter::new(brain_summary_requester, std::time::SystemTime::now());
+        let mut health = HealthReporter::new(brain_summary_requester, agent_numbers_requester, std::time::SystemTime::now());
         while stop_health.try_recv() == Err(mpsc::TryRecvError::Empty) {
-            let _ = block_on_thread(system_responder.try_process_next(async |request| system_response(&request, &mut health)));
+            let _ = block_on_thread(system_responder.try_process_next(async |request| system_response(&request, &mut health).await));
             std::thread::sleep(IDLE_POLL_INTERVAL);
         }
     });

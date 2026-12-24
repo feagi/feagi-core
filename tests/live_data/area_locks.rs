@@ -3,9 +3,9 @@
 use super::*;
 use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_pns::keys::registration_key;
-use feagi_pns::registration::{AgentRegistrationRequest, StimulatedAreas};
-use feagi_pns::registry::MAX_AGENTS;
+use feagi_agent_loop::keys::registration_key;
+use feagi_agent_loop::registration::{AgentRegistrationRequest, StimulatedAreas};
+use feagi_agent_loop::registry::MAX_AGENTS;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 

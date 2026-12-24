@@ -86,12 +86,12 @@ impl ChangeHashes {
     }
 }
 
-/// The sum of the hashes of the items, so their order doesn't matter
+/// The sum of the hashes of the items, so their order doesn't matter. Every change number of the health check is made with it
 #[derive(Default)]
-struct PartHash(u64);
+pub struct PartHash(u64);
 
 impl PartHash {
-    fn add(&mut self, item: &impl Serialize) {
+    pub fn add(&mut self, item: &impl Serialize) {
         // As text, since numbers with a fraction have no hash. An item that can't be written can't be read by a program either
         if let Ok(text) = serde_json::to_vec(item) {
             let mut hasher = DefaultHasher::new();
@@ -101,7 +101,7 @@ impl PartHash {
     }
 
     /// Never 0, which programs take for "not known yet"
-    fn finish(self) -> u64 {
+    pub fn finish(self) -> u64 {
         (self.0 & BITS_KEPT_IN_JSON).max(1)
     }
 }

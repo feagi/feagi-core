@@ -15,6 +15,9 @@ use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::Feagi
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+    FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
+};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::quantization::quantizable::QuantizedElementBase;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -205,6 +208,15 @@ pub enum UnitAreasError {
     SensorInUse { unit: u8, area: u8, agent: u32 },
 }
 
+impl From<NotMade> for UnitAreasError {
+    fn from(not_made: NotMade) -> Self {
+        match not_made {
+            NotMade::NotSupportedYet { unit, area } => Self::NotSupportedYet { unit, area },
+            NotMade::Failed { unit, area, reason } => Self::NotCreated { unit, area, reason },
+        }
+    }
+}
+
 impl Recyclable for UnitAreasQuestion {
     fn new_for_recycler() -> Self {
         Self::default()
@@ -266,6 +278,9 @@ pub(crate) enum LookWithoutBrain {
     Gone,
 }
 
+/// Asks and waits for the answer, unlike [`UnitAreasRequester`]. Only for `Find` and `Release`
+pub type UnitAreasAsker<FIQ> = FeagiRequesterAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>;
+
 /// Held by the genome manager
 pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     questions: Receiver<UnitAreasQuestion>,
@@ -274,6 +289,14 @@ pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     sensors: HashMap<u32, Vec<CorticalIdentifier>>,
     /// What was last refused for memory, and the genome it was refused for. Agents ask again several times a second
     refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, VisualizationStructureChangeCounter, UnitAreasError)>,
+    /// One more that asks, and gets each answer in reply to its question
+    asker: Option<FeagiResponderAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>>,
+}
+
+/// Whether motor values are asked for more often than there are bursts
+pub fn is_above_burst_rate(rate_hz: f32, bursts_per_second: f64) -> bool {
+    // A burst rate is not exact as a float
+    f64::from(rate_hz) > bursts_per_second * (1.0 + 1e-6)
 }
 
 pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRequester<FIQ>, UnitAreasResponder<FIQ>) {
@@ -289,30 +312,62 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
             answers,
             sensors: HashMap::new(),
             refused_for_memory: None,
+            asker: None,
         },
     )
 }
 
 impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
-    /// Answers the next question, if there is one. Returns whether one was answered
+    /// One more that asks. Its numbers must differ from those of the others, so it takes random ones too
+    pub fn add_asker(&mut self) -> UnitAreasAsker<FIQ> {
+        let (asker, answerer) = FeagiRequestResponseChannelsAllocBackend::create_channels(QUESTION_SLOTS);
+        self.asker = Some(answerer);
+        asker
+    }
+
+    /// Answers the next question of each that asks, if there is one. Returns whether one was answered
     pub(crate) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
-        let Ok(mut received) = self.questions.try_recv_ref() else { return false };
+        let answered_asker = self.answer_asker(genome).await;
+        let Ok(mut received) = self.questions.try_recv_ref() else { return answered_asker };
         // Taken out, as the channel must not be held while areas are made
         let question = core::mem::take(&mut *received);
         drop(received);
+        let mut answer = UnitAreasAnswer::new_for_recycler();
+        self.answer(genome, &question, &mut answer).await;
+        if question.kind == UnitAreasQuestionKind::Find {
+            // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
+            let _ = self.answers.try_send(answer);
+        }
+        true
+    }
+
+    async fn answer_asker(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
+        // Taken out, as answering needs the rest of this
+        let Some(asker) = self.asker.take() else { return false };
+        let answered = asker.try_process_next_in_place(async |question: &mut UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>| {
+            // The slot may hold the answer to an earlier question
+            answer.recycle_self();
+            self.answer(genome, question, answer).await;
+        });
+        let answered = answered.await.is_ok();
+        self.asker = Some(asker);
+        answered
+    }
+
+    /// Fills in `answer`, which is empty. A `Release` has nothing to say
+    async fn answer(&mut self, genome: &mut GenomeDesigner<FIQ>, question: &UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>) {
         if question.kind == UnitAreasQuestionKind::Release {
             genome.release_areas_used_by_agent(question.number);
             self.sensors.remove(&question.number);
-            return true;
+            return;
         }
         if question.kind == UnitAreasQuestionKind::AreasChangedSeen {
-            return true;
+            return;
         }
-        let mut answer = UnitAreasAnswer::new_for_recycler();
         let mut looked = find_unit_areas(genome, &question.units, &mut answer.size_conflicts);
         let mut made = Vec::new();
         if let (Err(UnitAreasError::AreaMissing { .. }), Some(limits)) = (&looked, &question.creation) {
-            looked = match self.create_missing(genome, &question, limits).await {
+            looked = match self.create_missing(genome, question, limits).await {
                 Ok(ids) => {
                     made = ids;
                     find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
@@ -348,9 +403,6 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             }
             Err(error) => answer.refused = Some(error),
         }
-        // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
-        let _ = self.answers.try_send(answer);
-        true
     }
 
     /// Answers the next question while there is no brain
@@ -390,8 +442,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             return Err(UnitAreasError::TooManyVoxels);
         }
         let bursts_per_second = genome.get_target_frequency().tick_frequency();
-        // A burst rate is not exact as a float
-        if limits.motor_rate_hz.is_some_and(|rate| f64::from(rate) > bursts_per_second * (1.0 + 1e-6)) {
+        if limits.motor_rate_hz.is_some_and(|rate| is_above_burst_rate(rate, bursts_per_second)) {
             return Err(UnitAreasError::MotorRateRefused);
         }
         for (unit, request) in question.units.iter().enumerate() {
@@ -421,10 +472,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             }
         }
         genome.create_missing_unit_areas(&question.units, is_supported).await.map_err(|not_made| {
-            let error = match not_made {
-                NotMade::NotSupportedYet { unit, area } => UnitAreasError::NotSupportedYet { unit, area },
-                NotMade::Failed { unit, area, reason } => UnitAreasError::NotCreated { unit, area, reason },
-            };
+            let error = UnitAreasError::from(not_made);
             if matches!(error, UnitAreasError::NotCreated { reason: CreationFailure::NotEnoughMemory { .. }, .. }) {
                 self.refused_for_memory = Some((question.units.clone(), genome.structure_version(), error));
             }

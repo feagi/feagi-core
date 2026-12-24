@@ -1,8 +1,8 @@
 //! Motor output answering the current sample: the newest burst with firing motors (or first silent one after), once the sensor frame was used.
 //! Silence after a burst with no new frame replaces no answer; the sample counts as interrupted.
 
-use feagi_pns::frames::{BrainHeader, BrainState, FrameError};
-use feagi_pns::registry::is_newer;
+use feagi_agent_loop::frames::{BrainHeader, BrainState, FrameError};
+use feagi_agent_loop::registry::is_newer;
 
 use crate::binding::voxel_frame::VoxelFrame;
 use crate::error::TrainerError;

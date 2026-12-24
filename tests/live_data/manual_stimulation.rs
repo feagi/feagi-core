@@ -11,7 +11,7 @@ use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_inde
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInputArea, NeuronSignal};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::genome_worker::genome_server::unit_areas::{FoundStimulatedArea, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestionKind};
-use feagi_pns::frames::BrainState;
+use feagi_agent_loop::frames::BrainState;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::sync::mpsc::{channel, Receiver};

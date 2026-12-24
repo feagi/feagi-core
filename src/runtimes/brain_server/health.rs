@@ -1,7 +1,10 @@
 //! Answers the health check. Programs also use it to see whether FEAGI is alive, so it never waits long for the brain
 
+use crate::runtimes::brain_server::agent_numbers::{AgentNumbers, AgentNumbersQuestion, AgentNumbersRequester};
 use crate::runtimes::brain_server::old_formats::circuit_size;
 use crate::runtimes::brain_server::request_system::{AmalgamationPending, ReadHealthCheckFeagiRequestMessageResponse};
+use core::future::poll_fn;
+use core::task::Poll;
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
@@ -10,12 +13,9 @@ use feagi_genome::genome_worker::genome_server::brain_summary::{
 };
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// How long a health check waits for the genome manager, which may be busy with an edit. After that it answers with the
-/// last numbers it got
+/// How long a health check waits for the genome manager, which may be busy with an edit, and the worker that has the agents.
+/// After that it answers with the last numbers it got
 const MAX_WAIT_FOR_SUMMARY: Duration = Duration::from_millis(100);
-
-/// How long to sleep between two looks for the answer of the genome manager
-const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
 /// The word of the old interface for where the genome is
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,22 +73,26 @@ pub(crate) struct HealthReporter {
     requester: BrainSummaryRequester,
     newest: Option<BrainSummary>,
     genome_manager_is_gone: bool,
+    agents: AgentNumbersRequester,
+    newest_agent_numbers: Option<AgentNumbers>,
     /// Tells programs that FEAGI was started again, and since when it runs
     started_at: SystemTime,
 }
 
 impl HealthReporter {
-    pub(crate) fn new(requester: BrainSummaryRequester, started_at: SystemTime) -> Self {
+    pub(crate) fn new(requester: BrainSummaryRequester, agents: AgentNumbersRequester, started_at: SystemTime) -> Self {
         Self {
             requester,
             newest: None,
             genome_manager_is_gone: false,
+            agents,
+            newest_agent_numbers: None,
             started_at,
         }
     }
 
-    pub(crate) fn report(&mut self) -> ReadHealthCheckFeagiRequestMessageResponse {
-        self.refresh();
+    pub(crate) async fn report(&mut self) -> ReadHealthCheckFeagiRequestMessageResponse {
+        self.refresh().await;
         // A genome manager that is gone, or one that never answered
         let summary = self.newest.as_ref().filter(|_| !self.genome_manager_is_gone);
         let state = match summary {
@@ -98,10 +102,11 @@ impl HealthReporter {
         };
         let brain = summary.and_then(|summary| summary.brain);
         let is_loaded = brain.is_some();
+        let agents = self.newest_agent_numbers.filter(|_| is_loaded);
         ReadHealthCheckFeagiRequestMessageResponse {
             protocol: "zenoh".to_string(),
             burst_engine: brain.is_some_and(|brain| brain.burst_engine_answers),
-            connected_agents: None,
+            connected_agents: agents.map(|agents| i32::try_from(agents.connected).unwrap_or(i32::MAX)),
             influxdb_availability: false,
             neuron_count_max: 0,
             synapse_count_max: 0,
@@ -134,16 +139,17 @@ impl HealthReporter {
             brain_geometry_hash: brain.map(|brain| brain.change_hashes.brain_geometry),
             morphologies_hash: brain.map(|brain| brain.change_hashes.morphologies),
             cortical_mappings_hash: brain.map(|brain| brain.change_hashes.cortical_mappings),
-            agent_data_hash: None,
+            agent_data_hash: agents.map(|agents| agents.hash),
             brain_regions_root: brain.map(|brain| brain.root_region.to_uuid_string()),
             fatigue: None,
         }
     }
 
-    /// Gets new numbers, unless the genome manager takes too long
-    fn refresh(&mut self) {
+    /// Gets new numbers, unless they take too long
+    async fn refresh(&mut self) {
         // An answer to an earlier check that gave up is as old as that check
         self.take_answer();
+        self.take_agent_numbers();
         match self.requester.try_start_request(BrainSummaryQuestion) {
             // Still open from an earlier check. Its answer is made now, once the genome manager gets to it
             Ok(()) | Err(FeagiRequestResponseError::RequestAlreadyOpen) => {}
@@ -152,9 +158,33 @@ impl HealthReporter {
                 return;
             }
         }
+        // The same for the agents. If nobody can be asked, the last number stays
+        let asked = self.agents.try_start_request(AgentNumbersQuestion);
+        let mut waits_for_agents = matches!(asked, Ok(()) | Err(FeagiRequestResponseError::RequestAlreadyOpen));
+        let mut waits_for_genome = true;
         let start = Instant::now();
-        while !self.take_answer() && !self.genome_manager_is_gone && start.elapsed() < MAX_WAIT_FOR_SUMMARY {
-            std::thread::sleep(POLL_INTERVAL);
+        poll_fn(|context| {
+            waits_for_genome = waits_for_genome && !self.take_answer() && !self.genome_manager_is_gone;
+            waits_for_agents = waits_for_agents && !self.take_agent_numbers();
+            if !(waits_for_genome || waits_for_agents) || start.elapsed() >= MAX_WAIT_FOR_SUMMARY {
+                return Poll::Ready(());
+            }
+            // Looking for a reply wakes nobody, and during a stop this worker sleeps until woken, so ask to be polled again
+            context.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await;
+    }
+
+    /// Whether there is nothing more to wait for
+    fn take_agent_numbers(&mut self) -> bool {
+        match self.agents.try_take_reply() {
+            Ok(None) => false,
+            Ok(Some(numbers)) => {
+                self.newest_agent_numbers = Some(numbers);
+                true
+            }
+            Err(_) => true,
         }
     }
 
@@ -186,6 +216,7 @@ fn to_i64(number: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtimes::brain_server::agent_numbers::create_agent_numbers_channels;
     use feagi_basis::parallelism::block_on_thread;
     use feagi_genome::basis::brain_region::BrainRegionID;
     use feagi_genome::genome_worker::genome_server::brain_summary::{create_brain_summary_channels, BrainNumbers};
@@ -216,10 +247,11 @@ mod tests {
     #[test]
     fn says_loading_until_the_genome_manager_answers_then_keeps_the_last_numbers_while_it_is_busy() {
         let (requester, responder) = create_brain_summary_channels();
-        let mut health = HealthReporter::new(requester, SystemTime::now());
+        let (agents, _) = create_agent_numbers_channels();
+        let mut health = HealthReporter::new(requester, agents, SystemTime::now());
 
         let start = Instant::now();
-        let report = health.report();
+        let report = block_on_thread(health.report());
         assert!(start.elapsed() < MAX_WAIT_FOR_SUMMARY * 10, "waited {:?}", start.elapsed());
         assert_eq!((report.genome_state.as_str(), report.genome_loading), ("loading", true));
         assert_eq!(
@@ -234,7 +266,7 @@ mod tests {
 
         // The answer to the check that gave up counts as none for the next check, which asks again
         block_on_thread(responder.try_process_next(async |_| summary_with(3))).unwrap();
-        let report = health.report();
+        let report = block_on_thread(health.report());
         assert_eq!((report.genome_state.as_str(), report.genome_loading), ("loaded", false));
         assert_eq!(
             (report.genome_availability, report.brain_readiness, report.burst_engine),
@@ -248,7 +280,7 @@ mod tests {
         assert_eq!(report.feagi_session, session);
 
         block_on_thread(responder.try_process_next(async |_| summary_with(4))).unwrap();
-        assert_eq!(health.report().cortical_area_count, Some(4));
+        assert_eq!(block_on_thread(health.report()).cortical_area_count, Some(4));
     }
 
     #[test]
@@ -273,9 +305,10 @@ mod tests {
     #[test]
     fn says_error_once_the_genome_manager_is_gone() {
         let (requester, responder) = create_brain_summary_channels();
-        let mut health = HealthReporter::new(requester, SystemTime::now());
+        let (agents, _) = create_agent_numbers_channels();
+        let mut health = HealthReporter::new(requester, agents, SystemTime::now());
         drop(responder);
-        let report = health.report();
+        let report = block_on_thread(health.report());
         assert_eq!((report.genome_state.as_str(), report.genome_loading), ("error", false));
         assert_eq!(
             (report.genome_availability, report.brain_readiness, report.burst_engine),
