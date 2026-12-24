@@ -2,9 +2,9 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::replay::ReplayBlock;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayBlock;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
 use core::mem::size_of;
 use support::{burst_of, pattern_of, Fiq, MemoryNeuron};
 
@@ -20,7 +20,7 @@ fn fingerprint(tokens: &[u32]) -> FiringFingerprint {
 fn stored_types_have_the_planned_sizes() {
     assert_eq!(size_of::<MemoryNeuron>(), 40);
     assert_eq!(
-        size_of::<connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingDataNeuronInternal<connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit>>(
+        size_of::<connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataNeuronInternal<connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit>>(
         ),
         56
     );

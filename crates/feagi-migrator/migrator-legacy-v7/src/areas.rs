@@ -18,8 +18,8 @@ use core::num::{NonZeroU16, NonZeroU32};
 use feagi_basis::neurons::CorticalAreaNeuronCount;
 use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingDataCorticalVariance;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{wrapped as memory_wrapped, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingTrait};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataCorticalVariance;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped as memory_wrapped, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryTrait};
 use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::basis::cortical_area::processing::memory::{CSTProcessingMemory, MEMORIES_OF_AN_UNCAPPED_AREA};
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
@@ -473,7 +473,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         u64::from(MEMORY_WHEN_ZERO.initial_lifespan),
     );
     // Lifespans above what memory neurons count are cut to it, not a reason to lose the area
-    let most_bursts = <MemoryNeuronModel as NMMemoryFireHashingTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u64;
+    let most_bursts = <MemoryNeuronModel as NMFeagiLegacyMemoryTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u64;
     let initial_lifespan = u32::try_from(lifespan.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
     let growth = match read(&raw.lifespan_growth_rate) {
         None => MEMORY_WHEN_MISSING.lifespan_growth,
@@ -531,7 +531,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         is_psp_uniform,
         is_psp_using_neuron_potential: false,
     };
-    let cortical_properties = NMMemoryFireHashingDataCorticalProperties::new(
+    let cortical_properties = NMFeagiLegacyMemoryDataCorticalProperties::new(
         temporal_depth,
         memory_wrapped::Period::new(initial_lifespan.get() as f32),
         memory_wrapped::Period::new(lifespan_growth as f32),
@@ -550,7 +550,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         neuron_layout: NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(slots)),
         cortical_properties,
         cortical_internal: Default::default(),
-        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
+        cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
         neuron_internal: Default::default(),
     };
     let wrapped = <MemoryNeuronModel as CorticalSubTypeNM<CSTProcessingMemory>>::wrap_for_subtype::<NMNeurogenesisGeneratorTag<Fiq>>(generator);

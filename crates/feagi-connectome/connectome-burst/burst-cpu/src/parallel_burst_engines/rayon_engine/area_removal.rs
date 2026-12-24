@@ -306,7 +306,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         //region Everything else that keeps a place of the neurons
         let model_range = match kind {
-            NMKind::MemoryFireHashing(memory) => Some((memory, model_start..model_end)),
+            NMKind::FeagiLegacyMemory(memory) => Some((memory, model_start..model_end)),
             _ => None,
         };
         data.memory_areas.move_places(engine_start..engine_end, model_range);

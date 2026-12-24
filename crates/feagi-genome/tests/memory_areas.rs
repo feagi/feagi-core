@@ -11,7 +11,7 @@ use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBui
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
@@ -58,7 +58,7 @@ fn genome() -> GenomeStorageLite<FIQ> {
             Default::default(),
             region,
             id::<CSTProcessingMemory>(3),
-            CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(()).export_internal_neurogenesis(),
+            CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(()).export_internal_neurogenesis(),
         )
         .unwrap();
     builder.add_memory_input_with_new_twin(first, memory, id::<CSTProcessingInterconnect>(4)).unwrap();

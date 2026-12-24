@@ -4,8 +4,8 @@
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use core::ops::RangeInclusive;
 use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 
 /// The limits of a part of a whole. Not a percentage
 const FRACTION: RangeInclusive<f64> = 0.0..=1.0;
@@ -14,7 +14,7 @@ const MOST_PERIOD_BURSTS: u32 = 1 << f32::MANTISSA_DIGITS;
 
 /// The highest lifespan, growth and long-term threshold: what the quantization of memory neurons counts exactly
 pub(super) fn most_lifespan_bursts() -> u32 {
-    <NMMemoryFireHashingQuantStandard32Bit as NMMemoryFireHashingTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u32
+    <NMFeagiLegacyMemoryQuantStandard32Bit as NMFeagiLegacyMemoryTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u32
 }
 
 /// The highest consecutive fire limit, as in the old core. The burst engine keeps a bit per neuron for each burst of such a run

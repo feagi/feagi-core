@@ -412,7 +412,7 @@ fn size_and_layout<FIQ: FeagiIndexQuantization>(
     let generator = match neurogenesis {
         NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))) => generator,
         NMEnum::ExclusivePower(_) => return Err(NotStimulated::Power),
-        NMEnum::MemoryFireHashing(_) => return Err(NotStimulated::Memory),
+        NMEnum::FeagiLegacyMemory(_) => return Err(NotStimulated::Memory),
         _ => return Err(NotStimulated::NotSupportedYet),
     };
     let layout = generator.neuron_layout;

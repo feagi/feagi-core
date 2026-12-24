@@ -2,16 +2,16 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
     MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome, MEMORY_FIRE_DELAY_BURSTS,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::NMMemoryFireHashingTrait;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 use feagi_basis::prelude::QuantizedDecimalTrait;
 use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 use support::{pattern_of, settings, settings_of, AreaStorage, MemoryNeuron, Model, Small};
 
 /// A lifespan stops growing at the highest number its type counts in ones, and counts down from there
-fn a_lifespan_at_the_limit<NM: NMMemoryFireHashingTrait>(expected_most: u32) {
+fn a_lifespan_at_the_limit<NM: NMFeagiLegacyMemoryTrait>(expected_most: u32) {
     let most = <NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u32;
     assert_eq!(most, expected_most);
     let mut storage = AreaStorage::<NM>::of(1);

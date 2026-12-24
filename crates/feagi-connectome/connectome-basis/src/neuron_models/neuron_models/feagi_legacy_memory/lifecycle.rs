@@ -1,14 +1,11 @@
-//! What is kept of a memory neuron and of its area
-//!
-//! The rules of their life (created for a new pattern, grown when seen again, long-term, expired or removed to make room) belong
-//! to each burst engine.
-use crate::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
-use crate::neuron_models::neuron_models::memory_fire_hashing::{wrapped, NMMemoryFireHashingTrait};
+//! What is kept of a memory neuron and of its area. Each burst engine has the rules of their life
+use crate::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryTrait};
 use feagi_basis::quantization::quantizable::{DataValueQuantizationError, QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
 use serde::{Deserialize, Serialize};
 
 /// A lifespan, a growth or a long-term threshold at the quantization of `To`. An error if it is above what `To` counts exactly
-pub(super) fn requantize_lifespan<NM: NMMemoryFireHashingTrait, To: NMMemoryFireHashingTrait>(
+pub(super) fn requantize_lifespan<NM: NMFeagiLegacyMemoryTrait, To: NMFeagiLegacyMemoryTrait>(
     lifespan: wrapped::Period<NM::Period>,
 ) -> Result<wrapped::Period<To::Period>, DataValueQuantizationError> {
     if lifespan.quant_to_f64() > <To::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64() {
@@ -33,7 +30,7 @@ pub enum MemoryNeuronState {
 /// model, not here
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(bound = "")] // only the number types of `NM` are written
-pub struct MemoryNeuron<NM: NMMemoryFireHashingTrait> {
+pub struct MemoryNeuron<NM: NMFeagiLegacyMemoryTrait> {
     /// The pattern the neuron stands for
     pub pattern: PatternId,
     /// Counts up per area and is never reused, so it tells a neuron from an earlier one in the same slot
@@ -55,7 +52,7 @@ pub struct MemoryNeuron<NM: NMMemoryFireHashingTrait> {
     pub due_fires: u8,
 }
 
-impl<NM: NMMemoryFireHashingTrait> Default for MemoryNeuron<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> Default for MemoryNeuron<NM> {
     /// A slot without a neuron
     fn default() -> Self {
         Self {
@@ -73,9 +70,9 @@ impl<NM: NMMemoryFireHashingTrait> Default for MemoryNeuron<NM> {
     }
 }
 
-impl<NM: NMMemoryFireHashingTrait> MemoryNeuron<NM> {
+impl<NM: NMFeagiLegacyMemoryTrait> MemoryNeuron<NM> {
     /// Converts to the quantization of `To`. Returns an error if a lifespan is above what `To` counts
-    pub fn requantize<To: NMMemoryFireHashingTrait>(&self) -> Result<MemoryNeuron<To>, DataValueQuantizationError> {
+    pub fn requantize<To: NMFeagiLegacyMemoryTrait>(&self) -> Result<MemoryNeuron<To>, DataValueQuantizationError> {
         Ok(MemoryNeuron {
             pattern: self.pattern,
             birth_number: self.birth_number,
@@ -100,10 +97,7 @@ impl<NM: NMMemoryFireHashingTrait> MemoryNeuron<NM> {
         matches!(self.state, MemoryNeuronState::LongTerm)
     }
 
-    /// False if the neuron was created in `burst` (a clock value of the area) or in one of the 65,535 bursts after it, which is as far as
-    /// a window can reach back. A neuron may only replay fires from after its creation: the slot may have held another neuron when the
-    /// fire happened. Asks for "recently created" rather than "older", as a long-term neuron can live for more
-    /// bursts than half the clock holds
+    /// False if created at clock value `burst` or in the 65,535 bursts after it: such a fire may be of the slot's previous neuron
     pub const fn was_created_before(&self, burst: u32) -> bool {
         self.created.wrapping_sub(burst) > u16::MAX as u32
     }
@@ -112,7 +106,7 @@ impl<NM: NMMemoryFireHashingTrait> MemoryNeuron<NM> {
 /// What the area decides on, and what only the step changes. Not a defaults struct: the old core's defaults (20, 3 and 100) belong to
 /// the converter
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MemorySettings<NM: NMMemoryFireHashingTrait> {
+pub struct MemorySettings<NM: NMFeagiLegacyMemoryTrait> {
     /// The lifespan of a new neuron
     pub initial_lifespan: wrapped::Period<NM::Period>,
     /// What a match adds to the lifespan of a short-term neuron, taken over by the neuron when it is created

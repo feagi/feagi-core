@@ -5,9 +5,9 @@
 #[path = "memory_support/mod.rs"]
 mod support;
 
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::PatternId;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use support::{lifespan, pattern_of, settings, AreaStorage, Fiq, MemoryNeuron, MemorySettings, Removed, TestRng};
 
 const BURSTS: usize = 10_000;

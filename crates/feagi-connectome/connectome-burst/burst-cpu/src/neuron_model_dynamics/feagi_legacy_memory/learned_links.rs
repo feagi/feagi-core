@@ -1,12 +1,7 @@
-//! The links a memory area makes while a brain runs, one list per source neuron
-//!
-//! A link names its destination by place and by birth number, so a link whose destination was replaced by another memory can be told
-//! apart and freed. The links of all sources are records of one pool, and each source has the first and last of its own list, so a new link
-//! goes to the end and a walk keeps the order the links were made in. Everything is a borrowed slice, so the same code runs on a chip, where
-//! the slices never change, and on a desktop, where the engine may give a longer slice and link the new records in. How many links a
-//! mapping may hold, and when the slice grows, is for the engine to decide.
-use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::{no_record, PoolRecord, RecordPool};
-use crate::neuron_model_dynamics::memory_fire_hashing::learned_link::LearnedLink;
+//! The links a memory area makes while a brain runs, one list per source, over borrowed slices. A walk keeps the order made.
+//! A link names place and birth number, so one to a replaced memory can be freed. The engine decides limits and growth
+use crate::neuron_model_dynamics::feagi_legacy_memory::record_pool::{no_record, PoolRecord, RecordPool};
+use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
 use serde::{Deserialize, Serialize};
 use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 

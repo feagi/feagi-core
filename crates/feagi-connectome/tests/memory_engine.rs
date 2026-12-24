@@ -7,7 +7,7 @@
 //! mapped to fires in burst `c + 1`. A memory area then sees that fire at the start of burst `c + 2`, and its neuron fires in `c + 3`
 #![cfg(all(feature = "burst-cpu", feature = "allow-reshape-edits"))]
 
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
@@ -26,17 +26,17 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Perio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
-use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate, MemoryNeuronDynamics};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
-use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use connectome_burst::burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::{NMMemoryFireHashingQuantEnum, NMMemoryFireHashingQuantKind};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalScratch,
-    NMMemoryFireHashingDataCorticalVariance, NMMemoryFireHashingDataNeuronInternal, NMMemoryFireHashingDataNeuronScratch,
-    NMMemoryFireHashingDataNeuronVariance,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
+use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryGate, MemoryNeuronDynamics};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::{NMFeagiLegacyMemoryQuantEnum, NMFeagiLegacyMemoryQuantKind};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalScratch,
+    NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryDataNeuronScratch,
+    NMFeagiLegacyMemoryDataNeuronVariance,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -75,7 +75,7 @@ use feagi_basis::BurstDelta;
 type FIQ = FeagiIndexQuantizationStandard;
 type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;
 type Engine = CPURayonBurstEngine<FIQ, Visualization>;
-type MemoryModel = NMMemoryFireHashingQuantStandard32Bit;
+type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
 type Neurogenesis = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
 
 const CHANNEL_SLOTS: usize = 2;
@@ -103,8 +103,8 @@ struct MemorySpec {
 }
 
 impl MemorySpec {
-    fn properties(&self) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
-        NMMemoryFireHashingDataCorticalProperties::new(
+    fn properties(&self) -> NMFeagiLegacyMemoryDataCorticalProperties<MemoryModel> {
+        NMFeagiLegacyMemoryDataCorticalProperties::new(
             core::num::NonZeroU16::new(self.depth).unwrap(),
             memory_wrapped::Period::new(self.initial_lifespan as f32),
             memory_wrapped::Period::new(self.growth as f32),
@@ -294,12 +294,12 @@ impl Brain {
             universal_properties: Self::universal(),
             neuron_layout: layout,
             cortical_properties: spec.properties(),
-            cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-            cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-            neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+            cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+            cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+            neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
         };
         let area = self.add_area(
-            NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))),
+            NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))),
             spec.slots,
         );
         let memory = Memory { area, ordinal: self.memories, model_start: self.memory_neurons, slots: spec.slots };
@@ -361,7 +361,7 @@ impl Brain {
         let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
         let mut list: Vec<Listed> = data
             .neuron_model_data
-            .memory_fire_hashing_32_bit
+            .feagi_legacy_memory_32_bit
             .iter()
             .skip(memory.model_start)
             .take(memory.slots)
@@ -379,13 +379,13 @@ impl Brain {
     fn counters(&mut self, memory: &Memory) -> MemoryCounters {
         let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
         let index = NeuronModelCorticalQuantIndex::<u16>::quant_from_usize_unchecked(memory.ordinal);
-        data.cortical_model_data.memory_fire_hashing_32_bit.get(index).unwrap().internal.counters
+        data.cortical_model_data.feagi_legacy_memory_32_bit.get(index).unwrap().internal.counters
     }
 
     fn set_learning_frozen(&mut self, memory: &Memory, is_frozen: bool) {
         let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
         let index = NeuronModelCorticalQuantIndex::<u16>::quant_from_usize_unchecked(memory.ordinal);
-        data.cortical_model_data.memory_fire_hashing_32_bit.get_mut(index).unwrap().internal.is_learning_frozen = is_frozen;
+        data.cortical_model_data.feagi_legacy_memory_32_bit.get_mut(index).unwrap().internal.is_learning_frozen = is_frozen;
     }
 
     /// Subscribes the area to a `memory.formation` modulator of -100%, which follows the fires of `driver`
@@ -909,7 +909,7 @@ fn refused_memory_input_steps_change_nothing() {
 
 //region Dynamics of one memory neuron
 
-type Properties = NMMemoryFireHashingDataCorticalProperties<MemoryModel>;
+type Properties = NMFeagiLegacyMemoryDataCorticalProperties<MemoryModel>;
 
 /// A neuron that holds a pattern, as a step of the lifecycle makes one
 fn live_neuron() -> MemoryNeuron<MemoryModel> {
@@ -964,22 +964,22 @@ fn recall_properties() -> Properties {
 /// One burst of the dynamics of a neuron. Gives if it fired
 fn dynamics(
     properties: &Properties,
-    internal: &mut NMMemoryFireHashingDataNeuronInternal<MemoryModel>,
+    internal: &mut NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel>,
     buffer: &mut CorticalAreaNeuronPotential<f32>,
 ) -> bool {
     let layout = NeuronLayoutLinear::<FIQ>::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(1));
     let index = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0);
-    <CPUParallelNeuronDynamics<FIQ, NMMemoryFireHashingQuantKind> as NeuronCPUParallelDynamics<FIQ, MemoryModel>>::process_model_neuron_dynamics(
+    <CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> as NeuronCPUParallelDynamics<FIQ, MemoryModel>>::process_model_neuron_dynamics(
         buffer,
         &BurstDelta::default(),
         &layout,
         &index,
         properties,
-        &NMMemoryFireHashingDataCorticalInternal::default(),
-        &NMMemoryFireHashingDataCorticalScratch::new(),
+        &NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        &NMFeagiLegacyMemoryDataCorticalScratch::new(),
         internal,
-        &mut NMMemoryFireHashingDataNeuronScratch::new(),
-        &mut NMMemoryFireHashingDataNeuronVariance::new(),
+        &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
+        &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
         SpikeTrain::new(&[]),
         NeuronRandom::new(SeededRandom::from_seed(0), 0),
     )
@@ -987,7 +987,7 @@ fn dynamics(
 
 /// A burst per input for a neuron that holds a pattern. Gives if it fired ('1') or not ('_') in each, and the charge left
 fn recall(properties: &Properties, inputs: &[f32]) -> (String, f32) {
-    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
+    let mut internal = NMFeagiLegacyMemoryDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
     let mut fires = String::new();
     for input in inputs {
         let mut buffer = potential(*input);
@@ -998,7 +998,7 @@ fn recall(properties: &Properties, inputs: &[f32]) -> (String, f32) {
 
 #[test]
 fn a_slot_without_a_neuron_never_fires_and_loses_its_input() {
-    let mut internal = NMMemoryFireHashingDataNeuronInternal::<MemoryModel>::default();
+    let mut internal = NMFeagiLegacyMemoryDataNeuronInternal::<MemoryModel>::default();
     let mut buffer = potential(5.0);
     assert!(!dynamics(&recall_properties(), &mut internal, &mut buffer));
     assert_eq!(buffer.deref(), 0.0);
@@ -1047,7 +1047,7 @@ fn recall_snoozes_after_the_fire_limit() {
 #[test]
 fn a_pattern_fire_wins_over_recall_and_leaves_its_charge_alone() {
     let properties = recall_properties();
-    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
+    let mut internal = NMFeagiLegacyMemoryDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
     let mut buffer = potential(1.0);
     assert!(!dynamics(&properties, &mut internal, &mut buffer));
     assert_eq!(internal.charge.deref(), 1.0);
@@ -1069,7 +1069,7 @@ fn a_pattern_fire_wins_over_recall_and_leaves_its_charge_alone() {
 #[test]
 fn a_pattern_fire_scheduled_one_burst_ahead_comes_one_burst_later() {
     let properties = recall_properties();
-    let mut internal = NMMemoryFireHashingDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
+    let mut internal = NMFeagiLegacyMemoryDataNeuronInternal::new(live_neuron(), potential(0.0), memory_wrapped::Period::new(0.0), 0);
     internal.memory.schedule_fire(1);
     let mut first = potential(0.0);
     let mut second = potential(0.0);

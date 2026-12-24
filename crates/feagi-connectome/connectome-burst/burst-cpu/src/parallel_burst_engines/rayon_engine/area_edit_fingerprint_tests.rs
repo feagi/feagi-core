@@ -13,7 +13,9 @@ enum Edit {
 
 /// FNV-1a of the text of a value, in which two decimals only look the same if their bits are
 fn add_to(fingerprint: &mut u64, value: &impl Debug) {
-    for byte in format!("{value:?}").bytes() {
+    // The numbers below were written down under the memory model's former type names, which the text holds
+    let text = format!("{value:?}").replace("FeagiLegacyMemory", "MemoryFireHashing").replace("feagi_legacy_memory", "memory_fire_hashing");
+    for byte in text.bytes() {
         *fingerprint = (*fingerprint ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
 }

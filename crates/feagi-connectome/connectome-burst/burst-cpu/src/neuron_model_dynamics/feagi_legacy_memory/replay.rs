@@ -1,8 +1,6 @@
-//! Stores what a memory neuron's window looked like, so a twin area can play it again
-//!
-//! The neurons of a window go into blocks from a pool with a free list. Everything is a borrowed slice, so the same code runs
-//! on a chip, where the pool never grows, and on a desktop, where the caller may give it a larger slice and link the new blocks in.
-use crate::neuron_model_dynamics::memory_fire_hashing::record_pool::{PoolRecord, RecordPool};
+//! Stores a memory neuron's window in pooled blocks, so a twin area can play it again.
+//! All slices are borrowed: the caller may give a larger pool later and link the new blocks in
+use crate::neuron_model_dynamics::feagi_legacy_memory::record_pool::{PoolRecord, RecordPool};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
@@ -61,9 +59,8 @@ impl<FIQ: FeagiIndexQuantization> Default for ReplayBlock<FIQ> {
     }
 }
 
-/// Which of up to 32 neurons fired at each position of a window of `out.len()` bursts, 0 being the oldest: bit `i` of a word is the
-/// neuron `i`. `newest` is that word for the last burst. `trains` holds `words_per_neuron` words of spike train for each neuron, and is
-/// empty for neurons without, which count as silent before the last burst
+/// Bit `i` of `out[b]` says neuron `i` (of up to 32) fired at window position `b`, 0 the oldest; `newest` is the last one.
+/// `trains` has `words_per_neuron` words per neuron, or is empty for neurons silent before the last burst
 pub fn pack_fired(newest: u32, trains: &[u32], words_per_neuron: usize, out: &mut [u32]) {
     let depth = out.len();
     out.fill(0);
@@ -114,9 +111,8 @@ impl<'a, FIQ: FeagiIndexQuantization> ReplayPool<'a, FIQ> {
         self.blocks.free_records()
     }
 
-    /// Adds one burst of one source to a slot. `burst` is the position in the window. On `ReplayPoolFull` the slot keeps **nothing**, not
-    /// even what was stored before, and all its blocks are free again, so a half stored replay can't play. A slot that doesn't exist has
-    /// no room either
+    /// Adds one burst of one source to a slot, `burst` being the window position. A slot that doesn't exist has no room.
+    /// On `ReplayPoolFull` the slot keeps **nothing**, not even earlier bursts, so a half stored replay can't play
     pub fn store(
         &mut self,
         slot: FIQ::NeuronIndexCountQuant,

@@ -20,7 +20,7 @@ use burst_basis::connectome_reshaping::{
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::wrapped as memory_wrapped;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -38,16 +38,16 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Perio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::lifecycle::{MemoryArea, MemoryGate};
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::pattern::SourceKey;
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use burst_cpu::neuron_model_dynamics::memory_fire_hashing::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::{
-    NMMemoryFireHashingDataCorticalInternal, NMMemoryFireHashingDataCorticalProperties, NMMemoryFireHashingDataCorticalVariance,
-    NMMemoryFireHashingDataNeuronInternal,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron, MemorySettings};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryGate};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+    NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
+    NMFeagiLegacyMemoryDataNeuronInternal,
 };
 use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
@@ -69,7 +69,7 @@ type FIQ = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<FIQ, ()>;
 type CorticalIndex = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 type Neurogenesis = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;
-type MemoryModel = NMMemoryFireHashingQuantStandard32Bit;
+type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
 
 const BURSTS_PER_ROUND: usize = 10;
 const DEFAULT_ROUNDS: usize = 100;
@@ -164,8 +164,8 @@ fn power_to_feagi_legacy() -> (Engine, CorticalIndex) {
     (engine, power)
 }
 
-fn memory_properties(depth: u16) -> NMMemoryFireHashingDataCorticalProperties<MemoryModel> {
-    NMMemoryFireHashingDataCorticalProperties::new(
+fn memory_properties(depth: u16) -> NMFeagiLegacyMemoryDataCorticalProperties<MemoryModel> {
+    NMFeagiLegacyMemoryDataCorticalProperties::new(
         core::num::NonZeroU16::new(depth).unwrap(),
         memory_wrapped::Period::new(100.0),
         memory_wrapped::Period::new(1.0),
@@ -199,15 +199,15 @@ fn add_empty_memory_area(engine: &mut Engine) -> CorticalIndex {
         universal_properties: memory_universal(),
         neuron_layout: memory_layout(),
         cortical_properties: memory_properties(1),
-        cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-        neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+        cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+        neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
     };
-    add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))))
+    add_area(engine, NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))))
 }
 
 /// The neurons of a full area: every slot holds a long-term neuron of a pattern no source will make. Made by the lifecycle itself
-fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>> {
+fn long_term_neurons() -> Vec<NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel>> {
     let mut neurons = vec![MemoryNeuron::<MemoryModel>::default(); MEMORY_SLOTS];
     let mut table = vec![PatternIndex::<FIQ>::EMPTY; PatternIndex::<FIQ>::table_length(MEMORY_SLOTS)];
     let mut short_term = vec![0u32; MEMORY_SLOTS];
@@ -242,7 +242,7 @@ fn long_term_neurons() -> Vec<NMMemoryFireHashingDataNeuronInternal<MemoryModel>
     neurons
         .into_iter()
         .map(|memory| {
-            NMMemoryFireHashingDataNeuronInternal::new(memory, CorticalAreaNeuronPotential::QUANT_ZERO, memory_wrapped::Period::new(0.0), 0)
+            NMFeagiLegacyMemoryDataNeuronInternal::new(memory, CorticalAreaNeuronPotential::QUANT_ZERO, memory_wrapped::Period::new(0.0), 0)
         })
         .collect()
 }
@@ -280,11 +280,11 @@ fn add_full_memory_area(engine: &mut Engine, power: CorticalIndex, depth: u16, p
         memory_layout(),
         memory_universal(),
         memory_properties(depth),
-        NMMemoryFireHashingDataCorticalInternal::default(),
-        NMMemoryFireHashingDataCorticalVariance::new(),
+        NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        NMFeagiLegacyMemoryDataCorticalVariance::new(),
         long_term_neurons(),
     );
-    let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))));
+    let memory = add_area(engine, NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))));
     let sources = add_sources(engine, power, memory, periods);
     (memory, sources)
 }
@@ -297,11 +297,11 @@ fn add_replaying_memory_area(engine: &mut Engine, power: CorticalIndex) -> Corti
         universal_properties: memory_universal(),
         neuron_layout: memory_layout(),
         cortical_properties: memory_properties(20),
-        cortical_internal: NMMemoryFireHashingDataCorticalInternal::default(),
-        cortical_variance: NMMemoryFireHashingDataCorticalVariance::new(),
-        neuron_internal: NMMemoryFireHashingDataNeuronInternal::default(),
+        cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+        cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+        neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
     };
-    let memory = add_area(engine, NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))));
+    let memory = add_area(engine, NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))));
     let sources = add_sources(engine, power, memory, SOURCE_PERIODS);
     add_twins(engine, memory, sources);
     memory

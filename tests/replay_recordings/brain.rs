@@ -71,7 +71,7 @@ pub struct Brain {
 /// for a memory area. Only the neuron models the converter makes are read
 fn layout_of(neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>) -> Option<NeuronLayoutVoxel<FIQ>> {
     let layout = match neurogenesis {
-        NMEnum::MemoryFireHashing(_) => return None,
+        NMEnum::FeagiLegacyMemory(_) => return None,
         NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(method)) => match method {
             NeurogenesisStorageOrGenerator::Storage(storage) => storage.get_neuron_layout().clone().into_enum(),
             NeurogenesisStorageOrGenerator::Generator(generator) => generator.get_neuron_layout().clone().into_enum(),

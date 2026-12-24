@@ -14,7 +14,7 @@ use burst_basis::connectome_reshaping::{
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::NMMemoryFireHashingQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_basis::parallelism::block_on_thread;
 
@@ -23,7 +23,7 @@ const DEPTHS: [u16; 5] = [1, 2, 4, 5, 40];
 
 /// Gives the memory areas that forgot, by id, with how many memories each held
 fn try_depth(brain: &mut Brain, id: usize, depth: u16, memories: ResizeMemories) -> Result<Vec<(usize, u32)>, RemoveError> {
-    let NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(made))) =
+    let NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(made))) =
         memory_neurogenesis(depth)
     else {
         panic!("a memory area is made by a generator")
@@ -35,7 +35,7 @@ fn try_depth(brain: &mut Brain, id: usize, depth: u16, memories: ResizeMemories)
     };
     let step = ConnectomeReshapeStepMemoryTemporalDepthSet::<Fiq> {
         memory_area: brain.area(id),
-        new_properties: NMEnum::MemoryFireHashing(NMMemoryFireHashingQuantEnum::Standard32Bit(properties)),
+        new_properties: NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)),
         memories,
     };
     let edit: ConnectomeEditEnum<Fiq> = step.into();

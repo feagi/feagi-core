@@ -11,7 +11,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::memory_fire_hashing::quantizations::quant_standard_32_bit::NMMemoryFireHashingQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerParseError;
@@ -158,7 +158,7 @@ fn a_signal_feeds_a_memory_area_without_a_new_twin() {
     let pain = builder
         .add_cortical_area_with_spawning_request(metadata("Pain"), Default::default(), root, signal_request(CoreSignal::Pain))
         .unwrap();
-    let memory = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMMemoryFireHashingQuantStandard32Bit>(());
+    let memory = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(());
     let memory = builder
         .add_cortical_area_with_spawning_request(metadata("Memory"), Default::default(), region, memory)
         .unwrap();
