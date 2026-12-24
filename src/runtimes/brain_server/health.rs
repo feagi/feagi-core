@@ -3,8 +3,9 @@
 use crate::runtimes::brain_server::request_system::ReadHealthCheckFeagiRequestMessageResponse;
 use core::time::Duration;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use feagi_genome::genome_worker::genome_server::brain_summary::{
-    BrainSummary, BrainSummaryQuestion, BrainSummaryRequester, EngineState, GenomeState,
+    BrainSummary, BrainSummaryQuestion, BrainSummaryRequester, DesignerGenomeState,
 };
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,26 @@ const MAX_WAIT_FOR_SUMMARY: Duration = Duration::from_millis(100);
 /// How long to sleep between two looks for the answer of the genome manager
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
+/// The word of the old interface for where the genome is
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GenomeState {
+    Loading,
+    Loaded,
+    /// A file is being written from a copy
+    Saving,
+    /// A load failed after the old brain was stopped, and there is no brain
+    Error,
+}
+
+fn genome_state(summary: &BrainSummary) -> GenomeState {
+    match summary.access {
+        BrainAccess::Checking | BrainAccess::Replacing => GenomeState::Loading,
+        BrainAccess::NoBrain => GenomeState::Error,
+        BrainAccess::Running if summary.is_saving => GenomeState::Saving,
+        BrainAccess::Running => GenomeState::Loaded,
+    }
+}
+
 fn state_name(state: GenomeState) -> &'static str {
     match state {
         GenomeState::Loading => "loading",
@@ -24,12 +45,22 @@ fn state_name(state: GenomeState) -> &'static str {
     }
 }
 
-fn engine_state_name(state: EngineState) -> &'static str {
-    match state {
-        EngineState::Waiting => "waiting",
-        EngineState::Running => "running",
-        EngineState::Paused => "paused",
+fn engine_state_name(summary: &BrainSummary) -> &'static str {
+    match summary.engine {
+        Some(DesignerGenomeState::Running) => "running",
+        Some(DesignerGenomeState::Paused) => "paused",
+        Some(DesignerGenomeState::WaitingOnNPU) => "waiting",
+        // Before the first brain there is nothing to pause
+        None if summary.brains_run == 0 && summary.access == BrainAccess::Replacing => "waiting",
+        None => "paused",
     }
+}
+
+/// How many brains have run, not told while one replaces another, nor before the first
+fn genome_num(summary: &BrainSummary) -> Option<i32> {
+    let told = summary.access != BrainAccess::Replacing && (summary.brains_run > 0 || summary.access == BrainAccess::NoBrain);
+    // The old reply has it as i32
+    told.then_some(i32::try_from(summary.brains_run).unwrap_or(i32::MAX))
 }
 
 /// Asks the genome manager for the numbers of the health check, and keeps the last ones
@@ -58,7 +89,7 @@ impl HealthReporter {
         let state = match summary {
             _ if self.genome_manager_is_gone => GenomeState::Error,
             None => GenomeState::Loading,
-            Some(summary) => summary.genome_state,
+            Some(summary) => genome_state(&summary),
         };
         let brain = summary.and_then(|summary| summary.brain);
         let is_loaded = brain.is_some();
@@ -75,7 +106,7 @@ impl HealthReporter {
             brain_readiness: is_loaded,
             genome_loading: state == GenomeState::Loading,
             genome_state: state_name(state).to_string(),
-            engine_state: summary.map(|summary| engine_state_name(summary.engine_state).to_string()),
+            engine_state: summary.map(|summary| engine_state_name(&summary).to_string()),
             feagi_session: Some(since_epoch(self.started_at).as_millis() as i64),
             fitness: None,
             cortical_area_count: brain.map(|brain| i32::try_from(brain.cortical_areas).unwrap_or(i32::MAX)),
@@ -84,7 +115,7 @@ impl HealthReporter {
             regular_neuron_count: None,
             synapse_count: brain.map(|brain| to_i64(brain.synapses)),
             estimated_brain_size_in_MB: None,
-            genome_num: summary.and_then(|summary| summary.genome_num),
+            genome_num: summary.and_then(|summary| genome_num(&summary)),
             genome_timestamp: brain.map(|brain| to_i64(since_epoch(brain.genome_loaded_at).as_secs())),
             simulation_timestep: brain.map(|brain| brain.simulation_timestep.as_secs_f64()),
             memory_area_stats: None,
@@ -163,9 +194,10 @@ mod tests {
             change_hashes: ChangeHashes::default(),
         };
         BrainSummary {
-            genome_state: GenomeState::Loaded,
-            engine_state: EngineState::Running,
-            genome_num: Some(1),
+            access: BrainAccess::Running,
+            is_saving: false,
+            engine: Some(DesignerGenomeState::Running),
+            brains_run: 1,
             brain: Some(brain),
         }
     }
@@ -206,6 +238,25 @@ mod tests {
 
         block_on_thread(responder.try_process_next(async |_| summary_with(4))).unwrap();
         assert_eq!(health.report().cortical_area_count, Some(4));
+    }
+
+    #[test]
+    fn says_the_words_of_the_old_interface() {
+        use BrainAccess::{Checking, NoBrain, Replacing, Running};
+        use DesignerGenomeState::{Paused, WaitingOnNPU};
+        for (access, is_saving, engine, brains_run, words) in [
+            (Replacing, false, None, 0, ("loading", "waiting", None)),
+            (Replacing, false, None, 1, ("loading", "paused", None)),
+            (Checking, false, Some(Paused), 1, ("loading", "paused", Some(1))),
+            (Running, false, Some(WaitingOnNPU), 1, ("loaded", "waiting", Some(1))),
+            (Running, true, Some(Paused), 2, ("saving", "paused", Some(2))),
+            (NoBrain, false, None, 0, ("error", "paused", Some(0))),
+            (NoBrain, false, None, 3, ("error", "paused", Some(3))),
+        ] {
+            let summary = BrainSummary { access, is_saving, engine, brains_run, brain: None };
+            let said = (state_name(genome_state(&summary)), engine_state_name(&summary), genome_num(&summary));
+            assert_eq!(said, words, "{access:?} {is_saving} {brains_run}");
+        }
     }
 
     #[test]

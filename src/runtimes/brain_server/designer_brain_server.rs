@@ -398,3 +398,42 @@ pub enum DesignerBrainServerLaunchError {
     #[error("Neural processor rate is invalid: {0}")]
     InvalidFrequency(#[from] TargetFrequencyError),
 }
+
+#[cfg(test)]
+mod file_worker_stop_tests {
+    use super::*;
+    use feagi_basis::parallelism::block_on_thread;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// The server drops the requester of the file requests before it stops the file worker. The worker has to
+    /// wait for that `Stop`: one that ends by itself can miss it, and the server then waits forever
+    #[test]
+    fn the_file_worker_waits_for_stop_after_its_requesters_are_gone() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let neural_processor = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
+                initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ).unwrap(),
+                initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ).unwrap(),
+                engine_init_parameters: CPURayonBurstEngineInitParameters { run_seed: 0, ..Default::default() },
+                neuron_io: None,
+            };
+            let (_, (connectome, _connectome_responder)) = neural_processor.spawn_related_channel_pairs();
+            let (steps, _step_responder) = create_load_step_channels::<FIQ>();
+            let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
+            let (genome, _copies) = create_genome_copy_channels::<FIQ>();
+            let loading = GenomeLoading { steps, old_brain_gone, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None }, converter: convert };
+            let builder = GenomeFileWorkerBuilder::<FIQ>::new(None);
+            let (requester, responder) = builder.spawn_related_channel_pairs();
+            let (mut worker, ()) = builder
+                .build_worker(&FeagiStdThreadSpawner, (responder, genome, loading))
+                .expect("the file worker starts");
+            drop(requester);
+            // Long enough for a worker that ends by itself to have ended
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = done.send(block_on_thread(worker.stop()).map_err(|error| format!("{error:?}")));
+        });
+        let stopped = finished.recv_timeout(Duration::from_secs(10)).expect("stop returns");
+        assert_eq!(stopped, Ok(()));
+    }
+}

@@ -3,10 +3,13 @@
 
 use crate::basis::brain_region::BrainRegionID;
 use crate::data::genomes::designer::GenomeDesigner;
+use crate::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::change_hashes::ChangeHashes;
 use crate::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
 use core::time::Duration;
+// The module of the designer is private, and the summary carries its state
+pub use crate::data::genomes::designer::DesignerGenomeState;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
@@ -21,32 +24,16 @@ const CHANNEL_SLOTS: usize = 1;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BrainSummaryQuestion;
 
-/// Where the genome is, by the names of the old interface
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GenomeState {
-    Loading,
-    Loaded,
-    /// A file is being written from a copy
-    Saving,
-    /// A load failed after the old brain was stopped, and there is no brain
-    Error,
-}
-
-/// What the engine does, as far as the genome manager was told
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EngineState {
-    Waiting,
-    Running,
-    Paused,
-}
-
 /// Answered in every state
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrainSummary {
-    pub genome_state: GenomeState,
-    pub engine_state: EngineState,
-    /// How many brains have run since the start. None while the first one is built, and while one is replaced
-    pub genome_num: Option<i32>,
+    pub access: BrainAccess,
+    /// A genome file is being written from a copy
+    pub is_saving: bool,
+    /// What the genome manager last told the engine to do, none without a brain
+    pub engine: Option<DesignerGenomeState>,
+    /// How many brains have run since the start
+    pub brains_run: u32,
     /// None without a brain
     pub brain: Option<BrainNumbers>,
 }
@@ -77,9 +64,10 @@ impl Recyclable for BrainSummaryQuestion {
 impl Recyclable for BrainSummary {
     fn new_for_recycler() -> Self {
         Self {
-            genome_state: GenomeState::Loading,
-            engine_state: EngineState::Waiting,
-            genome_num: None,
+            access: BrainAccess::Replacing,
+            is_saving: false,
+            engine: None,
+            brains_run: 0,
             brain: None,
         }
     }

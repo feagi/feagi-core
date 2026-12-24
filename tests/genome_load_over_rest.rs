@@ -527,8 +527,8 @@ fn every_listed_genome_loads_or_is_refused_by_name() {
                 .unwrap_or_else(|| panic!("{path}: refused without a name: {status} {reply}"));
             *refused.entry(name.to_string()).or_default() += 1;
             // A build that fails leaves no brain, which the design allows only after the checks
-            if name == "BuildFailed" {
-                println!("BuildFailed: {path}: {reply}");
+            if name == "BuildFailed" || name == "BrainTooLarge" {
+                println!("{name}: {path}: {reply}");
                 assert_eq!(upload(address, &essentials().to_file_bytes().unwrap()).0, 200);
             } else {
                 assert_eq!(health(address)["genome_num"], before, "{path}: {reply}");
@@ -539,4 +539,23 @@ fn every_listed_genome_loads_or_is_refused_by_name() {
     println!("loaded {loaded}, refused {refused:?}, different {}: {differ:?}", differ.len());
     brain.stop();
     assert!(differ.is_empty());
+}
+
+/// The only case in which a load takes the brain of the user: the build fails after the old one is gone
+#[test]
+fn a_build_that_fails_over_a_running_brain_leaves_none_until_the_next_upload() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let areas = areas_of_the_running_brain(address);
+
+    let (status, reply) = upload(address, &genome_with_an_area_that_is_too_large().to_file_bytes().unwrap());
+    assert_eq!((status, reply["error"].as_str()), (400, Some("BrainTooLarge")), "{reply}");
+    assert_eq!(health(address)["genome_state"], json!("error"));
+    let (status, reply) = call(address, "GET", "/v1/cortical_area/cortical_area_id_list", &[]);
+    assert_eq!((status, reply["error"].as_str()), (409, Some("NoGenome")), "{reply}");
+
+    let (status, reply) = upload(address, &essentials().to_file_bytes().unwrap());
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(areas_of_the_running_brain(address), areas);
+    brain.stop();
 }

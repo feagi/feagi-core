@@ -483,6 +483,11 @@ fn saving_writes_a_genome_file_and_leaves_other_files_alone() {
             400,
             "GenomeIdNotSupported",
         ),
+        (
+            json!({"file_path": folder.join("id.genome"), "genome_id": 7}),
+            400,
+            "GenomeIdNotSupported",
+        ),
     ] {
         let (got, reply) = save(body.clone());
         assert_eq!((got, &reply["error"]), (status, &json!(error)), "{body} {reply}");

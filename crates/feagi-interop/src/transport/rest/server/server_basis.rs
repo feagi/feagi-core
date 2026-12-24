@@ -102,6 +102,8 @@ pub enum ReadError<Response> {
     Unreadable,
     /// Answered like a refusal of the core
     Refused(Response),
+    /// Answered with this status and JSON body, for what only the reader of a request knows to refuse
+    Answered(u16, &'static str),
 }
 
 /// How a successful reply is written
@@ -567,13 +569,12 @@ pub mod routing {
                 }
             },
         };
-        // A body too long for the request buffer is read into this
-        #[cfg(feature = "alloc")]
-        let mut long_body = alloc::vec::Vec::new();
-
         let read = if method == FeagiMessageEnum::Read || request.body_connection.content_length() == 0 {
             Some(Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None }))
         } else {
+            // A body too long for the request buffer is read into this. It is freed once the message is made from it
+            #[cfg(feature = "alloc")]
+            let mut long_body = alloc::vec::Vec::new();
             let body = request.body_connection.body();
             #[cfg(feature = "alloc")]
             let body = if max_body_len.is_some() && !body.entire_body_fits_into_buffer() {
@@ -584,7 +585,8 @@ pub mod routing {
             };
             #[cfg(not(feature = "alloc"))]
             let body = body.read_all().await.ok().map(|body| &*body);
-            body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body) }))
+            let read = body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body) }));
+            read
         };
         // Asked here, after a body that may have taken long, so that what refuses is what holds now
         let refused = match &read {
@@ -602,6 +604,12 @@ pub mod routing {
             // share one
             Some(Ok(category_request)) => requester.clone().make_request(category_request).await,
             Some(Err(ReadError::Refused(response))) => Ok(response),
+            Some(Err(ReadError::Answered(status, body))) => {
+                return picoserve::response::Response::new(StatusCode::new(status), body)
+                    .with_content_type("application/json")
+                    .write_to(request.body_connection.finalize().await?, response_writer)
+                    .await;
+            }
             Some(Err(ReadError::Unreadable)) | None => {
                 return write_status(request, response_writer, StatusCode::BAD_REQUEST, "Request payload could not be parsed").await;
             }
