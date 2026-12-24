@@ -122,13 +122,6 @@ define_request_message_category! {
                 count: i64,
             },
         },
-        "CumulativeStats": {
-            path: "cumulative_stats",
-            description: "Get cumulative connectome statistics",
-            response: {
-                total_bursts: i64,
-            },
-        },
         "NeuronPropertiesById": { // cannot be implemented
             path: "neuron/:neuron_id<u64>/properties",
             path_item_descriptions: {
@@ -206,45 +199,6 @@ define_request_message_category! {
                 dimensions: [u32; 3],
             },
         },
-        "Topology": {
-            path: "topology",
-            description: "Always no layers, as in the old interface",
-            alloc_only: true,
-            response: {
-                layers: u64,
-            },
-        },
-        "ConnectivityMatrix": {
-            path: "connectivity_matrix",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            response: {
-                matrix: Vec<Vec<i32>>,
-            },
-        },
-        "FireQueueArea": {
-            path: "fire_queue/:cortical_area<String>",
-            path_item_descriptions: {
-                cortical_area: "Cortical area ID",
-            },
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                entries: std::collections::HashMap<String, String>,
-            },
-        },
-        "StatsCorticalCumulative": {
-            path: "stats/cortical/cumulative/:cortical_area<String>",
-            path_item_descriptions: {
-                cortical_area: "Cortical area ID",
-            },
-            description: "Always zero, as in the old interface",
-            alloc_only: true,
-            response: {
-                total_fires: u64,
-            },
-        },
     },
     create: {
         "Upload": {
@@ -259,62 +213,6 @@ define_request_message_category! {
             },
             error: {
                 InvalidSnapshot: "The data is not a valid connectome snapshot",
-            },
-        },
-        "BatchNeuronOperations": {
-            path: "batch_neuron_operations",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
-            },
-        },
-        "BatchSynapseOperations": {
-            path: "batch_synapse_operations",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
-            },
-        },
-        "Rebuild": {
-            path: "rebuild",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Clear": {
-            path: "clear",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Optimize": {
-            path: "optimize",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "NeuronsBatch": {
-            path: "neurons/batch",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
-            },
-        },
-        "SynapsesBatch": {
-            path: "synapses/batch",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
             },
         },
     },

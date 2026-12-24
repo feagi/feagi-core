@@ -1080,23 +1080,6 @@ define_request_message_category! {
     base_path: "v1/cortical_area",
     category_description: "Cortical area management: listing, properties, creation, cloning, updates, runtime resets and deletion, plus IPU/OPU type metadata and voxel/memory introspection",
     read: {
-        "Visualization": {
-            path: "visualization",
-            description: "Always enabled, as in the old interface",
-            alloc_only: true,
-            response: {
-                enabled: bool,
-            },
-        },
-        "MappingRestrictions": {
-            path: "mapping_restrictions",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                restrictions: HashMap<String, Vec<String>>,
-            },
-        },
         "Ipu": {
             path: "ipu",
             description: "List the IDs of all IPU (sensory) cortical areas",
@@ -1302,24 +1285,6 @@ define_request_message_category! {
         },
     },
     create: {
-        "MappingRestrictions": {
-            path: "mapping_restrictions",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                restrictions: HashMap<String, Vec<String>>,
-            },
-        },
-        "MappingRestrictionsBetweenAreas": {
-            path: "mapping_restrictions_between_areas",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                restrictions: HashMap<String, Vec<String>>,
-            },
-        },
         "CorticalNameLocation": {
             path: "cortical_name_location",
             description: "Get the 2D location of a cortical area by name",

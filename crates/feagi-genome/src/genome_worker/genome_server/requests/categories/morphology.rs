@@ -284,14 +284,6 @@ define_request_message_category! {
                 usage: Vec<[CorticalIdentifierBase64; 2]>, "[source area ID, destination area ID] pairs",
             },
         },
-        "Create": {
-            path: "create",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     edit: {
         "Morphology": {
@@ -323,14 +315,6 @@ define_request_message_category! {
             },
             error: EditRenameFeagiRequestMessageError,
         },
-        "Update": {
-            path: "update",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     delete: {
         "Morphology": {
@@ -344,17 +328,6 @@ define_request_message_category! {
                 status: String,
             },
             error: DeleteMorphologyFeagiRequestMessageError,
-        },
-        "Delete": {
-            path: "delete/:morphology_id<String>",
-            path_item_descriptions: {
-                morphology_id: "Morphology name",
-            },
-            description: "Delete a morphology using path parameter",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
         },
     },
 }

@@ -81,16 +81,8 @@ fn bodies_in_the_old_forms_are_taken() {
         assert_eq!(status, 200, "{path}: {body}");
     }
     assert_eq!(
-        call(address, "POST", "/v1/connectome/neurons/batch", Some(&json!([{"a": 1}]))),
-        (200, json!({"processed": 0}))
-    );
-    assert_eq!(
         call(address, "POST", "/v1/cortical_mapping/batch_update", Some(&json!([{"a": "b"}]))),
         (200, json!({"message": "Batch update not yet implemented", "updated_count": 0}))
-    );
-    assert_eq!(
-        call(address, "POST", "/v1/genome/append-file", Some(&Value::String("not a form".to_string()))),
-        done("Not yet implemented")
     );
     // A bare value and the object are both read, and answered as not implemented
     for body in [json!(4), json!({"depth": 5})] {

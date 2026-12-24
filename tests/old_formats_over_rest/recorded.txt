@@ -125,11 +125,11 @@ POST /v1/burst_engine/hold
 POST /v1/burst_engine/resume?nothing=1 junk
   200 application/json {"message":"Burst engine resumed successfully"}
 POST /v1/connectome/neurons/batch [{"a":1}]
-  200 application/json {"processed":0}
+  404 text/plain; charset=utf-8 Not Found
 POST /v1/cortical_mapping/batch_update [{"a":"b"}]
   200 application/json {"message":"Batch update not yet implemented","updated_count":0}
 POST /v1/genome/append-file "not a form"
-  200 application/json {"message":"Not yet implemented"}
+  404 text/plain; charset=utf-8 Not Found
 POST /v1/genome/amalgamation_destination?amalgamation_id=none {"circuit_origin_x":1,"circuit_origin_y":2,"circuit_origin_z":3,"brain_region_id":"none"}
   400 application/json {"code":400,"message":"This function is not implemented!"}
 POST /v1/modulator/modulator?modulator_id=Gate {"type":"synaptic.gate","magnitude_percent":100.0,"effect_duration_bursts":3,"rest_bursts":0,"graded":false,"driver_cortical_id":"X19fcG93ZXI="}

@@ -73,27 +73,6 @@ fn calls_that_did_nothing_answer_as_before() {
     let (_brain, address) = start_server();
     let done = |message: &str| json!({"message": message});
     let calls: Vec<(&str, &str, Option<Value>, Value)> = vec![
-        ("GET", "/v1/connectome/cumulative_stats", None, json!({"total_bursts": 0})),
-        ("GET", "/v1/connectome/topology", None, json!({"layers": 0})),
-        ("GET", "/v1/connectome/connectivity_matrix", None, json!({"matrix": []})),
-        ("GET", "/v1/connectome/fire_queue/_power", None, json!({})),
-        ("GET", "/v1/connectome/stats/cortical/cumulative/_power", None, json!({"total_fires": 0})),
-        ("POST", "/v1/connectome/rebuild", None, done("Not yet implemented")),
-        ("POST", "/v1/connectome/clear", None, done("Not yet implemented")),
-        ("POST", "/v1/connectome/optimize", None, done("Not yet implemented")),
-        ("POST", "/v1/genome/transform", None, done("Genome transformation not yet implemented")),
-        ("POST", "/v1/genome/clone", None, done("Genome cloning not yet implemented")),
-        ("POST", "/v1/genome/merge", None, done("Genome merging not yet implemented")),
-        ("GET", "/v1/genome/diff?a=1&b=2", None, json!({"differences": []})),
-        ("POST", "/v1/genome/export_format", None, done("Format export not yet implemented")),
-        ("POST", "/v1/morphology/create", None, done("Morphology creation not yet implemented")),
-        ("PUT", "/v1/morphology/update", None, done("Morphology update not yet implemented")),
-        (
-            "DELETE",
-            "/v1/morphology/delete/abc",
-            None,
-            done("Morphology abc deletion not yet implemented"),
-        ),
         (
             "POST",
             "/v1/cortical_mapping/batch_update",
@@ -103,16 +82,6 @@ fn calls_that_did_nothing_answer_as_before() {
         ("POST", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
         ("PUT", "/v1/cortical_mapping/mapping", None, done("Not yet implemented")),
         ("GET", "/v1/agent/shared_mem", None, json!({})),
-        ("GET", "/v1/cortical_area/visualization", None, json!({"enabled": true})),
-        ("GET", "/v1/cortical_area/mapping_restrictions?a=1", None, json!({})),
-        ("POST", "/v1/cortical_area/mapping_restrictions", Some(json!({"a": "b"})), json!({})),
-        ("POST", "/v1/cortical_area/mapping_restrictions_between_areas", Some(json!({})), json!({})),
-        (
-            "POST",
-            "/v1/agent/configure",
-            None,
-            json!({"message": "Agent configuration updated", "status": "not_yet_implemented"}),
-        ),
     ];
     for (method, path, body, reply) in calls {
         assert_eq!(call(address, method, path, body.as_ref()), (200, reply), "{method} {path}");
@@ -139,6 +108,27 @@ fn calls_that_did_nothing_answer_as_before() {
         ("POST", "/v1/neuroplasticity/configure"),
         ("POST", "/v1/neuroplasticity/enable/_power"),
         ("GET", "/v1/connectome/validation"),
+        ("GET", "/v1/connectome/cumulative_stats"),
+        ("GET", "/v1/connectome/topology"),
+        ("GET", "/v1/connectome/connectivity_matrix"),
+        ("GET", "/v1/connectome/fire_queue/_power"),
+        ("GET", "/v1/connectome/stats/cortical/cumulative/_power"),
+        ("POST", "/v1/connectome/rebuild"),
+        ("POST", "/v1/connectome/clear"),
+        ("POST", "/v1/connectome/optimize"),
+        ("POST", "/v1/genome/transform"),
+        ("POST", "/v1/genome/clone"),
+        ("POST", "/v1/genome/merge"),
+        ("GET", "/v1/genome/diff"),
+        ("POST", "/v1/genome/export_format"),
+        ("POST", "/v1/morphology/create"),
+        ("PUT", "/v1/morphology/update"),
+        ("DELETE", "/v1/morphology/delete/abc"),
+        ("GET", "/v1/cortical_area/visualization"),
+        ("GET", "/v1/cortical_area/mapping_restrictions"),
+        ("POST", "/v1/cortical_area/mapping_restrictions"),
+        ("POST", "/v1/cortical_area/mapping_restrictions_between_areas"),
+        ("POST", "/v1/agent/configure"),
     ] {
         assert_eq!(call(address, method, path, Some(&json!({}))).0, 404, "{method} {path}");
     }

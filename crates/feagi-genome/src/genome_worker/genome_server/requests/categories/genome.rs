@@ -175,14 +175,6 @@ define_request_message_category! {
                 genome: serde_json::Value, "Region genome JSON",
             },
         },
-        "Diff": {
-            path: "diff",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            response: {
-                differences: Vec<String>,
-            },
-        },
     },
     create: {
         "AmalgamationDestination": {
@@ -270,14 +262,6 @@ define_request_message_category! {
                 brain_region_count: u64,
             },
         },
-        "Clone": {
-            path: "clone",
-            description: "Clone the current genome with a new name, creating an independent copy",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
         "Reset": {
             path: "reset",
             description: "Reset the genome to its default state, clearing all cortical areas and brain regions",
@@ -328,14 +312,6 @@ define_request_message_category! {
                 amalgamation_id: String,
             },
         },
-        "AppendFile": {
-            path: "append-file",
-            description: "Append structures to the genome from a file",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
         "UploadFile": {
             path: "upload/file",
             description: "Upload and load a genome from a file",
@@ -348,30 +324,6 @@ define_request_message_category! {
                 message: String,
                 cortical_area_count: u64,
                 brain_region_count: u64,
-            },
-        },
-        "Transform": {
-            path: "transform",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Merge": {
-            path: "merge",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "ExportFormat": {
-            path: "export_format",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
             },
         },
     },

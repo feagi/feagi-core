@@ -60,40 +60,6 @@ pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
             })),
             ConnectomeRequests::ReadLearningFrozen(_) => ConnectomeResponses::ReadLearningFrozen(learning_frozen(graph).await),
             ConnectomeRequests::ReadMemoryNeuron(request) => ConnectomeResponses::ReadMemoryNeuron(memory_neuron(graph, request).await),
-            ConnectomeRequests::CreateBatchNeuronOperations(_) => {
-                ConnectomeResponses::CreateBatchNeuronOperations(Ok(CreateBatchNeuronOperationsFeagiRequestMessageResponse { processed: 0 }))
-            }
-            ConnectomeRequests::CreateBatchSynapseOperations(_) => {
-                ConnectomeResponses::CreateBatchSynapseOperations(Ok(CreateBatchSynapseOperationsFeagiRequestMessageResponse { processed: 0 }))
-            }
-            ConnectomeRequests::CreateRebuild(_) => ConnectomeResponses::CreateRebuild(Ok(CreateRebuildFeagiRequestMessageResponse {
-                message: "Not yet implemented".to_string(),
-            })),
-            ConnectomeRequests::CreateClear(_) => ConnectomeResponses::CreateClear(Ok(CreateClearFeagiRequestMessageResponse {
-                message: "Not yet implemented".to_string(),
-            })),
-            ConnectomeRequests::ReadTopology(_) => ConnectomeResponses::ReadTopology(Ok(ReadTopologyFeagiRequestMessageResponse { layers: 0 })),
-            ConnectomeRequests::CreateOptimize(_) => ConnectomeResponses::CreateOptimize(Ok(CreateOptimizeFeagiRequestMessageResponse {
-                message: "Not yet implemented".to_string(),
-            })),
-            ConnectomeRequests::ReadConnectivityMatrix(_) => {
-                ConnectomeResponses::ReadConnectivityMatrix(Ok(ReadConnectivityMatrixFeagiRequestMessageResponse { matrix: Vec::new() }))
-            }
-            ConnectomeRequests::CreateNeuronsBatch(_) => {
-                ConnectomeResponses::CreateNeuronsBatch(Ok(CreateNeuronsBatchFeagiRequestMessageResponse { processed: 0 }))
-            }
-            ConnectomeRequests::CreateSynapsesBatch(_) => {
-                ConnectomeResponses::CreateSynapsesBatch(Ok(CreateSynapsesBatchFeagiRequestMessageResponse { processed: 0 }))
-            }
-            ConnectomeRequests::ReadFireQueueArea(_) => {
-                ConnectomeResponses::ReadFireQueueArea(Ok(ReadFireQueueAreaFeagiRequestMessageResponse { entries: Default::default() }))
-            }
-            ConnectomeRequests::ReadStatsCorticalCumulative(_) => {
-                ConnectomeResponses::ReadStatsCorticalCumulative(Ok(ReadStatsCorticalCumulativeFeagiRequestMessageResponse { total_fires: 0 }))
-            }
-            ConnectomeRequests::ReadCumulativeStats(_) => {
-                ConnectomeResponses::ReadCumulativeStats(Ok(ReadCumulativeStatsFeagiRequestMessageResponse { total_bursts: 0 }))
-            }
             _ => ConnectomeRequestCategory::not_implemented_response(&request),
         })
         .await
