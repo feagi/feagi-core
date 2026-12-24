@@ -6,7 +6,7 @@ use crate::parallel_burst_engines::rayon_engine::connectome::{
 };
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{fits, number_neurons};
-use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_neuron, bytes_per_spike_train};
+use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_neuron, bytes_per_spike_train, Estimate};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler,
@@ -107,17 +107,20 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             return Err(ConnectomeReshapeError::ResizeTooManyNeurons(area));
         }
         // As long as they were, or as the neuron model needs with its new properties
-        let spike_bursts = data.firing.spike_train_bursts(&area).max(model_bursts);
-        // The limit counts the old neurons too, which are there until the new ones are written
-        let mut needed = data
-            .estimate_held()
-            .items(new_neurons, neuron_bytes)
-            .bytes(visualization_bytes::<FIQ>(new_neurons))
-            .bytes(RayonFiring::<FIQ>::bytes_of_groups(new_neurons));
-        if spike_bursts > 0 {
-            needed = needed.items(new_neurons, bytes_per_spike_train(spike_bursts));
-        }
-        needed.check::<FIQ>(self.most_bytes())?;
+        let old_spike_bursts = data.firing.spike_train_bursts(&area);
+        let spike_bursts = old_spike_bursts.max(model_bursts);
+        // The old neurons are gone before the new ones are written, so only the new ones count. What an area takes by its number of neurons:
+        let area_bytes = |neurons, bursts| {
+            Estimate::of(0)
+                .items(neurons, neuron_bytes)
+                .bytes(visualization_bytes::<FIQ>(neurons))
+                .bytes(RayonFiring::<FIQ>::bytes_of_groups(neurons))
+                .items(neurons, bytes_per_spike_train(bursts))
+        };
+        data.estimate_held()
+            .less(area_bytes(old_neurons, old_spike_bursts))
+            .plus(area_bytes(new_neurons, spike_bursts))
+            .check::<FIQ>(self.most_bytes())?;
         //endregion
 
         // Nothing below can fail unless the connectome is already corrupted. The area is out of the allocator while its neurons are replaced

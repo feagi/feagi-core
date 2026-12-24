@@ -45,6 +45,12 @@ impl Estimate {
         self.items(1, bytes)
     }
 
+    /// Without `other`, which is a part of this sum
+    #[cfg(feature = "allow-reshape-edits")]
+    pub(super) fn less(self, other: Self) -> Self {
+        Self(self.0.and_then(|sum| sum.checked_sub(other.0?)))
+    }
+
     /// `u64::MAX` after an overflow
     pub(super) fn needed(&self) -> u64 {
         self.0.unwrap_or(u64::MAX)
