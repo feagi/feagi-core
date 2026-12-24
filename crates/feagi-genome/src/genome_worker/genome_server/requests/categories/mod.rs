@@ -20,6 +20,7 @@ pub mod connectome;
 pub mod cortical_area;
 mod cortical_mapping;
 pub mod genome;
+pub mod genome_file;
 pub mod evolution;
 pub mod neuroplasticity;
 pub mod stub_errors;

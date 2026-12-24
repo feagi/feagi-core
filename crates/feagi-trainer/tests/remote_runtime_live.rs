@@ -173,6 +173,7 @@ fn start_brain_of(genome: GenomeStorageLiteOrFull<Fiq>, address: SocketAddr, res
         zenoh_configuration: zenoh_configuration.build().unwrap(),
         initial_genome: genome,
         run_seed: 0,
+        data_folder: None,
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }

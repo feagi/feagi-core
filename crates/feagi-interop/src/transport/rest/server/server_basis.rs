@@ -102,6 +102,8 @@ pub enum ReadError<Response> {
     Unreadable,
     /// Answered like a refusal of the core
     Refused(Response),
+    /// Answered with this status and JSON body, for what only the reader of a request knows to refuse
+    Answered(u16, &'static str),
 }
 
 /// How a successful reply is written
@@ -110,6 +112,9 @@ pub enum RestReply<Response> {
     /// This json
     #[cfg(feature = "alloc")]
     Body(alloc::string::String),
+    /// These bytes, of this content type
+    #[cfg(feature = "alloc")]
+    File { content_type: &'static str, bytes: alloc::vec::Vec<u8> },
 }
 
 /// How the calls of a category are read and written
@@ -130,6 +135,30 @@ impl<Category: FeagiRequestCategory> RestForm<Category> for AsMessages {
         RestReply::AsMessage(response)
     }
 }
+
+//endregion
+
+//region Refusals by the server
+
+/// What a server refuses of a category's requests without asking its worker. One value serves a whole server, with an
+/// implementation for every category of its group. A refusal is a status and a JSON body
+pub trait RestRefusals<Category: FeagiRequestCategory> {
+    /// For a category whose replies can take long: what refuses its requests while `MAX_SLOW_AT_ONCE` slow ones hold a
+    /// connection. Asked before the body is read. None for a category that answers at once
+    fn when_crowded(&self) -> Option<(u16, &'static str)> {
+        None
+    }
+
+    /// What refuses this request. Asked once it is read, just before it would be sent on
+    fn refuse(&self, _method: FeagiMessageEnum, _request: &Category::RequestEnum) -> Option<(u16, &'static str)> {
+        None
+    }
+}
+
+/// Refuses nothing. The default of the REST server
+pub struct NothingRefused;
+
+impl<Category: FeagiRequestCategory> RestRefusals<Category> for NothingRefused {}
 
 //endregion
 
@@ -192,12 +221,13 @@ where
 /// `routes`, plus the predefined routes enabled by crate features. `open_api_json` is the
 /// document served at `OPEN_API_JSON_PATH`, built with `feagi_open_api_json!`. Without one, that
 /// path is answered with 404
-pub(crate) fn build_router_with_routes<Forms, Routes: RestCategoryRoutes<Forms>>(
+pub(crate) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRoutes<Forms, Refusals>>(
     routes: Routes,
+    refusals: Refusals,
     max_body_len: Option<usize>,
     #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
-    let router = picoserve::Router::from_service(FeagiRestGroupRouter::<Routes, Forms>::new(routes, max_body_len));
+    let router = picoserve::Router::from_service(FeagiRestGroupRouter::<Routes, Forms, Refusals>::new(routes, refusals, max_body_len));
 
     // OpenAPI / Swagger
     #[cfg(feature = "open_api_endpoint")]
@@ -281,7 +311,8 @@ pub mod routing {
     use picoserve::response::{IntoResponse, Json, ResponseWriter, StatusCode};
     use picoserve::routing::PathRouterService;
     use picoserve::ResponseSent;
-    use super::{AsMessages, MessageRefusals, ReadError, Refusal, RestForm, RestReply, SentRequest};
+    use super::{AsMessages, MessageRefusals, NothingRefused, ReadError, Refusal, RestForm, RestRefusals, RestReply, SentRequest};
+    use core::cell::Cell;
     use core::marker::PhantomData;
     /// Most segments a request path may have. Longer paths are answered with 404
     pub const MAX_PATH_SEGMENTS: usize = 16;
@@ -319,22 +350,49 @@ pub mod routing {
 
     //region Group
 
-    /// The `PathRouterService` serving every message of every category of a group
-    pub struct FeagiRestGroupRouter<Routes, Forms = AsMessages> {
-        forms: PhantomData<fn() -> Forms>,
-        routes: Routes,
-        max_body_len: Option<usize>,
-    }
+    /// How many requests of slow categories hold a connection at once: one that runs and one that waits. The
+    /// others stay free for requests that are answered at once
+    pub const MAX_SLOW_AT_ONCE: usize = 2;
 
-    impl<Forms, Routes: RestCategoryRoutes<Forms>> FeagiRestGroupRouter<Routes, Forms> {
-        /// `max_body_len` is the longest body that is taken, in bytes. With none, a body has to fit the
-        /// request buffer, as it always has to without an allocator
-        pub fn new(routes: Routes, max_body_len: Option<usize>) -> Self {
-            FeagiRestGroupRouter { forms: PhantomData, routes, max_body_len }
+    /// One of the `MAX_SLOW_AT_ONCE` places, given back when dropped, also with a connection that is given up
+    struct SlowPlace<'a>(&'a Cell<usize>);
+
+    impl<'a> SlowPlace<'a> {
+        fn take(taken: &'a Cell<usize>) -> Option<Self> {
+            (taken.get() < MAX_SLOW_AT_ONCE).then(|| {
+                taken.set(taken.get() + 1);
+                SlowPlace(taken)
+            })
         }
     }
 
-    impl<State, Forms, Routes: RestCategoryRoutes<Forms>> PathRouterService<State> for FeagiRestGroupRouter<Routes, Forms> {
+    impl Drop for SlowPlace<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+
+    /// The `PathRouterService` serving every message of every category of a group
+    pub struct FeagiRestGroupRouter<Routes, Forms = AsMessages, Refusals = NothingRefused> {
+        forms: PhantomData<fn() -> Forms>,
+        routes: Routes,
+        refusals: Refusals,
+        max_body_len: Option<usize>,
+        /// Places taken by requests of slow categories. All connections are served on one thread
+        slow_requests: Cell<usize>,
+    }
+
+    impl<Forms, Refusals, Routes: RestCategoryRoutes<Forms, Refusals>> FeagiRestGroupRouter<Routes, Forms, Refusals> {
+        /// `max_body_len` is the longest body that is taken, in bytes. With none, a body has to fit the
+        /// request buffer, as it always has to without an allocator
+        pub fn new(routes: Routes, refusals: Refusals, max_body_len: Option<usize>) -> Self {
+            FeagiRestGroupRouter { forms: PhantomData, routes, refusals, max_body_len, slow_requests: Cell::new(0) }
+        }
+    }
+
+    impl<State, Forms, Refusals, Routes: RestCategoryRoutes<Forms, Refusals>> PathRouterService<State>
+        for FeagiRestGroupRouter<Routes, Forms, Refusals>
+    {
         async fn call_path_router_service<R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
             _state: &State,
@@ -356,7 +414,7 @@ pub mod routing {
             let segments: heapless::Vec<&str, MAX_PATH_SEGMENTS> = decoded_segments.iter().map(|segment| segment.as_str()).collect();
 
             let method = message_method(request.parts.method());
-            match self.routes.try_handle(&segments, method, self.max_body_len, request, response_writer).await {
+            match self.routes.try_handle(&segments, method, &self.refusals, self.max_body_len, &self.slow_requests, request, response_writer).await {
                 RouteOutcome::Handled(result) => result,
                 // Only on a miss: was it the method, or the path
                 RouteOutcome::NotHandled { request, response_writer } if self.routes.any_path_matches(&segments) => {
@@ -373,7 +431,7 @@ pub mod routing {
 
     /// Tries the categories in turn. Implemented for the `NCat` chain of a group's
     /// `FeagiConfiguredCategoryRequester`s
-    pub trait RestCategoryRoutes<Forms = AsMessages> {
+    pub trait RestCategoryRoutes<Forms = AsMessages, Refusals = NothingRefused> {
         /// Handles the request with the message of `method` at `segments`, if there is one. Each
         /// category finds its message with its generated path matcher, and only the category
         /// that matches awaits anything, so futures nest once per category rather than once per
@@ -382,7 +440,9 @@ pub mod routing {
             &self,
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
+            refusals: &Refusals,
             max_body_len: Option<usize>,
+            slow_requests: &Cell<usize>,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W>;
@@ -391,12 +451,14 @@ pub mod routing {
         fn any_path_matches(&self, segments: &[&str]) -> bool;
     }
 
-    impl<Forms> RestCategoryRoutes<Forms> for NNull {
+    impl<Forms, Refusals> RestCategoryRoutes<Forms, Refusals> for NNull {
         async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
             _segments: &[&str],
             _method: Option<FeagiMessageEnum>,
+            _refusals: &Refusals,
             _max_body_len: Option<usize>,
+            _slow_requests: &Cell<usize>,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W> {
@@ -408,30 +470,33 @@ pub mod routing {
         }
     }
 
-    impl<Category, Channels, Tail, Forms> RestCategoryRoutes<Forms> for NCat<FeagiConfiguredCategoryRequester<Category, Channels>, Tail>
+    impl<Category, Channels, Tail, Forms, Refusals> RestCategoryRoutes<Forms, Refusals> for NCat<FeagiConfiguredCategoryRequester<Category, Channels>, Tail>
     where
         Category: FeagiRequestCategory,
         Channels: FeagiRequestResponseChannelBackend,
         FeagiCategoryRequester<Category, Channels>: Clone,
         Category::NestedMessageDescriptors: MessageRefusals<Category, Forms>,
         Forms: RestForm<Category>,
-        Tail: RestCategoryRoutes<Forms>,
+        Refusals: RestRefusals<Category>,
+        Tail: RestCategoryRoutes<Forms, Refusals>,
     {
         async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
+            refusals: &Refusals,
             max_body_len: Option<usize>,
+            slow_requests: &Cell<usize>,
             request: Request<'r, R>,
             response_writer: W,
         ) -> RouteOutcome<'r, R, W> {
             let path_match = method.and_then(|method| Category::match_message_path(self.head.configurables, method, segments));
             match (path_match, method) {
                 (Some(path_match), Some(method)) => {
-                    RouteOutcome::Handled(respond_to_message::<Category, Channels, Forms, R, W>(&self.head.requester, path_match, method, max_body_len, request, response_writer).await)
+                    RouteOutcome::Handled(respond_to_message::<Category, Channels, Forms, Refusals, R, W>(&self.head.requester, path_match, method, refusals, max_body_len, slow_requests, request, response_writer).await)
                 }
                 // Categories may share a base path, so the rest are still tried
-                _ => self.tail.try_handle(segments, method, max_body_len, request, response_writer).await,
+                _ => self.tail.try_handle(segments, method, refusals, max_body_len, slow_requests, request, response_writer).await,
             }
         }
 
@@ -446,11 +511,13 @@ pub mod routing {
 
     /// Decodes the matched message's payload from the request, sends the request through the
     /// category channel, and writes back the response
-    async fn respond_to_message<Category, Channels, Forms, R, W>(
+    async fn respond_to_message<Category, Channels, Forms, Refusals, R, W>(
         requester: &FeagiCategoryRequester<Category, Channels>,
         path_match: Category::PathMatch,
         method: FeagiMessageEnum,
+        refusals: &Refusals,
         max_body_len: Option<usize>,
+        slow_requests: &Cell<usize>,
         mut request: Request<'_, R>,
         response_writer: W,
     ) -> Result<ResponseSent, W::Error>
@@ -460,6 +527,7 @@ pub mod routing {
         FeagiCategoryRequester<Category, Channels>: Clone,
         Category::NestedMessageDescriptors: MessageRefusals<Category, Forms>,
         Forms: RestForm<Category>,
+        Refusals: RestRefusals<Category>,
         R: Read,
         W: ResponseWriter<Error = R::Error>,
     {
@@ -470,6 +538,19 @@ pub mod routing {
         }
         #[cfg(not(feature = "alloc"))]
         let _ = max_body_len;
+        // Held until the reply is written. Refused before the body is read
+        let _place = match refusals.when_crowded() {
+            None => None,
+            Some((status, body)) => match SlowPlace::take(slow_requests) {
+                Some(place) => Some(place),
+                None => {
+                    return picoserve::response::Response::new(StatusCode::new(status), body)
+                        .with_content_type("application/json")
+                        .write_to(request.body_connection.finalize().await?, response_writer)
+                        .await;
+                }
+            },
+        };
         // A body too long for the request buffer is read into this
         #[cfg(feature = "alloc")]
         let mut long_body = alloc::vec::Vec::new();
@@ -489,11 +570,28 @@ pub mod routing {
             let body = body.read_all().await.ok().map(|body| &*body);
             body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body) }))
         };
+        // Asked here, after a body that may have taken long, so that what refuses is what holds now
+        let refused = match &read {
+            Some(Ok(category_request)) => refusals.refuse(method, category_request),
+            _ => None,
+        };
+        if let Some((status, body)) = refused {
+            return picoserve::response::Response::new(StatusCode::new(status), body)
+                .with_content_type("application/json")
+                .write_to(request.body_connection.finalize().await?, response_writer)
+                .await;
+        }
         let response = match read {
             // A clone has its own reply channel, so concurrent requests to the same category do not
             // share one
             Some(Ok(category_request)) => requester.clone().make_request(category_request).await,
             Some(Err(ReadError::Refused(response))) => Ok(response),
+            Some(Err(ReadError::Answered(status, body))) => {
+                return picoserve::response::Response::new(StatusCode::new(status), body)
+                    .with_content_type("application/json")
+                    .write_to(request.body_connection.finalize().await?, response_writer)
+                    .await;
+            }
             Some(Err(ReadError::Unreadable)) | None => {
                 return write_status(request, response_writer, StatusCode::BAD_REQUEST, "Request payload could not be parsed").await;
             }
@@ -525,6 +623,8 @@ pub mod routing {
                 RestReply::AsMessage(response) => Json(&response).write_to(connection, response_writer).await,
                 #[cfg(feature = "alloc")]
                 RestReply::Body(body) => picoserve::response::Response::ok(body.as_str()).with_content_type("application/json").write_to(connection, response_writer).await,
+                #[cfg(feature = "alloc")]
+                RestReply::File { content_type, bytes } => picoserve::response::Response::ok(bytes.as_slice()).with_content_type(content_type).write_to(connection, response_writer).await,
             },
             Err(channel_error) => {
                 (StatusCode::SERVICE_UNAVAILABLE, format_args!("{channel_error}\r\n"))
