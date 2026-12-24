@@ -3,7 +3,7 @@ use core::hint::black_box;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -98,7 +98,7 @@ fn add_all_to_all(engine: &mut Engine, (source_index, source): (CorticalIndex, [
             SMV2VPlasticQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into()
         }
     };
-    let add_mapping = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index, destination_index, synaptogenesis, delay: SynapticDelay::SHORTEST };
+    let add_mapping = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry { source_index, destination_index, synaptogenesis, delay: SynapticDelay::SHORTEST }] };
     assert!(pollster::block_on(engine.run_connectome_edit(add_mapping.into())).is_ok());
 }
 

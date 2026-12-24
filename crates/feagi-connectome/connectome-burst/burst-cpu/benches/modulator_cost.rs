@@ -5,7 +5,7 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement, VoxelToVoxelMappingEntry,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
@@ -115,14 +115,16 @@ fn connect(
         .into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
     let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
-        source_index: source,
-        destination_index: destination,
-        synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
-        delay: SynapticDelay::SHORTEST,
+        mappings: vec![VoxelToVoxelMappingEntry {
+            source_index: source,
+            destination_index: destination,
+            synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(),
+            delay: SynapticDelay::SHORTEST,
+        }],
     };
     match pollster::block_on(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => {
-            added.mapping_axon_index
+            added.mapping_axon_indexes[0]
         }
         _ => panic!("wrong resultant"),
     }

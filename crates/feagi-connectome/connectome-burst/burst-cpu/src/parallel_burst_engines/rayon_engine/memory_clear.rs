@@ -1,5 +1,5 @@
-//! Has memory areas forget everything. For a resize of an area they watch: a memory names the neurons of its sources by place, and the new
-//! neurons have other places. And for a new temporal depth, as no pattern is recognised at another one. Everything between bursts
+//! Has memory areas forget everything, for a new temporal depth, as no pattern is recognised at another one. The genome also asks for it
+//! after a resize of a watched area, as a memory names the neurons of its sources by place. Everything between bursts
 
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use crate::neuron_model_dynamics::feagi_legacy_memory::replay::NO_REPLAY_BLOCK;
@@ -13,7 +13,6 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCortic
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedElementBase;
 
@@ -38,40 +37,6 @@ impl<FIQ: FeagiIndexQuantization> RayonMemoryAreas<FIQ> {
             if found.len() == before {
                 return found;
             }
-        }
-    }
-
-    /// Every twin of the area, in whichever memory area
-    pub(super) fn twins_of(&self, source: Area<FIQ>) -> impl Iterator<Item = Area<FIQ>> + '_ {
-        self.twins().filter(move |(of, _)| *of == source).map(|(_, twin)| twin)
-    }
-
-    /// The area this one is the twin of, if it is one
-    pub(super) fn source_of_twin(&self, twin: Area<FIQ>) -> Option<Area<FIQ>> {
-        self.twins().find(|(_, known)| *known == twin).map(|(source, _)| source)
-    }
-
-    /// Every twin, behind its source
-    fn twins(&self) -> impl Iterator<Item = (Area<FIQ>, Area<FIQ>)> + '_ {
-        self.all().flat_map(move |memory| {
-            let twins = memory.replay.iter().flat_map(|replay| &replay.twins);
-            twins.map(move |twin| (self.sources[memory.inputs[twin.input].source].cortical_index, twin.twin))
-        })
-    }
-
-    /// The neurons of a watched area are others now. The new ones have not fired yet
-    pub(super) fn replace_source_neurons(&mut self, area: Area<FIQ>, neurons: Range<usize>) {
-        let Self { sources, fingerprints, .. } = self;
-        for (source, fingerprint) in sources.iter_mut().zip(fingerprints) {
-            if source.cortical_index == area {
-                source.engine_neurons = neurons.clone();
-                *fingerprint = FiringFingerprint::default();
-            }
-        }
-        // A larger source packs more words
-        let Self { standard_32_bit, sources, .. } = self;
-        for memory in &mut standard_32_bit.areas {
-            memory.keep_fired_words(sources);
         }
     }
 }

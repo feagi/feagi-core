@@ -6,7 +6,7 @@ use super::CPURayonBurstEngine;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
@@ -118,12 +118,12 @@ impl Circuit {
         let (area, first_byte) = Self::add_area(&mut engine, excitable);
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(1), layout(NEURONS), ()).unwrap().into_enum();
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
             source_index: power,
             destination_index: area,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
             delay: SynapticDelay::SHORTEST,
-        };
+        }] };
         assert!(block_on_thread(engine.run_connectome_edit(add.into())).is_ok());
         Self { engine, receiver, first_byte }
     }

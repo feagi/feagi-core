@@ -5,7 +5,7 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepResultantEnum,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
 };
 use burst_basis::memory_inspection::{ConnectomeEditQueryMemories, ConnectomeEditQueryMemoryLinks, MemoryAnswer, MemoryLinkDirection, MemoryLinkEnd};
 use burst_basis::multi_engine::BurstEngineIndex;
@@ -178,12 +178,12 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
     ]);
     let mapper = ConnectivityRuleMapperPattern::init_generator(layout::<FIQ>(line), layout::<FIQ>(line), pattern).unwrap().into_enum();
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
         source_index: input,
         destination_index: relay,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
         delay: SynapticDelay::SHORTEST,
-    };
+    }] };
     edit(&mut engine, add.into()).unwrap();
 
     let properties = SMV2VPlasticDataAxonBundleProperties {
@@ -205,12 +205,12 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
     let all = ConnectivityRuleMapperAllToAll::init_generator(layout::<FIQ>(line), layout::<FIQ>(line), ()).unwrap().into_enum();
     let parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).unwrap();
     let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(all, parameters);
-    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
         source_index: relay,
         destination_index: target,
         synaptogenesis: SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(),
         delay: SynapticDelay::SHORTEST,
-    };
+    }] };
     edit(&mut engine, add.into()).unwrap();
 
     edit(&mut engine, ConnectomeReshapeStepMemoryInputAdd { source_index: input, memory_index: remembers, source_key: 7 }.into()).unwrap();
@@ -221,6 +221,8 @@ fn small_brain<FIQ: FeagiIndexQuantization>(learns: bool) -> Vec<[Vec<u64>; 4]> 
         properties: SMV2VPlasticDataAxonBundleProperties { mode: PlasticityMode::CoFiring, rule, ..properties },
         delay: SynapticDelay::SHORTEST,
         most_links: None,
+        links_refused: 0,
+        was_ever_full: false,
     };
     edit(&mut engine, learned.into()).unwrap();
 

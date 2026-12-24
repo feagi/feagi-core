@@ -8,7 +8,7 @@ use super::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, VoxelToVoxelMappingEntry,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use connectome_basis::modulation::{ModulatorKind, ModulatorListIndex};
@@ -254,10 +254,11 @@ pub(super) fn all_to_all(sources: usize, destinations: usize) -> ConnectivityRul
         .into_enum()
 }
 
-pub(super) fn add_mapping(engine: &mut Engine, add: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<Fiq>) -> EngineAxonBundleIndex<u32> {
+pub(super) fn add_mapping(engine: &mut Engine, mapping: VoxelToVoxelMappingEntry<Fiq>) -> EngineAxonBundleIndex<u32> {
+    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![mapping] };
     match block_on_thread(engine.run_connectome_edit(add.into())).unwrap() {
         ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added)) => {
-            added.mapping_axon_index
+            added.mapping_axon_indexes[0]
         }
         _ => panic!("the engine answered with something else"),
     }
@@ -294,7 +295,7 @@ pub(super) fn add_plastic_mapping_by(
     let (synaptogenesis, place_of_synapse) = plastic_mapping_data(destinations, mapper, properties, weights);
     let axon_bundle = add_mapping(
         engine,
-        ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+        VoxelToVoxelMappingEntry {
             source_index,
             destination_index,
             synaptogenesis,
@@ -411,7 +412,7 @@ fn run_all_plays() -> Vec<Vec<u64>> {
     // So that nothing of the plays starts at 0
     let spare = (add_area(&mut engine, 5, 1.0), add_area(&mut engine, 70, 1.0));
     let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(all_to_all(5, 70)).into_storage_or_generator_enum();
-    let fixed = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let fixed = VoxelToVoxelMappingEntry {
         source_index: spare.0,
         destination_index: spare.1,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
@@ -518,7 +519,7 @@ fn a_synapse_sends_with_its_weight_from_before_this_burst_and_never_turns_around
         let raising_source = add_area(&mut engine, 1, raises);
         let synaptogenesis =
             SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(all_to_all(1, 3)).into_storage_or_generator_enum();
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+        let add = VoxelToVoxelMappingEntry {
             source_index: raising_source,
             destination_index: destination,
             synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
@@ -637,7 +638,7 @@ fn axon_bundles_of_any_size_run_each_of_their_synapses_once() {
             let mapping = if bundle % 2 == 0 {
                 let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
                 let synaptogenesis = SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into();
-                let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+                let add = VoxelToVoxelMappingEntry {
                     source_index: source,
                     destination_index: destination,
                     synaptogenesis,
@@ -736,7 +737,7 @@ fn synapses_take_the_bytes_they_are_meant_to() {
     let synaptogenesis = SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into();
     add_mapping(
         &mut engine,
-        ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+        VoxelToVoxelMappingEntry {
             source_index: source,
             destination_index: destination,
             synaptogenesis,

@@ -1,152 +1,272 @@
 //! Area resize tests: a brain after a resize must behave and hold the same as one made with the new size.
 
 use super::area_removal_tests::{
-    compare_runs, mix, id, BrainState, memory_neurogenesis, neurogenesis_of, refusals, small, some_fire_everywhere, world, Brain, Kind, Link, Placed, RemoveError, Rng, Refusals,
-    FREE_SOURCE, GAIN_DRIVER, GAIN_FROM, GAIN_TO, LEAK_AREA, LEAK_DRIVER, FORMATION_DRIVER,
+    compare_runs, id, memory_neurogenesis, mix, neurogenesis_of, small, some_fire_everywhere, world, Brain, BrainState, Kind, Link, Neurogenesis, Placed,
+    RemoveError, Rng, Twin,
 };
 use super::combined_tests::{connect_data, learns};
-use super::plastic_synapses_tests::{add_cortical_area, all_to_all, plastic_mapping_data, Fiq, PlasticMapping};
+use super::plastic_synapses_tests::{add_cortical_area, all_to_all, plastic_mapping_data, Area, Engine, Fiq, PlasticMapping};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaResize,
-    ConnectomeReshapeStepResultantEnum, ResizeMemories, MOST_AREAS_PER_RESIZE,
+    ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd,
+    ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove,
+    ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories, VoxelToVoxelMappingEntry,
 };
+use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use core::num::NonZeroU32;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type ResizeStep = ConnectomeReshapeStepCorticalAreaResize<Fiq>;
+type Moved = ConnectomeReshapeResultantVisualizationMoved<Fiq>;
 
 //region Resizing a brain made from a list
 
+/// What was taken off the resized areas, to be put back
+struct Detached {
+    /// Numbers of the links, in the order they are added again: by destination area, then by axon bundle index
+    links: Vec<usize>,
+    learned: Vec<ConnectomeReshapeStepLearnedMappingAdd<Fiq>>,
+}
+
 impl Brain {
-    /// The step that gives area `id` this many neurons, with new synapses for every connection of it. And, by number of the link, where
-    /// each synapse of a link that learns is in the order by source, then destination
-    pub(super) fn resize_step(&self, id: usize, neurons: usize) -> (ResizeStep, Vec<(usize, Vec<usize>)>) {
-        self.resize_step_with(id, neurons, |link| link.delay)
+    /// The step that gives area `id` this many neurons
+    pub(super) fn resize_step(&self, id: usize, neurons: usize) -> ResizeStep {
+        let placed = self.placed(id);
+        let cortical_area_neurogenesis = neurogenesis_of(placed.kind, neurons, placed.psp, placed.leak, self.chance);
+        ResizeStep { area: placed.area, cortical_area_neurogenesis }
     }
 
-    /// As `resize_step`, with the delay each connection has afterwards
-    pub(super) fn resize_step_with(&self, id: usize, neurons: usize, delay_of: impl Fn(&Link) -> SynapticDelay) -> (ResizeStep, Vec<(usize, Vec<usize>)>) {
-        self.resize_areas_step(&[(id, neurons)], ResizeMemories::Refuse, delay_of)
-    }
-
-    /// The step that gives several areas, each with its new number of neurons, new ones together
-    pub(super) fn resize_areas_step(
-        &self,
-        areas: &[(usize, usize)],
-        memories: ResizeMemories,
-        delay_of: impl Fn(&Link) -> SynapticDelay,
-    ) -> (ResizeStep, Vec<(usize, Vec<usize>)>) {
-        let is_resized = |area: usize| areas.iter().any(|(id, _)| *id == area);
-        let size_of = |area: usize| areas.iter().find(|(id, _)| *id == area).map_or_else(|| self.placed(area).neurons, |(_, neurons)| *neurons);
-        let mut mappings = vec![];
-        let mut places = vec![];
-        for (number, link) in self.links.iter().enumerate() {
-            if !is_resized(link.from) && !is_resized(link.to) {
-                continue;
-            }
-            let (from, to) = (size_of(link.from), size_of(link.to));
-            if link.plastic.is_some() {
-                let (data, place) = plastic_mapping_data(to, all_to_all(from, to), learns(), |place| 90.0 + place as f32);
-                mappings.push((link.bundle, data, delay_of(link)));
-                places.push((number, place));
-            } else {
-                mappings.push((link.bundle, connect_data(from, to), delay_of(link)));
-            }
-        }
-        let areas = areas
-            .iter()
-            .map(|(id, neurons)| {
-                let placed = self.placed(*id);
-                (placed.area, neurogenesis_of(placed.kind, *neurons, placed.psp, placed.leak, self.chance))
-            })
-            .collect();
-        let step = ResizeStep { areas, mappings, memories };
-        (step, places)
-    }
-
-    pub(super) fn run_resize(&mut self, step: ResizeStep) -> Result<ConnectomeReshapeResultantCorticalAreaResize<Fiq>, RemoveError> {
+    /// The command alone, which the engine refuses while anything is attached to the area
+    pub(super) fn run_resize(&mut self, step: ResizeStep) -> Result<Moved, RemoveError> {
         let edit: ConnectomeEditEnum<Fiq> = step.into();
         match block_on_thread(self.engine.run_connectome_edit(edit)) {
-            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(resized))) => Ok(resized),
+            Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaResize(resized))) => Ok(resized.moved),
             Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
             _ => panic!("the engine answered with something else"),
         }
     }
 
-    pub(super) fn try_resize(&mut self, id: usize, neurons: usize) -> Result<(), RemoveError> {
-        self.try_resize_with(id, neurons, |link| link.delay)
+    /// Takes off what is attached to the areas, in the reverse of the order it is added again, as the genome does, so that every axon bundle
+    /// gets its index again. All inputs of a memory area that watches one of them go, so that they keep their order
+    fn detach_for_resize(&mut self, is_resized: impl Fn(usize) -> bool) -> Detached {
+        let mut links: Vec<usize> = (0..self.links.len()).filter(|number| is_resized(self.links[*number].from) || is_resized(self.links[*number].to)).collect();
+        links.sort_by_key(|number| (self.area(self.links[*number].to).quant_to_usize(), self.links[*number].bundle.quant_to_usize()));
+        let bundles = links.iter().rev().map(|number| self.links[*number].bundle).collect();
+        edit(&mut self.engine, ConnectomeReshapeStepAxonBundleRemove { bundles }.into());
+
+        let areas: Vec<Area> = self.areas.iter().filter(|placed| is_resized(placed.id)).map(|placed| placed.area).collect();
+        let learned: Vec<ConnectomeReshapeStepLearnedMappingAdd<Fiq>> = self
+            .engine
+            .rayon_data
+            .learned_mappings
+            .mappings
+            .iter()
+            .filter(|mapping| areas.contains(&mapping.destination))
+            .map(|mapping| ConnectomeReshapeStepLearnedMappingAdd {
+                source_index: mapping.source,
+                destination_index: mapping.destination,
+                properties: mapping.properties.clone(),
+                delay: mapping.delay,
+                most_links: NonZeroU32::new(mapping.most_links),
+                links_refused: mapping.links_refused,
+                was_ever_full: mapping.was_ever_full,
+            })
+            .collect();
+        for add in &learned {
+            let step = ConnectomeReshapeStepLearnedMappingRemove { source_index: add.source_index, destination_index: add.destination_index };
+            edit(&mut self.engine, step.into());
+        }
+
+        for (memory, source) in self.inputs.clone() {
+            if self.is_watching(memory, &is_resized) {
+                let step = ConnectomeReshapeStepMemoryInputRemove { source_index: self.area(source), memory_index: self.area(memory) };
+                edit(&mut self.engine, step.into());
+            }
+        }
+        Detached { links, learned }
     }
 
-    pub(super) fn try_resize_with(&mut self, id: usize, neurons: usize, delay_of: impl Fn(&Link) -> SynapticDelay) -> Result<(), RemoveError> {
-        self.try_resize_areas_with(&[(id, neurons)], ResizeMemories::Refuse, delay_of).map(|forgotten| assert!(forgotten.is_empty()))
+    fn is_watching(&self, memory: usize, is_resized: &impl Fn(usize) -> bool) -> bool {
+        self.inputs.iter().any(|(watching, source)| *watching == memory && is_resized(*source))
     }
 
-    /// Resizes several areas in one step. Gives the memory areas that forgot, by id, with how many memories each held
-    pub(super) fn try_resize_areas(&mut self, areas: &[(usize, usize)], memories: ResizeMemories) -> Result<Vec<(usize, u32)>, RemoveError> {
-        self.try_resize_areas_with(areas, memories, |link| link.delay)
-    }
-
-    fn try_resize_areas_with(
+    fn attach_after_resize(
         &mut self,
-        areas: &[(usize, usize)],
-        memories: ResizeMemories,
+        detached: Detached,
+        is_resized: impl Fn(usize) -> bool,
         delay_of: impl Fn(&Link) -> SynapticDelay,
-    ) -> Result<Vec<(usize, u32)>, RemoveError> {
-        let (step, places) = self.resize_areas_step(areas, memories, &delay_of);
+    ) -> Result<(), RemoveError> {
+        for (memory, source) in self.inputs.clone() {
+            if self.is_watching(memory, &is_resized) {
+                let step = ConnectomeReshapeStepMemoryInputAdd {
+                    source_index: self.area(source),
+                    memory_index: self.area(memory),
+                    source_key: 7 + source as u64,
+                };
+                try_edit(&mut self.engine, step.into())?;
+            }
+        }
+        for number in 0..self.twins.len() {
+            let Twin { twin, source, memory } = self.twins[number];
+            if self.is_watching(memory, &is_resized) {
+                let step = ConnectomeReshapeStepMemoryReplayAdd {
+                    source_index: self.area(source),
+                    memory_index: self.area(memory),
+                    twin_index: self.area(twin),
+                };
+                try_edit(&mut self.engine, step.into())?;
+            }
+        }
+
+        // Everything into one destination together, the learned mappings first
+        let mut destinations: Vec<Area> = detached.links.iter().map(|number| self.area(self.links[*number].to)).collect();
+        destinations.extend(detached.learned.iter().map(|add| add.destination_index));
+        destinations.sort_by_key(|area| area.quant_to_usize());
+        destinations.dedup();
+        let mut learned = detached.learned;
+        for destination in destinations {
+            while let Some(place) = learned.iter().position(|add| add.destination_index == destination) {
+                try_edit(&mut self.engine, learned.remove(place).into())?;
+            }
+            for number in detached.links.iter().copied() {
+                let link = &self.links[number];
+                if self.area(link.to) != destination {
+                    continue;
+                }
+                let (from, to) = (self.placed(link.from).neurons, self.placed(link.to).neurons);
+                let (delay, is_plastic) = (delay_of(link), link.plastic.is_some());
+                let (synaptogenesis, place_of_synapse) = if is_plastic {
+                    plastic_mapping_data(to, all_to_all(from, to), learns(), |place| 90.0 + place as f32)
+                } else {
+                    (connect_data(from, to), vec![])
+                };
+                let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry {
+                    source_index: self.area(link.from),
+                    destination_index: destination,
+                    synaptogenesis,
+                    delay,
+                }] };
+                let ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(added) = try_edit(&mut self.engine, step.into())? else {
+                    panic!("the engine answered with something else")
+                };
+                let link = &mut self.links[number];
+                assert_eq!(added.mapping_axon_indexes[0], link.bundle, "the axon bundle has its index again");
+                link.delay = delay;
+                link.plastic = is_plastic.then_some(PlasticMapping { axon_bundle: link.bundle, place_of_synapse });
+            }
+        }
+        Ok(())
+    }
+
+    /// Resizes areas as the genome does: takes off what is attached, resizes one after the other, and puts it back with new synapses. An
+    /// error leaves what was taken off where it is
+    fn try_resize_areas_with(&mut self, areas: &[(usize, usize)], delay_of: impl Fn(&Link) -> SynapticDelay) -> Result<(), RemoveError> {
         let is_resized = |area: usize| areas.iter().any(|(id, _)| *id == area);
+        let detached = self.detach_for_resize(is_resized);
+        for (id, neurons) in areas {
+            self.try_resize_detached(self.resize_step(*id, *neurons), *id, *neurons)?;
+        }
+        self.attach_after_resize(detached, is_resized, delay_of)
+    }
+
+    /// The command, with what it answers checked against where the areas start in the visualization
+    pub(super) fn try_resize_detached(&mut self, step: ResizeStep, id: usize, neurons: usize) -> Result<Moved, RemoveError> {
         let start_of = |brain: &Self, id: usize| {
             let table = brain.engine.rayon_data.table_cortical.cortical_lookups.get(brain.area(id)).unwrap();
             table.visualization_start.map(|start| start.quant_to_usize())
         };
         let others: Vec<(usize, Option<usize>)> =
-            self.areas.iter().filter(|placed| !is_resized(placed.id)).map(|placed| (placed.id, start_of(self, placed.id))).collect();
-        let resized = self.run_resize(step)?;
-        assert_eq!(resized.moved.len(), areas.len(), "one place for each area");
-        for (id, start) in others {
-            // What was freed is taken off in the order of the step
+            self.areas.iter().filter(|placed| placed.id != id).map(|placed| (placed.id, start_of(self, placed.id))).collect();
+        let moved = self.run_resize(step)?;
+        for (other, start) in others {
             let expected = start.map(|start| {
-                resized.moved.iter().fold(start, |start, moved| {
-                    if start > moved.freed_start.quant_to_usize() { start - moved.freed_bytes.quant_to_usize() } else { start }
-                })
+                if start > moved.freed_start.quant_to_usize() { start - moved.freed_bytes.quant_to_usize() } else { start }
             });
-            assert_eq!(start_of(self, id), expected, "where area {id} starts in the visualization");
+            assert_eq!(start_of(self, other), expected, "where area {other} starts in the visualization");
         }
-        for ((id, neurons), moved) in areas.iter().zip(&resized.moved) {
-            let table = self.engine.rayon_data.table_cortical.cortical_lookups.get(self.area(*id)).unwrap();
-            assert!(moved.new_start.is_some() && moved.new_start == table.visualization_start, "a resize says where the area starts now");
-            // The area lies at the end of its neurons now
-            let position = self.areas.iter().position(|placed| placed.id == *id).unwrap();
-            let mut placed: Placed = self.areas.remove(position);
-            placed.neurons = *neurons;
-            self.areas.push(placed);
+        let table = self.engine.rayon_data.table_cortical.cortical_lookups.get(self.area(id)).unwrap();
+        assert!(moved.new_start.is_some() && moved.new_start == table.visualization_start, "a resize says where the area starts now");
+        // The area lies at the end of its neurons now
+        let position = self.areas.iter().position(|placed| placed.id == id).unwrap();
+        let mut placed: Placed = self.areas.remove(position);
+        placed.neurons = neurons;
+        self.areas.push(placed);
+        Ok(moved)
+    }
+
+    pub(super) fn try_resize_with(&mut self, id: usize, neurons: usize, delay_of: impl Fn(&Link) -> SynapticDelay) -> Result<(), RemoveError> {
+        self.try_resize_areas_with(&[(id, neurons)], delay_of)
+    }
+
+    /// Forgets as the genome does after a resize, by giving each memory area that watches a resized area its own depth again. Gives the areas
+    /// that forgot, by id, with how many memories each held
+    pub(super) fn forget_memories_of(&mut self, watchers: &[(usize, u16)]) -> Vec<(usize, u32)> {
+        let mut forgotten = vec![];
+        for (memory, depth) in watchers {
+            let NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(made))) =
+                memory_neurogenesis(*depth)
+            else {
+                panic!("a memory area is made by a generator")
+            };
+            let properties = NeuronModelEditableCorticalProperties {
+                universal_properties: made.universal_properties,
+                cortical_properties: made.cortical_properties,
+                cortical_variance: made.cortical_variance,
+            };
+            let step = ConnectomeReshapeStepMemoryTemporalDepthSet::<Fiq> {
+                memory_area: self.area(*memory),
+                new_properties: NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)),
+                memories: ResizeMemories::Forget,
+            };
+            let ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set) = try_edit(&mut self.engine, step.into()).unwrap() else {
+                panic!("the engine answered with something else")
+            };
+            forgotten.extend(set.forgotten.iter().map(|area| (self.id_of(area.memory_area), area.memories)));
         }
-        for link in self.links.iter_mut().filter(|link| is_resized(link.from) || is_resized(link.to)) {
-            link.delay = delay_of(link);
-        }
-        for (number, place_of_synapse) in places {
-            let link: &mut Link = &mut self.links[number];
-            link.plastic = Some(PlasticMapping { axon_bundle: link.bundle, place_of_synapse });
-        }
-        Ok(resized.forgotten.iter().map(|forgotten| (self.id_of(forgotten.memory_area), forgotten.memories)).collect())
+        forgotten.sort_unstable();
+        forgotten
+    }
+
+    /// Resizes a source and its twins together
+    pub(super) fn resize_areas(&mut self, areas: &[(usize, usize)]) {
+        self.try_resize_areas_with(areas, |link| link.delay).unwrap_or_else(|error| panic!("areas {areas:?} were not resized: {error}"));
     }
 
     pub(super) fn resize(&mut self, id: usize, neurons: usize) {
-        self.try_resize(id, neurons).unwrap_or_else(|error| panic!("area {id} was not resized: {error}"));
+        self.resize_areas(&[(id, neurons)]);
     }
 
     pub(super) fn resize_with(&mut self, id: usize, neurons: usize, delay_of: impl Fn(&Link) -> SynapticDelay) {
         self.try_resize_with(id, neurons, delay_of).unwrap_or_else(|error| panic!("area {id} was not resized: {error}"));
     }
+}
 
-    /// The area when it is in the engine, by its id
-    fn engine_index(&self, id: usize) -> EngineCorticalIndex<u32> {
-        self.area(id)
+fn try_edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) -> Result<ConnectomeReshapeStepResultantEnum<Fiq>, RemoveError> {
+    match block_on_thread(engine.run_connectome_edit(edit)) {
+        Ok(ConnectomeEditResultantEnum::EditConnectomeStep(result)) => Ok(result),
+        Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
+        _ => panic!("the engine answered with something else"),
+    }
+}
+
+fn edit(engine: &mut Engine, edit: ConnectomeEditEnum<Fiq>) {
+    try_edit(engine, edit).unwrap_or_else(|error| panic!("{error}"));
+}
+
+impl Brain {
+    fn with_one_input_area(neurons: usize) -> Self {
+        let mut brain = Self::new();
+        brain.add(1, neurons, Kind::Input, 1.0);
+        brain
     }
 }
 
@@ -377,10 +497,10 @@ fn knotted() -> Brain {
 
 fn lists_of(brain: &Brain, id: usize) -> (Vec<usize>, Vec<usize>) {
     let details = brain.engine.connectome_allocator.cortical_areas[brain.area(id).quant_to_usize()].as_ref().unwrap();
-    (
-        details.incoming_axon_bundles.iter().map(|bundle| bundle.quant_to_usize()).collect(),
-        details.outgoing_axon_bundles.iter().map(|bundle| bundle.quant_to_usize()).collect(),
-    )
+    let mut outgoing: Vec<usize> = details.outgoing_axon_bundles.iter().map(|bundle| bundle.quant_to_usize()).collect();
+    // Only the order of what comes in matters. A bundle that is added again is at the end of what goes out
+    outgoing.sort_unstable();
+    (details.incoming_axon_bundles.iter().map(|bundle| bundle.quant_to_usize()).collect(), outgoing)
 }
 
 #[test]
@@ -397,8 +517,8 @@ fn an_area_keeps_its_index_and_its_axon_bundles_keep_their_indexes_and_places() 
         assert_eq!(brain.area(21), area, "the index of the area");
         assert_eq!(brain.area(22), other);
         assert_eq!(brain.links.iter().map(|link| link.bundle).collect::<Vec<_>>(), bundles, "the indexes of the axon bundles");
-        assert_eq!(lists_of(&brain, 21), lists_21, "the place of each axon bundle in the lists of the area");
-        assert_eq!(lists_of(&brain, 22), lists_22, "the place of each axon bundle in the lists of the other area");
+        assert_eq!(lists_of(&brain, 21), lists_21, "the place of each incoming axon bundle of the area");
+        assert_eq!(lists_of(&brain, 22), lists_22, "the place of each incoming axon bundle of the other area");
         brain.run(10);
     }
     // The learning connections start from their start weights again, whatever they learned
@@ -444,27 +564,6 @@ fn what_a_resized_area_remembers_of_its_neurons_starts_fresh() {
     assert_eq!(resized.homeostats, new.homeostats, "the homeostat starts over");
     assert!(resized.homeostats.iter().all(Option::is_some), "the leak settings stay");
     assert_eq!(after.links.iter().find(|link| link.from == 2 && link.to == 2).unwrap().learned, reference.links.iter().find(|link| link.from == 2 && link.to == 2).unwrap().learned);
-}
-
-#[test]
-fn a_mapping_gives_the_properties_of_the_axon_bundle_and_its_start_weights() {
-    let mut brain = Brain::new();
-    brain.add(1, 2, Kind::Input, 1.0);
-    brain.add(2, 3, Kind::Relay, 1.0);
-    brain.learn(1, 2);
-    brain.run(30);
-    let (mut step, _) = brain.resize_step(2, 3);
-    let mut properties = learns();
-    properties.start_weight = 55.0;
-    let (data, place_of_synapse) = plastic_mapping_data(3, all_to_all(2, 3), properties, |place| 7.0 + place as f32);
-    step.mappings[0].1 = data;
-    brain.run_resize(step).unwrap();
-    let after = brain.engine.rayon_data.table_axon_bundle.axon_bundle_lookups.get(brain.links[0].bundle).unwrap().model_axon_bundle_quant_start;
-    let element = brain.engine.rayon_data.axon_bundle_model_data.voxel_plastic_float_32.get(after).unwrap();
-    assert_eq!(element.properties.start_weight, 55.0, "the properties come from the mapping");
-    let mapping = PlasticMapping { axon_bundle: brain.links[0].bundle, place_of_synapse };
-    let weights: Vec<f32> = mapping.synapses(&brain.engine).iter().map(|synapse| synapse.weight).collect();
-    assert_eq!(weights, (0..6).map(|place| 7.0 + place as f32).collect::<Vec<_>>(), "start weights, not what was learned");
 }
 
 #[test]
@@ -518,7 +617,6 @@ fn an_area_without_connections_is_resized_and_the_area_made_after_it_is_the_one_
     brain.check_visualization();
     assert_eq!(brain.state(), fresh.state());
     compare_runs(&brain.run(20), &fresh.run(20), "an area without connections");
-    let _ = brain.engine_index(1);
 }
 
 //endregion
@@ -536,106 +634,34 @@ fn same_after_refusal(brain: &mut Brain, step: ResizeStep, what: &str) -> Remove
 
 #[test]
 fn every_refusal_changes_nothing() {
-    //region An area that does not exist
-    let Refusals { mut brain } = refusals();
-    brain.run(30);
-    let (mut step, _) = brain.resize_step(super::area_removal_tests::GAIN_TO, 3);
-    step.areas[0].0 = EngineCorticalIndex::quant_from_usize_unchecked(999);
-    assert!(matches!(same_after_refusal(&mut brain, step, "missing"), ConnectomeReshapeError::ResizeAreaMissing(_)));
-    //endregion
-
-    //region Modulators
-    for (area, check) in [
-        (GAIN_DRIVER, 0),
-        (FORMATION_DRIVER, 0),
-        (LEAK_DRIVER, 0),
-        (LEAK_AREA, 1),
-        (id::MEMORY, 1),
-        (GAIN_FROM, 2),
-        (GAIN_TO, 2),
-    ] {
-        let neurons = brain.placed(area).neurons;
-        let step = if area == id::MEMORY {
-            ResizeStep { areas: vec![(brain.area(area), memory_neurogenesis(1))], mappings: vec![], memories: ResizeMemories::Refuse }
-        } else {
-            brain.resize_step(area, neurons + 1).0
-        };
-        let error = same_after_refusal(&mut brain, step, &format!("area {area}"));
-        let matches = match check {
-            0 => matches!(error, ConnectomeReshapeError::ResizeAreaDrivesModulator(_)),
-            1 => matches!(error, ConnectomeReshapeError::ResizeAreaHasModulatorList(_)),
-            _ => matches!(error, ConnectomeReshapeError::ResizeBundleHasMappingList(_)),
-        };
-        assert!(matches, "area {area}: {error}");
-    }
-    // A twin
-    let step = brain.resize_step(id::TWIN_S, 6).0;
-    assert!(matches!(same_after_refusal(&mut brain, step, "twin"), ConnectomeReshapeError::ResizeAreaFeedsMemory(_)));
-    // A source of a memory area
-    let step = brain.resize_step(FREE_SOURCE, 5).0;
-    assert!(matches!(same_after_refusal(&mut brain, step, "source"), ConnectomeReshapeError::ResizeAreaFeedsMemory(_)));
-    //endregion
-
-    //region A memory area without a list, and another neuron model
-    let mut brain = Brain::new();
-    brain.add(1, 2, Kind::Input, 1.0);
-    brain.add(2, 2, Kind::Relay, 1.0);
-    brain.add_memory(7, 1);
-    brain.add_memory_input(7, 1);
-    brain.run(10);
-    let step = ResizeStep { areas: vec![(brain.area(7), memory_neurogenesis(1))], mappings: vec![], memories: ResizeMemories::Refuse };
-    assert!(matches!(same_after_refusal(&mut brain, step, "memory area"), ConnectomeReshapeError::ResizeAreaFeedsMemory(_)));
-    let mut step = brain.resize_step(2, 3).0;
-    step.areas[0].1 = memory_neurogenesis(1);
-    assert!(matches!(same_after_refusal(&mut brain, step, "other neuron model"), ConnectomeReshapeError::ResizeOtherNeuronModel(_)));
-    //endregion
-
-    //region The axon bundles named
     let mut brain = Brain::new();
     brain.add(1, 2, Kind::Input, 1.0);
     brain.add(2, 3, Kind::Relay, 1.0);
-    brain.add(3, 3, Kind::Relay, 1.0);
-    brain.add(4, 2, Kind::Relay, 1.0);
-    brain.link(1, 2);
-    brain.link(2, 3);
-    brain.link(3, 4);
-    brain.run(10);
-    let (mut step, _) = brain.resize_step(2, 4);
-    step.mappings[0].0 = brain.bundle_of(3, 4);
-    assert!(matches!(same_after_refusal(&mut brain, step, "not of the area"), ConnectomeReshapeError::ResizeBundleNotOfArea(_)));
-    let (mut step, _) = brain.resize_step(2, 4);
-    step.mappings[1].0 = step.mappings[0].0;
-    assert!(matches!(same_after_refusal(&mut brain, step, "twice"), ConnectomeReshapeError::ResizeBundleNamedTwice(_)));
-    let (mut step, _) = brain.resize_step(2, 4);
-    step.mappings.pop();
-    assert!(matches!(same_after_refusal(&mut brain, step, "missing"), ConnectomeReshapeError::ResizeBundleMissing(_)));
-    let (mut step, _) = brain.resize_step(2, 4);
-    step.mappings[0].1 = connect_data(2, 3);
-    assert!(matches!(same_after_refusal(&mut brain, step, "layouts"), ConnectomeReshapeError::ResizeMapperLayoutDiffers(_)));
-    let mut step = brain.resize_step(2, 4).0;
-    step.areas[0].1 = neurogenesis_of(Kind::Relay, u32::MAX as usize, 1.0, 0.0, true);
-    assert!(matches!(same_after_refusal(&mut brain, step, "too many neurons"), ConnectomeReshapeError::ResizeTooManyNeurons(_)));
-    //endregion
-
-    //region More synapses than the index holds
-    let mut brain = Brain::new();
-    brain.add(1, 500, Kind::Relay, 1.0);
-    brain.add(2, 500, Kind::Relay, 1.0);
     brain.add(3, 2, Kind::Relay, 1.0);
+    brain.add_memory(7, 1);
+    brain.add_memory_input(7, 1);
     brain.link(1, 2);
-    brain.link(3, 3);
-    let (mut step, _) = brain.resize_step(3, 65_535);
-    step.mappings[0].1 = connect_data(65_535, 65_535);
-    assert!(matches!(same_after_refusal(&mut brain, step, "too many synapses"), ConnectomeReshapeError::TooManySynapses));
-    //endregion
+    brain.run(10);
 
-    //region The limit
-    let mut brain = Brain::new();
-    small(&mut brain);
-    let step = brain.resize_step(21, 40).0;
+    let mut step = brain.resize_step(3, 3);
+    step.area = EngineCorticalIndex::quant_from_usize_unchecked(999);
+    assert!(matches!(same_after_refusal(&mut brain, step, "missing"), ConnectomeReshapeError::InvalidCorticalAreaIndex(_)));
+    // What can be attached to an area is tried one by one in the tests of removing, which refuses the same
+    let step = brain.resize_step(2, 4);
+    assert!(matches!(same_after_refusal(&mut brain, step, "connected"), ConnectomeReshapeError::CorticalAreaStillConnected(_)));
+    let memory = ResizeStep { area: brain.area(7), cortical_area_neurogenesis: memory_neurogenesis(1) };
+    brain.inputs.clear();
+    let input = ConnectomeReshapeStepMemoryInputRemove { source_index: brain.area(1), memory_index: brain.area(7) };
+    edit(&mut brain.engine, input.into());
+    assert!(matches!(same_after_refusal(&mut brain, memory, "memory area"), ConnectomeReshapeError::ResizeMemoryArea(_)));
+    let mut step = brain.resize_step(3, 3);
+    step.cortical_area_neurogenesis = memory_neurogenesis(1);
+    assert!(matches!(same_after_refusal(&mut brain, step, "other neuron model"), ConnectomeReshapeError::ResizeOtherNeuronModel(_)));
+    let step = brain.resize_step(3, u32::MAX as usize);
+    assert!(matches!(same_after_refusal(&mut brain, step, "too many neurons"), ConnectomeReshapeError::ResizeTooManyNeurons(_)));
+    let step = brain.resize_step(3, 40);
     brain.engine.connectome_allocator.set_most_bytes(1000);
     assert!(matches!(same_after_refusal(&mut brain, step, "limit"), ConnectomeReshapeError::WouldExceedMemory { most_bytes: 1000, .. }));
-    //endregion
 }
 
 //endregion
@@ -669,7 +695,7 @@ fn try_add(brain: &mut Brain, id: usize, neurons: usize) -> Result<(), RemoveErr
 fn try_link(brain: &mut Brain, from: usize, to: usize) -> Result<(), RemoveError> {
     use burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd;
     let (a, b) = (brain.placed(from).neurons, brain.placed(to).neurons);
-    let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index: brain.area(from), destination_index: brain.area(to), synaptogenesis: connect_data(a, b), delay: SynapticDelay::SHORTEST };
+    let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { mappings: vec![VoxelToVoxelMappingEntry { source_index: brain.area(from), destination_index: brain.area(to), synaptogenesis: connect_data(a, b), delay: SynapticDelay::SHORTEST }] };
     let edit: ConnectomeEditEnum<Fiq> = step.into();
     match block_on_thread(brain.engine.run_connectome_edit(edit)) {
         Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::VoxelToVoxelMappingEntryAdd(_))) => Ok(()),
@@ -728,38 +754,25 @@ fn a_mapping_just_over_the_limit_is_refused_and_just_under_is_taken() {
     within_five_percent(needed, held(&brain), "a mapping");
 }
 
-/// A brain with an area of 400 neurons that has a connection in and a learning connection out
-fn resize_world() -> Brain {
+/// The command counts the new neurons beside the old ones
+#[test]
+fn a_resize_just_over_the_limit_is_refused_and_just_under_is_taken() {
     let mut brain = Brain::new();
     brain.add(1, 20, Kind::Input, 1.0);
     brain.add(2, 400, Kind::Relay, 1.0);
-    brain.add(3, 20, Kind::Relay, 1.0);
-    brain.link(1, 2);
-    brain.learn(2, 3);
     brain.run(5);
-    brain
-}
-
-#[test]
-fn a_resize_just_over_the_limit_is_refused_and_just_under_is_taken() {
-    let mut brain = resize_world();
     let before = (brain.state(), brain.lengths());
+    let held_before = held(&brain);
     limit(&mut brain, 0);
-    let needed = needed_of(brain.try_resize(2, 1000).unwrap_err());
+    let step = brain.resize_step(2, 1000);
+    let needed = needed_of(brain.run_resize(step).unwrap_err());
     limit(&mut brain, needed - 1);
-    assert_eq!(needed_of(brain.try_resize(2, 1000).unwrap_err()), needed);
+    let step = brain.resize_step(2, 1000);
+    assert_eq!(needed_of(brain.run_resize(step).unwrap_err()), needed);
     assert_eq!((brain.state(), brain.lengths()), before, "nothing changed");
     limit(&mut brain, needed);
     brain.resize(2, 1000);
-    let held_after = held(&brain);
-
-    // The peak is what was there before, and all that the new area takes: the arrays after, less what is left of the old area
-    let held_before = held(&resize_world());
-    let mut removed = resize_world();
-    removed.remove(2);
-    let peak = held_before + held_after - held(&removed);
-    within_five_percent(needed, peak, "a resize, old and new together");
-    assert!(needed > held_after, "the old area is counted as well");
+    within_five_percent(needed, held_before + held(&brain) - held(&Brain::with_one_input_area(20)), "a resize, old and new together");
 }
 
 //endregion
@@ -1047,9 +1060,7 @@ fn firing_before_trains() -> u64 {
 fn the_new_spike_trains_of_a_resize_count_for_the_limit() {
     let build = |bursts: usize| {
         let mut brain = Brain::without_chance();
-        brain.add(1, 400, Kind::Input, 1.0);
         brain.add(2, 400, Kind::Relay, 1.0);
-        brain.link(1, 2);
         if bursts > 0 {
             let area = brain.area(2);
             brain.engine.rayon_data.firing.keep_spike_trains(area, 400, bursts);
@@ -1062,7 +1073,8 @@ fn the_new_spike_trains_of_a_resize_count_for_the_limit() {
             let middle = (low + high) / 2;
             let mut brain = build(bursts);
             limit(&mut brain, middle);
-            match brain.try_resize(2, 400) {
+            let step = brain.resize_step(2, 400);
+            match brain.run_resize(step).map(|_| ()) {
                 Ok(()) => high = middle,
                 Err(ConnectomeReshapeError::WouldExceedMemory { .. }) => low = middle,
                 Err(other) => panic!("{other}"),
@@ -1077,8 +1089,7 @@ fn the_new_spike_trains_of_a_resize_count_for_the_limit() {
 //region Resized with another setting for the psp
 
 /// Neurons of an area that send their `psp`, as set by the area or by the neuron or as the potential it fires with
-fn neurogenesis_psp(neurons: usize, psp: f32, is_uniform: bool, uses_potential: bool) -> super::area_removal_tests::Neurogenesis {
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+fn neurogenesis_psp(neurons: usize, psp: f32, is_uniform: bool, uses_potential: bool) -> Neurogenesis {
     let mut neurogenesis = neurogenesis_of(Kind::Relay, neurons, psp, 0.0, false);
     if let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))) = &mut neurogenesis {
         generator.universal_properties.is_psp_uniform = is_uniform;
@@ -1111,14 +1122,12 @@ fn an_area_resized_with_another_psp_setting_sends_as_one_made_with_it() {
         sums.push(fresh_fires.clone());
         for (was_uniform, was_using) in settings {
             let mut edited = psp_brain(3, 1.5, was_uniform, was_using);
-            let (mut step, _) = edited.resize_step(2, 4);
-            step.areas[0].1 = neurogenesis_psp(4, 0.3, is_uniform, uses_potential);
-            edited.run_resize(step).unwrap();
-            // The area lies at the end of its neurons now
-            let position = edited.areas.iter().position(|placed| placed.id == 2).unwrap();
-            let mut placed = edited.areas.remove(position);
-            (placed.neurons, placed.psp) = (4, 0.3);
-            edited.areas.push(placed);
+            let detached = edited.detach_for_resize(|area| area == 2);
+            let mut step = edited.resize_step(2, 4);
+            step.cortical_area_neurogenesis = neurogenesis_psp(4, 0.3, is_uniform, uses_potential);
+            edited.try_resize_detached(step, 2, 4).unwrap();
+            edited.areas.last_mut().unwrap().psp = 0.3;
+            edited.attach_after_resize(detached, |area| area == 2, |link| link.delay).unwrap();
             edited.check_integrity();
             let edited_fires = edited.run(60);
             compare_runs(&edited_fires, &fresh_fires, &format!("from {:?} to {:?}", (was_uniform, was_using), (is_uniform, uses_potential)));
@@ -1169,9 +1178,8 @@ fn time_of_removing_and_resizing_an_area_with_twenty_connections_in_a_large_brai
     let neurons: usize = brain.areas.iter().map(|placed| placed.neurons).sum();
     let synapses = brain.engine.rayon_data.phase_5_synapse_dynamics.synapses.len();
     println!("{neurons} neurons, {synapses} synapses, {} connections to the area", brain.links.iter().filter(|link| link.from == 500 || link.to == 500).count());
-    let (step, _) = brain.resize_step(500, 12_000);
     let started = std::time::Instant::now();
-    brain.run_resize(step).unwrap();
+    brain.resize(500, 12_000);
     println!("resize to 12,000 neurons: {:?}", started.elapsed());
     let mut brain = build();
     let started = std::time::Instant::now();
@@ -1216,13 +1224,9 @@ fn an_area_resized_before_others_leaves_their_groups_trains_and_visualization_ri
     let mut bv = starts_of(&brain);
     for neurons in [70, 3, 33, 64, 1] {
         let (others_before, counter_before) = (brain.state(), brain.engine.rayon_data.phase_3_visualization.change_counter().0);
-        let (step, places) = brain.resize_step(2, neurons);
-        let resized = brain.run_resize(step).unwrap();
-        let moved = &resized.moved[0];
-        for (number, place_of_synapse) in places {
-            let link = &mut brain.links[number];
-            link.plastic = Some(PlasticMapping { axon_bundle: link.bundle, place_of_synapse });
-        }
+        let detached = brain.detach_for_resize(|area| area == 2);
+        let step = brain.resize_step(2, neurons);
+        let moved = brain.try_resize_detached(step, 2, neurons).unwrap();
         // The step answered what BV needs: the bytes the others lose, and where the area starts now
         for (id, start) in &mut bv {
             if *id == 2 {
@@ -1231,10 +1235,7 @@ fn an_area_resized_before_others_leaves_their_groups_trains_and_visualization_ri
                 *start -= moved.freed_bytes.quant_to_usize();
             }
         }
-        let position = brain.areas.iter().position(|placed| placed.id == 2).unwrap();
-        let mut placed: Placed = brain.areas.remove(position);
-        placed.neurons = neurons;
-        brain.areas.push(placed);
+        brain.attach_after_resize(detached, |area| area == 2, |link| link.delay).unwrap();
         assert_eq!(moved.visualization_change_counter.0, brain.engine.rayon_data.phase_3_visualization.change_counter().0, "the counter in the answer");
         assert_eq!(moved.visualization_change_counter.0, counter_before.wrapping_add(2), "the area went out and came in");
         brain.check_integrity();
@@ -1293,21 +1294,6 @@ fn a_resized_area_gets_spike_trains_again_even_if_no_connection_asks_for_them() 
     }
 }
 
-//region Several areas in one step
-
-/// Which areas a step may name
-#[test]
-fn a_resize_names_each_area_once_and_not_too_many() {
-    let mut brain = world(false, false);
-    brain.run(30);
-    let none = ResizeStep { areas: vec![], mappings: vec![], memories: ResizeMemories::Refuse };
-    assert!(matches!(same_after_refusal(&mut brain, none, "no area"), ConnectomeReshapeError::ResizeNumberOfAreas));
-    let step = brain.resize_areas_step(&[(id::SELF, 2); MOST_AREAS_PER_RESIZE + 1], ResizeMemories::Refuse, |link| link.delay).0;
-    assert!(matches!(same_after_refusal(&mut brain, step, "too many areas"), ConnectomeReshapeError::ResizeNumberOfAreas));
-    let step = brain.resize_areas_step(&[(id::SELF, 2), (id::SELF, 2)], ResizeMemories::Refuse, |link| link.delay).0;
-    assert!(matches!(same_after_refusal(&mut brain, step, "named twice"), ConnectomeReshapeError::ResizeAreaNamedTwice(_)));
-}
-
 /// The leak settings of an area stay when it is resized, so they have to accept the leak coefficient that comes with the new neurons
 #[test]
 fn a_leak_that_the_settings_of_the_area_refuse_changes_nothing() {
@@ -1316,36 +1302,15 @@ fn a_leak_that_the_settings_of_the_area_refuse_changes_nothing() {
     let position = brain.areas.iter().position(|placed| placed.id == id::HOMEOSTAT_BEFORE).unwrap();
     let base = brain.areas[position].leak;
     brain.areas[position].leak = f32::INFINITY;
-    let step = brain.resize_step(id::HOMEOSTAT_BEFORE, 5).0;
+    brain.detach_for_resize(|area| area == id::HOMEOSTAT_BEFORE);
+    let step = brain.resize_step(id::HOMEOSTAT_BEFORE, 5);
     let error = same_after_refusal(&mut brain, step, "leak");
     assert!(matches!(error, ConnectomeReshapeError::LeakRegulationRefused(_)), "{error}");
     brain.areas[position].leak = base;
-    brain.resize(id::HOMEOSTAT_BEFORE, 5);
+    let step = brain.resize_step(id::HOMEOSTAT_BEFORE, 5);
+    brain.try_resize_detached(step, id::HOMEOSTAT_BEFORE, 5).unwrap();
     brain.check_integrity();
 }
-
-/// Several ordinary areas in one step come out as they do one after the other
-#[test]
-fn areas_resized_together_are_as_those_resized_one_after_the_other() {
-    let sizes = [(id::X, 5), (id::HOMEOSTAT_BEFORE, 2), (id::SELF, 6), (id::HOMEOSTAT_BEHIND, 1)];
-    let made = || {
-        let mut brain = world(true, true);
-        brain.run(120);
-        brain
-    };
-    let (mut together, mut apart) = (made(), made());
-    assert_eq!(together.try_resize_areas(&sizes, ResizeMemories::Refuse).unwrap(), []);
-    for (area, neurons) in sizes {
-        apart.resize(area, neurons);
-    }
-    together.check_integrity();
-    assert_eq!((together.state(), together.lengths()), (apart.state(), apart.lengths()));
-    compare_runs(&together.run(200), &apart.run(200), "together");
-    assert_eq!(together.state(), apart.state());
-    together.check_visualization();
-}
-
-//endregion
 
 /// The words a new window is packed into grow with the source. 4 neurons take one word, 200 take seven
 #[test]
@@ -1359,7 +1324,8 @@ fn a_twin_of_a_resized_source_plays_all_of_the_larger_source() {
     brain.add_memory_input(MEMORY, SOURCE);
     brain.add_twin(TWIN, SOURCE, MEMORY);
     brain.run(10);
-    brain.try_resize_areas(&[(SOURCE, 200), (TWIN, 200)], ResizeMemories::Forget).unwrap();
+    brain.resize_areas(&[(SOURCE, 200), (TWIN, 200)]);
+    assert_eq!(brain.forget_memories_of(&[(MEMORY, 1)]).len(), 1, "it had remembered");
     let fires = brain.run(12);
     let of = |burst: usize, id: usize| fires[burst].iter().find(|(area, _)| *area == id).unwrap().1.clone();
     for burst in 3..12 {

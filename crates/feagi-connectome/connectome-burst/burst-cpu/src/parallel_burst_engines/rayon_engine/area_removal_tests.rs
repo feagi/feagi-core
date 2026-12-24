@@ -10,9 +10,10 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove,
+    ConnectomeReshapeStepCorticalAreaResize,
     ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputAdd,
     ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
-    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    VoxelToVoxelMappingEntry,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -306,7 +307,7 @@ impl Brain {
 
     pub(super) fn link_delayed(&mut self, from: usize, to: usize, delay: SynapticDelay) {
         let (a, b) = ((self.area(from), self.placed(from).neurons), (self.area(to), self.placed(to).neurons));
-        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+        let add = VoxelToVoxelMappingEntry {
             source_index: a.0,
             destination_index: b.0,
             synaptogenesis: connect_data(a.1, b.1),
@@ -1295,9 +1296,9 @@ pub(super) fn refusals() -> Refusals {
     Refusals { brain }
 }
 
-/// Each kind of attachment keeps an area from being removed, and a refused removal changes nothing
+/// Each kind of attachment keeps an area from being removed or resized, and a refusal changes nothing
 #[test]
-fn whatever_is_attached_refuses_the_removal_and_changes_nothing() {
+fn whatever_is_attached_refuses_removal_and_resize_and_changes_nothing() {
     const LEARNED_INTO: usize = 48;
     let Refusals { mut brain } = refusals();
     brain.add(LEARNED_INTO, 2, Kind::Relay, 1.0);
@@ -1309,6 +1310,8 @@ fn whatever_is_attached_refuses_the_removal_and_changes_nothing() {
         properties,
         delay: SynapticDelay::SHORTEST,
         most_links: None,
+        links_refused: 0,
+        was_ever_full: false,
     };
     edit(&mut brain.engine, learned.into());
     brain.run(40);
@@ -1322,6 +1325,11 @@ fn whatever_is_attached_refuses_the_removal_and_changes_nothing() {
         let error = brain.try_remove(area).expect_err("the engine refuses");
         assert!(matches!(error, ConnectomeReshapeError::CorticalAreaStillConnected(_)) && !error.is_corrupted(), "area {area}: {error}");
         assert_eq!((brain.state(), brain.lengths()), before, "nothing changed by the refusal of area {area}");
+        // Whatever the new neurons are, as what is attached is looked at first
+        let step = ConnectomeReshapeStepCorticalAreaResize { area: brain.area(area), cortical_area_neurogenesis: memory_neurogenesis(1) };
+        let error = brain.run_resize(step).expect_err("the engine refuses");
+        assert!(matches!(error, ConnectomeReshapeError::CorticalAreaStillConnected(_)) && !error.is_corrupted(), "area {area}: {error}");
+        assert_eq!((brain.state(), brain.lengths()), before, "nothing changed by the refusal to resize area {area}");
         brain.check_integrity();
     }
 

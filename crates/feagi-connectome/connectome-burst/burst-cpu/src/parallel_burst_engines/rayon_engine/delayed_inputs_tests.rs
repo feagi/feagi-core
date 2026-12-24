@@ -4,7 +4,7 @@
 use super::area_removal_tests::detach;
 use super::plastic_synapses_tests::{add_area, add_mapping, add_plastic_mapping_by, all_to_all, burst_index_before_end, fire, new_engine, run_burst, Area, Engine, Fiq};
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
+use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaRemove, VoxelToVoxelMappingEntry};
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
@@ -36,7 +36,7 @@ fn connect(engine: &mut Engine, source: (Area, usize), destination: (Area, usize
             axon_bundle_variance: (),
         },
     );
-    let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let add = VoxelToVoxelMappingEntry {
         source_index: source.0,
         destination_index: destination.0,
         synaptogenesis: SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(),
