@@ -57,7 +57,9 @@ impl RestRefusals<GenomeFileRequestCategory> for BrainRefusals {
 
     fn refuse(&self, method: FeagiMessageEnum, request: &GenomeFileRequests) -> Option<(u16, &'static str)> {
         match request {
-            GenomeFileRequests::ReadDownload(_) | GenomeFileRequests::CreateSave(_) => self.without_brain(method),
+            GenomeFileRequests::ReadDownload(_) | GenomeFileRequests::ReadDownloadRegion(_) | GenomeFileRequests::CreateSave(_) => {
+                self.without_brain(method)
+            }
             // Also taken when there is nothing left to drop
             GenomeFileRequests::CreateReset(_) => self.without_brain(method).filter(|_| self.access.get() != BrainAccess::NoBrain),
             // The name is known without a brain
