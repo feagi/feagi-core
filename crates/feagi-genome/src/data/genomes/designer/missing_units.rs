@@ -113,8 +113,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 needed_bytes,
                 most_bytes,
             })) => CreationFailure::NotEnoughMemory {
-                needed_mb: needed_bytes.div_ceil(BYTES_PER_MB),
-                limit_mb: most_bytes / BYTES_PER_MB,
+                needed_mb: u32::try_from(needed_bytes.div_ceil(BYTES_PER_MB)).unwrap_or(u32::MAX),
+                limit_mb: u32::try_from(most_bytes / BYTES_PER_MB).unwrap_or(u32::MAX),
             },
             _ if self.is_engine_damaged => CreationFailure::EngineDamaged,
             _ => CreationFailure::Failed,

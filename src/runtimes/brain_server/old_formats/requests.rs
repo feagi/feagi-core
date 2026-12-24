@@ -1,7 +1,12 @@
 //! The other forms of a body that the old interface took. A body not in the old form is read as the message says
 
+use super::{as_sent, replies, OldCalls, OldPayload};
+use crate::runtimes::brain_server::request_agents::{
+    AgentsWith, ReadAllCapabilitiesFeagiRequestMessage, RegisteredAgentsPathMatch, RegisteredAgentsRequestCategory, RegisteredAgentsRequests,
+    RegisteredAgentsResponses,
+};
+use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestPayloadDecoder;
 use super::registration::LegacyRegistration;
-use super::{as_sent, replies, OldCalls};
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use crate::runtimes::brain_server::request_agents::{
     AgentRegistrationPathMatch, AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses,
@@ -52,6 +57,54 @@ impl OldCalls for NeuroplasticityRequestCategory {
 
     fn write(response: NeuroplasticityResponses) -> RestReply<NeuroplasticityResponses> {
         replies::neuroplasticity(response)
+    }
+}
+
+/// The question about what agents do, in the old words
+#[derive(Deserialize)]
+struct OldCapabilityQuestion {
+    agent_type: Option<String>,
+    capability: Option<String>,
+    include_device_registrations: Option<bool>,
+}
+
+impl OldCapabilityQuestion {
+    fn message(self) -> ReadAllCapabilitiesFeagiRequestMessage {
+        let mut words = self
+            .capability
+            .iter()
+            .flat_map(|words| words.split(','))
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+            .peekable();
+        let mut only = words.peek().is_some().then(AgentsWith::default);
+        if let Some(only) = &mut only {
+            for word in words {
+                only.sensors |= matches!(word, "send_sensor_data" | "sensory");
+                only.motors |= matches!(word, "receive_motor_data" | "motor");
+            }
+        }
+        // Every agent's type is unknown, so a question for another type is about none
+        if self.agent_type.is_some_and(|kind| kind != "unknown") {
+            only = Some(AgentsWith::default());
+        }
+        ReadAllCapabilitiesFeagiRequestMessage::new(only, self.include_device_registrations)
+    }
+}
+
+impl OldCalls for RegisteredAgentsRequestCategory {
+    fn read(call: RegisteredAgentsPathMatch, sent: SentRequest<'_>) -> Result<RegisteredAgentsRequests, ReadError<RegisteredAgentsResponses>> {
+        match call {
+            RegisteredAgentsPathMatch::ReadAllCapabilities(_) => OldPayload(sent)
+                .decode_payload::<OldCapabilityQuestion>()
+                .map(|question| question.message().into())
+                .ok_or(ReadError::Unreadable),
+            _ => as_sent::<Self>(call, sent),
+        }
+    }
+
+    fn write(response: RegisteredAgentsResponses) -> RestReply<RegisteredAgentsResponses> {
+        replies::registered_agents(response)
     }
 }
 

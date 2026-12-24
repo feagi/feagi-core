@@ -100,7 +100,7 @@ impl core::error::Error for RequestError {}
 /// Why a missing area was not made
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CreationFailure {
-    NotEnoughMemory { needed_mb: u64, limit_mb: u64 },
+    NotEnoughMemory { needed_mb: u32, limit_mb: u32 },
     TooLarge,
     IdTaken,
     /// The neural engine is left paused

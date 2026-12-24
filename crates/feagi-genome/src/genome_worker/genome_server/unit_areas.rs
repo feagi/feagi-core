@@ -8,6 +8,7 @@ use crate::basis::cortical_area::foundation::CorticalIdentifierFoundation;
 use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, CreationFailure, Frames, Unit, UnitArea, UnitAreaRole};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::data::genomes::designer::{GenomeDesigner, NotMade};
+use feagi_connectome::connectome_basis::visualization::VisualizationStructureChangeCounter;
 use std::collections::HashMap;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
@@ -67,7 +68,7 @@ pub struct UnitAreasQuestion {
 pub struct CreationLimits {
     pub motor_rate_hz: Option<f32>,
     /// What the stimulated areas may have together
-    pub max_stimulated_voxels: u64,
+    pub max_stimulated_voxels: u32,
     /// The numbers of the questions of the agents that stay. A sensor one of them feeds is not for this one
     pub other_agents: Vec<u32>,
 }
@@ -272,7 +273,7 @@ pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     /// The sensor areas noted for each question
     sensors: HashMap<u32, Vec<CorticalIdentifier>>,
     /// What was last refused for memory, and the genome it was refused for. Agents ask again several times a second
-    refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, u64, UnitAreasError)>,
+    refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, VisualizationStructureChangeCounter, UnitAreasError)>,
     /// One more that asks, and gets each answer in reply to its question
     asker: Option<FeagiResponderAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>>,
 }
@@ -394,8 +395,8 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         limits: &CreationLimits,
     ) -> Result<Vec<CorticalIdentifier>, UnitAreasError> {
         let (stimulated, _) = find_stimulated_areas(genome, &question.stimulated_areas)?;
-        let voxels = |size: &[u32; 3]| size.iter().map(|side| u64::from(*side)).product::<u64>();
-        if stimulated.iter().map(|area| voxels(&area.size)).sum::<u64>() > limits.max_stimulated_voxels {
+        let voxels = |size: &[u32; 3]| size.iter().fold(1u32, |voxels, side| voxels.saturating_mul(*side));
+        if stimulated.iter().fold(0u32, |sum, area| sum.saturating_add(voxels(&area.size))) > limits.max_stimulated_voxels {
             return Err(UnitAreasError::TooManyVoxels);
         }
         let bursts_per_second = genome.get_target_frequency().tick_frequency();

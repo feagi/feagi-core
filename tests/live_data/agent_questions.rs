@@ -104,6 +104,9 @@ fn programs_read_what_an_agent_registered_also_after_it_left() {
         json!({ "sends": { "agent_name": "sends", "capabilities": { "send_sensor_data": true, "sensory": true } } })
     );
     assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=motor"), json!({}));
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=motor,sensory&agent_type=unknown"), all);
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=camera"), json!({}));
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all?agent_type=camera"), json!({}));
     let with_units = ask(&brain, "/v1/agent/capabilities/all?include_device_registrations=true");
     let registered = &with_units["sends"]["device_registrations"];
     assert!(registered["input_units_and_encoder_properties"]["Proximity"].is_array(), "{with_units}");
@@ -189,11 +192,11 @@ fn the_health_check_counts_the_agents_and_says_when_they_change() {
     // The same units again change nothing, others do
     let again = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
     assert_eq!(agents_in_health(&brain), (1, there));
-    let changed = connection(brain.zenoh, "sends", &[servo()]).unwrap();
+    let changed = connection(brain.zenoh, "sends", &[count_motor()]).unwrap();
     let (connected, other_units) = agents_in_health(&brain);
     assert_eq!(connected, 1);
     assert!(other_units != there && other_units != nobody);
-    let second = connection(brain.zenoh, "listens", &[servo()]).unwrap();
+    let second = connection(brain.zenoh, "listens", &[count_motor()]).unwrap();
     assert_eq!(agents_in_health(&brain).0, 2);
 
     second.close();
