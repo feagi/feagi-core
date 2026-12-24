@@ -3,9 +3,10 @@
 //! constant leak in `f64`, as the old core did: its recordings compare bit for bit
 
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostat, LeakHomeostatBurst, LeakHomeostatSettings, LeakNeuronState, LeakRegulationError, LeakRule, LeakSetPoint,
+    LeakHomeostatSettings, LeakNeuronState, LeakRegulationError, LeakRule, LeakSetPoint,
     LeakTarget, SilentNeurons,
 };
+use super::FeagiLegacyAreaState;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
 use connectome_basis::spike_train::SpikeTrain;
@@ -102,27 +103,102 @@ pub fn restart_from_base<NM: NMFeagiLegacyTrait>(area: &LeakHomeostat<NM>, state
     state.silent_bursts = Period::QUANT_ZERO;
 }
 
+/// The leak of an area where it is more than a fixed share, with what its modulators make of it in this burst
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeakTerms<P> {
+    /// Share of the charge lost per burst, 0 to 1
+    pub share: P,
+    /// What a share driven by a homeostat is multiplied with
+    pub share_factor: P,
+    /// Charge lost per burst besides the share, 0 or more
+    pub constant_leak: P,
+}
+
+/// The homeostat of an area as the bursts read it: checked settings and what follows from them
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeakHomeostat<NM: NMFeagiLegacyTrait> {
+    pub rule: LeakRule,
+    pub target: LeakTarget,
+    pub set_point: LeakSetPoint,
+    pub silent_neurons: SilentNeurons,
+    pub target_rate: NM::MembranePotentialQuant,
+    /// Share of the average that a burst replaces: `1 - exp(-1 / tau)`
+    pub alpha_rate: NM::MembranePotentialQuant,
+    /// The same for the average while arming
+    pub alpha_arm: NM::MembranePotentialQuant,
+    /// What an average started at 0 has reached after `arm_bursts`: `1 - (1 - alpha_arm)^n`
+    pub arm_bias: NM::MembranePotentialQuant,
+    pub gain: NM::MembranePotentialQuant,
+    pub min: NM::MembranePotentialQuant,
+    pub max: NM::MembranePotentialQuant,
+    /// Value every neuron starts at, and one-sided neurons fall back to
+    pub base: NM::MembranePotentialQuant,
+    pub base_level: NM::MembranePotentialQuant,
+    pub levels: NM::MembranePotentialQuant,
+    pub timeout: NM::Period,
+    pub every: NM::Period,
+    pub arm_bursts: NM::Period,
+    pub min_target_rate: NM::MembranePotentialQuant,
+}
+
+/// What every neuron of an area needs to know about one burst of its homeostat
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LeakHomeostatBurst {
+    /// A proportional leak moves in this burst
+    pub step_due: bool,
+    /// Neurons measure their own rate, and the leak stays
+    pub arming: bool,
+    /// The last arming burst: the measured rates become the targets
+    pub freezing: bool,
+}
+
+/// What the homeostat of an area carries from burst to burst. Never saved
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeptLeakState<NM: NMFeagiLegacyTrait> {
+    /// Bursts the homeostat of the area has set the leak of, from 1. It is kept small once arming is over, so it is not the total
+    pub leak_bursts: u32,
+    /// The homeostat settings and the leak share of the last burst, by which the area notices an edit
+    pub homeostat_used: Option<LeakHomeostatSettings<NM>>,
+    pub leak_share_used: Option<CorticalAreaNeuronPotential<NM::MembranePotentialQuant>>,
+}
+
+impl<NM: NMFeagiLegacyTrait> Default for KeptLeakState<NM> {
+    fn default() -> Self {
+        Self { leak_bursts: 0, homeostat_used: None, leak_share_used: None }
+    }
+}
+
+/// What a burst means to the homeostat of an area and to its neurons
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AreaLeakStep {
+    /// What this burst means to the homeostat
+    pub burst: LeakHomeostatBurst,
+    /// What the burst before meant to it, which each neuron takes in first. None: the homeostat starts over
+    pub take_in: Option<LeakHomeostatBurst>,
+    /// Each neuron restarts its leak from the base after taking in
+    pub restarts: bool,
+}
+
 /// Once per burst and area, before its neurons. Notices an edit since the burst before: new homeostat settings start the
 /// homeostat over, and its neurons with it, and a new leak share has each neuron restart its leak from it. Then says what the
 /// neurons of an area with a homeostat take in of the burst before, and what this burst means to the homeostat
 pub fn step_area_leak<NM: NMFeagiLegacyTrait>(
     properties: &NMFeagiLegacyDataCorticalProperties<NM>,
-    scratch: &mut NM::CorticalDataScratch,
-    internal: &mut NM::CorticalDataInternal,
-) {
+    homeostat: Option<&LeakHomeostat<NM>>,
+    kept: &mut KeptLeakState<NM>,
+) -> AreaLeakStep {
     let share_bits = |share: CorticalAreaNeuronPotential<NM::MembranePotentialQuant>| share.deref().quant_to_f32().to_bits();
-    if !is_same_homeostat(internal.homeostat_used.as_ref(), properties.homeostat.as_ref()) {
-        internal.leak_bursts = 0;
+    if !is_same_homeostat(kept.homeostat_used.as_ref(), properties.homeostat.as_ref()) {
+        kept.leak_bursts = 0;
     }
-    let has_new_share = internal.leak_share_used.map(share_bits) != Some(share_bits(properties.leak_coefficient));
-    internal.homeostat_used = properties.homeostat;
-    internal.leak_share_used = Some(properties.leak_coefficient);
+    let has_new_share = kept.leak_share_used.map(share_bits) != Some(share_bits(properties.leak_coefficient));
+    kept.homeostat_used = properties.homeostat;
+    kept.leak_share_used = Some(properties.leak_coefficient);
 
-    let Some(homeostat) = &scratch.homeostat else { return };
-    scratch.leak_take_in = (internal.leak_bursts > 0).then(|| homeostat_burst(homeostat, u64::from(internal.leak_bursts)));
-    scratch.leak_restarts = has_new_share;
-    internal.leak_bursts = count_leak_burst(homeostat, internal.leak_bursts);
-    scratch.homeostat_burst = homeostat_burst(homeostat, u64::from(internal.leak_bursts));
+    let Some(homeostat) = homeostat else { return AreaLeakStep::default() };
+    let take_in = (kept.leak_bursts > 0).then(|| homeostat_burst(homeostat, u64::from(kept.leak_bursts)));
+    kept.leak_bursts = count_leak_burst(homeostat, kept.leak_bursts);
+    AreaLeakStep { burst: homeostat_burst(homeostat, u64::from(kept.leak_bursts)), take_in, restarts: has_new_share }
 }
 
 /// Whether two areas have the homeostat set the same. A setting that is not a number counts as the same as itself, as it
@@ -164,15 +240,15 @@ fn is_same_homeostat<NM: NMFeagiLegacyTrait>(one: Option<&LeakHomeostatSettings<
 /// First thing in the step of every neuron of an area with a homeostat: it takes in whether it fired in the burst before, as
 /// its spike train says, or starts over
 #[inline]
-pub fn take_in_burst<NM: NMFeagiLegacyTrait>(scratch: &NM::CorticalDataScratch, state: &mut LeakNeuronState<NM>, spike_train: SpikeTrain<'_>) {
-    let Some(homeostat) = &scratch.homeostat else { return };
-    match &scratch.leak_take_in {
+pub fn take_in_burst<NM: NMFeagiLegacyTrait>(area_state: &FeagiLegacyAreaState<NM>, state: &mut LeakNeuronState<NM>, spike_train: SpikeTrain<'_>) {
+    let Some(homeostat) = &area_state.homeostat else { return };
+    match &area_state.leak_take_in {
         Some(before) => {
             step_leak_homeostat(homeostat, before, state, spike_train.fired_ago(0));
         }
         None => *state = new_leak_state(homeostat),
     }
-    if scratch.leak_restarts {
+    if area_state.leak_restarts {
         restart_from_base(homeostat, state);
     }
 }

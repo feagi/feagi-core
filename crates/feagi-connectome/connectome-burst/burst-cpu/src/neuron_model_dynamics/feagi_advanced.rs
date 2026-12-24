@@ -1,16 +1,20 @@
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::ModulatorList;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
-use connectome_basis::neuron_models::model_basis::{NeuronModel};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_advanced::NMFeagiAdvancedTrait;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::BurstDelta;
+use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
 
-impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeuronCPUParallelDynamics<FIQ, NM>
+impl NeuronCPUAreaState for NMFeagiAdvancedQuantStandard32Bit {
+    type AreaState = ();
+}
+
+impl<FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> where NM: NMFeagiAdvancedTrait {
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
@@ -18,6 +22,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> where NM: NMFeagiAd
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
+        _area_state: &mut NM::AreaState,
     ) -> () {
         // Unused
         ()
@@ -31,6 +36,7 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> where NM: NMFeagiAd
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &NM::CorticalDataInternal,
         cortical_scratch: &NM::CorticalDataScratch,
+        _area_state: &NM::AreaState,
         neuron_internal: &mut NM::NeuronDataInternal,
         neuron_scratch: &mut NM::NeuronDataScratch,
         neuron_variance: &mut NM::NeuronDataVariance,

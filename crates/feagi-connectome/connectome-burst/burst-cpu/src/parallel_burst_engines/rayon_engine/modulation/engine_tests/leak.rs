@@ -44,7 +44,7 @@ fn take_leak_away(rig: &mut Rig, area: Area) {
 /// If the area leaks more than a fixed share, as of the burst before
 fn is_regulated(rig: &Rig, area: Area) -> bool {
     let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(area).unwrap();
-    rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().scratch.leak.is_some()
+    rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().engine_state.leak.is_some()
 }
 
 fn state(rig: &Rig, area: Area, neuron: usize) -> Option<(f32, f32)> {
@@ -318,11 +318,13 @@ fn taking_each_leak_away_again_gives_the_area_back_to_phase_2() {
     }
     // The settings go: no leak settings are left
     take_leak_away(&mut rig, target);
-    assert!(!is_regulated(&rig, target));
     assert_eq!(state(&rig, target, 0), None);
     let mut expected = rig.charge(target);
     for burst in 0..10 {
         rig.run_burst();
+        // An edit leaves the engine's state of the area, so only a burst, which writes all of it before the neurons read it, shows the
+        // edit there. Nothing but the burst reads it
+        assert!(!is_regulated(&rig, target));
         // In phase 2 an accumulating neuron keeps its charge times what its leak leaves, then the input is added
         expected = expected * (1.0 - 0.1) + 0.3;
         assert_eq!(rig.charge(target).to_bits(), expected.to_bits(), "burst {burst} after the settings went");

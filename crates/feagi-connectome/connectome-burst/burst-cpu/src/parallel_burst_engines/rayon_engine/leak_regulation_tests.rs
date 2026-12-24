@@ -1,4 +1,4 @@
-//! The self-tuning leak of the legacy model in the engine: what each neuron keeps of it is in the neuron's own data
+//! The self-tuning leak of the legacy model in the engine: what each neuron keeps of it is in the neuron's scratch data
 
 use super::area_removal_tests::{Brain, Kind, Placed};
 use super::connectome::RayonConnectome;
@@ -6,7 +6,7 @@ use super::firing::NEURONS_PER_GROUP;
 use super::memory_limit::bytes_per_spike_train;
 use super::plastic_synapses_tests::{add_area_with, area_neurogenesis_with, new_engine, run_burst, Engine};
 use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{
-    current_leak, homeostat_burst, leak_homeostat, new_leak_state, step_leak_homeostat,
+    current_leak, homeostat_burst, leak_homeostat, new_leak_state, step_leak_homeostat, LeakHomeostat,
 };
 use crate::shared_structs::PerNeuronUbiquitousFlags;
 use burst_basis::burst_engine::BurstEngine;
@@ -15,7 +15,7 @@ use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaResize,
 use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
-    LeakHomeostat, LeakHomeostatSettings, LeakNeuronState, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+    LeakHomeostatSettings, LeakNeuronState, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
@@ -65,8 +65,8 @@ fn kept<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ
     let element = data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start)?;
     let homeostat = leak_homeostat(&element.properties.homeostat?, element.properties.leak_coefficient.deref()).ok()?;
     let index = table.model_neuron_quant_start.quant_to_usize() + neuron;
-    let state = data.neuron_model_data.feagi_legacy_32_bit.store()[index].internal.leak_state;
-    let bursts = u64::from(element.internal.leak_bursts);
+    let state = data.neuron_model_data.feagi_legacy_32_bit.store()[index].scratch.leak_state;
+    let bursts = u64::from(element.engine_state.kept.leak_bursts);
     // Before its first burst a neuron has yet to be started
     let state = if bursts > 0 { state } else { new_leak_state(&homeostat) };
     Some((homeostat, state, bursts))
@@ -202,6 +202,51 @@ fn a_resize_starts_the_homeostat_over() {
     (0..3).for_each(|neuron| assert_eq!(in_data(&engine, area, neuron), (0.0, BASE_LEAK), "neuron {neuron}"));
 }
 
+/// The leak share, the average and the bursts a homeostat has had, of the first neuron of an area
+fn progress(engine: &Engine, area: Area<super::plastic_synapses_tests::Fiq>) -> (f32, f32, u64) {
+    let (_, state, bursts) = kept(&engine.rayon_data, area, 0).unwrap();
+    (state.average.deref(), state.drive.deref(), bursts)
+}
+
+#[test]
+fn a_homeostat_switched_off_and_on_starts_over() {
+    let mut engine = new_engine();
+    let area = regulated_area(&mut engine, 2);
+    (0..30).for_each(|_| run_burst(&mut engine));
+    assert!(in_data(&engine, area, 0).1 < BASE_LEAK);
+    for homeostat in [None, Some(homeostat_settings())] {
+        let edit = leak_edit(&engine.rayon_data, area, 0.0, homeostat);
+        block_on_thread(engine.run_connectome_edit(edit.into())).expect("the engine takes the edit");
+        run_burst(&mut engine);
+    }
+    assert_eq!(progress(&engine, area), (0.0, BASE_LEAK, 1));
+}
+
+/// Arming takes 20 bursts. The threshold these neurons never reach by themselves is edited after 5 of them
+#[test]
+fn a_threshold_edit_while_arming_leaves_the_homeostat_as_it_is() {
+    let [untouched, edited] = [false, true].map(|is_edited| {
+        let mut engine = new_engine();
+        let area = regulated_area(&mut engine, 1);
+        for burst in 0..40 {
+            if is_edited && burst == 5 {
+                let mut edit = leak_edit(&engine.rayon_data, area, 0.0, Some(homeostat_settings()));
+                let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = &mut edit.new_properties else {
+                    panic!("an area of the legacy model")
+                };
+                properties.cortical_properties.firing_threshold = CorticalAreaNeuronPotential::new(2.5);
+                block_on_thread(engine.run_connectome_edit(edit.into())).expect("the engine takes the edit");
+            }
+            if burst % 3 == 0 {
+                assert!(flags(&mut engine, area, 0).force_to_fire());
+            }
+            run_burst(&mut engine);
+        }
+        progress(&engine, area)
+    });
+    assert_eq!(edited, untouched);
+}
+
 #[test]
 fn a_burst_held_silent_pauses_the_homeostat_of_the_neuron() {
     let mut engine = new_engine();
@@ -253,6 +298,17 @@ fn change_properties(brain: &mut Brain, id: usize, change: impl Fn(&mut NMFeagiL
     block_on_thread(brain.engine.run_connectome_edit(edit.into())).expect("the engine takes the edit");
 }
 
+/// The numbers below were written down while a neuron's leak state was part of its internal data, so the text of a neuron is put
+/// back in that order before it is hashed
+fn as_written_down(neuron: &mut String) {
+    if let Some(start) = neuron.find(", leak_state: LeakNeuronState {") {
+        let end = start + neuron[start..].find(" }").expect("the state has an end") + 2;
+        let leak_state: String = neuron.drain(start..end).collect();
+        let internal_end = neuron.find(" }, NMFeagiLegacyDataNeuronScratch").expect("the internal data has an end");
+        neuron.insert_str(internal_end, &leak_state);
+    }
+}
+
 /// Of every fire and of all the areas with a homeostat hold, in each of the bursts
 fn record(brain: &mut Brain, bursts: usize, fingerprint: &mut u64) -> usize {
     let mut fired = 0;
@@ -260,7 +316,8 @@ fn record(brain: &mut Brain, bursts: usize, fingerprint: &mut u64) -> usize {
         let fires = brain.run(1);
         fired += fires[0].iter().filter(|(area, _)| *area != 1).map(|(_, neurons)| neurons.len()).sum::<usize>();
         add_to(fingerprint, &fires);
-        let state = brain.state();
+        let mut state = brain.state();
+        state.areas.iter_mut().flat_map(|(_, area)| &mut area.neurons).for_each(as_written_down);
         add_to(fingerprint, &state.areas);
     }
     fired
@@ -468,7 +525,7 @@ fn a_setting_that_is_not_a_number_does_not_start_the_homeostat_over_in_every_bur
     brain.run(30);
     let data = &brain.engine.rayon_data;
     let table = data.table_cortical.cortical_lookups.get(brain.area(2)).unwrap();
-    assert_eq!(data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().internal.leak_bursts, 30);
+    assert_eq!(data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().engine_state.kept.leak_bursts, 30);
 }
 
 //endregion

@@ -15,10 +15,18 @@ use connectome_basis::spike_train::SpikeTrain;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, NeuronRandom, PerNeuronUbiquitousFlags};
 
 pub struct CPUParallelNeuronDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);
+
+/// A neuron model with what the CPU engine keeps of an area of it
+pub trait NeuronCPUAreaState: NeuronModel {
+    /// What the CPU engine keeps of an area of this model. Never saved. Starts from its default when the area is added or loaded, and a
+    /// property edit leaves it. `()` for a model that keeps nothing
+    type AreaState: Clone + Default + core::fmt::Debug + PartialEq + Send + Sync;
+}
+
 pub trait NeuronCPUParallelDynamics<FIQ, NM>
 where
     FIQ: FeagiIndexQuantization,
-    NM: NeuronModel,
+    NM: NeuronCPUAreaState,
 {
     /// called per area in every burst, before its neurons
     fn process_model_cortical_area_dynamics(
@@ -29,6 +37,8 @@ where
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &mut NM::CorticalDataInternal,
         cortical_scratch: &mut NM::CorticalDataScratch,
+        // What the engine keeps of the area. Filled here, and read by the neurons of the area
+        area_state: &mut NM::AreaState,
         // TODO should it be able to read/write neuron data? Other data? This question is relevant for memory
         // TODO may be best to have the ability to read prior neuron spiking data for memory
     ) -> (); // TODO return type?
@@ -44,6 +54,8 @@ where
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &NM::CorticalDataInternal,
         cortical_scratch: &NM::CorticalDataScratch,
+        // As `process_model_cortical_area_dynamics` left it in this burst
+        area_state: &NM::AreaState,
         neuron_internal:&mut NM::NeuronDataInternal,
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
@@ -76,6 +88,7 @@ where
         _processing_buffer: &mut CorticalAreaNeuronPotential<NM::MembranePotentialQuant>,
         _cortical_properties: &NM::CorticalDataProperties,
         _cortical_scratch: &NM::CorticalDataScratch,
+        _area_state: &NM::AreaState,
         _neuron_internal: &mut NM::NeuronDataInternal,
         _neuron_scratch: &mut NM::NeuronDataScratch,
         _spike_train: SpikeTrain<'_>,
@@ -101,6 +114,7 @@ where
         cortical_properties: &NM::CorticalDataProperties,
         cortical_internal: &NM::CorticalDataInternal,
         cortical_scratch: &NM::CorticalDataScratch,
+        area_state: &NM::AreaState,
         neuron_internal:&mut NM::NeuronDataInternal,
         neuron_scratch:&mut NM::NeuronDataScratch,
         neuron_variance:&mut NM::NeuronDataVariance,
@@ -123,7 +137,7 @@ where
             // The model may change the buffer, so what a forced neuron sends is kept from before
             let forced_potential = (neuron_override == NeuronOverride::Fire).then_some(*processing_buffer);
             if Self::FIRES_ONLY_WITH_INPUT && !neuron_flags.scratch_is_getting_incoming_fire() {
-                Self::process_model_neuron_without_input(processing_buffer, cortical_properties, cortical_scratch, neuron_internal, neuron_scratch, spike_train);
+                Self::process_model_neuron_without_input(processing_buffer, cortical_properties, cortical_scratch, area_state, neuron_internal, neuron_scratch, spike_train);
             } else {
                 model_is_firing = Self::process_model_neuron_dynamics(
                     processing_buffer,
@@ -133,6 +147,7 @@ where
                     cortical_properties,
                     cortical_internal,
                     cortical_scratch,
+                    area_state,
                     neuron_internal,
                     neuron_scratch,
                     neuron_variance,

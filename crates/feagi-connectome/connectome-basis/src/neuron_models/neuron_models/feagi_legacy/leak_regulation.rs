@@ -249,18 +249,7 @@ impl<NM: NMFeagiLegacyTrait> LeakRegulationSettings<NM> {
     }
 }
 
-/// The leak of an area where it is more than a fixed share, with what its modulators make of it in this burst
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LeakTerms<P> {
-    /// Share of the charge lost per burst, 0 to 1
-    pub share: P,
-    /// What a share driven by a homeostat is multiplied with
-    pub share_factor: P,
-    /// Charge lost per burst besides the share, 0 or more
-    pub constant_leak: P,
-}
-
-/// What the homeostat keeps of one neuron, a part of the neuron's internal data
+/// What the homeostat keeps of one neuron, a part of the neuron's scratch data
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LeakNeuronState<NM: NMFeagiLegacyTrait> {
     /// Running average of the firing, 0 to 1
@@ -296,49 +285,11 @@ impl<NM: NMFeagiLegacyTrait> Default for LeakNeuronState<NM> {
         }
     }
 }
-
-/// The homeostat of an area as the bursts read it: checked settings and what follows from them. The engines compute it
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LeakHomeostat<NM: NMFeagiLegacyTrait> {
-    pub rule: LeakRule,
-    pub target: LeakTarget,
-    pub set_point: LeakSetPoint,
-    pub silent_neurons: SilentNeurons,
-    pub target_rate: NM::MembranePotentialQuant,
-    /// Share of the average that a burst replaces: `1 - exp(-1 / tau)`
-    pub alpha_rate: NM::MembranePotentialQuant,
-    /// The same for the average while arming
-    pub alpha_arm: NM::MembranePotentialQuant,
-    /// What an average started at 0 has reached after `arm_bursts`: `1 - (1 - alpha_arm)^n`
-    pub arm_bias: NM::MembranePotentialQuant,
-    pub gain: NM::MembranePotentialQuant,
-    pub min: NM::MembranePotentialQuant,
-    pub max: NM::MembranePotentialQuant,
-    /// Value every neuron starts at, and one-sided neurons fall back to
-    pub base: NM::MembranePotentialQuant,
-    pub base_level: NM::MembranePotentialQuant,
-    pub levels: NM::MembranePotentialQuant,
-    pub timeout: NM::Period,
-    pub every: NM::Period,
-    pub arm_bursts: NM::Period,
-    pub min_target_rate: NM::MembranePotentialQuant,
-}
-
-/// What every neuron of an area needs to know about one burst of its homeostat
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LeakHomeostatBurst {
-    /// A proportional leak moves in this burst
-    pub step_due: bool,
-    /// Neurons measure their own rate, and the leak stays
-    pub arming: bool,
-    /// The last arming burst: the measured rates become the targets
-    pub freezing: bool,
-}
-
 //region Tests
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::neuron_models::neuron_models::feagi_legacy::data::NMFeagiLegacyDataNeuronScratch;
     use crate::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 
     fn defaults() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
@@ -359,6 +310,17 @@ mod tests {
             leak_levels: 2.0,
             counter_timeout_bursts: 1.0,
         }
+    }
+
+    #[test]
+    fn what_a_homeostat_keeps_of_a_neuron_is_not_saved() {
+        type Scratch = NMFeagiLegacyDataNeuronScratch<NMFeagiLegacyQuantStandard32Bit>;
+        let mut scratch = Scratch::default();
+        scratch.leak_state.average = CorticalAreaNeuronPotential::QUANT_ONE;
+        let saved = serde_json::to_string(&scratch).unwrap();
+        assert_eq!(saved, "{}");
+        let loaded: Scratch = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.leak_state.average, CorticalAreaNeuronPotential::QUANT_ZERO);
     }
 
     #[test]
