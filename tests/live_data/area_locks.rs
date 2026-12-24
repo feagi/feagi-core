@@ -231,7 +231,7 @@ fn sensor_in_use(unit: u8) -> RegistrationRefusal {
     RegistrationRefusal::SensorInUse {
         unit,
         area: 0,
-        used_by: id("first"),
+        used_by: Some(id("first")),
     }
 }
 

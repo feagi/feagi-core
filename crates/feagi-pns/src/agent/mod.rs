@@ -239,7 +239,7 @@ impl UnitState {
 
 pub struct FeagiAgent {
     zenoh_config: ZenohConfiguration,
-    agent_id: FeagiAgentIdentifier,
+    agent_id: Option<FeagiAgentIdentifier>,
     requests: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
     units: Vec<UnitState>,
     link: Link,
@@ -275,7 +275,7 @@ impl FeagiAgent {
     /// body to a safe state when no brain controls it
     pub fn new(
         zenoh_config: ZenohConfiguration,
-        agent_id: FeagiAgentIdentifier,
+        agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         units: &[CorticalUnitSpawnRequest],
         safe_stop: SafeStop,
     ) -> Result<Self, FeagiAgentError> {
@@ -290,7 +290,7 @@ impl FeagiAgent {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             zenoh_config,
-            agent_id,
+            agent_id: agent_id.into(),
             requests,
             units,
             link: Link::Down {
@@ -416,7 +416,7 @@ impl FeagiAgent {
         }
         match Connection::open_with_motor_rate(
             self.zenoh_config.clone(),
-            &self.agent_id,
+            self.agent_id.as_ref(),
             &self.requests,
             &StimulatedAreas::new(),
             self.motor_rate_hz,

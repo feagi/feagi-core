@@ -35,7 +35,8 @@ pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_O
 pub struct AgentRegistrationRequest {
     /// Stays the first field in every version
     pub version: u8,
-    pub agent_id: FeagiAgentIdentifier,
+    /// None for an agent without a name
+    pub agent_id: Option<FeagiAgentIdentifier>,
     pub agent_node_id: FeagiNodeID,
     pub units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
     /// Areas of any kind that the agent wants to give extra charge now and then, like a reward. What several agents give
@@ -48,14 +49,14 @@ pub struct AgentRegistrationRequest {
 
 impl AgentRegistrationRequest {
     pub fn new(
-        agent_id: FeagiAgentIdentifier,
+        agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         agent_node_id: FeagiNodeID,
         units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: StimulatedAreas,
     ) -> Self {
         Self {
             version: FRAME_VERSION,
-            agent_id,
+            agent_id: agent_id.into(),
             agent_node_id,
             units,
             stimulated_areas,
@@ -249,8 +250,8 @@ pub enum RegistrationRefusal {
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
-    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\"", used_by.as_str())]
-    SensorInUse { unit: u8, area: u8, used_by: FeagiAgentIdentifier },
+    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\"", used_by.as_ref().map_or("", |name| name.as_str()))]
+    SensorInUse { unit: u8, area: u8, used_by: Option<FeagiAgentIdentifier> },
     /// `place` is the place of the area in the request
     #[error("The brain has no area with the ID of stimulated area {place}")]
     StimulatedAreaMissing { place: u8 },
