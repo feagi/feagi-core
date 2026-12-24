@@ -56,7 +56,7 @@ impl StimulatedBrain {
     /// The brain of the other tests, and Pain makes the last voxel of the servo fire
     pub(super) fn start() -> Self {
         let metadata = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
-        let (mut builder, areas) = genome::connected_builder(BURSTS_PER_SECOND, &[proximity(), servo()], &[(0, 1)]);
+        let (mut builder, areas) = genome::connected_builder(BURSTS_PER_SECOND, &[proximity(), count_motor()], &[(0, 1)]);
         let (sensor, motor) = (areas[0], areas[1]);
         let root = *builder.get_root_region_id();
         let pain = CSTFoundationSignal::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(CoreSignal::Pain);
@@ -140,7 +140,7 @@ pub(super) fn watch(connection: &Connection) -> Vec<Seen> {
 #[test]
 fn a_stimulus_is_given_in_one_burst_and_counts_as_input() {
     let brain = StimulatedBrain::start();
-    let agent = stimulating_connection(brain.address, "rewards", &[servo()], &[brain.pain]).unwrap();
+    let agent = stimulating_connection(brain.address, "rewards", &[count_motor()], &[brain.pain]).unwrap();
     let pain = agent.registration().number_of_stimulated_area(0).unwrap();
     assert_eq!(agent.registration().stimulated_areas[..], [[1, 1, 1]]);
     next_seen(&agent);
@@ -169,7 +169,7 @@ fn a_stimulus_is_given_in_one_burst_and_counts_as_input() {
 #[test]
 fn what_two_agents_give_the_same_area_adds_up() {
     let brain = StimulatedBrain::start();
-    let watching = connection(brain.address, "watches", &[servo()]).unwrap();
+    let watching = connection(brain.address, "watches", &[count_motor()]).unwrap();
     let agents = ["one", "two"].map(|name| stimulating_connection(brain.address, name, &[], &[brain.pain]).unwrap());
     for round in 1..=3 {
         next_seen(&watching);
@@ -189,7 +189,7 @@ fn a_sensor_can_be_stimulated_while_another_agent_feeds_it() {
     const FED: u32 = 3;
     const STIMULATED: u32 = 70;
     let brain = StimulatedBrain::start();
-    let feeding = connection(brain.address, "feeds", &[proximity(), servo()]).unwrap();
+    let feeding = connection(brain.address, "feeds", &[proximity(), count_motor()]).unwrap();
     let stimulating = stimulating_connection(brain.address, "stimulates", &[], &[brain.sensor]).unwrap();
     let mut seen = Vec::new();
     for sequence in 1..=60 {
