@@ -47,13 +47,13 @@ use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, Zeno
 use feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
 };
-use feagi_pns::frames::{place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES, VOXEL_BYTES};
-use feagi_pns::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
-use feagi_pns::registration::{
+use feagi_agent_loop::frames::{place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES, VOXEL_BYTES};
+use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
+use feagi_agent_loop::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
     MAX_REGISTRATION_BYTES, MAX_VOXELS_OF_AGENT,
 };
-use feagi_pns::registry::{MAX_AGENTS, is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
+use feagi_agent_loop::registry::{MAX_AGENTS, is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 

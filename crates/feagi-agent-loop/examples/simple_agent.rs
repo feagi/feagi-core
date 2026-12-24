@@ -1,13 +1,13 @@
 //! A minimal agent with a proximity sensor and a servo; needs a brain with both, such as `cargo run --example sensor_to_motor_brain`.
-//! `cargo run -p feagi-pns --features std --example simple_agent -- [brain address] [agent name]`
+//! `cargo run -p feagi-agent-loop --features std --example simple_agent -- [brain address] [agent name]`
 
 use core::net::AddrParseError;
 use core::time::Duration;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
 use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
-use feagi_pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
-use feagi_pns::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
-use feagi_pns::safe_stop::SafeStop;
+use feagi_agent_loop::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
+use feagi_agent_loop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
+use feagi_agent_loop::safe_stop::SafeStop;
 
 const DEFAULT_BRAIN_ADDRESS: &str = "127.0.0.1:7446";
 const DEFAULT_AGENT_NAME: &str = "simple_agent";

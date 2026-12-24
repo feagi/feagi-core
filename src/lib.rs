@@ -71,15 +71,15 @@ pub mod migrator {
 #[cfg(feature = "std")]
 pub mod pns {
     pub mod agent {
-        pub use feagi_pns::agent::{AgentEvent, FeagiAgent};
+        pub use feagi_agent_loop::agent::{AgentEvent, FeagiAgent};
     }
 
     pub mod registration {
-        pub use feagi_pns::registration::FeagiAgentIdentifier;
+        pub use feagi_agent_loop::registration::FeagiAgentIdentifier;
     }
 
     pub mod safe_stop {
-        pub use feagi_pns::safe_stop::SafeStop;
+        pub use feagi_agent_loop::safe_stop::SafeStop;
     }
 }
 

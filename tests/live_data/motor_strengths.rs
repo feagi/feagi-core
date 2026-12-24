@@ -6,7 +6,7 @@ use super::genome::connected_genome;
 use super::*;
 use core::num::NonZeroU16;
 use feagi_genome::basis::cortical_unit::MotorUnit;
-use feagi_pns::agent::ValueShape;
+use feagi_agent_loop::agent::ValueShape;
 use serde_json::json;
 
 const NUMBER_CLASSES: u32 = 19;

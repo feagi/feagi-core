@@ -3,7 +3,7 @@
 use super::genome::connected_genome;
 use super::*;
 use feagi_genome::basis::cortical_unit::{Frames, MotorUnit};
-use feagi_pns::frames::{AREA_HEADER_BYTES, SENSOR_HEADER_BYTES, VOXEL_BYTES};
+use feagi_agent_loop::frames::{AREA_HEADER_BYTES, SENSOR_HEADER_BYTES, VOXEL_BYTES};
 
 /// An area of a sensor, and strengths that do and don't reach the servo behind it
 #[derive(Clone)]
