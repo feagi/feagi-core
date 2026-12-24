@@ -264,7 +264,7 @@ fn every_value_arrives_as_in_the_old_core() {
     // One value per burst takes 33.3 s. A busy computer may miss some bursts
     assert!(seconds < 60.0, "took {seconds} s");
 
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 
@@ -312,7 +312,7 @@ fn values_that_come_faster_than_bursts_do_not_pile_up() {
         let (middle, oldest) = (ages[ages.len() / 2], ages[ages.len() - 1]);
         println!("{per_second} per second: the value of a burst was {middle:?} old when its frame arrived, at most {oldest:?}");
         assert!(middle < Duration::from_millis(40), "values wait: {middle:?}");
-        agent.stop();
+        agent.disconnect();
     }
     stop_brain(brain);
 }
@@ -336,7 +336,7 @@ fn the_agent_can_stop_and_start() {
         let connected = start.elapsed();
         check_values(&mut agent, &round_values(round));
         if round % 2 == 0 {
-            agent.stop();
+            agent.disconnect();
         } else {
             // Without a word, like a program that ends
             drop(agent);
@@ -371,7 +371,7 @@ fn the_brain_can_stop_and_start() {
         assert!(matches!(lost, LostReason::BrainStopping | LostReason::Silence));
         println!("round {round}: connected after {connected:.1?}, then lost because of {lost:?}");
     }
-    agent.stop();
+    agent.disconnect();
 }
 
 enum RelayCommand {
@@ -481,7 +481,7 @@ fn the_link_can_break_and_come_back() {
             start.elapsed()
         );
     }
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 
@@ -605,7 +605,7 @@ fn wrong_messages_are_refused_and_harm_nothing() {
     let mut agent = new_agent(address, "right");
     next_burst(&mut agent);
     check_values(&mut agent, &round_values(0));
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 
@@ -666,8 +666,8 @@ fn a_second_agent_of_the_same_name_takes_over() {
     }
     assert!(matches!(first.next_event(Duration::from_secs(1)), AgentEvent::Nothing));
     check_values(&mut second, &round_values(0));
-    first.stop();
-    second.stop();
+    first.disconnect();
+    second.disconnect();
     stop_brain(brain);
 }
 
@@ -692,7 +692,7 @@ fn two_agents_get_the_same_motor_values() {
         }
         assert!(start.elapsed() < Duration::from_secs(2));
     }
-    sensing.stop();
-    watching.stop();
+    sensing.disconnect();
+    watching.disconnect();
     stop_brain(brain);
 }

@@ -98,7 +98,7 @@ pub enum FeagiAgentError {
 /// Why a value that had to arrive did not
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotConfirmed {
-    #[error("The connection was lost")]
+    #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
     Lost(LostReason),
     #[error("The brain did not use the value in time")]
     TimedOut,
@@ -418,7 +418,7 @@ impl FeagiAgent {
                     return Some(AgentEvent::Lost(LostReason::Silence));
                 }
                 if *told == Told::Silent && silence >= *silent_after + KEPT_WHILE_SILENT {
-                    self.disconnect(Some(now));
+                    self.close_link(Some(now));
                 }
                 None
             }
@@ -472,11 +472,11 @@ impl FeagiAgent {
     }
 
     fn lose(&mut self, reason: LostReason) -> AgentEvent {
-        self.disconnect((reason != LostReason::Replaced).then(Instant::now));
+        self.close_link((reason != LostReason::Replaced).then(Instant::now));
         AgentEvent::Lost(reason)
     }
 
-    fn disconnect(&mut self, next_attempt: Option<Instant>) {
+    fn close_link(&mut self, next_attempt: Option<Instant>) {
         self.gate.clear();
         if let Link::Up { connection, .. } = core::mem::replace(&mut self.link, Link::Down { next_attempt }) {
             connection.close();
@@ -484,8 +484,8 @@ impl FeagiAgent {
     }
 
     /// Leaves the network, and waits until that is done
-    pub fn stop(mut self) {
-        self.disconnect(None);
+    pub fn disconnect(mut self) {
+        self.close_link(None);
     }
 }
 

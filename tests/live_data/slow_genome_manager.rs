@@ -162,7 +162,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
     let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[count_motor()], SafeStop::LeftToController).unwrap();
     let events = std::thread::spawn(move || {
         let events: Vec<AgentEvent> = (0..3).map(|_| agent.next_event(LIMIT)).collect();
-        agent.stop();
+        agent.disconnect();
         events
     });
     let first = stand.next_of_kind(UnitAreasQuestionKind::Find);

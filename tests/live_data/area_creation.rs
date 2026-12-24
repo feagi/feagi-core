@@ -258,7 +258,7 @@ fn an_agent_is_still_served_after_a_registration_over_rest() {
     agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).unwrap();
     agent.send();
     assert_eq!(next_burst(&mut agent).refused, None);
-    agent.stop();
+    agent.disconnect();
     stop_brain(worker);
 }
 
