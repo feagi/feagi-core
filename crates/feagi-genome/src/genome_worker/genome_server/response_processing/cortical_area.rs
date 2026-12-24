@@ -1741,6 +1741,7 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         encoding_format: placement.clone(),
         unit_id: unit_area.map(|unit_area| unit_area.group()),
         subunit_id: unit_area.map(|unit_area| unit_area.area()),
+        data_type_config: unit_area.map(|unit_area| unit_codes::coding_number(unit_area.coding())),
         group_id: unit_area.map(|unit_area| unit_area.group()),
         coding_signage: unit_area.map(|unit_area| unit_codes::signage_text(unit_area.coding()).to_string()),
         coding_behavior: behavior,
