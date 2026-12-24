@@ -44,31 +44,31 @@ pub fn areas_bytes(voxels_of_areas: impl Iterator<Item = u64>) -> u64 {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
-    #[error("The received data is incomplete")]
+    #[error("The data frame is incomplete")]
     TooShort = 1,
-    #[error("The received data is too long")]
+    #[error("The data frame is too long")]
     TooLong = 2,
-    #[error("The received data is of another kind")]
+    #[error("The data frame is of another kind")]
     WrongKind = 3,
-    #[error("The version of the received data is not supported")]
+    #[error("The version of the data frame is not supported")]
     WrongVersion = 4,
-    #[error("The received data belongs to an earlier connection of the agent")]
+    #[error("The data frame belongs to an earlier connection of the agent")]
     WrongSession = 5,
-    #[error("The received data came twice, or after newer data")]
+    #[error("The data frame came twice, or after a newer one")]
     OldSequence = 6,
-    #[error("The received data contains an area that was not registered")]
+    #[error("The data frame contains an area that was not registered")]
     UnknownArea = 7,
-    #[error("The received data contains the same area twice")]
+    #[error("The data frame contains the same area twice")]
     AreaTwice = 8,
-    #[error("The received data contains an area with an encoding that is not supported")]
+    #[error("The data frame contains an area with an encoding that is not supported")]
     UnknownEncoding = 9,
-    #[error("The received data contains a voxel outside of its area")]
+    #[error("The data frame contains a voxel outside of its area")]
     VoxelOutside = 10,
-    #[error("The received data contains a strength that is not a number")]
+    #[error("The data frame contains a strength that is not a number")]
     BadStrength = 11,
-    #[error("The received data contains a motor area. Only the brain sends those")]
+    #[error("The data frame contains a motor area. Only the brain sends those")]
     WrongDirection = 12,
-    #[error("The received data was refused for an unknown reason")]
+    #[error("The data frame was refused for an unknown reason")]
     Unknown = 255,
 }
 
@@ -175,7 +175,7 @@ pub fn voxel_at(place: u32, size: [u32; 3]) -> Option<[u32; 3]> {
 
 /// The buffer has no room left for what was to be written
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("The buffer is too short for the frame")]
+#[error("The buffer is too short for the data frame")]
 pub struct BufferFull;
 
 /// Writes a frame into a buffer, area after area

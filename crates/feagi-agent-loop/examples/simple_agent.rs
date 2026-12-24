@@ -65,7 +65,7 @@ fn main() -> Result<(), ExampleError> {
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {
                 if let Some((frame, error)) = report.refused {
-                    println!("The brain refused frame {frame}: {error}");
+                    println!("The brain refused data frame {frame}: {error}");
                 }
                 let distance = 0.5 + 0.5 * (step as f32 / 30.0).sin();
                 agent.set_sensor(PROXIMITY, 0, 0, &[distance.clamp(0.0, 1.0)])?;
