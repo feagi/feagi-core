@@ -37,8 +37,18 @@ use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
 
-/// The memory model the learned mappings know. They don't take another yet
-pub(super) type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
+/// Runs `$body` with `$NM` as the memory model of a quantization. A new quantization has to be added here
+macro_rules! with_memory_model {
+    ($kind:expr, $NM:ident => $body:expr) => {
+        match $kind {
+            ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
+                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+                $body
+            }
+        }
+    };
+}
+pub(super) use with_memory_model;
 
 /// Neurons of a source one task fingerprints, at the least. Below this, splitting the work takes longer than doing it
 const SOURCE_NEURONS_PER_TASK: usize = 4096;
@@ -49,13 +59,13 @@ const REPLAY_SLOTS_PER_TASK: usize = 4096;
 /// Words of 32 neurons of a source one task packs for a new window, at the least
 const PACKED_WORDS_PER_TASK: usize = 128;
 
-pub(super) type MemoryNeuronData<FIQ, NM = MemoryModel> =
+pub(super) type MemoryNeuronData<FIQ, NM> =
     QuantIndexedVector<NeuronModelNeuronQuantIndex<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant>, RayonDataNeuronModelElement<NM>>;
-pub(super) type MemoryPotentialData<FIQ, NM = MemoryModel> = QuantIndexedVector<
+pub(super) type MemoryPotentialData<FIQ, NM> = QuantIndexedVector<
     NeuronModelNeuronQuantIndex<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant>,
     CorticalAreaNeuronPotential<<NM as MembranePotentialQuantization>::MembranePotentialQuant>,
 >;
-pub(super) type MemoryCorticalData<FIQ, NM = MemoryModel> = QuantIndexedVector<
+pub(super) type MemoryCorticalData<FIQ, NM> = QuantIndexedVector<
     NeuronModelCorticalQuantIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>,
     RayonDataCorticalModelElement<NM>,
 >;
