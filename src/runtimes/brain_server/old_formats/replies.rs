@@ -15,7 +15,6 @@ use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
-use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     FeagiGenomeRequestCategory, GenomePathMatch, GenomeRequestCategory, GenomeRequests, GenomeResponses,
 };
@@ -24,7 +23,6 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CorticalMappingRequestCategory, CorticalMappingResponses, ModulatorRequestCategory, ModulatorResponses,
     MorphologyResponses, RegionRequestCategory, RegionResponses,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply, SentRequest};
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use serde::Serialize;
@@ -32,9 +30,7 @@ use std::collections::BTreeMap;
 
 impl OldCalls for OldAreaEditRequestCategory {}
 impl OldCalls for AgentInputRequestCategory {}
-impl OldCalls for EvolutionRequestCategory {}
 impl OldCalls for FeagiGenomeRequestCategory {}
-impl OldCalls for TrainingRequestCategory {}
 impl OldCalls for NetworkRequestCategory {
     fn write(response: NetworkResponses) -> RestReply<NetworkResponses> {
         let body = match &response {

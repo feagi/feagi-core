@@ -546,8 +546,6 @@ fn values_of_a_wrong_kind_are_answered_as_recorded() {
         record.take(InOrder, "PUT", area, &edit(&format!(r#""designated_outputs":[{value}]"#)));
         record.take(InOrder, "PUT", area, &edit(&format!(r#""region_type":{value}"#)));
         record.take(InOrder, "PUT", area, &edit(&format!(r#""colour":{value}"#)));
-        record.take(InOrder, "POST", "/v1/evolution/config", &format!(r#"{{"config":{value}}}"#));
-        record.take(InOrder, "POST", "/v1/training/shock", &format!(r#"{{"shock":{value}}}"#));
     }
     for fields in [
         r#"{"zebra":null,"colour":1}"#,

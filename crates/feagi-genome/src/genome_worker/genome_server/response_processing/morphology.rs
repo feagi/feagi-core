@@ -124,15 +124,6 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                 MorphologyRequests::EditMorphology(m) => MorphologyResponses::EditMorphology(edit_morphology(graph, changes, m).await),
                 MorphologyRequests::EditRename(m) => MorphologyResponses::EditRename(rename_and_record(graph, changes, m)),
                 MorphologyRequests::DeleteMorphology(m) => MorphologyResponses::DeleteMorphology(delete_and_record(graph, changes, m)),
-                MorphologyRequests::DeleteDelete(m) => MorphologyResponses::DeleteDelete(Ok(DeleteDeleteFeagiRequestMessageResponse {
-                    message: format!("Morphology {} deletion not yet implemented", m.morphology_id),
-                })),
-                MorphologyRequests::CreateCreate(_) => MorphologyResponses::CreateCreate(Ok(CreateCreateFeagiRequestMessageResponse {
-                    message: "Morphology creation not yet implemented".to_string(),
-                })),
-                MorphologyRequests::EditUpdate(_) => MorphologyResponses::EditUpdate(Ok(EditUpdateFeagiRequestMessageResponse {
-                    message: "Morphology update not yet implemented".to_string(),
-                })),
             }
         }
     ).await.is_ok()

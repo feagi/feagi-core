@@ -27,10 +27,6 @@ pub(crate) async fn agent_response<FIQ: FeagiIndexQuantization>(
             AgentRequests::ReadSharedMem(_) => {
                 AgentResponses::ReadSharedMem(Ok(ReadSharedMemFeagiRequestMessageResponse { entries: Default::default() }))
             }
-            AgentRequests::CreateConfigure(_) => AgentResponses::CreateConfigure(Ok(CreateConfigureFeagiRequestMessageResponse {
-                message: "Agent configuration updated".to_string(),
-                status: "not_yet_implemented".to_string(),
-            })),
         })
         .await
         .is_ok()

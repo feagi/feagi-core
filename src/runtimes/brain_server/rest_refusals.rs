@@ -11,12 +11,10 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRe
 use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalListenerStd;
 use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
 use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use feagi_genome::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeFileRequestCategory, GenomeFileRequests};
 use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use crate::runtimes::brain_server::old_formats::{GenomeUploadRequestCategory, GenomeUploadRequests};
 use feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
@@ -123,10 +121,8 @@ macro_rules! refuses_nothing {
 
 refuses_nothing!(
     NetworkRequestCategory,
-    EvolutionRequestCategory,
     FeagiGenomeRequestCategory,
     NeuroplasticityRequestCategory,
-    TrainingRequestCategory,
     SystemRequestCategory,
     RegisteredAgentsRequestCategory,
     AgentInputRequestCategory,

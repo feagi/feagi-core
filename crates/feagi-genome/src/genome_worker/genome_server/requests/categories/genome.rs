@@ -255,14 +255,6 @@ define_request_message_category! {
                 genome: serde_json::Value, "Region genome JSON",
             },
         },
-        "Diff": {
-            path: "diff",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            response: {
-                differences: Vec<String>,
-            },
-        },
     },
     create: {
         "ChangesApply": {
@@ -367,12 +359,15 @@ define_request_message_category! {
                 brain_region_count: u64,
             },
         },
-        "Clone": {
-            path: "clone",
-            description: "Clone the current genome with a new name, creating an independent copy",
+        "Reset": {
+            path: "reset",
+            description: "Reset the genome to its default state, clearing all cortical areas and brain regions",
             alloc_only: true,
             response: {
                 message: String,
+            },
+            error: {
+                TransitionInProgress: "Another genome transition is in progress",
             },
         },
         "AmalgamationByFilename": {
@@ -414,14 +409,6 @@ define_request_message_category! {
                 amalgamation_id: String,
             },
         },
-        "AppendFile": {
-            path: "append-file",
-            description: "Append structures to the genome from a file",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
         "UploadFile": {
             path: "upload/file",
             description: "Upload and load a genome from a file",
@@ -434,30 +421,6 @@ define_request_message_category! {
                 message: String,
                 cortical_area_count: u64,
                 brain_region_count: u64,
-            },
-        },
-        "Transform": {
-            path: "transform",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Merge": {
-            path: "merge",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "ExportFormat": {
-            path: "export_format",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
             },
         },
     },
@@ -482,10 +445,7 @@ define_request_message_category! {
 // - AmalgamationDestination mixed query params (origin, amalgamation_id, rewire_mode) and body (brain_region_id); merged into one payload.
 // - AmalgamationBrainRegion coordinate and inputs/outputs types guessed (old code built them from untyped region properties).
 // - AmalgamationByFilename also accepted `filename` / `genome_file_name` as aliases for `file_name`.
-// - Multipart uploads (AmalgamationByUpload, AppendFile, UploadFile, UploadFileEdit) modeled as `file: String` contents.
-// - Transform / Merge payloads were untyped maps never read (stubs); payload omitted.
-// - Clone `name` and ExportFormat `format` payload fields are guessed (old code took an unread HashMap<String, String>).
-// - Diff returned `differences: []` stub; element type unknown, kept as serde_json::Value.
+// - Multipart uploads (AmalgamationByUpload, UploadFile, UploadFileEdit) modeled as `file: String` contents.
 // - CorticalTemplate counts/config_value types inferred from the genomic context crate (usize -> u32, bitmask u16).
 // - Skipped POST /v1/feagi/genome/append: outside the genome base path and unimplemented (always errored).
 

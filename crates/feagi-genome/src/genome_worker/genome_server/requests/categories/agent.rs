@@ -60,14 +60,5 @@ define_request_message_category! {
             },
             error: CreateManualStimulationFeagiRequestMessageError,
         },
-        "Configure": {
-            path: "configure",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-                status: String,
-            },
-        },
     },
 }

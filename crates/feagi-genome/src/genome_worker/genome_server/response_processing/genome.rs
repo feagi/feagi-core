@@ -6,7 +6,7 @@ use crate::genome_worker::genome_server::response_processing::change_apply::appl
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::data::genomes::designer::GenomeDesigner;
 use crate::genome_worker::genome_server::requests::categories::genome::{
-    CreateCloneFeagiRequestMessageResponse, ReadNameFeagiRequestMessageResponse,
+    ReadNameFeagiRequestMessageResponse,
 };
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::genome_worker::genome_server::requests::unit_codes;
@@ -33,23 +33,6 @@ pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
                     .collect();
                 GenomeResponses::ReadCorticalTemplate(Ok(ReadCorticalTemplateFeagiRequestMessageResponse { templates }))
             }
-            GenomeRequests::CreateTransform(_) => GenomeResponses::CreateTransform(Ok(CreateTransformFeagiRequestMessageResponse {
-                message: "Genome transformation not yet implemented".to_string(),
-            })),
-            GenomeRequests::CreateMerge(_) => GenomeResponses::CreateMerge(Ok(CreateMergeFeagiRequestMessageResponse {
-                message: "Genome merging not yet implemented".to_string(),
-            })),
-            GenomeRequests::ReadDiff(_) => GenomeResponses::ReadDiff(Ok(ReadDiffFeagiRequestMessageResponse { differences: Vec::new() })),
-            GenomeRequests::CreateExportFormat(_) => GenomeResponses::CreateExportFormat(Ok(CreateExportFormatFeagiRequestMessageResponse {
-                message: "Format export not yet implemented".to_string(),
-            })),
-            GenomeRequests::ReadCircuits(_) => GenomeResponses::ReadCircuits(Ok(ReadCircuitsFeagiRequestMessageResponse { circuits: Vec::new() })),
-            GenomeRequests::CreateClone(_) => GenomeResponses::CreateClone(Ok(CreateCloneFeagiRequestMessageResponse {
-                message: "Genome cloning not yet implemented".to_string(),
-            })),
-            GenomeRequests::CreateAppendFile(_) => GenomeResponses::CreateAppendFile(Ok(CreateAppendFileFeagiRequestMessageResponse {
-                message: "Not yet implemented".to_string(),
-            })),
             GenomeRequests::ReadName(_) => GenomeResponses::ReadName(Ok(ReadNameFeagiRequestMessageResponse {
                 name: graph.get_root_brain_region().0.get_metadata().name.clone(),
             })),

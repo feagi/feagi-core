@@ -1,7 +1,5 @@
-use crate::genome_worker::genome_server::requests::categories::evolution::EvolutionRequestCategory;
 use crate::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
 use crate::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
-use crate::genome_worker::genome_server::requests::categories::training::TrainingRequestCategory;
 use crate::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
 use crate::genome_worker::genome_load::LoadStepResponder;
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
@@ -171,10 +169,8 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
         let (morphology_req, morphology_res) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.morphology_queue_length);
         let (region_req, region_res) = RegionRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.region_queue_length);
 
-        let (evolution_req, evolution_res) = EvolutionRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.evolution_queue_length);
         let (feagi_genome_req, feagi_genome_res) = FeagiGenomeRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.feagi_genome_queue_length);
         let (neuroplasticity_req, neuroplasticity_res) = NeuroplasticityRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.neuroplasticity_queue_length);
-        let (training_req, training_res) = TrainingRequestCategory::spawn_alloc_requester_responser_pair(self.queue_lengths.training_queue_length);
         let requesters = GenomeManagerRequesters {
             agent: agent_req,
             burst_engine: burst_engine_req,
@@ -185,10 +181,8 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
             modulator: modulator_req,
             morphology: morphology_req,
             region: region_req,
-            training: training_req,
             neuroplasticity: neuroplasticity_req,
             feagi_genome: feagi_genome_req,
-            evolution: evolution_req,
         };
         let responders = GenomeManagerResponders {
             agent: agent_res,
@@ -200,10 +194,8 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
             modulator: modulator_res,
             morphology: morphology_res,
             region: region_res,
-            training: training_res,
             neuroplasticity: neuroplasticity_res,
             feagi_genome: feagi_genome_res,
-            evolution: evolution_res,
         };
         (requesters, responders)
     }
@@ -235,10 +227,8 @@ pub struct WorkerChannelLengths {
     pub modulator_queue_length: usize,
     pub morphology_queue_length: usize,
     pub region_queue_length: usize,
-    pub training_queue_length: usize,
     pub neuroplasticity_queue_length: usize,
     pub feagi_genome_queue_length: usize,
-    pub evolution_queue_length: usize,
 }
 
 impl Default for WorkerChannelLengths {
@@ -253,10 +243,8 @@ impl Default for WorkerChannelLengths {
             modulator_queue_length: 8,
             morphology_queue_length: 8,
             region_queue_length: 8,
-            training_queue_length: 8,
             neuroplasticity_queue_length: 8,
             feagi_genome_queue_length: 8,
-            evolution_queue_length: 8,
         }
     }
 }

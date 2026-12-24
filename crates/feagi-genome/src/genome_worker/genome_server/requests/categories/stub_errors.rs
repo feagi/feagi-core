@@ -5,14 +5,6 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiM
 /// Refusals of the calls the old interface answered without doing anything, with its words
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum LegacyStubError {
-    #[error("Missing 'shock' field")]
-    MissingShock,
-    #[error("Missing 'config' field")]
-    MissingConfig,
-    #[error("Reward strength is each Reward modulator's magnitude_percent; update the modulator")]
-    RewardStrengthRetired,
-    #[error("Punishment strength is each Reward modulator's magnitude_percent; update the modulator")]
-    PunishmentStrengthRetired,
     #[error("Not yet implemented")]
     NotYetImplemented,
     #[error("This isn't available yet")]
