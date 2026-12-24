@@ -137,8 +137,8 @@ define_request_message_category! {
                 changes: Vec<GenomeChange>,
                 latest_sequence: u32, "The number of the newest change history entry, or 0 if there is none",
                 oldest_available_sequence: Option<u32>, "The number of the oldest change history entry FEAGI still has",
-                gap: bool, "Part of the change history after `since` is no longer there. Read the whole brain again",
-                has_more: bool, "The change history has more entries after these",
+                gap: bool, "True if part of the change history after `since` is no longer there. Then get the whole brain from FEAGI again",
+                has_more: bool, "True if the change history has more entries after these",
             },
             error: {
                 InvalidLimit: "Ask for between 1 and 10000 entries of the change history at a time",

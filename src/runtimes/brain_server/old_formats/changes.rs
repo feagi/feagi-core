@@ -1,8 +1,10 @@
 //! The list of genome changes as programs of the old interface read it, and a change as they send it to be repeated
 
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use feagi_genome::basis::cortical_area::CorticalSubType;
 use feagi_genome::genome_worker::genome_server::change_log::{
-    AreaWithIncoming, ChangeOrigin, ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation as Operation,
+    AreaWithIncoming, ChangeOrigin, ChangeSnapshot, CreatedAreaParams, GenomeChange, GenomeChangeID, GenomeChangeOperation as Operation,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
@@ -36,13 +38,48 @@ struct Change<'a> {
     source: &'static str,
     replayable: bool,
     targets: Vec<Target<'a>>,
-    operation: &'a Operation,
+    operation: Written<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     before: Option<Snapshot<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     after: Option<Snapshot<'a>>,
     #[serde(skip_serializing_if = "core::ops::Not::not")]
     snapshot_omitted: bool,
+}
+
+/// A change as written. The old interface also said of which type each new area is
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Written<'a> {
+    CreatedAreas { kind: &'static str, params: Vec<CreatedArea<'a>> },
+    Other(&'a Operation),
+}
+
+#[derive(Serialize)]
+struct CreatedArea<'a> {
+    #[serde(flatten)]
+    params: &'a CreatedAreaParams,
+    area_type: &'static str,
+}
+
+fn written(operation: &Operation) -> Written<'_> {
+    match operation {
+        Operation::CreateCorticalAreas { params } => Written::CreatedAreas {
+            kind: "create_cortical_areas",
+            params: params.iter().map(|params| CreatedArea { params, area_type: area_type(&params.cortical_id) }).collect(),
+        },
+        other => Written::Other(other),
+    }
+}
+
+/// The old word for the type of an area that a request can make
+fn area_type(id: &CorticalIdentifierBase64) -> &'static str {
+    match CorticalIdentifier::from(*id) {
+        CorticalIdentifier::Sensor(_) => "IPU",
+        CorticalIdentifier::Motor(_) => "OPU",
+        id if CSTProcessingMemory::owns_cortical_identifier(&id) => "Memory",
+        _ => "Custom",
+    }
 }
 
 /// The old interface wrote what was there without saying of what kind
@@ -155,7 +192,7 @@ fn change(entry: &GenomeChange) -> Change<'_> {
         source: "request",
         replayable: true,
         targets: targets(&entry.operation),
-        operation: &entry.operation,
+        operation: written(&entry.operation),
         before: entry.before.as_ref().map(snapshot),
         after: entry.after.as_ref().map(snapshot),
         snapshot_omitted: entry.snapshot_omitted,
