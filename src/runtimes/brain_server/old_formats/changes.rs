@@ -1,9 +1,9 @@
 //! The list of genome changes as programs of the old interface read it
 
-use feagi_genome::genome_worker::genome_server::change_log::{ChangeSnapshot, AreaWithIncoming, GenomeChange, GenomeChangeOperation as Operation};
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use feagi_genome::genome_worker::genome_server::change_log::{AreaWithIncoming, ChangeSnapshot, GenomeChange, GenomeChangeOperation as Operation};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{MappingRule, MorphologyDefinition};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -63,7 +63,11 @@ fn one<'a>(kind: &'static str, id: &'a str) -> Target<'a> {
 }
 
 fn two<'a>(kind: &'static str, id: &'a str, related_id: &'a str) -> Target<'a> {
-    Target { kind, id, related_id: Some(related_id) }
+    Target {
+        kind,
+        id,
+        related_id: Some(related_id),
+    }
 }
 
 fn area(id: &CorticalIdentifierBase64) -> Target<'_> {
@@ -72,17 +76,17 @@ fn area(id: &CorticalIdentifierBase64) -> Target<'_> {
 
 fn targets(operation: &Operation) -> Vec<Target<'_>> {
     match operation {
-            Operation::CreateCorticalAreas { params } => params.iter().map(|params| area(&params.cortical_id)).collect(),
-            Operation::UpdateCorticalArea { cortical_id, .. } | Operation::DeleteCorticalArea { cortical_id } => vec![area(cortical_id)],
-            Operation::MoveIoGroups { moves } => moves.iter().map(|moved| area(&moved.cortical_id)).collect(),
-            Operation::UpdateCorticalMapping {
-                src_area_id, dst_area_id, ..
-            } => vec![two("cortical_mapping", src_area_id.as_str(), dst_area_id.as_str())],
-            Operation::CreateMorphology { morphology_id, .. }
-            | Operation::UpdateMorphology { morphology_id, .. }
-            | Operation::DeleteMorphology { morphology_id } => vec![one("morphology", morphology_id)],
-            Operation::RenameMorphology { old_id, new_id } => vec![two("morphology", old_id, new_id)],
-        }
+        Operation::CreateCorticalAreas { params } => params.iter().map(|params| area(&params.cortical_id)).collect(),
+        Operation::UpdateCorticalArea { cortical_id, .. } | Operation::DeleteCorticalArea { cortical_id } => vec![area(cortical_id)],
+        Operation::MoveIoGroups { moves } => moves.iter().map(|moved| area(&moved.cortical_id)).collect(),
+        Operation::UpdateCorticalMapping {
+            src_area_id, dst_area_id, ..
+        } => vec![two("cortical_mapping", src_area_id.as_str(), dst_area_id.as_str())],
+        Operation::CreateMorphology { morphology_id, .. }
+        | Operation::UpdateMorphology { morphology_id, .. }
+        | Operation::DeleteMorphology { morphology_id } => vec![one("morphology", morphology_id)],
+        Operation::RenameMorphology { old_id, new_id } => vec![two("morphology", old_id, new_id)],
+    }
 }
 
 fn snapshot(snapshot: &ChangeSnapshot) -> Snapshot<'_> {

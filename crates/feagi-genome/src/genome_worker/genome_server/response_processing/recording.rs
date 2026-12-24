@@ -6,8 +6,10 @@ use super::learned_rule::learned_pairs;
 use super::memory_rule::memory_input_pairs;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use crate::genome_worker::genome_server::change_log::{AreaOrigin, AreaWithIncoming, ChangeLog, ChangeSnapshot, CreatedAreaParams, GenomeChangeID, GenomeChangeOperation};
 use crate::data::genomes::designer::{GenomeDesigner, MoveGroupsError};
+use crate::genome_worker::genome_server::change_log::{
+    AreaOrigin, AreaWithIncoming, ChangeLog, ChangeSnapshot, CreatedAreaParams, GenomeChangeID, GenomeChangeOperation,
+};
 use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, GroupMove};
 use crate::genome_worker::genome_server::requests::categories::prelude::MappingRule;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -83,7 +85,9 @@ pub(super) fn move_and_record<FIQ: FeagiIndexQuantization>(
             .collect();
         let after = areas_by_id(graph, moves.iter().map(|(id, _)| *id));
         let operation = GenomeChangeOperation::MoveIoGroups { moves: moved };
-        changes.record_in(group_id, operation,
+        changes.record_in(
+            group_id,
+            operation,
             Some(ChangeSnapshot::Areas(before)),
             Some(ChangeSnapshot::Areas(after)),
         );

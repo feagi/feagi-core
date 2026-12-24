@@ -331,3 +331,71 @@ fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
     let nothing = json!({"src_cortical_area": b, "dst_cortical_area": b});
     assert_eq!(edit("DELETE", "/v1/cortical_mapping/mapping", nothing).2.len(), 0);
 }
+
+/// Makes one request, and gives its reply and the entries it added after `last`
+fn edited(address: SocketAddr, last: &mut u64, method: &str, path: &str, body: Value) -> (Value, Vec<Value>) {
+    let (status, reply) = call(address, method, path, Some(&body), None);
+    assert_eq!(status, 200, "{method} {path} {body} {reply}");
+    let page = read_since(address, *last);
+    *last = page["latest_sequence"].as_u64().expect("a number");
+    (reply, page["changes"].as_array().expect("a page").clone())
+}
+
+/// The kinds of the entries, which all have to carry the same group and their own ID
+fn one_group(changes: &[Value]) -> Vec<&str> {
+    assert!(changes.windows(2).all(|pair| pair[0]["group_id"] == pair[1]["group_id"] && pair[0]["change_id"] != pair[1]["change_id"]), "{changes:?}");
+    changes.iter().map(|change| change["operation"]["kind"].as_str().expect("a kind")).collect()
+}
+
+#[test]
+fn the_edits_of_one_request_share_a_group() {
+    let (_server, address) = start_server(start_genome());
+    let root = loop {
+        let health = call(address, "GET", "/v1/system/health_check", None, None).1;
+        if !health["brain_regions_root"].is_null() {
+            break health["brain_regions_root"].clone();
+        }
+    };
+    let region = json!({"title": "P", "parent_region_id": root, "coordinate_2d": [50, 0], "coordinate_3d": [50, 0, 0]});
+    let (status, region) = call(address, "POST", "/v1/region/region", Some(&region), None);
+    assert_eq!(status, 200, "{region}");
+    let mut last = 0;
+    let (area, mapping, several) =
+        ("/v1/cortical_area/cortical_area", "/v1/cortical_mapping/mapping_properties", "/v1/cortical_area/multi/cortical_area");
+    let new_area = |name: &str, x: i32| {
+        json!({"cortical_name": name, "cortical_dimensions": [2, 2, 1], "coordinates_3d": [x, 0, 0], "brain_region_id": region["region_id"]})
+    };
+    let custom = "/v1/cortical_area/custom_cortical_area";
+    let a = edited(address, &mut last, "POST", custom, new_area("A", 0)).0["cortical_id"].clone();
+    let b = edited(address, &mut last, "POST", custom, new_area("B", 20)).0["cortical_id"].clone();
+    let rule =
+        json!({"morphology_id": "All to All", "morphology_scalar": [1, 1, 1], "postSynapticCurrent_multiplier": 1.0, "plasticity_flag": false});
+    edited(address, &mut last, "PUT", mapping, json!({"src_cortical_area": b, "dst_cortical_area": a, "mapping_string": [rule]}));
+
+    let clone = json!({"source_area_id": a, "new_name": "C", "coordinates_3d": [40, 0, 0], "coordinates_2d": [0, 0], "clone_cortical_mapping": true});
+    let (_, changes) = edited(address, &mut last, "POST", "/v1/cortical_area/clone", clone);
+    assert_eq!(one_group(&changes), ["create_cortical_areas", "update_cortical_mapping"], "{changes:?}");
+
+    let (_, changes) = edited(address, &mut last, "DELETE", "/v1/cortical_mapping/mapping", json!({"src_cortical_area": b, "dst_cortical_area": a}));
+    assert_eq!(one_group(&changes), ["update_cortical_mapping"], "{changes:?}");
+    let deleted = &changes[0];
+    assert!(deleted["operation"]["mapping_data"] == json!([]) && deleted["before"].is_array() && deleted.get("after").is_none(), "{deleted}");
+
+    let (_, changes) = edited(address, &mut last, "PUT", several, json!({"cortical_id_list": [a, b], "neuron_fire_threshold": 3.0}));
+    assert_eq!(one_group(&changes), ["update_cortical_area", "update_cortical_area"], "{changes:?}");
+    let (_, changes) = edited(address, &mut last, "DELETE", several, json!({"cortical_ids": [a, b]}));
+    assert_eq!(one_group(&changes), ["delete_cortical_area", "delete_cortical_area"], "{changes:?}");
+
+    let unit = |devices: u32| {
+        json!({"cortical_id": "imis", "cortical_type": "IPU", "group_id": 0, "device_count": devices, "coordinates_3d": [0, 20, 0],
+            "per_device_dimensions": [4, 1, 10], "data_type_configs_by_subunit": {"0": 10}})
+    };
+    let (_, made) = edited(address, &mut last, "POST", area, unit(1));
+    let sensor = made[0]["operation"]["params"][0]["cortical_id"].clone();
+    let (_, changes) = edited(address, &mut last, "POST", area, unit(2));
+    let kinds = one_group(&changes);
+    assert!(kinds.contains(&"update_cortical_area"), "{changes:?}");
+    let moved = json!({"moves": [{"cortical_id": sensor, "group_id": 7}]});
+    let (_, changes) = edited(address, &mut last, "POST", "/v1/cortical_area/move_groups", moved);
+    assert_eq!(one_group(&changes), ["move_io_groups"], "{changes:?}");
+}
