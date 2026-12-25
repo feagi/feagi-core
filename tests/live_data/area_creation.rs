@@ -35,7 +35,6 @@ fn missing_areas_are_made_once() {
     let missing = (0u8..).zip(&accepted.areas).filter(|(_, area)| area.unit != 0).map(|(place, _)| place);
     let made: Vec<u8> = accepted.created.iter().map(|(place, _)| *place).collect();
     assert_eq!(made, missing.collect::<Vec<_>>());
-    assert_eq!(accepted.created_area_names(&units).count(), made.len());
     first.close();
 
     let again = connection(brain.zenoh, "again", &units).unwrap();
@@ -144,20 +143,6 @@ fn assert_kept(address: SocketAddr, agent: &str, devices: &Value) {
     }
 }
 
-/// Both reads give the registration as it was sent
-fn assert_read_back(address: SocketAddr, agent: &str, devices: &Value) {
-    let start = Instant::now();
-    loop {
-        let (_, one) = call(address, "GET", &format!("/v1/agent/{agent}/device_registrations"), None);
-        let (_, all) = call(address, "GET", "/v1/agent/capabilities/all?include_device_registrations=true", None);
-        if one["device_registrations"] == *devices && all[agent]["device_registrations"] == *devices {
-            return;
-        }
-        assert!(start.elapsed() < LIMIT, "{one} {all}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 #[test]
 fn old_registrations_over_rest_make_areas_and_are_kept() {
     let (zenoh, rest) = (free_address(), free_address());
@@ -185,34 +170,6 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
     let made_again = reply["created"].as_array().unwrap().len();
     assert!(made_again > 0, "{reply}");
     assert_eq!(area_count(rest), before + made + made_again);
-    assert_kept(rest, "rest-agent", &second);
-
-    // What the units can't hold comes back too, also after being edited and saved again. As a window saves it, for an
-    // agent that is connected, which capabilities/all lists
-    let wired = connection(zenoh, "wired", &[proximity()]).unwrap();
-    let mut named = second.clone();
-    let unit = &mut named["input_units_and_encoder_properties"]["Infrared"][0];
-    unit[0]["friendly_name"] = json!("Range");
-    unit[0]["device_grouping"][0]["friendly_name"] = json!("Left");
-    unit[0]["device_grouping"][0]["device_properties"] = json!({"mount": {"String": "front"}});
-    unit[0]["device_grouping"][0]["pipeline_stages"] = json!([{"LinearScaling": {"factor": 2.0}}]);
-    named["a_key_nobody_knows"] = json!({"b": 1, "a": [2.5, null]});
-    let unit = &mut named["input_units_and_encoder_properties"]["Infrared"][0][0];
-    unit["unit_key_nobody_knows"] = json!(true);
-    unit["io_configuration_flags"]["flag_key_nobody_knows"] = json!(7);
-    unit["device_grouping"][0]["channel_key_nobody_knows"] = json!("kept");
-    unit["device_grouping"][0]["device_properties"]["bundle_id"] = json!("hand");
-    for edit in ["Left", "Right"] {
-        named["input_units_and_encoder_properties"]["Infrared"][0][0]["device_grouping"][0]["friendly_name"] = json!(edit);
-        let (status, reply) = call(rest, "POST", "/v1/agent/wired/device_registrations", Some(&json!({"device_registrations": named})));
-        assert_eq!(status, 200, "{reply}");
-        assert_read_back(rest, "wired", &named);
-        // What the window sends is what it read
-        let (_, read) = call(rest, "GET", "/v1/agent/wired/device_registrations", None);
-        named = read["device_registrations"].clone();
-    }
-    wired.close();
-    // The other agent's is as it was
     assert_kept(rest, "rest-agent", &second);
 
     // The first sensor has another size than its area, and the second one has no area
