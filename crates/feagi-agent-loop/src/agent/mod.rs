@@ -4,10 +4,10 @@
 mod motors;
 mod sensors;
 mod state;
-pub use sensors::ValueShape;
+pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::agent_loop::{BurstReport, LostReason};
-use crate::connection::{ConnectionError, Node, Registered};
+use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
 use crate::frames::SENSOR_HEADER_BYTES;
 use crate::motor_gate::MotorGate;
 use crate::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
@@ -72,6 +72,8 @@ pub enum NotConfirmed {
     Lost(LostReason),
     #[error("The brain did not confirm the value in time. It may be paused")]
     TimedOut,
+    #[error("The value was too old when it reached the brain, so it was not used. Set it again")]
+    TooOld,
 }
 
 //endregion
@@ -141,6 +143,8 @@ impl UnitState {
                             layout,
                             size: *size,
                             channels: vec![Vec::new(); channels],
+                            dates: vec![None; channels],
+                            is_new: vec![false; channels],
                             spare: Vec::new(),
                             number: None,
                         })
@@ -215,6 +219,22 @@ impl UnitState {
 
 //endregion
 
+/// One event for two that the program didn't take in between: a loss or a pause goes before bursts, else the newest
+/// burst, with what only the older one said
+fn merge(older: Option<AgentEvent>, newer: AgentEvent) -> AgentEvent {
+    match (older, newer) {
+        (Some(AgentEvent::Burst(older)), AgentEvent::Burst(mut newer)) => {
+            newer.is_dead |= older.is_dead;
+            newer.refused = newer.refused.or(older.refused);
+            AgentEvent::Burst(newer)
+        }
+        (Some(older @ AgentEvent::Lost(_)), _) => older,
+        (_, newer @ AgentEvent::Lost(_)) => newer,
+        (Some(older @ AgentEvent::Paused), _) => older,
+        (_, newer) => newer,
+    }
+}
+
 pub struct FeagiAgent {
     zenoh_config: ZenohConfiguration,
     agent_id: Option<FeagiAgentIdentifier>,
@@ -222,6 +242,10 @@ pub struct FeagiAgent {
     state: AgentState,
     /// Made at the first attempt, and again after it ended
     node: Option<Node>,
+    /// An event of frames that were read while the program set a value, to give at the next look
+    pending: Option<AgentEvent>,
+    /// The frames that waited had filled their queue, so newer ones were dropped and the brain's time is behind
+    stale_time: bool,
 }
 
 impl FeagiAgent {
@@ -249,6 +273,8 @@ impl FeagiAgent {
             requests,
             state: AgentState::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
             node: None,
+            pending: None,
+            stale_time: false,
         })
     }
 
@@ -289,11 +315,14 @@ impl FeagiAgent {
     pub fn next_event(&mut self, wait: Duration) -> AgentEvent {
         let end = Instant::now() + wait;
         loop {
+            if let Some(event) = self.pending.take() {
+                return event;
+            }
             let now = Instant::now();
             if self.state.attempt_is_due(now) {
                 return self.connect();
             }
-            if let Some(event) = self.try_next_event(now) {
+            if let Some(event) = self.try_next_event() {
                 return event;
             }
             let remaining = end.saturating_duration_since(Instant::now());
@@ -317,11 +346,14 @@ impl FeagiAgent {
     {
         let end = Instant::now() + wait;
         loop {
+            if let Some(event) = self.pending.take() {
+                return event;
+            }
             let now = Instant::now();
             if self.state.attempt_is_due(now) {
                 return self.connect_without_blocking().await;
             }
-            if let Some(event) = self.try_next_event(now) {
+            if let Some(event) = self.try_next_event() {
                 return event;
             }
             let now = Instant::now();
@@ -335,51 +367,77 @@ impl FeagiAgent {
                 timer.await;
                 continue;
             };
-            let mut frame = pin!(FeagiChannelReceiver::async_recv_ref(node.brain_frames()));
-            let mut timer = pin!(timer);
-            let state = &mut self.state;
-            // No await between taking a frame and giving its event, or a dropped future would lose it
-            let event = poll_fn(|context| {
-                if let Poll::Ready(received) = frame.as_mut().poll(context) {
-                    // A closed channel is seen at the next look
-                    let event = match &received {
-                        Ok(item) => item
-                            .0
-                            .as_ref()
-                            .and_then(|sample| state.on_frame(&sample.payload, Instant::now())),
-                        Err(_) => None,
-                    };
-                    return Poll::Ready(event);
-                }
-                timer.as_mut().poll(context).map(|()| None)
-            })
-            .await;
+            let event = {
+                let mut frame = pin!(FeagiChannelReceiver::async_recv_ref(node.brain_frames()));
+                let mut timer = pin!(timer);
+                let state = &mut self.state;
+                // No await between taking a frame and giving its event, or a dropped future would lose it
+                poll_fn(|context| {
+                    if let Poll::Ready(received) = frame.as_mut().poll(context) {
+                        // A closed channel is seen at the next look
+                        let event = match &received {
+                            Ok(item) => item.0.as_ref().and_then(|sample| state.on_frame(&sample.payload, Instant::now())),
+                            Err(_) => None,
+                        };
+                        return Poll::Ready(event);
+                    }
+                    timer.as_mut().poll(context).map(|()| None)
+                })
+                .await
+            };
             if let Some(event) = event {
-                return event;
+                self.pending = Some(merge(self.pending.take(), event));
+                // With what else arrived in the meantime
+                if let Some(event) = self.try_next_event() {
+                    return event;
+                }
             }
         }
     }
 
-    /// What there is to say without waiting and without connecting
-    fn try_next_event(&mut self, now: Instant) -> Option<AgentEvent> {
-        if !self.state.link.is_registered() {
-            return None;
-        }
-        let node = self.node.as_ref()?;
-        loop {
-            match FeagiChannelReceiver::try_recv_ref(node.brain_frames()) {
+    /// Reads all brain frames that wait, without waiting for one, then looks at the time. What they say makes one event,
+    /// kept for the next look
+    fn read_waiting(&mut self) {
+        let mut taken = 0;
+        let mut is_closed = false;
+        while self.state.link.is_registered() {
+            let Some(node) = self.node.as_ref() else { break };
+            let event = match FeagiChannelReceiver::try_recv_ref(node.brain_frames()) {
                 Ok(item) => {
+                    taken += 1;
                     let Some(sample) = &item.0 else { continue };
-                    if let Some(event) = self.state.on_frame(&sample.payload, now) {
-                        return Some(event);
-                    }
+                    self.state.on_frame(&sample.payload, Instant::now())
                 }
-                Err(FeagiChannelReceiveError::ChannelClosed) => break,
-                Err(_) => return self.state.on_time(now),
+                Err(error) => {
+                    is_closed = matches!(error, FeagiChannelReceiveError::ChannelClosed);
+                    break;
+                }
+            };
+            if let Some(event) = event {
+                self.pending = Some(merge(self.pending.take(), event));
             }
         }
-        self.node = None;
-        self.state.network_ended(now)
+        if is_closed {
+            self.node = None;
+            if let Some(event) = self.state.network_ended(Instant::now()) {
+                self.pending = Some(merge(self.pending.take(), event));
+            }
+        }
+        if taken >= BRAIN_FRAME_CAPACITY {
+            self.stale_time = true;
+        } else if taken > 0 {
+            self.stale_time = false;
+        }
+        if let Some(event) = self.state.on_time(Instant::now()) {
+            self.pending = Some(merge(self.pending.take(), event));
+        }
+    }
+
+    /// What there is to say without waiting and without connecting
+    fn try_next_event(&mut self) -> Option<AgentEvent> {
+        self.read_waiting();
+        self.resend_if_due();
+        self.pending.take()
     }
 
     fn connect(&mut self) -> AgentEvent {
@@ -399,11 +457,17 @@ impl FeagiAgent {
     }
 
     async fn register(&mut self) -> Result<Registered, ConnectionError> {
+        self.stale_time = false;
         let node = self.node.as_mut().expect("the network was opened");
         // Old frames would take the room of the first new ones
         while FeagiChannelReceiver::try_recv_ref(node.brain_frames()).is_ok() {}
-        node.register(self.agent_id.as_ref(), &self.requests, &StimulatedAreas::new(), self.state.link.motor_rate())
-            .await
+        node.register(
+            self.agent_id.as_ref(),
+            &self.requests,
+            &StimulatedAreas::new(),
+            self.state.link.motor_rate(),
+        )
+        .await
     }
 
     fn finish_attempt(&mut self, outcome: Result<Registered, ConnectionError>) -> AgentEvent {

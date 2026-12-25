@@ -84,7 +84,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         // Requests that aren't handled yet are answered as not implemented, so requesters don't wait forever
         // Only burst requests wait for a fresh reply. The other categories are answered as usual
         if !burst_metrics.holds_burst_requests() {
-            busy |= burst_engine_response(&burst_engine, &mut designer_genome, &burst_metrics).await;
+            busy |= burst_engine_response(&burst_engine, &mut designer_genome, &burst_metrics, unit_areas.as_ref()).await;
         }
         busy |= agent_response(&agent, &designer_genome, unit_areas.as_ref()).await;
         busy |= connectome_response(&connectome, &mut designer_genome).await;

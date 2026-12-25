@@ -22,6 +22,8 @@ mod manual_stimulation;
 mod motor_limits;
 #[path = "live_data/motor_strengths.rs"]
 mod motor_strengths;
+#[path = "live_data/old_data.rs"]
+mod old_data;
 #[path = "live_data/old_motor_values.rs"]
 mod old_motor_values;
 #[path = "live_data/pictures.rs"]
@@ -48,7 +50,7 @@ use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_agent_loop::connection::{Connection, ConnectionError};
 use feagi_agent_loop::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
 use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
-use feagi_agent_loop::registry::is_newer;
+use feagi_agent_loop::frames::is_newer;
 use feagi_agent_loop::safe_stop::SafeStop;
 use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use std::collections::HashMap;
@@ -559,6 +561,18 @@ fn a_value_is_confirmed_without_blocking() {
 
 //region Wrong messages
 
+/// The brain's time, newly heard. Reads all that waits
+fn time_now(connection: &Connection) -> u32 {
+    while connection.read_next(|_, _| ()).expect("connected").is_some() {}
+    let before = connection.brain_time_ms();
+    let start = Instant::now();
+    while connection.brain_time_ms() == before && start.elapsed() < Duration::from_secs(2) {
+        connection.read_next(|_, _| ()).expect("connected");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    connection.brain_time_ms()
+}
+
 fn sensor_frame(connection: &Connection, sequence: u32, area: u16, place: u32) -> Vec<u8> {
     let mut buffer = [0; 64];
     let mut writer = FrameWriter::new_sensor(
@@ -566,6 +580,7 @@ fn sensor_frame(connection: &Connection, sequence: u32, area: u16, place: u32) -
         SensorHeader {
             session: connection.registration().session.get(),
             sequence,
+            echo_ms: time_now(connection),
         },
     )
     .unwrap();

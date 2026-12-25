@@ -107,7 +107,11 @@ impl StimulatedBrain {
 fn send(connection: &Connection, sequence: u32, area: u16, place: u32, strength: f32) {
     let mut buffer = [0; 64];
     let session = connection.registration().session.get();
-    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session, sequence }).unwrap();
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader {
+        session,
+        sequence,
+        echo_ms: super::time_now(connection),
+    }).unwrap();
     writer.start_area(area).unwrap();
     writer.write_voxel(place, strength).unwrap();
     connection.send_sensor_frame(writer.finish());

@@ -65,6 +65,7 @@ pub fn frame_of(connection: &Connection, sequence: u32, areas: &[(usize, Vec<(u3
     let header = SensorHeader {
         session: connection.registration().session.get(),
         sequence,
+        echo_ms: super::time_now(connection),
     };
     let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
     for (number, voxels) in areas {

@@ -4,9 +4,9 @@
 use super::{AgentEvent, BurstReport, NotConfirmed, UnitState};
 use crate::agent_loop::{AgentLoop, LoopEvent};
 use crate::connection::Registered;
+use crate::frames::{is_newer, FrameError};
 use crate::keys::Key;
 use crate::motor_gate::{MotorGate, Slot};
-use crate::registry::is_newer;
 use core::ops::ControlFlow;
 use core::time::Duration;
 use std::time::Instant;
@@ -21,6 +21,8 @@ pub(super) struct AgentState {
     pub(super) motor_slots: Vec<Vec<usize>>,
     /// What the loop's time is counted from
     started: Instant,
+    /// Values set before this have no connection to go to
+    pub(super) registered_at: Instant,
     pub(super) frame_buffer: Vec<u8>,
     pub(super) last_sequence: u32,
     /// Where the sensor frames of the registration go
@@ -34,6 +36,7 @@ impl AgentState {
             units,
             motor_slots,
             started: now,
+            registered_at: now,
             frame_buffer: vec![0; max_frame_bytes],
             last_sequence: 0,
             sensor_key: None,
@@ -71,8 +74,13 @@ impl AgentState {
             }
         }
         self.sensor_key = Some(sensor_key);
-        self.link
-            .registered(registration.session.get(), registration.number_of_death_signal(), self.time(now));
+        self.registered_at = now;
+        self.link.registered(
+            registration.session.get(),
+            registration.number_of_death_signal(),
+            registration.time_ms,
+            self.time(now),
+        );
     }
 
     /// Takes a brain frame. None if it says nothing to the program
@@ -121,6 +129,11 @@ impl Confirmation {
     pub(super) fn take(&mut self, event: AgentEvent) -> ControlFlow<Result<BurstReport, NotConfirmed>, bool> {
         match event {
             AgentEvent::Burst(report) => {
+                if let (Some(sent), Some((refused, FrameError::TooOld))) = (self.sent, report.refused) {
+                    if refused == sent || is_newer(refused, sent) {
+                        return ControlFlow::Break(Err(NotConfirmed::TooOld));
+                    }
+                }
                 if let (Some(sent), Some(used)) = (self.sent, report.newest_sensor_frame) {
                     if used == sent || is_newer(used, sent) {
                         return ControlFlow::Break(Ok(report));
@@ -167,6 +180,16 @@ mod tests {
         assert_eq!(confirmation.take(AgentEvent::Nothing), ControlFlow::Continue(false));
         assert_eq!(confirmation.take(AgentEvent::Connected), ControlFlow::Continue(true));
         assert!(matches!(confirmation.take(burst(Some(8))), ControlFlow::Break(Ok(_))));
+        let mut refused = Confirmation::new(Some(7));
+        let report = BurstReport {
+            burst: 0,
+            newest_sensor_frame: Some(9),
+            refused: Some((7, FrameError::TooOld)),
+            is_dead: false,
+            burst_period_us: 1000,
+        };
+        // A newer frame was used, but not this one
+        assert_eq!(refused.take(AgentEvent::Burst(report)), ControlFlow::Break(Err(NotConfirmed::TooOld)));
         assert_eq!(
             confirmation.take(AgentEvent::Lost(LostReason::Silence)),
             ControlFlow::Break(Err(NotConfirmed::Lost(LostReason::Silence)))
