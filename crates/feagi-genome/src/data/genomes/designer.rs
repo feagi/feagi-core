@@ -41,6 +41,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{Connecti
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
@@ -807,7 +808,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let add = ConnectomeReshapeStepLearnedMappingAdd {
             source_index,
             destination_index,
-            properties: learned.properties.clone(),
+            properties: SMV2VPlasticQuantEnum::Float32(learned.properties.clone()),
             delay: learned.delay,
             most_links: learned.most_links,
             links_refused,

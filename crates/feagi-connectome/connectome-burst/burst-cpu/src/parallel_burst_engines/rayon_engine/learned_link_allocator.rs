@@ -12,7 +12,7 @@ use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCortic
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::plastic_generator_parameters;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticQuantEnum};
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -33,6 +33,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             links_refused,
             was_ever_full,
         } = step;
+        let SMV2VPlasticQuantEnum::Float32(properties) = properties;
 
         //region Checks, which change nothing
         let source = self.area_details(&source_index)?;
@@ -68,7 +69,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         learned.push(delay);
         let plan = self.plan_input_slots_with(&destination_index, &learned, data)?;
         let mut needed = Self::add_layout_bytes(data.estimate_held(), &destination_index, &plan, data)
-            .bytes(RayonLearnedMapping::<FIQ>::bytes_always(
+            .bytes(RayonLearnedMapping::<FIQ, SMV2VPlasticFloat32Definition>::bytes_always(
                 source_slots,
                 destination_slots,
                 destination_neurons,
@@ -117,18 +118,19 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
     }
 
-    /// Takes every learned mapping that is picked. The slots they took at a destination are given back and the mappings behind them move
+    /// Takes every learned mapping that is picked by its source and destination. The slots they took at a destination are given back and the mappings behind them move
     /// down by one place. Their sources count their links again
     pub(super) fn remove_learned_mappings_where(
         &mut self,
-        is_picked: impl Fn(&RayonLearnedMapping<FIQ>) -> bool,
+        is_picked: impl Fn(Area<FIQ>, Area<FIQ>) -> bool,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let mut gone = Vec::new();
         let mappings = &mut data.learned_mappings;
         let mut place = 0;
         while place < mappings.mappings.len() {
-            if is_picked(&mappings.mappings[place]) {
+            let mapping = &mappings.mappings[place];
+            if is_picked(mapping.source, mapping.destination) {
                 let mapping = mappings.mappings.remove(place);
                 mappings.filled_removed += u32::from(mapping.was_ever_full);
                 gone.push((mapping.source, mapping.destination, mapping.place));

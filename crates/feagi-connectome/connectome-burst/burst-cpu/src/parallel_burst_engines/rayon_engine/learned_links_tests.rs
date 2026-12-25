@@ -24,7 +24,9 @@ use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_unifo
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
+};
 use core::num::{NonZeroU16, NonZeroU32};
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
 use feagi_basis::parallelism::block_on_thread;
@@ -145,7 +147,7 @@ pub(super) fn try_learned(
     let step = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: brain.area(from),
         destination_index: brain.area(to),
-        properties,
+        properties: SMV2VPlasticQuantEnum::Float32(properties),
         delay,
         most_links: most_links.and_then(NonZeroU32::new),
         links_refused: 0,

@@ -43,7 +43,9 @@ use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::Connec
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
+};
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use core::hint::black_box;
@@ -375,7 +377,7 @@ fn with_learned_mapping(kind: BrainKind, target: u32, limit: Option<u32>) -> Eng
     let add = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: memory,
         destination_index: destination,
-        properties: settings(),
+        properties: SMV2VPlasticQuantEnum::Float32(settings()),
         delay: SynapticDelay::SHORTEST,
         most_links: limit.and_then(core::num::NonZeroU32::new),
         links_refused: 0,

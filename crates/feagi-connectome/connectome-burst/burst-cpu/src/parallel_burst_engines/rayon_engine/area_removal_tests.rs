@@ -25,6 +25,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulatio
     LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use super::leak_regulation_tests::{leak_edit, neuron_state, state_after_last_burst};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
@@ -1351,7 +1352,7 @@ fn whatever_is_attached_refuses_removal_and_resize_and_changes_nothing() {
     let learned = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: brain.area(id::MEMORY),
         destination_index: brain.area(LEARNED_INTO),
-        properties,
+        properties: SMV2VPlasticQuantEnum::Float32(properties),
         delay: SynapticDelay::SHORTEST,
         most_links: None,
         links_refused: 0,

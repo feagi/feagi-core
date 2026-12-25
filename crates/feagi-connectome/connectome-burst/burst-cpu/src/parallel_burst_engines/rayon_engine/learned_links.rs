@@ -2,17 +2,17 @@
 //! A piece names neurons only by slot in their area and birth number, never by engine index.
 
 use crate::parallel_burst_engines::rayon_engine::connectome::{
-    with_neuron_model, RayonConnectome, RayonDataNeuronInputSlotsCollection, RayonInputSlotQuant, RayonTableCorticalCollection,
-    RayonTableCorticalElement,
+    with_neuron_model, RayonConnectome, RayonDataCorticalModelCollection, RayonDataNeuronInputSlotsCollection,
+    RayonDataNeuronMembranePotentialsCollection, RayonDataNeuronModelCollection, RayonDataNeuronModelElement, RayonInputSlotQuant, RayonNeuronModel,
+    RayonTableCorticalCollection, RayonTableCorticalElement,
 };
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::parallel_burst_engines::rayon_engine::learned_pieces::{pieces_for, Candidate, LearnedBurst, LearnedPiece, PieceMap};
-use crate::parallel_burst_engines::rayon_engine::memory::{
-    is_learning_frozen, MemoryCorticalData, MemoryModel, MemoryNeuronData, MemoryPotentialData, RayonMemoryAreas,
-};
+use crate::parallel_burst_engines::rayon_engine::memory::{is_learning_frozen, with_memory_model, RayonMemoryAreas, RayonMemoryModel};
 use crate::parallel_burst_engines::rayon_engine::modulation::{scale_output, RayonModulation};
 use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::synapse_cpu_parallel_dynamics::voxel_plastic::SMV2VPlasticCPUDefinition;
 use crate::synapse_cpu_parallel_dynamics::plasticity::{
     learn_synapse, saw_fire, weight_of_new_synapse, AssociativePairs, AxonBundleLearningInputs, BurstLearning, BurstSignal, FiredInWindow,
     LearningSynapseCPUParallelDynamics, PlasticBundleState, Punished, Rewarded, TracesOnly,
@@ -21,8 +21,8 @@ use burst_basis::connectome_editing::LearnedMappingReport;
 use connectome_basis::modulation::ModulatorListIndex;
 use crate::modulator_dynamics::ModulatedStrength;
 use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryNeuron;
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::spike_train::SpikeTrain;
@@ -33,12 +33,12 @@ use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
-    SMV2VPlasticQuantDefinition,
+    SMV2VPlasticDefinition, SMV2VPlasticQuantDefinition,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use feagi_basis::BurstIndex;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
@@ -109,7 +109,7 @@ pub(super) struct LearnedScratch {
 }
 
 /// One learned mapping
-pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
+pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> {
     /// Both by area index, never by the place of a neuron: places move when an area is removed
     pub(super) source: Area<FIQ>,
     pub(super) destination: Area<FIQ>,
@@ -119,25 +119,25 @@ pub(super) struct RayonLearnedMapping<FIQ: FeagiIndexQuantization> {
     pub(super) place: usize,
     pub(super) properties: SMV2VPlasticDataAxonBundleProperties,
     pub(super) internal: SMV2VPlasticDataAxonBundleInternal,
-    pub(super) engine_state: PlasticBundleState<f32>,
+    pub(super) engine_state: PlasticBundleState<SM::Weight>,
     /// Which list of modulators it uses. `NONE` for no modulators. Set by the edit that replaces the modulators
     pub(super) modulation: ModulatorListIndex<FIQ::AxonBundleIndexCountQuant>,
     pub(super) source_slots: usize,
     /// Which piece a destination neuron belongs to
     pub(super) map: PieceMap,
-    pub(super) pieces: Vec<Piece<FIQ>>,
+    pub(super) pieces: Vec<Piece<FIQ, SM>>,
     pub(super) most_links: u32,
     pub(super) links_refused: u32,
     /// Set when a new link is first refused for lack of room, not when the last room is used
     pub(super) was_ever_full: bool,
     /// The step of the burst, from phase 5b, for 5c and 5d. None if 5b did not run for it
-    pub(super) burst: Option<LearnedBurst>,
+    pub(super) burst: Option<LearnedBurst<SM::Weight>>,
     /// Phase 5c found a piece that lacks a link
     lacks_links: bool,
     scratch_candidates: LearnedScratch,
 }
 
-impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> RayonLearnedMapping<FIQ, SM> {
     /// A mapping without links
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
@@ -165,7 +165,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             modulation: ModulatorListIndex::NONE,
             source_slots,
             map,
-            pieces: (0..map.pieces).map(|_| Piece::<FIQ>::new(source_slots, destination_slots)).collect(),
+            pieces: (0..map.pieces).map(|_| Piece::<FIQ, SM>::new(source_slots, destination_slots)).collect(),
             most_links,
             links_refused: 0,
             was_ever_full: false,
@@ -187,7 +187,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
                 piece.empty(source_slots, destination_slots);
             }
         } else {
-            self.pieces = (0..map.pieces).map(|_| Piece::<FIQ>::new(source_slots, destination_slots)).collect();
+            self.pieces = (0..map.pieces).map(|_| Piece::<FIQ, SM>::new(source_slots, destination_slots)).collect();
         }
     }
 
@@ -199,7 +199,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
             pieces,
             block: (destination_neurons / pieces).clamp(1, 16),
         };
-        self.pieces = (0..pieces).map(|_| Piece::<FIQ>::new(self.source_slots, destination_slots)).collect();
+        self.pieces = (0..pieces).map(|_| Piece::<FIQ, SM>::new(self.source_slots, destination_slots)).collect();
     }
 
     /// How many links the mapping holds
@@ -209,13 +209,13 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
 
     /// What the mapping holds in bytes: its record, its pieces and the lists that phase 5b makes
     pub(super) fn bytes_held(&self) -> usize {
-        core::mem::size_of::<Self>() + self.pieces.iter().map(Piece::<FIQ>::bytes_held).sum::<usize>()
+        core::mem::size_of::<Self>() + self.pieces.iter().map(Piece::<FIQ, SM>::bytes_held).sum::<usize>()
     }
 
     /// What a mapping always takes, whatever links it holds: its record and, for each piece, its bits and its notes
     pub(super) fn bytes_always(source_slots: usize, destination_slots: usize, destination_neurons: usize, most_links: u32) -> usize {
         let pieces = pieces_for(source_slots, destination_neurons, most_links).pieces;
-        core::mem::size_of::<Self>() + pieces * Piece::<FIQ>::bytes_always(source_slots, destination_slots)
+        core::mem::size_of::<Self>() + pieces * Piece::<FIQ, SM>::bytes_always(source_slots, destination_slots)
     }
 
     pub(super) fn report(&self) -> LearnedMappingReport {
@@ -229,7 +229,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
     }
 
     /// Gives every link the weight of a new one, and no trace. Gives how many links there are, and that weight
-    pub(super) fn reset_weights(&mut self) -> (u64, f32) {
+    pub(super) fn reset_weights(&mut self) -> (u64, SM::Weight) {
         let weight = weight_of_new_synapse(&self.properties.rule);
         let mut links = 0;
         for piece in &mut self.pieces {
@@ -247,12 +247,16 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
     }
 }
 
-/// A piece of a learned mapping at the quantization of the brain
-pub(super) type Piece<FIQ> = LearnedPiece<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant, <FIQ as FeagiIndexQuantization>::SynapseIndexCountQuant>;
+/// A piece of a learned mapping at the quantization of the brain and of its synapse model
+pub(super) type Piece<FIQ, SM> = LearnedPiece<
+    <FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant,
+    <FIQ as FeagiIndexQuantization>::SynapseIndexCountQuant,
+    <SM as SMV2VPlasticDefinition>::Weight,
+>;
 
 /// All learned mappings of the connectome, in the order they were added
 pub struct RayonLearnedMappings<FIQ: FeagiIndexQuantization> {
-    pub(super) mappings: Vec<RayonLearnedMapping<FIQ>>,
+    pub(super) mappings: Vec<RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>>,
     /// Mappings that had refused a new link, which is when one is found full, and are gone, so what `learned_mappings_filled` counts never goes down
     pub(super) filled_removed: u32,
 }
@@ -290,13 +294,17 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
             .fold(self.filled_removed, |sum, mapping| sum.saturating_add(u32::from(mapping.was_ever_full)))
     }
 
-    pub(super) fn find(&self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&RayonLearnedMapping<FIQ>> {
+    pub(super) fn find(&self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>> {
         self.mappings
             .iter()
             .find(|mapping| mapping.source == source && mapping.destination == destination)
     }
 
-    pub(super) fn find_mut(&mut self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<&mut RayonLearnedMapping<FIQ>> {
+    pub(super) fn find_mut(
+        &mut self,
+        source: Area<FIQ>,
+        destination: Area<FIQ>,
+    ) -> Option<&mut RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>> {
         self.mappings
             .iter_mut()
             .find(|mapping| mapping.source == source && mapping.destination == destination)
@@ -370,15 +378,15 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMappings<FIQ> {
 
 /// The links of a learned mapping, as `RayonConnectome::learned_links` lists them
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LearnedLinkReport {
+pub struct LearnedLinkReport<W: QuantizedDecimalUnwrappedTrait> {
     pub source_slot: u32,
     /// Birth number of the memory in the source slot the links belong to
     pub source_birth: u32,
     pub destination: u32,
     /// Birth number of the destination memory. 0 if the destination is not a memory area
     pub destination_birth: u32,
-    pub weight: f32,
-    pub trace: f32,
+    pub weight: W,
+    pub trace: W,
 }
 
 //endregion
@@ -410,9 +418,9 @@ struct LearnedReads<'a, FIQ: FeagiIndexQuantization> {
     inputs: &'a QuantIndexedVector<EngineNeuronIndex<FIQ::NeuronIndexCountQuant>, NeuronInputSlots<FIQ>>,
     slots: &'a RayonDataNeuronInputSlotsCollection<FIQ>,
     firing: &'a RayonFiring<FIQ>,
-    neurons: &'a MemoryNeuronData<FIQ>,
-    potentials: &'a MemoryPotentialData<FIQ>,
-    cortical: &'a MemoryCorticalData<FIQ>,
+    neurons: &'a RayonDataNeuronModelCollection<FIQ>,
+    potentials: &'a RayonDataNeuronMembranePotentialsCollection<FIQ>,
+    cortical: &'a RayonDataCorticalModelCollection<FIQ>,
     memory_areas: &'a RayonMemoryAreas<FIQ>,
     modulation: &'a RayonModulation,
     bursts_recorded: u32,
@@ -427,8 +435,52 @@ fn layout_neurons<FIQ: FeagiIndexQuantization>(layout: &NeuronLayoutEnum<FIQ>) -
     }
 }
 
-fn is_memory_area<FIQ: FeagiIndexQuantization>(table: &RayonTableCorticalElement<FIQ>) -> bool {
-    matches!(table.neuron_model_quant_identifier, NMKind::FeagiLegacyMemory(_))
+/// The quantization of a memory area. None if the area isn't one
+fn memory_kind<FIQ: FeagiIndexQuantization>(table: &RayonTableCorticalElement<FIQ>) -> Option<NMFeagiLegacyMemoryQuantKind> {
+    match table.neuron_model_quant_identifier {
+        NMKind::FeagiLegacyMemory(kind) => Some(kind),
+        _ => None,
+    }
+}
+
+/// What phase 5b reads of a memory area, whatever its quantization
+struct MemoryAreaNow {
+    /// No slot from here on was ever used
+    high_water: usize,
+    temporal_depth: u16,
+    clock: u32,
+    is_learning_frozen: bool,
+}
+
+/// The neurons a learned mapping starts from or ends at. Which kind they are is settled once per mapping and phase
+trait MappingEnd: Sync {
+    /// The birth number of what is in this place now, or None if nothing is
+    fn birth(&self, place: usize) -> Option<u32>;
+}
+
+/// The slots of a memory area
+struct MemorySlots<'a, NM: RayonMemoryModel> {
+    neurons: &'a [RayonDataNeuronModelElement<NM>],
+    potentials: &'a [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+}
+
+impl<NM: RayonMemoryModel> MappingEnd for MemorySlots<'_, NM>
+where
+    RayonDataNeuronModelElement<NM>: Sync,
+{
+    fn birth(&self, place: usize) -> Option<u32> {
+        let memory = &self.neurons[place].internal.memory;
+        memory.is_in_use().then_some(memory.birth_number)
+    }
+}
+
+/// The neurons of any other area: always there, and links to them have the birth number 0
+struct OrdinaryNeurons;
+
+impl MappingEnd for OrdinaryNeurons {
+    fn birth(&self, _place: usize) -> Option<u32> {
+        Some(0)
+    }
 }
 
 /// Links or neurons a work item of phases 5c and 5d goes over, at the least. Below this, a work item for one more piece takes longer than the
@@ -455,7 +507,11 @@ fn sort_by_key(found: &mut [Candidate]) {
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// Runs one of the phases of learned links: borrows what they read, and gives the mappings, which they write
-    fn with_learned_reads(&mut self, current_burst: &BurstIndex, run: impl FnOnce(&mut Vec<RayonLearnedMapping<FIQ>>, &LearnedReads<'_, FIQ>)) {
+    fn with_learned_reads(
+        &mut self,
+        current_burst: &BurstIndex,
+        run: impl FnOnce(&mut Vec<RayonLearnedMapping<FIQ, SMV2VPlasticFloat32Definition>>, &LearnedReads<'_, FIQ>),
+    ) {
         let bursts_recorded = self.bursts_fired();
         let RayonConnectome {
             learned_mappings,
@@ -477,9 +533,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             inputs: &phase_6_consolidator_dynamics.neuron_inputs,
             slots: &*neuron_input_slots,
             firing: &*firing,
-            neurons: &neuron_model_data.feagi_legacy_memory_32_bit,
-            potentials: &neuron_potentials.feagi_legacy_memory_32_bit,
-            cortical: &cortical_model_data.feagi_legacy_memory_32_bit,
+            neurons: &*neuron_model_data,
+            potentials: &*neuron_potentials,
+            cortical: &*cortical_model_data,
             memory_areas: &*memory_areas,
             modulation: &*modulation,
             bursts_recorded,
@@ -526,41 +582,37 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
-    fn tables(&self, mapping: &RayonLearnedMapping<FIQ>) -> Option<(&RayonTableCorticalElement<FIQ>, &RayonTableCorticalElement<FIQ>)> {
+    fn tables<SM: SMV2VPlasticDefinition>(
+        &self,
+        mapping: &RayonLearnedMapping<FIQ, SM>,
+    ) -> Option<(&RayonTableCorticalElement<FIQ>, &RayonTableCorticalElement<FIQ>)> {
         Some((
             self.table.cortical_lookups.get(mapping.source)?,
             self.table.cortical_lookups.get(mapping.destination)?,
         ))
     }
 
-    fn memory_neuron(&self, table: &RayonTableCorticalElement<FIQ>, slot: u32) -> &MemoryNeuron<MemoryModel> {
-        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(
-            table.model_neuron_quant_start.quant_to_usize() + slot as usize,
-        );
-        &self
-            .neurons
-            .get(index)
-            .expect("a memory area's slots are among the neurons of its model")
-            .internal
-            .memory
+    fn memory_slots<NM: RayonMemoryModel>(&self, table: &RayonTableCorticalElement<FIQ>) -> MemorySlots<'_, NM> {
+        let start = table.model_neuron_quant_start.quant_to_usize();
+        MemorySlots {
+            neurons: &NM::neurons(self.neurons).store().as_slice()[start..],
+            potentials: &NM::potentials(self.potentials).store().as_slice()[start..],
+        }
     }
 
-    fn high_water(&self, table: &RayonTableCorticalElement<FIQ>) -> usize {
-        self.cortical
-            .get(table.model_cortical_quant_start)
-            .expect("a memory area has its cortical data")
-            .internal
-            .counters
-            .slots_high_water as usize
-    }
-
-    fn temporal_depth(&self, table: &RayonTableCorticalElement<FIQ>) -> u16 {
-        self.cortical
-            .get(table.model_cortical_quant_start)
-            .expect("a memory area has its cortical data")
-            .properties
-            .temporal_depth
-            .get()
+    /// None if the area is not a memory area
+    fn memory_area_now(&self, table: &RayonTableCorticalElement<FIQ>) -> Option<MemoryAreaNow> {
+        let kind = memory_kind(table)?;
+        with_memory_model!(kind, NM => {
+            let saved = NM::cortical_data(self.cortical);
+            let element = saved.get(table.model_cortical_quant_start).expect("a memory area has its cortical data");
+            Some(MemoryAreaNow {
+                high_water: element.internal.counters.slots_high_water as usize,
+                temporal_depth: element.properties.temporal_depth.get(),
+                clock: element.internal.counters.clock,
+                is_learning_frozen: is_learning_frozen::<FIQ, NM>(table, saved, &self.modulation.levels()),
+            })
+        })
     }
 
     fn fired_now(&self, table: &RayonTableCorticalElement<FIQ>, neuron: usize) -> bool {
@@ -594,17 +646,9 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         change(unsafe { DQ::input_slots(self.slots).get_mut_par(slot) });
     }
 
-    /// Who fired in the window among the first `scope` neurons of an area, a bit each. For a memory area only the slots in use count. True if
+    /// Who fired in the window among the first `scope` neurons of an area, a bit each. In a memory area only the slots in use count. True if
     /// anyone did. Words of 64 neurons are worked out in parallel, and the answer is one reduce over them
-    fn window_words(
-        &self,
-        area: Area<FIQ>,
-        table: &RayonTableCorticalElement<FIQ>,
-        scope: usize,
-        only_in_use: bool,
-        window: PlasticityWindow,
-        words: &mut Vec<u64>,
-    ) -> bool {
+    fn window_words(&self, area: Area<FIQ>, neurons: &impl MappingEnd, scope: usize, window: PlasticityWindow, words: &mut Vec<u64>) -> bool {
         words.resize(scope.div_ceil(64), 0);
         words
             .par_iter_mut()
@@ -613,7 +657,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             .map(|(place, word)| {
                 let mut bits = 0u64;
                 for neuron in place * 64..(place * 64 + 64).min(scope) {
-                    if (!only_in_use || self.memory_neuron(table, neuron as u32).is_in_use()) && saw_fire(window, self.train(&area, neuron)) {
+                    if neurons.birth(neuron).is_some() && saw_fire(window, self.train(&area, neuron)) {
                         bits |= 1 << (neuron % 64);
                     }
                 }
@@ -624,13 +668,14 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
     }
 
     /// The memories of a memory area whose fire counts, from the words of who fired in the window: the memories in use, sorted by birth number
-    fn candidates_from_words(&self, table: &RayonTableCorticalElement<FIQ>, words: &[u64], found: &mut Vec<Candidate>) {
+    fn candidates_from_words(slots: &impl MappingEnd, words: &[u64], found: &mut Vec<Candidate>) {
         found.clear();
         for (place, word) in words.iter().enumerate() {
             for bit in bits_of(*word) {
                 let slot = place as u32 * 64 + bit;
-                let birth = self.memory_neuron(table, slot).birth_number;
-                found.push(Candidate { key: birth, slot, birth });
+                if let Some(birth) = slots.birth(slot as usize) {
+                    found.push(Candidate { key: birth, slot, birth });
+                }
             }
         }
         sort_by_key(found);
@@ -638,19 +683,12 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
 
     /// The memories of a memory area that a pattern made fire in the window, from the ring the area keeps, sorted by birth number and still
     /// the same memory. A fire that a probe suppressed is not in the spike train and does not count
-    fn ring_candidates(&self, area: Area<FIQ>, table: &RayonTableCorticalElement<FIQ>, window: PlasticityWindow, found: &mut Vec<Candidate>) {
+    fn ring_candidates(&self, area: Area<FIQ>, slots: &impl MappingEnd, clock: u32, window: PlasticityWindow, found: &mut Vec<Candidate>) {
         found.clear();
         let Some(memory) = self.memory_areas.find(area) else {
             return;
         };
         let ring = &memory.pattern_fires;
-        let clock = self
-            .cortical
-            .get(table.model_cortical_quant_start)
-            .expect("a memory area has its cortical data")
-            .internal
-            .counters
-            .clock;
         // The ring is one longer than the longest window, so every age of the window has its own place
         for age in 0..usize::from(window.bursts()).min(ring.len().saturating_sub(1)) {
             let wanted = clock.wrapping_sub(age as u32);
@@ -658,8 +696,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             if !entry.is_at(wanted) {
                 continue;
             }
-            let neuron = self.memory_neuron(table, entry.slot);
-            if neuron.is_in_use() && neuron.birth_number == entry.birth && self.train(&area, entry.slot as usize).fired_ago(age as u32) {
+            if slots.birth(entry.slot as usize) == Some(entry.birth) && self.train(&area, entry.slot as usize).fired_ago(age as u32) {
                 found.push(Candidate {
                     key: entry.birth,
                     slot: entry.slot,
@@ -672,7 +709,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
     }
 
     /// Phase 5b for one mapping
-    fn prepare(&self, mapping: &mut RayonLearnedMapping<FIQ>) {
+    fn prepare<SM: SMV2VPlasticCPUDefinition>(&self, mapping: &mut RayonLearnedMapping<FIQ, SM>) {
         mapping.burst = None;
         mapping.lacks_links = false;
         let Some((source, destination)) = self.tables(mapping) else {
@@ -680,25 +717,28 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         };
         let levels = self.modulation.levels();
         let (source_area, destination_area) = (mapping.source, mapping.destination);
-        let destination_is_memory = is_memory_area(destination);
+        let Some(source_now) = self.memory_area_now(source) else {
+            return;
+        };
+        let destination_now = self.memory_area_now(destination);
+        let destination_is_memory = destination_now.is_some();
 
         //region The step of this burst. Learning stops at a frozen memory area at either end
-        let is_frozen =
-            is_learning_frozen(source, self.cortical, &levels) || (destination_is_memory && is_learning_frozen(destination, self.cortical, &levels));
+        let is_frozen = source_now.is_learning_frozen || destination_now.as_ref().is_some_and(|now| now.is_learning_frozen);
         let learning = AxonBundleLearningInputs {
             modulation: levels.mapping(mapping.modulation),
             bursts_recorded: self.bursts_recorded,
         };
         let mut internal = mapping.internal;
         internal.is_frozen |= is_frozen;
-        <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::process_model_axon_bundle_dynamics(
+        <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SM>>::process_model_axon_bundle_dynamics(
             self.current_burst,
             &mapping.properties,
             &mut internal,
             &mut (),
             &mut mapping.engine_state,
         );
-        <PlasticDynamics<FIQ> as LearningSynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::prepare_model_learning(
+        <PlasticDynamics<FIQ> as LearningSynapseCPUParallelDynamics<FIQ, SM>>::prepare_model_learning(
             &learning,
             &mapping.properties,
             &internal,
@@ -716,54 +756,49 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         let transmission = self.modulation.transmission(mapping.modulation);
         //endregion
 
-        let source_high = self.high_water(source).min(mapping.source_slots);
+        let source_high = source_now.high_water.min(mapping.source_slots);
         let destination_neurons = layout_neurons(&destination.neuron_layout_enum);
-        let destination_high = if destination_is_memory {
-            self.high_water(destination).min(destination_neurons)
-        } else {
-            destination_neurons
-        };
+        let destination_high = destination_now
+            .as_ref()
+            .map_or(destination_neurons, |now| now.high_water.min(destination_neurons));
         // New links. Only while the mapping learns, a new link would not start at 0, and a mapping that waits for reward has some
-        let makes_links = has_step && step_up > 0.0 && signal > 0.0;
-        let destination_from_words = !destination_is_memory || counts_recalled_fires(window, self.temporal_depth(destination));
+        let makes_links = has_step && step_up > SM::Weight::QUANT_ZERO && signal > 0.0;
+        let destination_from_words = destination_now
+            .as_ref()
+            .is_none_or(|now| counts_recalled_fires(window, now.temporal_depth));
 
         let candidates = &mut mapping.scratch_candidates;
         // Rule 22a, once for the whole mapping: did any neuron of an ordinary destination fire in the window. Its words are also the
         // destination candidates. A memory destination needs them only for new links, and only if its recalled fires count
         let mut area_fired_in_window = false;
-        if has_step && !destination_is_memory {
-            area_fired_in_window = self.window_words(
-                destination_area,
-                destination,
-                destination_high,
-                false,
-                window,
-                &mut candidates.destination_words,
-            );
-        } else if makes_links && destination_is_memory && destination_from_words {
-            self.window_words(
-                destination_area,
-                destination,
-                destination_high,
-                true,
-                window,
-                &mut candidates.destination_words,
-            );
-        } else {
-            candidates.destination_words.clear();
-        }
+        candidates.destination_words.clear();
         candidates.destination_ring.clear();
         candidates.source.clear();
-        if makes_links {
-            if destination_is_memory && !destination_from_words {
-                self.ring_candidates(destination_area, destination, window, &mut candidates.destination_ring);
+        match destination_now.zip(memory_kind(destination)) {
+            None if has_step => {
+                let words = &mut candidates.destination_words;
+                area_fired_in_window = self.window_words(destination_area, &OrdinaryNeurons, destination_high, window, words);
             }
-            if counts_recalled_fires(window, self.temporal_depth(source)) {
-                self.window_words(source_area, source, source_high, true, window, &mut candidates.source_words);
-                self.candidates_from_words(source, &candidates.source_words, &mut candidates.source);
-            } else {
-                self.ring_candidates(source_area, source, window, &mut candidates.source);
-            }
+            Some((now, kind)) if makes_links => with_memory_model!(kind, NM => {
+                let slots = self.memory_slots::<NM>(destination);
+                if destination_from_words {
+                    self.window_words(destination_area, &slots, destination_high, window, &mut candidates.destination_words);
+                } else {
+                    self.ring_candidates(destination_area, &slots, now.clock, window, &mut candidates.destination_ring);
+                }
+            }),
+            _ => {}
+        }
+        if let Some(kind) = memory_kind(source).filter(|_| makes_links) {
+            with_memory_model!(kind, NM => {
+                let slots = self.memory_slots::<NM>(source);
+                if counts_recalled_fires(window, source_now.temporal_depth) {
+                    self.window_words(source_area, &slots, source_high, window, &mut candidates.source_words);
+                    Self::candidates_from_words(&slots, &candidates.source_words, &mut candidates.source);
+                } else {
+                    self.ring_candidates(source_area, &slots, source_now.clock, window, &mut candidates.source);
+                }
+            });
         }
         mapping.burst = Some(LearnedBurst {
             internal,
@@ -781,28 +816,59 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
     }
 
     /// Phase 5c for one mapping: its pieces in parallel
-    fn run_pieces(&self, mapping: &mut RayonLearnedMapping<FIQ>) {
+    fn run_pieces<SM: SMV2VPlasticCPUDefinition>(&self, mapping: &mut RayonLearnedMapping<FIQ, SM>) {
         let (Some(burst), Some((source, destination))) = (mapping.burst, self.tables(mapping)) else {
             return;
         };
-        with_neuron_model!(
-            destination.neuron_model_quant_identifier,
-            NM => self.run_pieces_into::<<NM as MembranePotentialQuantization>::MembranePotentialQuant>(mapping, source, destination, burst),
-            _ => panic!("Unsupported QuantKind")
-        );
+        let Some(kind) = memory_kind(source) else {
+            return;
+        };
+        with_memory_model!(kind, Src => self.run_pieces_from(mapping, source, destination, burst, &self.memory_slots::<Src>(source)));
         mapping.lacks_links = mapping
             .pieces
             .iter()
             .any(|piece| piece.scratch.missing.last().is_some_and(|missing| *missing > 0));
     }
 
-    fn run_pieces_into<DQ: RayonInputSlotQuant>(
+    /// Settles what the mapping ends at
+    fn run_pieces_from<SM: SMV2VPlasticCPUDefinition, Src: RayonMemoryModel>(
         &self,
-        mapping: &mut RayonLearnedMapping<FIQ>,
+        mapping: &mut RayonLearnedMapping<FIQ, SM>,
         source: &RayonTableCorticalElement<FIQ>,
         destination: &RayonTableCorticalElement<FIQ>,
-        burst: LearnedBurst,
-    ) {
+        burst: LearnedBurst<SM::Weight>,
+        from: &MemorySlots<'_, Src>,
+    ) where
+        RayonDataNeuronModelElement<Src>: Sync,
+    {
+        if let Some(kind) = memory_kind(destination) {
+            return with_memory_model!(kind, NM => {
+                let to = self.memory_slots::<NM>(destination);
+                self.run_pieces_into::<SM, Src, _, <NM as MembranePotentialQuantization>::MembranePotentialQuant>(
+                    mapping, source, destination, burst, from, &to,
+                )
+            });
+        }
+        with_neuron_model!(
+            destination.neuron_model_quant_identifier,
+            NM => self.run_pieces_into::<SM, Src, _, <NM as MembranePotentialQuantization>::MembranePotentialQuant>(
+                mapping, source, destination, burst, from, &OrdinaryNeurons,
+            ),
+            _ => panic!("Unsupported QuantKind")
+        );
+    }
+
+    fn run_pieces_into<SM: SMV2VPlasticCPUDefinition, Src: RayonMemoryModel, Dst: MappingEnd, DQ: RayonInputSlotQuant>(
+        &self,
+        mapping: &mut RayonLearnedMapping<FIQ, SM>,
+        source: &RayonTableCorticalElement<FIQ>,
+        destination: &RayonTableCorticalElement<FIQ>,
+        burst: LearnedBurst<SM::Weight>,
+        from: &MemorySlots<'_, Src>,
+        to: &Dst,
+    ) where
+        RayonDataNeuronModelElement<Src>: Sync,
+    {
         let RayonLearnedMapping {
             source: source_area,
             destination: destination_area,
@@ -814,10 +880,12 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
             scratch_candidates,
             ..
         } = mapping;
-        let run = PieceRun {
+        let run: PieceRun<'_, FIQ, SM, Src, Dst> = PieceRun {
             reads: self,
             source,
             destination,
+            from,
+            to,
             source_area: *source_area,
             destination_area: *destination_area,
             place: *place,
@@ -843,22 +911,27 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
 }
 
 /// What the pieces of a mapping share in phase 5c, and read only
-struct PieceRun<'a, FIQ: FeagiIndexQuantization> {
+struct PieceRun<'a, FIQ: FeagiIndexQuantization, SM: SMV2VPlasticCPUDefinition, Src: RayonMemoryModel, Dst: MappingEnd> {
     reads: &'a LearnedReads<'a, FIQ>,
     source: &'a RayonTableCorticalElement<FIQ>,
     destination: &'a RayonTableCorticalElement<FIQ>,
+    from: &'a MemorySlots<'a, Src>,
+    to: &'a Dst,
     source_area: Area<FIQ>,
     destination_area: Area<FIQ>,
     place: usize,
     properties: &'a SMV2VPlasticDataAxonBundleProperties,
-    state: &'a PlasticBundleState<f32>,
+    state: &'a PlasticBundleState<SM::Weight>,
     map: PieceMap,
-    burst: LearnedBurst,
+    burst: LearnedBurst<SM::Weight>,
     candidates: &'a LearnedScratch,
 }
 
-impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
-    fn step_pieces<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, pieces: &mut [Piece<FIQ>], per_item: usize) {
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticCPUDefinition, Src: RayonMemoryModel, Dst: MappingEnd> PieceRun<'_, FIQ, SM, Src, Dst>
+where
+    RayonDataNeuronModelElement<Src>: Sync,
+{
+    fn step_pieces<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, pieces: &mut [Piece<FIQ, SM>], per_item: usize) {
         pieces
             .par_iter_mut()
             .enumerate()
@@ -868,7 +941,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
 
     /// Phase 5c for one piece: for each source that has links in it, free, send and learn, in this order for each link. Then the count of the
     /// links it lacks. It writes its own piece and the input slots of its own neurons. Without `LEARNS` the links only send
-    fn step<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, index: usize, piece: &mut Piece<FIQ>) {
+    fn step<DQ: RayonInputSlotQuant, S: BurstSignal, const LEARNS: bool>(&self, index: usize, piece: &mut Piece<FIQ, SM>) {
         let (reads, burst) = (self.reads, &self.burst);
         let window = burst.window;
         piece.scratch.missing.clear();
@@ -906,11 +979,10 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                     if slot >= burst.source_high {
                         break 'words;
                     }
-                    let neuron = reads.memory_neuron(self.source, slot32);
                     let mut store = LearnedLinkStore::new(links, first_free, sources);
                     let Some(entry) = store.source(slot32).copied() else { continue };
                     // A slot that holds another memory now, or none, lost all its links
-                    if !neuron.is_in_use() || entry.birth() != neuron.birth_number {
+                    if self.from.birth(slot) != Some(entry.birth()) {
                         *links_in_use -= entry.count().quant_to_u32_unchecked();
                         store.free_all(slot32);
                         has_links[place] &= !(1 << bit);
@@ -920,15 +992,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
 
                     let is_firing = reads.fired_now(self.source, slot);
                     let source_fired_in_window = LEARNS && saw_fire(window, reads.train(&self.source_area, slot));
-                    let source_potential = is_firing.then(|| {
-                        let index = NeuronModelNeuronQuantIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(
-                            self.source.model_neuron_quant_start.quant_to_usize() + slot,
-                        );
-                        reads
-                            .potentials
-                            .get(index)
-                            .expect("a memory area's slots are among the neurons of its model")
-                    });
+                    let source_potential = is_firing.then(|| &self.from.potentials[slot]);
                     store.visit(slot32, |link| {
                         let destination = link.destination.quant_to_usize();
                         debug_assert_eq!(
@@ -937,18 +1001,15 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                             "a piece holds links to its own neurons only"
                         );
                         // The destination memory is gone: freed before anything is sent to it
-                        if burst.destination_is_memory {
-                            let target = reads.memory_neuron(self.destination, destination as u32);
-                            if !target.is_in_use() || target.birth_number != link.destination_birth {
-                                *links_in_use -= 1;
-                                set_bit(&mut notes.count_changed, slot32);
-                                return LearnedLinkVisit::Free;
-                            }
+                        if self.to.birth(destination) != Some(link.destination_birth) {
+                            *links_in_use -= 1;
+                            set_bit(&mut notes.count_changed, slot32);
+                            return LearnedLinkVisit::Free;
                         }
                         // Send with the weight from before this burst
                         if let Some(source_potential) = source_potential.filter(|_| !burst.transmission.is_closed()) {
                             let mut passed = CorticalAreaNeuronPotential::<DQ>::QUANT_ZERO;
-                            <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SMV2VPlasticFloat32Definition>>::process_model_synapse_dynamics(
+                            <PlasticDynamics<FIQ> as SynapseCPUParallelDynamics<FIQ, SM>>::process_model_synapse_dynamics(
                                 source_potential,
                                 &mut passed,
                                 reads.current_burst,
@@ -975,7 +1036,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
                                     saw_fire(window, reads.train(&self.destination_area, destination))
                                 })
                             };
-                            let result = learn_synapse::<SMV2VPlasticFloat32Definition, AssociativePairs, S>(
+                            let result = learn_synapse::<SM, AssociativePairs, S>(
                                 self.state,
                                 &mut link.learning,
                                 FiredInWindow::new(source_fired_in_window, destination_fired_in_window),
@@ -1005,12 +1066,10 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
             let found = &mut piece.scratch.destination;
             self.map.for_each_own_block(index, burst.destination_high, |block| {
                 for neuron in block {
-                    if bit_is_set(&self.candidates.destination_words, neuron) {
-                        let birth = if by_birth {
-                            reads.memory_neuron(self.destination, neuron as u32).birth_number
-                        } else {
-                            0
-                        };
+                    if !bit_is_set(&self.candidates.destination_words, neuron) {
+                        continue;
+                    }
+                    if let Some(birth) = self.to.birth(neuron) {
                         let key = if by_birth { birth } else { neuron as u32 };
                         found.push(Candidate {
                             key,
@@ -1042,7 +1101,7 @@ impl<FIQ: FeagiIndexQuantization> PieceRun<'_, FIQ> {
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
+impl<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition> RayonLearnedMapping<FIQ, SM> {
     /// Phase 5d for one mapping: room is the limit minus links in use. If short, source candidates are served oldest first, then pieces in order.
     fn make_new_links(&mut self) {
         let Some(burst) = self.burst else {
@@ -1052,7 +1111,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         let in_use: u64 = self.pieces.iter().map(|piece| u64::from(piece.links_in_use)).sum();
         let room = u64::from(self.most_links).saturating_sub(in_use);
         let total: u64 = self.pieces.iter().map(|piece| piece.scratch.missing.last().copied().unwrap_or(0)).sum();
-        let running = |piece: &Piece<FIQ>, at: usize| piece.scratch.missing.get(at).copied().unwrap_or(0);
+        let running = |piece: &Piece<FIQ, SM>, at: usize| piece.scratch.missing.get(at).copied().unwrap_or(0);
         if total <= room {
             for piece in &mut self.pieces {
                 piece.give_below = candidates;
@@ -1061,7 +1120,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
         } else {
             self.links_refused = self.links_refused.saturating_add(u32::try_from(total - room).unwrap_or(u32::MAX));
             self.was_ever_full = true;
-            let sum_at = |pieces: &[Piece<FIQ>], at: usize| -> u64 { pieces.iter().map(|piece| running(piece, at)).sum() };
+            let sum_at = |pieces: &[Piece<FIQ, SM>], at: usize| -> u64 { pieces.iter().map(|piece| running(piece, at)).sum() };
             // The first candidate that the room does not reach to the end of. The total is above the room, so there is one
             let (mut low, mut high) = (0, candidates - 1);
             while low < high {
@@ -1098,7 +1157,7 @@ impl<FIQ: FeagiIndexQuantization> RayonLearnedMapping<FIQ> {
     }
 }
 
-impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> LearnedPiece<N, S> {
+impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> LearnedPiece<N, S, W> {
     /// How many links phase 5d gave this piece. A piece without destination candidates has counted nothing and was given nothing
     fn granted(&self) -> u64 {
         (if self.give_below == 0 {
@@ -1110,7 +1169,7 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> Learned
 
     /// Makes the links phase 5d gave this piece: all those of the source candidates before `give_below`, and `give_at` of those of the one at
     /// it, each source's new links in the order of the destination candidates
-    fn make_links(&mut self, sources: &[Candidate], burst: &LearnedBurst, share: usize, most_links: usize) {
+    fn make_links(&mut self, sources: &[Candidate], burst: &LearnedBurst<W>, share: usize, most_links: usize) {
         if self.give_below == 0 && self.give_at == 0 {
             return;
         }
@@ -1185,7 +1244,11 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> Learned
 impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// For checks: the links of the learned mapping between two areas, by source slot and then piece by piece, each in the order they were
     /// made. None if there is no such mapping
-    pub fn learned_links(&mut self, source: Area<FIQ>, destination: Area<FIQ>) -> Option<Vec<LearnedLinkReport>> {
+    pub fn learned_links(
+        &mut self,
+        source: Area<FIQ>,
+        destination: Area<FIQ>,
+    ) -> Option<Vec<LearnedLinkReport<<SMV2VPlasticFloat32Definition as SMV2VPlasticDefinition>::Weight>>> {
         let mapping = self
             .learned_mappings
             .mappings

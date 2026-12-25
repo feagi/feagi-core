@@ -7,8 +7,8 @@ use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoriesInSlots,
-    MemoryAnswer, MemoryLinkEnd, MemoryLinkRange, MemoryLinksInRange, MemoryNeuronsInRange, MemoryReport, MEMORIES_REPLY_CAPACITY,
-    MEMORY_LINKS_REPLY_CAPACITY, MEMORY_NEURONS_REPLY_CAPACITY,
+    MemoryAnswer, MemoryLinkEnd, MemoryLinkRange, MemoryLinksInRange, MemoryLinksQuantEnum, MemoryNeuronsInRange, MemoryReport,
+    MEMORIES_REPLY_CAPACITY, MEMORY_LINKS_REPLY_CAPACITY, MEMORY_NEURONS_REPLY_CAPACITY,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
 use core::cmp::Reverse;
@@ -65,7 +65,7 @@ fn memory(brain: &mut Brain, area: usize, birth_number: u32) -> MemoryAnswer<Mem
     }
 }
 
-fn neurons(brain: &mut Brain, area: usize, birth_number: u32, source: usize, places: Range<u32>) -> MemoryAnswer<Option<MemoryNeuronsInRange>> {
+fn neurons(brain: &mut Brain, area: usize, birth_number: u32, source: usize, places: Range<u32>) -> MemoryAnswer<Option<MemoryNeuronsInRange<u32>>> {
     let query = ConnectomeEditQueryMemoryNeurons {
         area: brain.area(area),
         birth_number,
@@ -85,7 +85,7 @@ fn linked(
     other: usize,
     way: Way,
     places: Range<u32>,
-) -> MemoryAnswer<MemoryLinksInRange> {
+) -> MemoryAnswer<MemoryLinksInRange<u32, f32>> {
     let query = ConnectomeEditQueryMemoryLinks {
         area: brain.area(area),
         birth_number,
@@ -96,7 +96,16 @@ fn linked(
         },
     };
     match ask(brain, query.into()) {
-        ConnectomeEditResultantEnum::QueryMemoryLinks(answer) => answer.0,
+        ConnectomeEditResultantEnum::QueryMemoryLinks(answer) => match answer.0 {
+            MemoryAnswer::Found(Some(MemoryLinksQuantEnum::Float32(links))) => MemoryAnswer::Found(links),
+            MemoryAnswer::Found(None) => MemoryAnswer::Found(MemoryLinksInRange {
+                places: 0,
+                links: heapless::Vec::new(),
+            }),
+            MemoryAnswer::Forgotten => MemoryAnswer::Forgotten,
+            MemoryAnswer::NeverFormed => MemoryAnswer::NeverFormed,
+            MemoryAnswer::NotMemoryArea => MemoryAnswer::NotMemoryArea,
+        },
         _ => panic!("the engine answered with something else"),
     }
 }
@@ -109,7 +118,7 @@ fn found<T: core::fmt::Debug>(answer: MemoryAnswer<T>) -> T {
 }
 
 /// Every link there is, asked for `step` places at a time, the strongest first
-fn all_links(brain: &mut Brain, area: usize, birth: u32, other: usize, way: Way, step: u32) -> Vec<(MemoryLinkEnd, f32)> {
+fn all_links(brain: &mut Brain, area: usize, birth: u32, other: usize, way: Way, step: u32) -> Vec<(MemoryLinkEnd<u32>, f32)> {
     let mut all = Vec::new();
     let mut start = 0;
     loop {
@@ -122,7 +131,7 @@ fn all_links(brain: &mut Brain, area: usize, birth: u32, other: usize, way: Way,
             break;
         }
     }
-    let place = |end: MemoryLinkEnd| match end {
+    let place = |end: MemoryLinkEnd<u32>| match end {
         MemoryLinkEnd::Memory(place) | MemoryLinkEnd::Neuron(place) => place,
     };
     all.sort_by(|a, b| b.1.total_cmp(&a.1).then(place(a.0).cmp(&place(b.0))));
@@ -363,6 +372,17 @@ fn a_memory_tells_its_links_both_ways_and_none_to_a_memory_that_is_gone() {
                 .collect();
             assert_eq!(all_links(&mut brain, MEM, *birth, ORD, Way::Out, 1), wanted);
             assert!(all_links(&mut brain, MEM, *birth, MEM2, Way::In, 5).is_empty());
+            // There is no learned mapping that way, and the engine says so
+            let query = ConnectomeEditQueryMemoryLinks {
+                area: brain.area(MEM),
+                birth_number: *birth,
+                other: brain.area(MEM2),
+                links: MemoryLinkRange::Incoming(0..5),
+            };
+            match ask(&mut brain, query.into()) {
+                ConnectomeEditResultantEnum::QueryMemoryLinks(answer) => assert!(matches!(answer.0, MemoryAnswer::Found(None))),
+                _ => panic!("the engine answered with something else"),
+            }
         }
         for (_, birth, _) in &alive {
             let mut wanted: Vec<_> = rows.iter().filter(|row| row.3 == *birth).map(|row| (row.1, row.4)).collect();

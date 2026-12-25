@@ -321,7 +321,7 @@ fn what_it_cant_run_is_refused_by_name() {
     let learned = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: memory_index,
         destination_index: area(2),
-        properties: what_it_learns(true),
+        properties: SMV2VPlasticQuantEnum::Float32(what_it_learns(true)),
         delay: SynapticDelay::SHORTEST,
         most_links: None,
         links_refused: 0,

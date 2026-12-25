@@ -3,7 +3,7 @@
 
 use crate::parallel_burst_engines::rayon_engine::learned_links::LearnedNotes;
 use crate::modulator_dynamics::ModulatedStrength;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore};
 use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
 use connectome_basis::synapse_models::plasticity::PlasticityWindow;
@@ -71,10 +71,10 @@ pub(super) struct Candidate {
 
 /// What the step of a burst decided for a mapping. Phase 5b works it out and phases 5c and 5d read it
 #[derive(Clone, Copy)]
-pub(super) struct LearnedBurst {
+pub(super) struct LearnedBurst<W: QuantizedDecimalUnwrappedTrait> {
     pub(super) internal: SMV2VPlasticDataAxonBundleInternal,
     pub(super) window: PlasticityWindow,
-    pub(super) step_up: f32,
+    pub(super) step_up: W,
     pub(super) needs_reward: bool,
     pub(super) transmission: ModulatedStrength,
     /// Rule 22a: any neuron of an ordinary destination fired in the window. Always false for a memory destination
@@ -101,8 +101,8 @@ pub(super) struct PieceScratch {
 
 /// One piece of a learned mapping
 #[derive(Debug, Clone)]
-pub(super) struct LearnedPiece<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> {
-    pub(super) links: Vec<LearnedLink<N, S, f32>>,
+pub(super) struct LearnedPiece<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> {
+    pub(super) links: Vec<LearnedLink<N, S, W>>,
     pub(super) first_free: S,
     /// One per source slot up to the highest that has had a link here. Grown when a link is made
     pub(super) sources: Vec<LearnedLinkSource<S>>,
@@ -116,11 +116,11 @@ pub(super) struct LearnedPiece<N: QuantizedUnsignedIntegerTrait, S: QuantizedUns
     pub(super) give_at: u64,
 }
 
-impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> LearnedPiece<N, S> {
+impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> LearnedPiece<N, S, W> {
     pub(super) fn new(source_slots: usize, destination_slots: usize) -> Self {
         Self {
             links: Vec::new(),
-            first_free: LearnedLink::<N, S, f32>::NO_NEXT,
+            first_free: LearnedLink::<N, S, W>::NO_NEXT,
             sources: Vec::new(),
             has_links: vec![0; source_slots.div_ceil(64)],
             links_in_use: 0,
@@ -136,7 +136,7 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> Learned
         self.sources.clear();
         self.has_links.clear();
         self.has_links.resize(source_slots.div_ceil(64), 0);
-        self.first_free = LearnedLink::<N, S, f32>::NO_NEXT;
+        self.first_free = LearnedLink::<N, S, W>::NO_NEXT;
         LearnedLinkStore::new(&mut self.links, &mut self.first_free, &mut self.sources).link_new_links(0);
         self.links_in_use = 0;
         self.notes = LearnedNotes::new(source_slots, destination_slots);
@@ -147,7 +147,7 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait> Learned
     /// What the piece holds in bytes
     pub(super) fn bytes_held(&self) -> usize {
         core::mem::size_of::<Self>()
-            + self.links.len() * core::mem::size_of::<LearnedLink<N, S, f32>>()
+            + self.links.len() * core::mem::size_of::<LearnedLink<N, S, W>>()
             + self.sources.len() * core::mem::size_of::<LearnedLinkSource<S>>()
             + self.has_links.len() * core::mem::size_of::<u64>()
             + self.notes.bytes_held()

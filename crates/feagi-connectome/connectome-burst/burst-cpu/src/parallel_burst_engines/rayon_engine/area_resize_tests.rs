@@ -6,6 +6,7 @@ use super::area_removal_tests::{
 };
 use super::combined_tests::{connect_data, learns};
 use super::plastic_synapses_tests::{add_cortical_area, all_to_all, plastic_mapping_data, Area, Engine, Fiq, PlasticMapping};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
@@ -74,7 +75,7 @@ impl Brain {
             .map(|mapping| ConnectomeReshapeStepLearnedMappingAdd {
                 source_index: mapping.source,
                 destination_index: mapping.destination,
-                properties: mapping.properties.clone(),
+                properties: SMV2VPlasticQuantEnum::Float32(mapping.properties.clone()),
                 delay: mapping.delay,
                 most_links: NonZeroU32::new(mapping.most_links),
                 links_refused: mapping.links_refused,

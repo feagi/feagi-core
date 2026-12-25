@@ -13,7 +13,9 @@ use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError};
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepLearnedMappingSettingsReplace};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
+};
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -57,7 +59,7 @@ fn replace(brain: &mut Brain, from: usize, to: usize, properties: Properties, de
     let step = ConnectomeReshapeStepLearnedMappingSettingsReplace {
         source_index,
         destination_index,
-        properties,
+        properties: SMV2VPlasticQuantEnum::Float32(properties),
         delay,
     };
     send(brain, step.into())

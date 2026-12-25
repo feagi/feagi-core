@@ -3,6 +3,7 @@
 use crate::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayPool;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
 use crate::parallel_burst_engines::rayon_engine::learned_pieces::LearnedPiece;
 use crate::parallel_burst_engines::rayon_engine::memory::{MemoryNeuronData, RayonMemoryArea, RayonMemoryModel, RayonMemoryReplay};
 use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditStep};
@@ -10,16 +11,18 @@ use burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
     ConnectomeEditResultantQueryMemories, ConnectomeEditResultantQueryMemory, ConnectomeEditResultantQueryMemoryLinks,
     ConnectomeEditResultantQueryMemoryNeurons, MemoriesInSlots, MemoryAnswer, MemoryLink, MemoryLinkEnd, MemoryLinkRange, MemoryLinksInRange,
-    MemoryNeuronsInRange, MemoryPatternNeuron, MemoryReport, MEMORIES_REPLY_CAPACITY, MEMORY_LINKS_REPLY_CAPACITY, MEMORY_NEURONS_REPLY_CAPACITY,
+    MemoryLinksQuantEnum, MemoryNeuronsInRange, MemoryPatternNeuron, MemoryReport, MEMORIES_REPLY_CAPACITY, MEMORY_LINKS_REPLY_CAPACITY,
+    MEMORY_NEURONS_REPLY_CAPACITY,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDefinition;
 use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkStore, LearnedLinkVisit};
 use core::ops::Range;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -232,7 +235,7 @@ fn neurons_of<FIQ: FeagiIndexQuantization>(
     edit: &ConnectomeEditQueryMemoryNeurons<FIQ>,
     slot: u32,
     places: &Range<u32>,
-) -> Option<MemoryNeuronsInRange> {
+) -> Option<MemoryNeuronsInRange<FIQ::NeuronIndexCountQuant>> {
     let (memory, sources) = data.memory_areas.find_with_sources_mut(edit.area)?;
     let newest = memory.window.len().saturating_sub(1);
     let RayonMemoryReplay {
@@ -245,7 +248,10 @@ fn neurons_of<FIQ: FeagiIndexQuantization>(
     let place = twins
         .iter()
         .position(|twin| sources[memory.inputs[twin.input].source].cortical_index == edit.source)?;
-    let mut found = MemoryNeuronsInRange::default();
+    let mut found = MemoryNeuronsInRange {
+        places: 0,
+        neurons: heapless::Vec::new(),
+    };
     let slot = FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(slot as usize);
     ReplayPool::<FIQ>::new(blocks, first_free, first_of_slot).for_each_stored(slot, |burst, source, neuron| {
         if usize::from(source) != place {
@@ -255,7 +261,7 @@ fn neurons_of<FIQ: FeagiIndexQuantization>(
             // Has room for a whole range
             let _ = found.neurons.push(MemoryPatternNeuron {
                 bursts_before_last: newest.saturating_sub(usize::from(burst)) as u16,
-                neuron: neuron.quant_to_usize() as u32,
+                neuron,
             });
         }
         found.places += 1;
@@ -271,15 +277,31 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
         edit: ConnectomeEditQueryMemoryLinks<FIQ>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<<ConnectomeEditQueryMemoryLinks<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        let slot = |data: &RayonConnectome<FIQ>| with_memory(data, edit.area, edit.birth_number);
+        let (area, birth_number, other) = (edit.area, edit.birth_number, edit.other);
         let answer = match &edit.links {
             MemoryLinkRange::Outgoing(places) => {
                 let places = places_in(places, MEMORY_LINKS_REPLY_CAPACITY)?;
-                answer_for(slot(data), |slot| Ok(outgoing_links(data, &edit, slot, &places)))
+                answer_for(with_memory(data, area, birth_number), |slot| {
+                    let Some(mapping) = data.learned_mappings.find_mut(area, other) else {
+                        return Ok(None);
+                    };
+                    let links = outgoing_links(mapping, slot, birth_number, &places);
+                    Ok(Some(MemoryLinksQuantEnum::Float32(with_other_ends(data, other, links))))
+                })
             }
             MemoryLinkRange::Incoming(slots) => {
                 let slots = slots_in(slots, MEMORY_LINKS_REPLY_CAPACITY)?;
-                answer_for(slot(data), |slot| incoming_links(data, &edit, slot, slots))
+                answer_for(with_memory(data, area, birth_number), |slot| {
+                    let places = slots_used(data, other);
+                    let sources = (slots.start..slots.end.min(places))
+                        .filter_map(|source| Some((source, birth_in_slot(data, other, source)?)))
+                        .collect::<heapless::Vec<_, MEMORY_LINKS_REPLY_CAPACITY>>();
+                    let Some(mapping) = data.learned_mappings.find_mut(other, area) else {
+                        return Ok(None);
+                    };
+                    let links = incoming_links(mapping, slot, birth_number, &sources)?;
+                    Ok(Some(MemoryLinksQuantEnum::Float32(MemoryLinksInRange { places, links })))
+                })
             }
         };
         Ok(ConnectomeEditResultantQueryMemoryLinks(match answer {
@@ -291,31 +313,46 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
     }
 }
 
-/// The links from a memory in a range of places: piece by piece, and in the order they were made in a piece. The bursts free those to a
-/// memory that is gone. One that is still there, for whatever reason, is left out, as its slot may hold another memory
-fn outgoing_links<FIQ: FeagiIndexQuantization>(
-    data: &mut RayonConnectome<FIQ>,
-    edit: &ConnectomeEditQueryMemoryLinks<FIQ>,
+/// Links from a memory: how many it has, and those in a range of places as destination, its birth number and weight
+struct OutgoingLinks<N, W> {
+    places: u32,
+    links: heapless::Vec<(N, u32, W), MEMORY_LINKS_REPLY_CAPACITY>,
+}
+
+/// The links from a memory in a range of places: piece by piece, and in the order they were made in a piece
+fn outgoing_links<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition>(
+    mapping: &mut RayonLearnedMapping<FIQ, SM>,
     slot: u32,
+    birth_number: u32,
     places: &Range<u32>,
-) -> MemoryLinksInRange {
-    let mut found: heapless::Vec<(u32, u32, f32), MEMORY_LINKS_REPLY_CAPACITY> = heapless::Vec::new();
-    let mut place = 0;
-    if let Some(mapping) = data.learned_mappings.find_mut(edit.area, edit.other) {
-        for piece in &mut mapping.pieces {
-            for_each_link(piece, slot, edit.birth_number, |destination, birth, weight| {
-                if places.contains(&place) {
-                    // Has room for a whole range
-                    let _ = found.push((destination, birth, weight));
-                }
-                place += 1;
-            });
-        }
+) -> OutgoingLinks<FIQ::NeuronIndexCountQuant, SM::Weight> {
+    let mut found = OutgoingLinks {
+        places: 0,
+        links: heapless::Vec::new(),
+    };
+    for piece in &mut mapping.pieces {
+        for_each_link(piece, slot, birth_number, |destination, birth, weight| {
+            if places.contains(&found.places) {
+                // Has room for a whole range
+                let _ = found.links.push((destination, birth, weight));
+            }
+            found.places += 1;
+        });
     }
-    let is_memory_area = data.memory_areas.find(edit.other).is_some();
-    let links = found.into_iter().filter_map(|(destination, birth, weight)| {
+    found
+}
+
+/// Says what is at the other end of links from a memory. The bursts free those to a memory that is gone. One that is still there, for
+/// whatever reason, is left out, as its slot may hold another memory
+fn with_other_ends<FIQ: FeagiIndexQuantization, W: QuantizedDecimalUnwrappedTrait>(
+    data: &RayonConnectome<FIQ>,
+    other: Area<FIQ>,
+    found: OutgoingLinks<FIQ::NeuronIndexCountQuant, W>,
+) -> MemoryLinksInRange<FIQ::NeuronIndexCountQuant, W> {
+    let is_memory_area = data.memory_areas.find(other).is_some();
+    let links = found.links.into_iter().filter_map(|(destination, birth, weight)| {
         let other_end = if is_memory_area {
-            birth_in_slot(data, edit.other, destination).filter(|held| *held == birth)?;
+            birth_in_slot(data, other, destination.quant_to_u32_unchecked()).filter(|held| *held == birth)?;
             MemoryLinkEnd::Memory(birth)
         } else {
             MemoryLinkEnd::Neuron(destination)
@@ -323,37 +360,29 @@ fn outgoing_links<FIQ: FeagiIndexQuantization>(
         Some(MemoryLink { other_end, weight })
     });
     MemoryLinksInRange {
-        places: place,
+        places: found.places,
         links: links.collect(),
     }
 }
 
-/// The links to a memory from those in a range of slots of the other area. They are listed by source, so this walks the links of those
-/// memories, in the one piece that holds the links to this slot. An error if they are more than the slots, which can't be
-fn incoming_links<FIQ: FeagiIndexQuantization>(
-    data: &mut RayonConnectome<FIQ>,
-    edit: &ConnectomeEditQueryMemoryLinks<FIQ>,
+/// The links to the memory in `slot` from some memories of the other area, given as slot and birth number. They are listed by source, so
+/// this walks the links of those memories, in the one piece that holds the links to this slot. An error if they are more than the memories,
+/// which can't be
+#[allow(clippy::type_complexity)]
+fn incoming_links<FIQ: FeagiIndexQuantization, SM: SMV2VPlasticDefinition>(
+    mapping: &mut RayonLearnedMapping<FIQ, SM>,
     slot: u32,
-    slots: Range<u32>,
-) -> Result<MemoryLinksInRange, ConnectomeEditError<FIQ>> {
-    let mut found = MemoryLinksInRange::default();
-    if data.learned_mappings.find_mut(edit.other, edit.area).is_none() {
-        return Ok(found);
-    }
-    found.places = slots_used(data, edit.other);
+    birth_number: u32,
+    sources: &[(u32, u32)],
+) -> Result<heapless::Vec<MemoryLink<FIQ::NeuronIndexCountQuant, SM::Weight>, MEMORY_LINKS_REPLY_CAPACITY>, ConnectomeEditError<FIQ>> {
+    let piece = &mut mapping.pieces[mapping.map.piece_of(slot as usize)];
+    let mut found = heapless::Vec::new();
     let mut has_room = true;
-    for source in slots.start..slots.end.min(found.places) {
-        let Some(source_birth) = birth_in_slot(data, edit.other, source) else {
-            continue;
-        };
-        let Some(mapping) = data.learned_mappings.find_mut(edit.other, edit.area) else {
-            break;
-        };
-        let piece = &mut mapping.pieces[mapping.map.piece_of(slot as usize)];
-        for_each_link(piece, source, source_birth, |destination, birth, weight| {
-            if destination == slot && birth == edit.birth_number {
-                let other_end = MemoryLinkEnd::Memory(source_birth);
-                has_room &= found.links.push(MemoryLink { other_end, weight }).is_ok();
+    for (source, source_birth) in sources {
+        for_each_link(piece, *source, *source_birth, |destination, birth, weight| {
+            if destination.quant_to_u32_unchecked() == slot && birth == birth_number {
+                let other_end = MemoryLinkEnd::Memory(*source_birth);
+                has_room &= found.push(MemoryLink { other_end, weight }).is_ok();
             }
         });
     }
@@ -366,18 +395,18 @@ fn incoming_links<FIQ: FeagiIndexQuantization>(
 
 /// The links of a memory in one piece, as destination, its birth number and weight. None if they are still those of the memory that was in
 /// the slot before
-fn for_each_link<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait>(
-    piece: &mut LearnedPiece<N, S>,
+fn for_each_link<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait>(
+    piece: &mut LearnedPiece<N, S, W>,
     slot: u32,
     birth_number: u32,
-    mut on_link: impl FnMut(u32, u32, f32),
+    mut on_link: impl FnMut(N, u32, W),
 ) {
     let mut store = LearnedLinkStore::new(&mut piece.links, &mut piece.first_free, &mut piece.sources);
     if store.source(slot).is_none_or(|source| source.birth() != birth_number) {
         return;
     }
     store.visit(slot, |link| {
-        on_link(link.destination.quant_to_u32_unchecked(), link.destination_birth, link.learning.weight);
+        on_link(link.destination, link.destination_birth, link.learning.weight);
         LearnedLinkVisit::Keep
     });
 }

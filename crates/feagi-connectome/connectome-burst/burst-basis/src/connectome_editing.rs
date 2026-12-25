@@ -141,8 +141,8 @@ create_step_and_result_enums! {
     QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
     QueryMemories: ConnectomeEditQueryMemories<FIQ> => ConnectomeEditResultantQueryMemories,
     QueryMemory: ConnectomeEditQueryMemory<FIQ> => ConnectomeEditResultantQueryMemory,
-    QueryMemoryNeurons: ConnectomeEditQueryMemoryNeurons<FIQ> => ConnectomeEditResultantQueryMemoryNeurons,
-    QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks,
+    QueryMemoryNeurons: ConnectomeEditQueryMemoryNeurons<FIQ> => ConnectomeEditResultantQueryMemoryNeurons<FIQ>,
+    QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks<FIQ>,
     LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
     ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
 }

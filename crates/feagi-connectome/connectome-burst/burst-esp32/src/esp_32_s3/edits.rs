@@ -233,7 +233,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
         &mut self,
         _edit: ConnectomeEditQueryMemoryNeurons<FIQ>,
         _data: &mut S3Connectome<FIQ>,
-    ) -> Result<ConnectomeEditResultantQueryMemoryNeurons, ConnectomeEditError<FIQ>> {
+    ) -> Result<ConnectomeEditResultantQueryMemoryNeurons<FIQ>, ConnectomeEditError<FIQ>> {
         Ok(ConnectomeEditResultantQueryMemoryNeurons(MemoryAnswer::NotMemoryArea))
     }
 }
@@ -243,7 +243,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
         &mut self,
         _edit: ConnectomeEditQueryMemoryLinks<FIQ>,
         _data: &mut S3Connectome<FIQ>,
-    ) -> Result<ConnectomeEditResultantQueryMemoryLinks, ConnectomeEditError<FIQ>> {
+    ) -> Result<ConnectomeEditResultantQueryMemoryLinks<FIQ>, ConnectomeEditError<FIQ>> {
         Ok(ConnectomeEditResultantQueryMemoryLinks(MemoryAnswer::NotMemoryArea))
     }
 }

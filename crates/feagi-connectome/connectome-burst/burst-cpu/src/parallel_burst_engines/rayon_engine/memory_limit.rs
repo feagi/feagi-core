@@ -14,6 +14,7 @@ use burst_basis::connectome_reshaping::{
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::BURSTS_PER_WORD as WORD_BURSTS;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -237,7 +238,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                     ));
                 // Not a memory area, as those have no size to change
                 for mapping in data.learned_mappings.mappings.iter().filter(|mapping| mapping.destination == room.area) {
-                    needed = needed.bytes(RayonLearnedMapping::<FIQ>::bytes_always(
+                    needed = needed.bytes(RayonLearnedMapping::<FIQ, SMV2VPlasticFloat32Definition>::bytes_always(
                         mapping.source_slots,
                         0,
                         neurons,
