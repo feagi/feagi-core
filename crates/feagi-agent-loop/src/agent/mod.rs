@@ -332,7 +332,9 @@ impl FeagiAgent {
     }
 
     /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
-    /// refuses more than its burst rate
+    /// refuses more than its burst rate.
+    /// A body that can move keeps [`Self::allow_motion`] with 5 a second or more on a brain of 10 bursts a second or
+    /// more. On a slower brain only a frame after every burst keeps it
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.state.link.set_motor_rate(motor_rate_hz);
     }

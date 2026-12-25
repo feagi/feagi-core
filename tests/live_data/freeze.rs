@@ -198,6 +198,17 @@ fn an_edit_does_not_stop_a_body() {
 }
 
 /// Motor values that come seldom, and a program that looks seldom: neither stops a body by itself, nor hides a freeze
+/// The lowest rates that the doc of `set_motor_rate` names
+#[test]
+fn a_body_keeps_moving_at_the_lowest_motor_rate_on_the_slowest_brain_for_it() {
+    let brain = Brain::start_with_genome(body_genome(10.0));
+    let mut agent = body_agent(brain.zenoh);
+    agent.set_motor_rate(Some(5.0));
+    move_steadily(&mut agent, STEADY * 3);
+    agent.disconnect();
+    brain.stop();
+}
+
 #[test]
 fn a_low_motor_rate_and_a_slow_program_still_stop_in_time() {
     let brain = Brain::start_with_genome(body_genome(30.0));
