@@ -45,8 +45,9 @@ impl UnitState {
         }
     }
 
-    /// Takes over what fired in a burst. An area that isn't in the frame was silent
-    pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>) {
+    /// Takes over what fired in a burst. An area that isn't in the frame was silent. `changed` adds up over the bursts
+    /// of one frame, from `is_first` on
+    pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>, is_first: bool) {
         let read_voxels = |areas: &mut Vec<MotorArea>| {
             for area in areas {
                 area.voxels.clear();
@@ -65,7 +66,9 @@ impl UnitState {
                 ..
             } => {
                 read_voxels(areas);
-                changed.fill(false);
+                if is_first {
+                    changed.fill(false);
+                }
                 for (area, motor) in areas.iter().zip(motors) {
                     motor
                         .layout
@@ -75,12 +78,17 @@ impl UnitState {
             }
             Self::Grids { areas, motors, changed, .. } => {
                 read_voxels(areas);
+                // A grid is only cleared before its new values while its flag is not set
+                let before = (!is_first).then(|| changed.clone());
                 changed.fill(false);
                 for (area, motor) in areas.iter().zip(motors) {
                     motor
                         .layout
                         .decode(area.voxels.iter(), &mut motor.values, changed)
                         .expect("the buffers were made for this layout");
+                }
+                for (flag, was) in changed.iter_mut().zip(before.into_iter().flatten()) {
+                    *flag |= was;
                 }
             }
             Self::Servo {
@@ -91,7 +99,9 @@ impl UnitState {
                 scratch,
             } => {
                 read_voxels(areas);
-                changed.fill(false);
+                if is_first {
+                    changed.fill(false);
+                }
                 let voxels = |area: usize| areas.get(area).map_or(&[][..], |area| &area.voxels).iter();
                 layout
                     .decode(voxels(0), voxels(1), voxels(2), scratch, states, changed)

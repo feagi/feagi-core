@@ -52,8 +52,9 @@ pub enum LostReason {
 
 /// What a brain frame or time alone led to
 pub enum LoopEvent<'a> {
-    /// A burst ran. Its areas are for the caller to read, and to give to the gate. Those that can move are only there
-    /// while the brain may move the body
+    /// A burst ran. Its areas are for the caller to read, and to give to the gate: age by age in the order of
+    /// [`FrameAreas::ages`], as they also have what fired in bursts whose frames didn't come. Those that can move are only
+    /// there while the brain may move the body
     Burst(BurstReport, FrameAreas<'a>),
     /// No bursts run. Given once
     Paused,
@@ -87,6 +88,10 @@ struct Link {
     /// Of the newest frame
     brain_time_ms: u32,
     last_burst: Option<u32>,
+    /// The newest burst whose motor values came. Nothing that fired in it or before is applied again
+    motor_burst: Option<u32>,
+    /// After a connect or a pause only what fires in a frame's own burst is applied
+    new_only: bool,
     burst_period_us: u32,
     /// The brain stood still on its own since the last burst
     was_busy: bool,
@@ -207,6 +212,8 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             told: Told::Running,
             brain_time_ms,
             last_burst: None,
+            motor_burst: None,
+            new_only: true,
             resend_due: false,
             answered_up_to: None,
         });
@@ -265,10 +272,21 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                     motion.refused_old();
                 }
                 link.told = Told::Running;
+                // A late or double frame: its values were given before, or newer ones were
+                if link.motor_burst.is_some_and(|got| !is_newer(header.burst, got)) {
+                    return None;
+                }
+                let new_only = core::mem::take(&mut link.new_only) | motion.take_allowed_anew();
+                // Repeats of the bursts after the newest whose values came
+                let oldest = match link.motor_burst.replace(header.burst) {
+                    Some(got) if !new_only => u8::try_from(header.burst.wrapping_sub(got) - 1).unwrap_or(u8::MAX),
+                    _ => 0,
+                };
                 // Areas that didn't fire are not in a frame
                 let death_number = link.death_number;
                 let is_dead = areas.clone().any(|area| Some(area.number) == death_number);
                 let areas = if motion.may_move(now) { areas } else { areas.without(link.movable) };
+                let areas = areas.up_to_age(oldest);
                 let report = BurstReport {
                     burst: header.burst,
                     newest_sensor_frame: header.sensor_note.used(),
@@ -284,6 +302,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             // Nothing to say: the brain goes on by itself, and is silent if it doesn't
             BrainState::Busy => {
                 link.was_busy = true;
+                link.new_only = true;
                 if let SensorNote::Received(received) = header.sensor_note {
                     motion.received(received, proof_limit(header.microseconds_between_bursts), None, now);
                 }
@@ -292,6 +311,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             BrainState::Paused | BrainState::Unknown => {
                 // Somebody stopped the brain: that ends the permission at once
                 motion.block();
+                link.new_only = true;
                 let told = core::mem::replace(&mut link.told, Told::Paused);
                 self.gate.end_moves();
                 (told != Told::Paused).then_some(LoopEvent::Paused)
@@ -353,7 +373,8 @@ fn proof_limit(microseconds_between_bursts: u32) -> Duration {
     age.min(silence_of(microseconds_between_bursts))
 }
 
-fn silence_of(microseconds_between_bursts: u32) -> Duration {
+/// How long without a burst until a connection counts as silent, and a body has to stop
+pub fn silence_of(microseconds_between_bursts: u32) -> Duration {
     if microseconds_between_bursts <= SLOW_BRAIN_US {
         SILENCE
     } else {

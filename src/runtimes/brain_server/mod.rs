@@ -7,6 +7,8 @@ pub mod designer_brain_server;
 #[cfg(feature = "std")]
 mod health;
 #[cfg(feature = "std")]
+mod motor_repeats;
+#[cfg(feature = "std")]
 pub mod old_formats;
 #[cfg(feature = "std")]
 pub mod peripheral_worker;

@@ -537,3 +537,32 @@ fn after_a_pause_of_its_own_the_brain_says_what_arrived_until_it_used_or_refused
     pause(&mut registry);
     assert_eq!(note(&registry), SensorNote::Used(u32::MAX));
 }
+
+/// What a reader that knows nothing of repeats gets, such as the Trainer, is the frame's own burst
+#[test]
+fn a_brain_frame_gives_only_its_own_burst_unless_asked_for_the_earlier_ones() {
+    let header = BrainHeader {
+        state: BrainState::Running,
+        session: 1,
+        burst: 9,
+        sensor_note: SensorNote::Nothing,
+        refused: None,
+        microseconds_between_bursts: 10_000,
+        has_motor_values: true,
+        time_ms: 0,
+    };
+    let mut buffer = [0; 256];
+    let mut writer = FrameWriter::new_brain(&mut buffer, header).unwrap();
+    for (number, age) in [(0, 200), (0, 2), (1, 2), (1, 0)] {
+        writer.start_repeated_area(number, age).unwrap();
+        writer.write_voxel(u32::from(age), 1.0).unwrap();
+    }
+    let length = writer.finish().len();
+    let (_, areas) = read_brain_frame(&buffer[..length]).unwrap();
+    assert_eq!(areas.clone().map(|area| (area.number, area.age)).collect::<Vec<_>>(), [(1, 0)]);
+    assert_eq!(areas.ages().collect::<Vec<_>>(), [0]);
+    let all = areas.up_to_age(u8::MAX);
+    assert_eq!(all.ages().collect::<Vec<_>>(), [200, 2, 0]);
+    assert_eq!(all.clone().of_age(2).map(|area| area.number).collect::<Vec<_>>(), [0, 1]);
+    assert_eq!(all.up_to_age(199).count(), 3);
+}

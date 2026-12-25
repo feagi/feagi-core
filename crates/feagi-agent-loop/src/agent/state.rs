@@ -142,12 +142,16 @@ impl AgentState {
             LoopEvent::Burst(report, areas) => {
                 // What can move gets nothing of the brain while it may not
                 let is_read = |(_, unit): &(usize, &mut UnitState)| may_move || !unit.is_movable();
-                self.units
-                    .iter_mut()
-                    .enumerate()
-                    .filter(is_read)
-                    .for_each(|(_, unit)| unit.read_burst(areas.clone()));
-                self.pass_gate();
+                // Burst by burst, so that every command passes the gate in the order it fired in
+                for (pass, age) in areas.ages().enumerate() {
+                    let of_burst = areas.clone().of_age(age);
+                    self.units
+                        .iter_mut()
+                        .enumerate()
+                        .filter(is_read)
+                        .for_each(|(_, unit)| unit.read_burst(of_burst.clone(), pass == 0));
+                    self.pass_gate();
+                }
                 AgentEvent::Burst(report)
             }
             LoopEvent::Paused => AgentEvent::Paused,
@@ -241,8 +245,14 @@ impl Confirmation {
 
 #[cfg(test)]
 mod tests {
+    use super::super::motors::gate_slots;
     use super::super::LostReason;
     use super::*;
+    use crate::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
+    use crate::keys::sensor_key;
+    use crate::registration::{AcceptedRegistration, RegisteredArea};
+    use feagi_interop::node::feagi_node_id::FeagiNodeID;
+    use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, Unit};
 
     fn burst(newest_sensor_frame: Option<u32>) -> AgentEvent {
         AgentEvent::Burst(BurstReport {
@@ -280,5 +290,203 @@ mod tests {
             confirmation.take(AgentEvent::Lost(LostReason::Silence)),
             ControlFlow::Break(Outcome::Lost(LostReason::Silence))
         );
+    }
+
+    /// Area 0 is a rotary motor, areas 1 to 3 are those of a servo
+    const ROTARY: u16 = 0;
+    const SERVO: u16 = 1;
+
+    /// An agent with these, connected, that the brain may move. Its motor values came up to the burst before `burst`
+    struct Moving {
+        state: AgentState,
+        sizes: Vec<[u32; 3]>,
+        now: Instant,
+        /// The data frame the brain says it used
+        used: u32,
+    }
+
+    impl Moving {
+        fn new(burst: u32) -> Self {
+            let requests = [MotorUnit::RotaryMotor, MotorUnit::PositionalServo]
+                .map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
+            let areas: Vec<RegisteredArea> = requests
+                .iter()
+                .enumerate()
+                .flat_map(|(unit, request)| {
+                    let checked = request.check().expect("a unit");
+                    checked.areas(0).enumerate().map(move |(area, new)| RegisteredArea {
+                        unit: unit as u8,
+                        area: area as u8,
+                        size: new.size(),
+                    })
+                })
+                .collect();
+            let units: Vec<UnitState> = requests
+                .iter()
+                .enumerate()
+                .map(|(unit, request)| UnitState::new(unit as u8, request).expect("a motor"))
+                .collect();
+            let (slots, motor_slots) = gate_slots(&units);
+            let now = Instant::now();
+            let mut state = AgentState::new(units, MotorGate::new(slots), motor_slots, 1024, now);
+            let registration = AcceptedRegistration {
+                session: core::num::NonZeroU32::MIN,
+                time_ms: 0,
+                areas: areas.iter().copied().collect(),
+                stimulated_areas: Default::default(),
+                has_death_signal: false,
+                created: Default::default(),
+            };
+            let node = FeagiNodeID::new_random();
+            state.registered(Registered { sensor_key: sensor_key(node, node), registration }, now);
+            let mut moving = Self {
+                state,
+                sizes: areas.iter().map(|area| area.size).collect(),
+                now,
+                used: 1,
+            };
+            moving.state.motion.sent(1, moving.state.time(now));
+            moving.frame(burst.wrapping_sub(2), true, &[]);
+            assert!(moving.allow());
+            // The first after allowing takes its own burst only
+            moving.frame(burst.wrapping_sub(1), true, &[]);
+            moving
+        }
+
+        fn allow(&mut self) -> bool {
+            let now = self.state.time(self.now);
+            self.state.motion.allow(now)
+        }
+
+        fn frame(&mut self, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, bool)]) -> Option<AgentEvent> {
+            self.send(BrainState::Running, burst, has_motor_values, fired)
+        }
+
+        /// `fired`: area, age, column, and if its value is the highest or else the lowest
+        fn send(&mut self, state: BrainState, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, bool)]) -> Option<AgentEvent> {
+            let header = BrainHeader {
+                state,
+                session: 1,
+                burst,
+                sensor_note: SensorNote::Used(self.used),
+                refused: None,
+                microseconds_between_bursts: 10_000,
+                has_motor_values,
+                time_ms: 0,
+            };
+            let mut buffer = [0; 1024];
+            let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
+            for (area, age, x, is_high) in fired {
+                let size = self.sizes[usize::from(*area)];
+                let z = if *is_high { 0 } else { size[2] - 1 };
+                writer.start_repeated_area(*area, *age).expect("room");
+                writer.write_voxel(place_of([*x, 0, z], size).expect("in the area"), 1.0).expect("room");
+            }
+            let length = writer.finish().len();
+            self.state.on_frame(&buffer[..length], self.now)
+        }
+
+        fn rotary(&self) -> (f32, bool) {
+            match &self.state.units[0] {
+                UnitState::Percentages { motors, changed, .. } => (motors[0].values[0], changed[0]),
+                _ => panic!("a rotary motor"),
+            }
+        }
+
+        /// Where the gate moves the servo from 0.5, a second later
+        fn servo_moves_to(&mut self) -> f32 {
+            let now = self.state.time(self.now + Duration::from_secs(1));
+            self.state.link.gate.read(0, now).expect("a position")
+        }
+    }
+
+    /// Bad Wi-Fi: the large frames get lost and the short ones arrive. They must not move the agent's floor
+    #[test]
+    fn a_repeat_gives_what_fired_in_a_lost_frame_once() {
+        let mut agent = Moving::new(100);
+        agent.frame(100, true, &[(ROTARY, 0, 0, true)]);
+        assert_eq!(agent.rotary(), (1.0, true));
+        for burst in 103..106 {
+            assert!(agent.frame(burst, false, &[]).is_none());
+        }
+        agent.frame(106, true, &[(ROTARY, 3, 0, false)]);
+        assert_eq!(agent.rotary(), (-1.0, true), "what fired at burst 103, and its flag");
+        // Of that burst or before: it was applied, or newer values were
+        agent.frame(107, true, &[(ROTARY, 1, 0, true)]);
+        assert_eq!(agent.rotary(), (-1.0, false));
+        // Late and double frames
+        for burst in [107, 105] {
+            assert!(agent.frame(burst, true, &[(ROTARY, 0, 0, true)]).is_none());
+            assert_eq!(agent.rotary().0, -1.0);
+        }
+    }
+
+    #[test]
+    fn earlier_bursts_pass_the_gate_oldest_first() {
+        let mut agent = Moving::new(100);
+        agent.state.link.gate.set_start_position(0, 0.5).unwrap();
+        // The newest is first in the frame
+        agent.frame(102, true, &[(SERVO, 0, 0, false), (SERVO, 2, 0, true)]);
+        assert!(agent.servo_moves_to() < 0.5);
+    }
+
+    #[test]
+    fn after_a_pause_a_busy_brain_or_allowing_again_only_the_frames_own_burst_counts() {
+        let older = [(ROTARY, 2, 0, true)];
+        let mut agent = Moving::new(100);
+        agent.send(BrainState::Busy, 100, false, &[]);
+        agent.frame(103, true, &older);
+        assert_eq!(agent.rotary().0, 0.0, "after Busy");
+
+        agent.send(BrainState::Paused, 104, false, &[]);
+        agent.frame(108, true, &older);
+        assert!(agent.allow());
+        agent.frame(112, true, &older);
+        assert_eq!(agent.rotary().0, 0.0, "after a pause and allowing again");
+        agent.frame(116, true, &older);
+        assert_eq!(agent.rotary().0, 1.0, "and then again");
+
+        // A permission that ran out, and is given again before the next frame
+        agent.now += Duration::from_secs(1);
+        agent.state.motion.sent(2, agent.state.time(agent.now));
+        agent.used = 2;
+        agent.state.motion.block();
+        agent.frame(117, true, &[]);
+        assert!(agent.allow());
+        agent.frame(121, true, &[(ROTARY, 2, 0, false)]);
+        assert_eq!(agent.rotary().0, 0.0);
+    }
+
+    #[test]
+    fn a_new_connection_takes_only_the_frames_own_burst() {
+        let mut agent = Moving::new(100);
+        // As if registered again, with the same session number
+        let now = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, now, &mut agent.state.motion);
+        agent.state.units.iter_mut().for_each(UnitState::forget_values);
+        agent.state.motion.sent(1, now);
+        agent.frame(200, true, &[(ROTARY, 2, 0, true)]);
+        assert!(agent.allow());
+        assert_eq!(agent.rotary().0, 0.0);
+    }
+
+    #[test]
+    fn ages_reach_over_the_wrap_of_the_bursts_and_up_to_255() {
+        // Values came up to the burst u32::MAX - 1
+        let mut agent = Moving::new(u32::MAX);
+        agent.frame(2, true, &[(ROTARY, 4, 0, true)]);
+        assert_eq!(agent.rotary().0, 0.0, "that burst was given");
+        let mut agent = Moving::new(u32::MAX);
+        agent.frame(2, true, &[(ROTARY, 3, 0, true)]);
+        assert_eq!(agent.rotary().0, 1.0, "the one after it");
+        // More than 255 bursts without a frame: every age there is counts
+        for gap in [256, 257, 1000] {
+            let mut agent = Moving::new(100);
+            agent.frame(99 + gap, true, &[(ROTARY, 255, 0, true)]);
+            assert_eq!(agent.rotary().0, 1.0, "{gap}");
+        }
+        let mut agent = Moving::new(100);
+        agent.frame(354, true, &[(ROTARY, 255, 0, true)]);
+        assert_eq!(agent.rotary().0, 0.0, "255 bursts ago is the burst that was given");
     }
 }
