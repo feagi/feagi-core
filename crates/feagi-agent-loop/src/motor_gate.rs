@@ -1,5 +1,6 @@
 //! Limits motor commands between a burst and a read: a speed limit, and a hold for a joint that is stuck. No
-//! clock, logging or heap: the caller passes the time since any fixed start and owns one [`Slot`] per servo
+//! clock, logging or heap: the caller passes the time since any fixed start and owns one [`Slot`] per servo and per
+//! axis of a pointer
 //!
 //! **Temporary.** This module, and the agent calls that use it, will be removed and replaced by pipeline stages.
 //! Add nothing here that a pipeline stage does
@@ -46,6 +47,9 @@ pub struct Slot {
     held_since: Option<Duration>,
     /// Where a stuck joint was found: given while it is held, so that the servo is not left pushing
     rest: Option<f32>,
+    /// A read gives nothing until a command came since [`MotorGate::end_moves`], a clear or a start position
+    waits_for_command: bool,
+    commanded: bool,
 }
 
 impl Slot {
@@ -60,7 +64,22 @@ impl Slot {
             changed_at: None,
             held_since: None,
             rest: None,
+            waits_for_command: false,
+            commanded: false,
         }
+    }
+
+    /// One that gives nothing until the brain commands it, also with a position
+    pub fn waiting_for_commands() -> Self {
+        Self {
+            waits_for_command: true,
+            ..Self::new()
+        }
+    }
+
+    /// No command to move on: it goes wherever the reports say
+    fn is_waiting(&self) -> bool {
+        self.waits_for_command && !self.commanded
     }
 
     fn limit(&self, max_move: f32) -> f32 {
@@ -78,6 +97,7 @@ impl Slot {
                 // Not kept while held: it would be old by the time a position is known
                 if self.position.is_some() {
                     (self.position, self.target) = (self.given, Some(value));
+                    self.commanded = true;
                 }
             }
             Command::Step(step) if step.is_finite() => {
@@ -85,6 +105,7 @@ impl Slot {
                     // The newest command counts
                     self.target = None;
                     self.position = Some((position + step).clamp(0.0, 1.0));
+                    self.commanded = true;
                 }
             }
             // No number, a target outside of the range, or a command the motor can't take: nothing moves on it
@@ -155,6 +176,10 @@ pub enum MotorGateError {
     NoSuchMotor,
     #[error("The position must be from 0 to 1, as a part of the joint's range. It is not an angle")]
     NotAPosition,
+    #[error("There is no pointer with this unit, channel and axis number")]
+    NoSuchPointerAxis,
+    #[error("The position of this pointer must be from {lowest} to 1 on each axis, as a part of its range. It is not a distance or an angle")]
+    NotAPointerPosition { lowest: i8 },
 }
 
 /// `from`, moved by at most `step` towards `goal`
@@ -207,6 +232,9 @@ where
     /// the position its joint was found at
     pub fn read(&mut self, slot: usize, now: Duration) -> Option<f32> {
         let slot = self.slots.as_mut().get_mut(slot)?;
+        if slot.is_waiting() {
+            return None;
+        }
         let limit = slot.limit(DEFAULT_MAX_MOVE);
         match slot.position {
             Some(position) => Some(slot.advance(position, limit, now)),
@@ -239,6 +267,8 @@ where
             if slot.held_since.is_none_or(|at| now.saturating_sub(at) >= HELD_FOR) {
                 slot.set_position(position);
             }
+        } else if slot.is_waiting() {
+            slot.set_position(position);
         } else if slot.is_stuck(position, now) {
             slot.hold(position, now);
         }
@@ -251,7 +281,9 @@ where
         if !is_position(position) {
             return Err(MotorGateError::NotAPosition);
         }
-        self.servo(slot)?.set_position(position);
+        let slot = self.servo(slot)?;
+        slot.set_position(position);
+        slot.commanded = false;
         Ok(())
     }
 
@@ -264,6 +296,11 @@ where
     pub fn end_moves(&mut self) {
         for slot in self.slots.as_mut() {
             slot.target = None;
+            if slot.waits_for_command {
+                slot.commanded = false;
+                // Steps that no read took are dropped
+                slot.position = slot.position.and(slot.given);
+            }
         }
     }
 
@@ -274,6 +311,7 @@ where
             *slot = Slot {
                 top_speed: slot.top_speed,
                 given_at: slot.given_at,
+                waits_for_command: slot.waits_for_command,
                 ..Slot::new()
             };
         }
@@ -327,6 +365,27 @@ mod tests {
             last = value(&mut gate, 0, at);
         }
         assert!(close(last, 0.54));
+    }
+
+    #[test]
+    fn a_waiting_slot_gives_nothing_before_a_command_and_moves_from_the_newest_report() {
+        let mut gate: Gate = MotorGate::new([Slot::waiting_for_commands()]);
+        gate.set_start_position(0, 0.2).unwrap();
+        assert_eq!(value(&mut gate, 0, 100), None);
+        // Moved by hand before the first command
+        gate.report_position(0, 0.5, ms(400)).unwrap();
+        gate.report_position(0, 0.7, ms(800)).unwrap();
+        assert_eq!(value(&mut gate, 0, 800), None);
+        gate.add(0, Command::Absolute(0.0));
+        assert!(close(value(&mut gate, 0, 900), 0.7 - READ));
+        // A pause, or a clear after a lost link: nothing until the next command
+        gate.end_moves();
+        assert_eq!(value(&mut gate, 0, 1000), None);
+        gate.add(0, Command::Step(0.002));
+        assert!(close(value(&mut gate, 0, 1100), 0.702 - READ));
+        gate.clear();
+        gate.report_position(0, 0.5, ms(1200)).unwrap();
+        assert_eq!(value(&mut gate, 0, 1200), None);
     }
 
     #[test]

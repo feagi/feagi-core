@@ -266,7 +266,8 @@ mod tests {
     use crate::keys::sensor_key;
     use crate::registration::{AcceptedRegistration, RegisteredArea};
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
-    use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, Unit};
+    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
+    use crate::motor_gate::MotorGateError;
 
     fn burst(newest_sensor_frame: Option<u32>) -> AgentEvent {
         AgentEvent::Burst(BurstReport {
@@ -321,8 +322,13 @@ mod tests {
 
     impl Moving {
         fn new(burst: u32) -> Self {
-            let requests = [MotorUnit::RotaryMotor, MotorUnit::PositionalServo]
-                .map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
+            Self::with(
+                &[MotorUnit::RotaryMotor, MotorUnit::PositionalServo].map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor))),
+                burst,
+            )
+        }
+
+        fn with(requests: &[CorticalUnitSpawnRequest], burst: u32) -> Self {
             let areas: Vec<RegisteredArea> = requests
                 .iter()
                 .enumerate()
@@ -379,6 +385,15 @@ mod tests {
 
         /// `fired`: area, age, column, and if its value is the highest or else the lowest
         fn send(&mut self, state: BrainState, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, bool)]) -> Option<AgentEvent> {
+            let fired: Vec<(u16, u8, u32, u32)> = fired
+                .iter()
+                .map(|(area, age, x, is_high)| (*area, *age, *x, if *is_high { 0 } else { self.sizes[usize::from(*area)][2] - 1 }))
+                .collect();
+            self.send_voxels(state, burst, has_motor_values, &fired)
+        }
+
+        /// `fired`: area, age, column and depth
+        fn send_voxels(&mut self, state: BrainState, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, u32)]) -> Option<AgentEvent> {
             let header = BrainHeader {
                 state,
                 session: 1,
@@ -391,11 +406,14 @@ mod tests {
             };
             let mut buffer = [0; 1024];
             let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
-            for (area, age, x, is_high) in fired {
+            let mut last_area = None;
+            for (area, age, x, z) in fired {
                 let size = self.sizes[usize::from(*area)];
-                let z = if *is_high { 0 } else { size[2] - 1 };
-                writer.start_repeated_area(*area, *age).expect("room");
-                writer.write_voxel(place_of([*x, 0, z], size).expect("in the area"), 1.0).expect("room");
+                if last_area != Some((*area, *age)) {
+                    writer.start_repeated_area(*area, *age).expect("room");
+                    last_area = Some((*area, *age));
+                }
+                writer.write_voxel(place_of([*x, 0, *z], size).expect("in the area"), 1.0).expect("room");
             }
             let length = writer.finish().len();
             self.state.on_frame(&buffer[..length], self.now)
@@ -413,6 +431,129 @@ mod tests {
             let now = self.state.time(self.now + Duration::from_secs(1));
             self.state.link.gate.read(0, now).expect("a position")
         }
+    }
+
+    /// Units 0 and 1: a spatial and an angular pointer that name places. 2 and 3: the same that push. Each has one area
+    const PUSHED: [usize; 2] = [2, 3];
+    const LOWEST: [f32; 2] = [0.0, -1.0];
+
+    fn pointers() -> Moving {
+        let kinds = [MotorUnit::SpatialPointer, MotorUnit::AngularPointer];
+        let named = kinds.map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
+        let pushed = named.map(|request| request.with_frames(Frames::Incremental));
+        Moving::with(&[named[0], named[1], pushed[0], pushed[1]], 100)
+    }
+
+    impl Moving {
+        /// The brain's next burst 50 ms later, with what fired in it, by area, column and depth
+        fn tick(&mut self, fired: &[(u16, u32, u32)]) {
+            self.now += Duration::from_millis(50);
+            self.used += 1;
+            self.state.motion.sent(self.used, self.state.time(self.now));
+            let fired: Vec<_> = fired.iter().map(|(area, x, z)| (*area, 0, *x, *z)).collect();
+            self.send_voxels(BrainState::Running, 300 + self.used, true, &fired);
+        }
+
+        fn axes(&mut self, unit: usize) -> [Option<f32>; 3] {
+            [0, 1, 2].map(|axis| self.state.read_pointer(unit, 0, axis, self.now))
+        }
+
+        fn report(&mut self, unit: usize, position: f32) {
+            for axis in 0..3 {
+                self.state.report_pointer_position(unit, 0, axis, position, self.now).expect("an axis");
+            }
+        }
+    }
+
+    fn close(values: [Option<f32>; 3], expected: [f32; 3]) -> bool {
+        values.iter().zip(expected).all(|(value, expected)| value.is_some_and(|value| (value - expected).abs() < 1e-5))
+    }
+
+    /// Spatial places are 0 to 1 and angles -1 to 1, from depth 0 down, as the pointer coder reads them
+    #[test]
+    fn a_pointer_waits_for_a_command_and_moves_from_the_reported_position_to_the_decoded_one() {
+        let mut agent = pointers();
+        for (unit, lowest) in LOWEST.into_iter().enumerate() {
+            let last = agent.sizes[unit][2] - 1;
+            let fourth = 4.0 / last as f32;
+            agent.report(unit, 0.0);
+            agent.tick(&[]);
+            assert_eq!(agent.axes(unit), [None; 3], "a position, but no command");
+            // Moved by hand before the first command
+            agent.report(unit, 0.5);
+            agent.tick(&[(unit as u16, 0, 0), (unit as u16, 1, last), (unit as u16, 2, 4)]);
+            // One read's move of a range: 0.10 in a quarter second
+            let step = (1.0 - lowest) / 60.0;
+            let expected = [1.0, lowest, 1.0 - fourth * (1.0 - lowest)];
+            let first = expected.map(|end: f32| 0.5 + step.copysign(end - 0.5));
+            assert!(close(agent.axes(unit), first), "from the newest report");
+            let mut before = agent.axes(unit);
+            for _ in 0..150 {
+                agent.tick(&[]);
+                let now = agent.axes(unit);
+                for (now, before) in now.iter().zip(before) {
+                    assert!((now.unwrap() - before.unwrap()).abs() <= (1.0 - lowest) / 60.0 + 1e-5);
+                }
+                before = now;
+            }
+            assert!(close(before, expected), "{before:?}, not {expected:?}");
+        }
+        assert_eq!(agent.state.read_pointer(0, 1, 0, agent.now), None, "no such channel");
+        assert_eq!(agent.state.read_pointer(0, 0, 3, agent.now), None, "no such axis");
+        assert_eq!(
+            agent.state.report_pointer_position(0, 0, 0, -0.5, agent.now),
+            Err(MotorGateError::NotAPointerPosition { lowest: 0 })
+        );
+    }
+
+    #[test]
+    fn pushes_of_a_pointer_pass_the_gate() {
+        let mut agent = pointers();
+        for (unit, lowest) in PUSHED.into_iter().zip(LOWEST) {
+            let area = unit as u16;
+            // The first axis up and the second down. The third isn't pushed
+            let push = [(area, 0, 0), (area, 3, 0)];
+            agent.tick(&push);
+            assert_eq!(agent.axes(unit), [None; 3], "no position");
+            agent.report(unit, 0.5);
+            assert_eq!(agent.axes(unit), [None; 3], "a position, but no command");
+            agent.tick(&push);
+            let step = 0.002 * (1.0 - lowest);
+            let [first, second, third] = agent.axes(unit);
+            assert!((first.unwrap() - (0.5 + step)).abs() < 1e-5, "{first:?}");
+            assert!((second.unwrap() - (0.5 - step)).abs() < 1e-5, "{second:?}");
+            assert_eq!(third, None);
+        }
+    }
+
+    #[test]
+    fn a_pointer_waits_again_after_a_pause_and_after_a_lost_link() {
+        let mut agent = pointers();
+        let command = [(0, 0, 0), (0, 1, 0), (0, 2, 0)];
+        agent.report(0, 0.5);
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
+
+        agent.send(BrainState::Paused, 200, false, &[]);
+        assert_eq!(agent.axes(0), [None; 3]);
+        agent.used += 1;
+        agent.state.motion.sent(agent.used, agent.state.time(agent.now));
+        agent.frame(201, true, &[]);
+        assert!(agent.allow());
+        agent.report(0, 0.5);
+        agent.tick(&[]);
+        assert_eq!(agent.axes(0), [None; 3], "allowed again, but no new command");
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
+
+        // As if registered again after a lost link
+        let time = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, time, &mut agent.state.motion);
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.report(0, 0.5);
+        agent.tick(&[]);
+        assert_eq!(agent.axes(0), [None; 3]);
     }
 
     /// Bad Wi-Fi: the large frames get lost and the short ones arrive. They must not move the agent's floor

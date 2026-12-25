@@ -23,7 +23,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PointerLayout, PointerState, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -210,6 +210,20 @@ enum UnitState {
         changed: Vec<bool>,
         scratch: Vec<Column>,
     },
+    /// Three axes per channel, each with a slot of the gate
+    Pointer {
+        /// The low end of an axis: -1 for angles, else 0. The high end is 1
+        lowest: i8,
+        /// If the brain pushes the axes instead of naming a place
+        in_steps: bool,
+        areas: Vec<MotorArea>,
+        layout: PointerLayout,
+        states: Vec<PointerState>,
+        /// In the last burst
+        fired: Vec<bool>,
+        changed: Vec<bool>,
+        scratch: Vec<Column>,
+    },
 }
 
 impl UnitState {
@@ -306,16 +320,27 @@ impl UnitState {
                 changed: vec![false; channels],
                 scratch,
             }),
+            // One column per channel is a speed, not a place, which an agent can't read yet
+            (Unit::Motor(motor), UnitCoder::Pointer(layout)) if layout.scratch_columns() > channels => Ok(Self::Pointer {
+                lowest: if motor == MotorUnit::AngularPointer { -1 } else { 0 },
+                in_steps: checked.areas(0).any(|area| is_in_steps(area.unit_area().coding())),
+                areas: motor_areas(),
+                layout,
+                states: vec![PointerState::default(); channels],
+                fired: vec![false; channels],
+                changed: vec![false; channels],
+                scratch,
+            }),
             _ => Err(not_supported),
         }
     }
 
-    /// If it can move something, so that it needs the permission. Servos always do
+    /// If it can move something, so that it needs the permission. Servos and pointers always do
     fn is_movable(&self) -> bool {
         match self {
             Self::Sensor { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
-            Self::Servo { .. } => true,
+            Self::Servo { .. } | Self::Pointer { .. } => true,
         }
     }
 
@@ -323,7 +348,10 @@ impl UnitState {
         let area = usize::from(area);
         let slot = match self {
             Self::Sensor { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
-            Self::Percentages { areas, .. } | Self::Grids { areas, .. } | Self::Servo { areas, .. } => {
+            Self::Percentages { areas, .. }
+            | Self::Grids { areas, .. }
+            | Self::Servo { areas, .. }
+            | Self::Pointer { areas, .. } => {
                 areas.get_mut(area).map(|area| &mut area.number)
             }
         };
@@ -699,7 +727,7 @@ mod tests {
     use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
     use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
-    use feagi_io_units::{MotorUnit, SensorUnit};
+    use feagi_io_units::{MotorUnit, SensorUnit, Frames};
 
     #[test]
     fn a_death_in_a_burst_that_a_pause_covers_is_said_with_the_next() {
@@ -797,6 +825,16 @@ mod tests {
         assert!(matches!(agent.motor_shape(1, 0), Some(ValueShape::Servo { channels: 1 })));
         assert_eq!(agent.motor_shape(1, agent.area_count(1).unwrap()), None);
         assert_eq!(agent.sensor_shape(1, 0), None);
+    }
+
+    /// The pointer form with one column names a speed. It must not be read as a place
+    #[test]
+    fn a_pointer_is_taken_with_three_places_or_pushes_and_not_with_one_column() {
+        let pointer = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SpatialPointer));
+        assert!(UnitState::new(0, &pointer).is_ok());
+        assert!(UnitState::new(0, &pointer.with_frames(Frames::Incremental)).is_ok());
+        let narrow = pointer.with_channel_size(0, [1, 1, 10]).expect("an area");
+        assert!(matches!(UnitState::new(0, &narrow), Err(FeagiAgentError::NotSupportedYet { unit: 0 })));
     }
 
     /// The areas of a unit share one list of the channels that fired. With a second area, the silent one would pass

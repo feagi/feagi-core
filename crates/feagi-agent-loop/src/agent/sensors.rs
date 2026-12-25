@@ -21,6 +21,10 @@ pub enum ValueShape {
     Servo {
         channels: u16,
     },
+    /// Three axes per channel
+    Pointer {
+        channels: u16,
+    },
     /// A grid per channel of width, height and depth, its values X slowest, then Y, then Z
     Grid {
         channels: u16,
