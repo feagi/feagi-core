@@ -1,6 +1,15 @@
 //! The Death signal, and agents that want fewer brain frames than there are bursts
 
+use super::slow_genome_manager::Stand;
 use super::*;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
+use feagi_basis::quantization::quantizable::QuantizedElementBase;
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstLoopState, BurstOutputArea};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
 use feagi_genome::basis::cortical_area::CorticalSubType;
@@ -103,4 +112,64 @@ fn a_motor_rate_above_the_burst_rate_or_of_zero_is_refused() {
     }
     open(BURSTS_PER_SECOND).expect("the burst rate itself").close();
     stop_brain(brain);
+}
+
+/// A Death fires once, in a burst whose areas the agent doesn't get: left out by its motor rate, or held back after a
+/// standstill. The next frame with areas says it, once
+#[test]
+fn a_death_in_a_burst_without_areas_is_said_with_the_next_ones() {
+    const DEATH_IN_ENGINE: u32 = 1;
+    let stand = Stand::start(4);
+    let units = [count_motor()];
+    let address = stand.address;
+    let agent = std::thread::spawn(move || {
+        let asked = heapless::Vec::from_slice(&[count_motor()]).unwrap();
+        Connection::open_with_motor_rate(network(address), &id("slow"), &asked, &heapless::Vec::new(), Some(5.0)).expect("registered")
+    });
+    stand.answer_with_death(&units, 30.0, Some(DEATH_IN_ENGINE));
+    let link = agent.join().expect("the agent");
+    let death = link.registration().number_of_death_signal().expect("a Death signal");
+    std::thread::sleep(Duration::from_millis(100));
+
+    let mut burst = 0;
+    // Runs 12 bursts, 2 frames with areas at least. Says how many frames had the Death
+    let mut run = |dies_in: u32| {
+        let mut said = 0;
+        for step in 0..12 {
+            burst += 1;
+            {
+                let mut output = stand.burst_loop.output.try_send_ref().expect("room");
+                output.state = BurstLoopState::Running;
+                output.burst = burst;
+                output.time_between_bursts = Duration::from_secs(1) / 30;
+                output.areas.clear();
+                output.fired.clear();
+                output.charges.clear();
+                if step == dies_in {
+                    let layout = NeuronLayoutVoxel::<Fiq>::new_with_writer::<SpatialIndexerWriterIncrementing>(
+                        DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]),
+                    );
+                    let at = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0, 0, 0]);
+                    output.fired.push(layout.voxel_neuron_to_index(&at, QuantizedElementBase::QUANT_ZERO));
+                    output.areas.push(BurstOutputArea {
+                        area: EngineCorticalIndex::new(DEATH_IN_ENGINE),
+                        number_fired: 1,
+                        has_charges: false,
+                    });
+                }
+            }
+            std::thread::sleep(Duration::from_millis(30));
+            while let Some(dead) = link.read_next(|_, mut areas| areas.any(|area| area.number == death)).expect("open") {
+                said += u32::from(dead);
+            }
+        }
+        said
+    };
+    assert_eq!(run(u32::MAX), 0);
+    // Left out by the motor rate: bursts 2 to 6 of every 6 have no frame
+    assert_eq!(run(1), 1);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(run(0), 1, "held back after the standstill");
+    link.close();
+    stand.stop();
 }

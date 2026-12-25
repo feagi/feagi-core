@@ -12,7 +12,7 @@ use feagi_basis::parallelism::feagi_channel::base_channels::implementations::all
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
 use feagi_core::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, PeripheralWorker};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
+    FoundStimulatedArea, FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
@@ -87,6 +87,11 @@ impl Stand {
 
     /// Answers a registration with the areas of these units, one after the other in the engine
     pub(super) fn answer_with_areas(&self, units: &[CorticalUnitSpawnRequest], bursts_per_second: f64) {
+        self.answer_with_death(units, bursts_per_second, None);
+    }
+
+    /// The same, with a Death area of one voxel at this place in the engine
+    pub(super) fn answer_with_death(&self, units: &[CorticalUnitSpawnRequest], bursts_per_second: f64, death: Option<u32>) {
         let number = self.next_of_kind(UnitAreasQuestionKind::Find);
         let asked = units.iter().enumerate().flat_map(|(unit, request)| {
             request.clone().check().expect("a unit").areas(0).map(move |area| (unit, area))
@@ -111,7 +116,13 @@ impl Stand {
             kind: UnitAreasAnswerKind::Find,
             areas,
             stimulated_areas: Vec::new(),
-            death_signal: None,
+            death_signal: death.map(|engine_index| FoundStimulatedArea {
+                size: [1, 1, 1],
+                engine_index: EngineCorticalIndex::new(engine_index),
+                layout: NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
+                    DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]),
+                ),
+            }),
             bursts_per_second,
             refused: None,
             size_conflicts: Vec::new(),
