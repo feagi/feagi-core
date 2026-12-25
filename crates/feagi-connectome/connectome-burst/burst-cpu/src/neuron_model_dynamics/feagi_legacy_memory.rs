@@ -1,8 +1,9 @@
 use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryNeuronDynamics;
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::{ModulatedStrength, ModulatorList, ModulatorSignal};
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -161,5 +162,13 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFea
         }
         *processing_buffer = charge;
         true
+    }
+
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
+        _cortical_properties: &NM::CorticalDataProperties,
+    ) {
+        add_signals(potentials, signals);
     }
 }

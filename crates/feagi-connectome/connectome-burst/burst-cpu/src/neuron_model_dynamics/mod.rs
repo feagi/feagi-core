@@ -5,7 +5,9 @@ pub mod feagi_legacy;
 pub mod feagi_simple;
 pub mod feagi_legacy_memory;
 
+use burst_basis::neuron_io::NeuronSignal;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::{BurstDelta, BurstIndex};
 use crate::modulator_dynamics::ModulatorList;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
@@ -13,6 +15,16 @@ use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, NeuronRandom, PerNeuronUbiquitousFlags};
+
+/// Adds signals from outside to what the neurons of an area hold, in the order they came
+fn add_signals<FIQ: FeagiIndexQuantization, Q: QuantizedDecimalUnwrappedTrait>(
+    potentials: &mut [CorticalAreaNeuronPotential<Q>],
+    signals: &[NeuronSignal<FIQ>],
+) {
+    for signal in signals {
+        potentials[signal.neuron.quant_to_usize()] += CorticalAreaNeuronPotential::new(Q::from_quantization(signal.potential));
+    }
+}
 
 pub struct CPUParallelNeuronDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);
 
@@ -94,6 +106,13 @@ where
         _spike_train: SpikeTrain<'_>,
     ) {
     }
+
+    /// called per area with signals from outside, all for neurons it has. Adds to each potential what the neuron takes in of them
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
+        cortical_properties: &NM::CorticalDataProperties,
+    );
 
     /// If inputs that add up to less than nothing lower the charge of a neuron
     fn is_lowered_by_negative_input(_cortical_properties: &NM::CorticalDataProperties) -> bool {
