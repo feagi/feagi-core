@@ -3,6 +3,7 @@
 mod export;
 mod format;
 mod import;
+mod known_sizes;
 
 pub use format::LegacyRegistration;
 pub use import::{LegacyImport, LegacyLeftOut, LegacyRefusal, LegacyRefusedUnit, LegacyUnitAreas};

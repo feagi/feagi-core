@@ -189,7 +189,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent registration declares no configurables"),
         );
         #[allow(unused_mut)]
-        let mut rest_server_builder = StdRestServerBuilder::<RestGroup, OldFormats>::new(self.rest_server_socket);
+        let mut rest_server_builder = StdRestServerBuilder::<RestGroup>::new(self.rest_server_socket).with_forms(OldFormats::new(agent_question_requesters.0.clone()));
         rest_server_builder.web_page_access = self.rest_web_page_access;
         rest_server_builder.max_body_len = Some(REST_MAX_BODY_LEN);
         #[cfg(feature = "rest_open_api")]
