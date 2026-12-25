@@ -1,6 +1,7 @@
 //! Finds the cortical areas of sensor and motor units, and areas to stimulate, for whatever connects bodies to the brain. Not a request
 //! category, as the answer is only of use next to the burst engine
 
+use core::cell::Cell;
 use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::foundation::signal::CoreSignal;
@@ -87,6 +88,9 @@ pub enum UnitAreasAnswerKind {
     /// Not an answer to a question. `stimuli` go to the burst loop once. In this channel, so that they can't overtake
     /// `AreasChanged`, or it them
     Stimulate,
+    /// Not an answer to a question. A person or a program asked for the bursts to stand still, until `Released`
+    Held,
+    Released,
 }
 
 pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
@@ -291,6 +295,8 @@ pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, VisualizationStructureChangeCounter, UnitAreasError)>,
     /// One more that asks, and gets each answer in reply to its question
     asker: Option<FeagiResponderAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>>,
+    /// A hold or release that had no room yet
+    untold_hold: Cell<Option<bool>>,
 }
 
 /// Whether motor values are asked for more often than there are bursts
@@ -313,6 +319,7 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
             sensors: HashMap::new(),
             refused_for_memory: None,
             asker: None,
+            untold_hold: Cell::new(None),
         },
     )
 }
@@ -327,6 +334,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
 
     /// Answers the next question of each that asks, if there is one. Returns whether one was answered
     pub(crate) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
+        self.say_hold();
         let answered_asker = self.answer_asker(genome).await;
         let Ok(mut received) = self.questions.try_recv_ref() else { return answered_asker };
         // Taken out, as the channel must not be held while areas are made
@@ -487,6 +495,21 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         let mut answer = UnitAreasAnswer::new_for_recycler();
         answer.kind = UnitAreasAnswerKind::AreasChanged;
         self.answers.try_send(answer).is_ok()
+    }
+
+    /// Says that the bursts were asked to stand still, or to go on. Kept and said again until there is room
+    pub(crate) fn tell_held(&self, is_held: bool) {
+        self.untold_hold.set(Some(is_held));
+        self.say_hold();
+    }
+
+    fn say_hold(&self) {
+        let Some(is_held) = self.untold_hold.get() else { return };
+        let mut answer = UnitAreasAnswer::new_for_recycler();
+        answer.kind = if is_held { UnitAreasAnswerKind::Held } else { UnitAreasAnswerKind::Released };
+        if self.answers.try_send(answer).is_ok() {
+            self.untold_hold.set(None);
+        }
     }
 
     /// Passes on what is stimulated by hand. False if there is no room, and nothing was passed on

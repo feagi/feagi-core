@@ -1,12 +1,13 @@
 //! One connection of an agent to a brain, from finding it to the end of the link. What to do when it ends is up to
 //! [`crate::agent`]
 
-use crate::frames::{read_brain_frame, BrainHeader, FrameAreas};
+use crate::frames::{read_brain_frame, BrainHeader, BrainState, FrameAreas};
 use crate::keys::{motor_key_of_any_brain, registration_key, sensor_key, Key};
 use crate::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, FeagiAgentIdentifier, RegistrationRefusal, StimulatedAreas,
     MAX_REGISTRATION_BYTES, MAX_UNITS_OF_AGENT,
 };
+use core::cell::Cell;
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
@@ -26,7 +27,7 @@ const DISCOVERY_CAPACITY: usize = 64;
 const REPLY_CAPACITY: usize = 4;
 
 /// How many brain frames can wait to be read. Newer ones are dropped when it is full
-const BRAIN_FRAME_CAPACITY: usize = 64;
+pub(crate) const BRAIN_FRAME_CAPACITY: usize = 64;
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -152,6 +153,18 @@ impl Node {
 pub struct Connection {
     node: Node,
     registered: Registered,
+    brain_time_ms: Cell<u32>,
+}
+
+impl Connection {
+    fn new(node: Node, registered: Registered) -> Self {
+        let brain_time_ms = Cell::new(registered.registration.time_ms);
+        Self {
+            node,
+            registered,
+            brain_time_ms,
+        }
+    }
 }
 
 impl Connection {
@@ -176,13 +189,18 @@ impl Connection {
         block_on_thread(async {
             let mut node = Node::open(zenoh_config).await?;
             match node.register(agent_id.into(), units, stimulated_areas, motor_rate_hz).await {
-                Ok(registered) => Ok(Self { node, registered }),
+                Ok(registered) => Ok(Self::new(node, registered)),
                 Err(error) => {
                     node.disconnect_async().await;
                     Err(error)
                 }
             }
         })
+    }
+
+    /// The brain's time in the newest frame that was read. What a sensor frame echoes for a value taken now
+    pub fn brain_time_ms(&self) -> u32 {
+        self.brain_time_ms.get()
     }
 
     pub fn registration(&self) -> &AcceptedRegistration {
@@ -194,7 +212,8 @@ impl Connection {
         self.node.send(&self.registered.sensor_key, frame);
     }
 
-    /// Reads the next brain frame of this registration, if one is there. Others are left out
+    /// Reads the next brain frame of this registration, if one is there. Others are left out, and so are those that only
+    /// say that the brain is there
     pub fn read_next<Output>(&self, read: impl FnOnce(BrainHeader, FrameAreas<'_>) -> Output) -> Result<Option<Output>, Closed> {
         loop {
             let sample = match FeagiChannelReceiver::try_recv_ref(&self.node.brain_frames) {
@@ -204,7 +223,13 @@ impl Connection {
             };
             let Some(sample) = &sample.0 else { continue };
             match read_brain_frame(&sample.payload) {
-                Ok((header, areas)) if header.session == self.registered.registration.session.get() => return Ok(Some(read(header, areas))),
+                Ok((header, areas)) if header.session == self.registered.registration.session.get() => {
+                    self.brain_time_ms.set(header.time_ms);
+                    if !header.has_motor_values && matches!(header.state, BrainState::Running | BrainState::Paused) {
+                        continue;
+                    }
+                    return Ok(Some(read(header, areas)));
+                }
                 _ => continue,
             }
         }

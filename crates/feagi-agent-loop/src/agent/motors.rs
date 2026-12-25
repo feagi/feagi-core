@@ -1,10 +1,11 @@
 //! The motor side of [`FeagiAgent`]: decoding what fired and reading the values
 
-use super::state::AgentLoop;
+use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
 use feagi_io_units::{GridLayout, PercentageLayout, ServoState, Voxel};
+use std::time::Instant;
 
 pub(super) struct MotorArea {
     pub(super) size: [u32; 3],
@@ -72,7 +73,7 @@ impl UnitState {
                         .expect("the buffers were made for this layout");
                 }
             }
-            Self::Grids { areas, motors, changed } => {
+            Self::Grids { areas, motors, changed, .. } => {
                 read_voxels(areas);
                 changed.fill(false);
                 for (area, motor) in areas.iter().zip(motors) {
@@ -123,11 +124,17 @@ impl FeagiAgent {
         })
     }
 
+    /// A unit that may give something: not one that can move something while the brain may not move the body
+    fn open_unit(&self, unit: usize) -> Option<&UnitState> {
+        let found = self.state.units.get(unit)?;
+        (!found.is_movable() || self.may_move()).then_some(found)
+    }
+
     /// The values of all channels of an area, if the unit is a motor other than a servo and doesn't move in steps.
     /// An agent can't read a motor that moves in steps yet.
     /// While the link is down they stay those of the last burst, until a new connection
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
-        match self.state.units.get(unit)? {
+        match self.open_unit(unit)? {
             UnitState::Percentages { motors, in_steps: false, .. } => Some(&motors.get(area)?.values),
             UnitState::Grids { motors, .. } => Some(&motors.get(area)?.values),
             _ => None,
@@ -140,26 +147,27 @@ impl FeagiAgent {
     /// it is held as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times
     /// a second. None as well while the link is down: the position has to be given again
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
+        self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
-        self.state.gate.read(slot, self.state.started.elapsed())
+        self.state.link.gate.read(slot, self.state.time(Instant::now()))
     }
 
     /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]
     pub fn report_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
-        self.state.gate.report_position(slot, position, self.state.started.elapsed())
+        self.state.link.gate.report_position(slot, position, self.state.time(Instant::now()))
     }
 
     /// See [`crate::motor_gate::MotorGate::set_start_position`]: a wrong position makes the servo jump
     pub fn set_start_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
-        self.state.gate.set_start_position(slot, position)
+        self.state.link.gate.set_start_position(slot, position)
     }
 
     /// The servo's top speed as a fraction of its range per second, which sets how far one read may move it. None takes it back
     pub fn set_top_speed(&mut self, unit: usize, channel: u16, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
-        self.state.gate.set_top_speed(slot, per_second)
+        self.state.link.gate.set_top_speed(slot, per_second)
     }
 
     fn servo_slot(&self, unit: usize, channel: u16) -> Option<usize> {
@@ -174,7 +182,7 @@ impl FeagiAgent {
     /// Which channels of a motor got something in the last burst. While the link is down it stays that of the last
     /// burst, until a new connection
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
-        match self.state.units.get(unit)? {
+        match self.open_unit(unit)? {
             UnitState::Percentages { changed, .. } | UnitState::Grids { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
             UnitState::Sensor { .. } => None,
         }
@@ -183,7 +191,7 @@ impl FeagiAgent {
     //endregion
 }
 
-impl AgentLoop {
+impl AgentState {
     /// Gives the gate what the burst just decoded
     pub(super) fn pass_gate(&mut self) {
         for (unit, areas) in self.units.iter().zip(&self.motor_slots) {
@@ -192,9 +200,9 @@ impl AgentLoop {
                     let Some(first) = areas.first() else { continue };
                     for (channel, state) in states.iter().enumerate() {
                         if state.absolute_fired() {
-                            self.gate.add(first + channel, Command::Absolute(state.target()));
+                            self.link.gate.add(first + channel, Command::Absolute(state.target()));
                         } else if state.incremental_fired() {
-                            self.gate.add(first + channel, Command::Step(state.step()));
+                            self.link.gate.add(first + channel, Command::Step(state.step()));
                         }
                     }
                 }

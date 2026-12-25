@@ -21,7 +21,7 @@ const PATH: &str = "/v1/agent/manual_stimulation";
 /// More than a click takes until the servo hears of it, so that a second fire would be seen too
 const BURSTS_AFTER_CALL: u32 = 12;
 
-fn call(address: SocketAddr, path: &str, body: &Value) -> (u16, Value) {
+pub(super) fn call(address: SocketAddr, path: &str, body: &Value) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).expect("the server accepts connections");
     let body = if body.is_null() { String::new() } else { body.to_string() };
     write!(

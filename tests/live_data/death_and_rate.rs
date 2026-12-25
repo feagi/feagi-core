@@ -54,6 +54,7 @@ fn only_an_agent_with_a_motor_hears_that_the_brain_died() {
     let header = SensorHeader {
         session: sensing.registration().session.get(),
         sequence: 1,
+        echo_ms: super::time_now(&sensing),
     };
     let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
     writer.start_area(area).unwrap();

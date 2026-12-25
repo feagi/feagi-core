@@ -133,6 +133,7 @@ fn an_agent_writes_and_reads_grids() {
     });
     assert_eq!((agent.sensor_shape(0, 0), agent.motor_shape(1, 0)), (shape, shape));
     assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected));
+    allowed_burst(&mut agent);
 
     let mut expected = vec![0.0; 2 * VALUES_PER_CHANNEL];
     for (place, value) in [(0, 0.2), (1, 0.4), (2, 0.6), (7, 0.8), (23, 1.0), (VALUES_PER_CHANNEL + 5, 0.5)] {

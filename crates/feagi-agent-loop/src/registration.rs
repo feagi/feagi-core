@@ -4,11 +4,13 @@ use crate::frames::{areas_bytes, FRAME_VERSION};
 use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 pub use feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
-use feagi_io_units::{AreaName, CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
+use feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_UNITS_OF_AGENT: usize = 32;
 pub const MAX_AREAS_OF_AGENT: usize = 96;
+/// A set of areas of an agent holds all of them
+const _: () = assert!(MAX_AREAS_OF_AGENT <= crate::frames::AreaSet::NUMBERS as usize);
 
 /// How many areas an agent can stimulate besides the ones of its units
 pub const MAX_STIMULATED_AREAS_OF_AGENT: usize = 16;
@@ -149,6 +151,8 @@ pub struct RegisteredArea {
 pub struct AcceptedRegistration {
     /// In every frame of this registration
     pub session: NonZeroU32,
+    /// The brain's time, as in its frames, so that sensor frames have a time to echo before the first one came
+    pub time_ms: u32,
     pub areas: heapless::Vec<RegisteredArea, MAX_AREAS_OF_AGENT>,
     /// The sizes of the stimulated areas, in the order of the request. In the frames their numbers go on after `areas`
     pub stimulated_areas: heapless::Vec<[u32; 3], MAX_STIMULATED_AREAS_OF_AGENT>,
@@ -159,16 +163,6 @@ pub struct AcceptedRegistration {
 }
 
 impl AcceptedRegistration {
-    /// The names of the areas the brain made, from the table of units. `units` are those of the request
-    pub fn created_area_names<'a>(&'a self, units: &'a [CorticalUnitSpawnRequest]) -> impl Iterator<Item = AreaName> + 'a {
-        self.created.iter().filter_map(|(place, _)| {
-            let registered = self.areas.get(usize::from(*place))?;
-            let checked = units.get(usize::from(registered.unit))?.check().ok()?;
-            let new = checked.areas(0).find(|new| new.unit_area().area() == registered.area);
-            new.map(|new| new.name())
-        })
-    }
-
     /// The number in the frames of the Death area, if the agent is told about it. It comes after the stimulated areas
     pub fn number_of_death_signal(&self) -> Option<u16> {
         let number = || u16::try_from(self.areas.len() + self.stimulated_areas.len()).ok();

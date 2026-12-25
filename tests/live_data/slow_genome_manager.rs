@@ -2,12 +2,17 @@
 //! come late or never
 
 use super::*;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
 use feagi_core::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, PeripheralWorker};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
+    FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
@@ -78,6 +83,42 @@ impl Stand {
         let question = self.next_question();
         assert_eq!(question.kind, kind);
         question.number
+    }
+
+    /// Answers a registration with the areas of these units, one after the other in the engine
+    pub(super) fn answer_with_areas(&self, units: &[CorticalUnitSpawnRequest], bursts_per_second: f64) {
+        let number = self.next_of_kind(UnitAreasQuestionKind::Find);
+        let asked = units.iter().enumerate().flat_map(|(unit, request)| {
+            request.clone().check().expect("a unit").areas(0).map(move |area| (unit, area))
+        });
+        let areas = asked
+            .enumerate()
+            .map(|(index, (unit, area))| {
+                let [x, y, z] = area.size().map(|side| side as usize);
+                FoundUnitArea {
+                    unit: unit as u8,
+                    unit_area: area.unit_area(),
+                    size: area.size(),
+                    engine_index: EngineCorticalIndex::new(index as u32),
+                    layout: NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
+                        DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([x, y, z, 1]),
+                    ),
+                }
+            })
+            .collect();
+        let answer = UnitAreasAnswer {
+            number,
+            kind: UnitAreasAnswerKind::Find,
+            areas,
+            stimulated_areas: Vec::new(),
+            death_signal: None,
+            bursts_per_second,
+            refused: None,
+            size_conflicts: Vec::new(),
+            created: Vec::new(),
+            stimuli: Stimuli::default(),
+        };
+        FeagiChannelTransmitter::try_send(&self.answers, answer).ok().expect("room");
     }
 
     pub(super) fn stop(mut self) {
@@ -243,4 +284,112 @@ fn a_dropped_attempt_leaves_nothing_behind() {
     assert!(matches!(event, AgentEvent::Connected), "{event:?}");
     assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), asked[2]);
     stand.stop();
+}
+
+/// The burst loop throws input away while it pauses, and says that it paused only after 100 ms. So after a shorter pause
+/// the next input counts the thrown one as used
+#[test]
+#[ignore = "A short pause loses input but reports it as used"]
+fn a_value_thrown_away_in_a_short_pause_is_not_reported_as_used() {
+    let mut stand = Stand::start(4);
+    let (address, units) = (stand.address, [CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity))]);
+    let (pause, paused) = std::sync::mpsc::channel();
+    let asked = units.clone();
+    let agent = std::thread::spawn(move || {
+        let link = connection(address, "short pause", &asked).expect("registered");
+        let first = sensor_frame(&link, 1, 0, 0);
+        pause.send(()).expect("a burst loop");
+        std::thread::sleep(Duration::from_millis(10));
+        link.send_sensor_frame(&first);
+        std::thread::sleep(Duration::from_millis(200));
+        link.send_sensor_frame(&sensor_frame(&link, 2, 0, 0));
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(500) {
+            link.read_next(|header, _| header.sensor_note.used()).expect("open");
+        }
+        link.close();
+    });
+    stand.answer_with_areas(&units, 30.0);
+    // A burst loop that pauses for 80 ms once
+    let (mut burst, mut newest_input, mut pause_until, mut next_burst) = (0, 0, None, Instant::now());
+    let (mut thrown, mut used) = (0, 0);
+    while !agent.is_finished() {
+        if paused.try_recv().is_ok() {
+            pause_until = Some(Instant::now() + Duration::from_millis(80));
+        }
+        let is_paused = pause_until.is_some_and(|until| Instant::now() < until);
+        while let Ok(input) = stand.burst_loop.input.try_recv_ref() {
+            if is_paused {
+                thrown += input.signals.len();
+            } else {
+                used += input.signals.len();
+                newest_input = input.number;
+            }
+        }
+        if !is_paused && Instant::now() >= next_burst {
+            next_burst = Instant::now() + Duration::from_millis(33);
+            burst += 1;
+            if let Ok(mut output) = stand.burst_loop.output.try_send_ref() {
+                output.state = BurstLoopState::Running;
+                output.burst = burst;
+                output.newest_input = newest_input;
+                output.time_between_bursts = Duration::from_millis(33);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    agent.join().expect("the agent");
+    stand.stop();
+    // Both values reached FEAGI, and the program hears that both were used
+    assert_eq!((thrown, used), (0, 2), "a value was thrown away and counted as used");
+}
+
+/// Which of ten bursts give motor values, when the burst loop stands still after the fifth for longer than data may be
+/// old. What was on its way to the motors then comes out after it
+fn motor_values_around_a_standstill(rate: u32) -> Vec<u32> {
+    let mut stand = Stand::start(4);
+    let (address, units) = (stand.address, [CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)), servo()]);
+    let asked = units.clone();
+    let agent = std::thread::spawn(move || {
+        let link = connection(address, "standstill", &asked).expect("registered");
+        let (mut bursts, start) = (Vec::new(), Instant::now());
+        while bursts.last().is_none_or(|burst| *burst < 10) && start.elapsed() < Duration::from_secs(30) {
+            // Only frames with motor values come out of this
+            match link.read_next(|header, _| header.burst).expect("open") {
+                Some(burst) => bursts.push(burst),
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        link.close();
+        bursts
+    });
+    stand.answer_with_areas(&units, f64::from(rate));
+    let period = Duration::from_secs(1) / rate;
+    let limit = Duration::from_millis(u64::from(feagi_agent_loop::frames::max_data_age_ms(period.as_micros() as u32)));
+    // The connection has to be up before the first burst
+    std::thread::sleep(Duration::from_millis(500));
+    let (mut burst, mut next_burst) = (0, Instant::now());
+    while !agent.is_finished() {
+        while stand.burst_loop.input.try_recv_ref().is_ok() {}
+        if Instant::now() >= next_burst && burst < 10 {
+            burst += 1;
+            next_burst += if burst == 5 { limit + Duration::from_millis(300) } else { period };
+            if let Ok(mut output) = stand.burst_loop.output.try_send_ref() {
+                output.state = BurstLoopState::Running;
+                output.burst = burst;
+                output.time_between_bursts = period;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let bursts = agent.join().expect("the agent");
+    stand.stop();
+    bursts
+}
+
+#[test]
+fn motor_values_wait_two_bursts_after_a_standstill_and_not_between_the_bursts_of_a_slow_brain() {
+    for rate in [30, 1] {
+        assert_eq!(motor_values_around_a_standstill(rate), [1, 2, 3, 4, 5, 8, 9, 10], "at {rate} Hz");
+    }
 }

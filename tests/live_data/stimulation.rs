@@ -105,9 +105,18 @@ impl StimulatedBrain {
 
 /// Sends one voxel to an area, by its number in the frames
 fn send(connection: &Connection, sequence: u32, area: u16, place: u32, strength: f32) {
+    send_at(connection, super::time_now(connection), sequence, area, place, strength);
+}
+
+/// With the echoed time given. [`send`] reads frames away to get a fresh one, which a test that counts every burst can't
+fn send_at(connection: &Connection, echo_ms: u32, sequence: u32, area: u16, place: u32, strength: f32) {
     let mut buffer = [0; 64];
     let session = connection.registration().session.get();
-    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session, sequence }).unwrap();
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader {
+        session,
+        sequence,
+        echo_ms,
+    }).unwrap();
     writer.start_area(area).unwrap();
     writer.write_voxel(place, strength).unwrap();
     connection.send_sensor_frame(writer.finish());
@@ -123,7 +132,7 @@ pub(super) fn next_seen(connection: &Connection) -> Seen {
             assert_eq!(header.refused, None);
             // Only the servo has motor areas, and nothing but its target is connected
             let fired = areas.next().map(|area| area.voxels().map(|(place, _)| place).collect());
-            (header.burst, header.newest_sensor_frame, fired.unwrap_or_default())
+            (header.burst, header.sensor_note.used(), fired.unwrap_or_default())
         });
         if let Some(seen) = seen.expect("the connection is open") {
             return seen;
@@ -193,7 +202,8 @@ fn a_sensor_can_be_stimulated_while_another_agent_feeds_it() {
     let stimulating = stimulating_connection(brain.address, "stimulates", &[], &[brain.sensor]).unwrap();
     let mut seen = Vec::new();
     for sequence in 1..=60 {
-        send(&feeding, sequence, 0, FED, 1.0);
+        // Read every round, so its newest time is fresh
+        send_at(&feeding, feeding.brain_time_ms(), sequence, 0, FED, 1.0);
         if sequence == 20 {
             send(&stimulating, 1, 0, STIMULATED, 1.0);
         }
@@ -302,7 +312,7 @@ fn stimulate_until_used(agent: &Connection, sequence: u32) {
         send(agent, sequence, 0, 0, 0.5);
         let sent_at = Instant::now();
         while sent_at.elapsed() < TIME_FOR_AN_ANSWER {
-            match agent.read_next(|header, _| header.newest_sensor_frame).expect("the connection is open") {
+            match agent.read_next(|header, _| header.sensor_note.used()).expect("the connection is open") {
                 Some(newest) if newest == Some(sequence) => return,
                 Some(_) => {}
                 None => std::thread::sleep(Duration::from_millis(1)),

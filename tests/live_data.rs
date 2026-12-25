@@ -16,6 +16,10 @@ mod area_locks;
 mod area_reset;
 #[path = "live_data/death_and_rate.rs"]
 mod death_and_rate;
+
+#[cfg(unix)]
+#[path = "live_data/freeze.rs"]
+mod freeze;
 #[path = "live_data/genome.rs"]
 mod genome;
 #[path = "live_data/manual_stimulation.rs"]
@@ -24,6 +28,8 @@ mod manual_stimulation;
 mod motor_limits;
 #[path = "live_data/motor_strengths.rs"]
 mod motor_strengths;
+#[path = "live_data/old_data.rs"]
+mod old_data;
 #[path = "live_data/old_motor_values.rs"]
 mod old_motor_values;
 #[path = "live_data/pictures.rs"]
@@ -54,7 +60,7 @@ use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_agent_loop::connection::{Connection, ConnectionError};
 use feagi_agent_loop::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
 use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
-use feagi_agent_loop::registry::is_newer;
+use feagi_agent_loop::frames::is_newer;
 use feagi_agent_loop::safe_stop::SafeStop;
 use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use std::collections::HashMap;
@@ -186,6 +192,16 @@ fn next_burst(agent: &mut FeagiAgent) -> BurstReport {
             other => assert!(start.elapsed() < LIMIT, "no burst, but {other:?}"),
         }
     }
+}
+
+/// For a body that can move: allows the brain to move it, and waits for the first burst it may
+fn allowed_burst(agent: &mut FeagiAgent) -> BurstReport {
+    let start = Instant::now();
+    while !agent.allow_motion() {
+        next_burst(agent);
+        assert!(start.elapsed() < LIMIT, "no motion allowed");
+    }
+    next_burst(agent)
 }
 
 fn motor_value(agent: &FeagiAgent, unit: usize) -> f32 {
@@ -566,6 +582,18 @@ fn a_value_is_confirmed_without_blocking() {
 
 //region Wrong messages
 
+/// The brain's time, newly heard. Reads all that waits
+fn time_now(connection: &Connection) -> u32 {
+    while connection.read_next(|_, _| ()).expect("connected").is_some() {}
+    let before = connection.brain_time_ms();
+    let start = Instant::now();
+    while connection.brain_time_ms() == before && start.elapsed() < Duration::from_secs(2) {
+        connection.read_next(|_, _| ()).expect("connected");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    connection.brain_time_ms()
+}
+
 fn sensor_frame(connection: &Connection, sequence: u32, area: u16, place: u32) -> Vec<u8> {
     let mut buffer = [0; 64];
     let mut writer = FrameWriter::new_sensor(
@@ -573,6 +601,7 @@ fn sensor_frame(connection: &Connection, sequence: u32, area: u16, place: u32) -
         SensorHeader {
             session: connection.registration().session.get(),
             sequence,
+            echo_ms: time_now(connection),
         },
     )
     .unwrap();
@@ -772,4 +801,12 @@ fn two_agents_get_the_same_motor_values() {
     sensing.disconnect();
     watching.disconnect();
     stop_brain(brain);
+}
+
+/// His agent's messages differ from ours, so neither brain side may get the other's
+#[test]
+fn the_two_registrations_have_addresses_of_their_own() {
+    let brain = feagi_interop::node::feagi_node_id::FeagiNodeID::from_id_bytes([1; 8]);
+    let ours = feagi_agent_loop::keys::registration_key(brain);
+    assert_ne!(ours.as_str(), feagi_pns::registration::registration_key(brain));
 }

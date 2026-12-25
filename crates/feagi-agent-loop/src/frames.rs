@@ -1,34 +1,83 @@
 //! The frames sensor and motor data travel in. All numbers are little endian, and nothing here needs a heap
 //!
 //! ```text
-//! sensor frame, agent to brain          brain frame, brain to agent, after every burst
+//! sensor frame, agent to brain          brain frame, brain to agent
 //!  0  u8   kind, 0xA1                    0  u8   kind, 0xB1
 //!  1  u8   version                       1  u8   version
 //!  2  u16  number of areas               2  u8   state
-//!  4  u32  session                       3  u8   why a sensor frame was refused, 0 if none was
+//!  4  u32  session                       3  u8   why a sensor frame was refused
 //!  8  u32  sequence number               4  u32  session
-//! 12       areas                         8  u32  burst
-//!                                       12  u32  newest sensor frame used, 0 if none was
+//! 12  u32  the brain's time, echoed      8  u32  burst
+//! 16       areas                        12  u32  sensor frame number: the newest used,
+//!                                                 or with flag 8 the newest that arrived
 //! area                                  16  u32  the refused sensor frame
 //!  0  u16  number, from registration    20  u32  microseconds between bursts
 //!  2  u8   encoding                     24  u16  number of areas
-//!  3  u8   0                            26  u16  0
-//!  4  u32  number of voxels             28       areas
-//!  8       voxels: u32 place, f32 strength
+//!  3  u8   0                            26  u8   flags: 1 = has the motor values of this burst,
+//!  4  u32  number of voxels                        2 = offset 12 holds a used number,
+//!  8       voxels: u32 place,                      4 = offsets 3 and 16 are set,
+//!          f32 strength                            8 = offset 12 holds an arrived number,
+//!                                                 never together with 2
+//!                                       27  u8   0
+//!                                       28  u32  the brain's time in milliseconds
+//!                                       32       areas
 //! ```
+//!
+//! The brain's time is its own monotonic clock and wraps around. A sensor frame echoes the time of the newest brain
+//! frame its oldest new value was set after, so the brain knows how old that value is without a shared clock. A brain
+//! frame without motor values only says that the brain is there, and what it refused for its age. Unused bytes are 0
+//! and not looked at
 //!
 //! The place of a voxel is `x + X * (y + Y * z)` in an area of `X * Y * Z` voxels
 
 use feagi_io_units::Voxel;
 
 /// Both sides must have the same. The first two bytes of a frame stay as they are in every version
-pub const FRAME_VERSION: u8 = 3;
+pub const FRAME_VERSION: u8 = 4;
+
+/// Sensor data older than this is refused, or older than [`max_data_age_ms`] says for a slow brain. Both sides must have
+/// the same, so another limit needs another version
+pub const MAX_DATA_AGE_MS: u32 = 400;
+
+/// A brain sends a frame to each agent at least this often
+pub const MAX_TIME_BETWEEN_BRAIN_FRAMES_MS: u32 = 100;
+
+/// Bursts after the brain's own pause in which brain frames still say what arrived, and in which the agent counts it
+pub const BURSTS_AFTER_PAUSE: u8 = 3;
+
+/// How old sensor data may be with this time between bursts: three bursts and the time between brain frames for a slow
+/// brain, [`MAX_DATA_AGE_MS`] otherwise. 0 for a time that isn't known yet
+pub const fn max_data_age_ms(microseconds_between_bursts: u32) -> u32 {
+    let slow = MAX_TIME_BETWEEN_BRAIN_FRAMES_MS.saturating_add((microseconds_between_bursts / 1000).saturating_mul(3));
+    if slow > MAX_DATA_AGE_MS {
+        slow
+    } else {
+        MAX_DATA_AGE_MS
+    }
+}
+
+/// If `then` is longer ago than data may be old. A time ahead of `now` counts as too old
+pub const fn is_too_old(now_ms: u32, then_ms: u32, microseconds_between_bursts: u32) -> bool {
+    now_ms.wrapping_sub(then_ms) > max_data_age_ms(microseconds_between_bursts)
+}
+
+/// If `number` comes after `than`. Both wrap around, so it is right as long as they are less than half a round apart
+pub fn is_newer(number: u32, than: u32) -> bool {
+    let ahead = number.wrapping_sub(than);
+    ahead != 0 && ahead < 1 << 31
+}
+
+const FLAG_MOTOR_VALUES: u8 = 1;
+const FLAG_USED: u8 = 2;
+const FLAG_REFUSED: u8 = 4;
+/// The sensor frame field holds what arrived, not what was used
+const FLAG_RECEIVED: u8 = 8;
 
 const KIND_SENSOR: u8 = 0xA1;
 const KIND_BRAIN: u8 = 0xB1;
 
-pub const SENSOR_HEADER_BYTES: usize = 12;
-pub const BRAIN_HEADER_BYTES: usize = 28;
+pub const SENSOR_HEADER_BYTES: usize = 16;
+pub const BRAIN_HEADER_BYTES: usize = 32;
 pub const AREA_HEADER_BYTES: usize = 8;
 pub const VOXEL_BYTES: usize = 8;
 
@@ -68,6 +117,8 @@ pub enum FrameError {
     BadStrength = 11,
     #[error("The data frame contains a motor area. Only the brain sends those")]
     WrongDirection = 12,
+    #[error("The data frame is too old")]
+    TooOld = 13,
     #[error("The data frame was refused for an unknown reason")]
     Unknown = 255,
 }
@@ -77,10 +128,9 @@ impl FrameError {
         self as u8
     }
 
-    /// None for 0, which means that nothing was refused
-    pub const fn from_code(code: u8) -> Option<Self> {
-        Some(match code {
-            0 => return None,
+    /// [`Self::Unknown`] for a code of a newer brain
+    pub const fn from_code(code: u8) -> Self {
+        match code {
             1 => Self::TooShort,
             2 => Self::TooLong,
             3 => Self::WrongKind,
@@ -93,8 +143,9 @@ impl FrameError {
             10 => Self::VoxelOutside,
             11 => Self::BadStrength,
             12 => Self::WrongDirection,
+            13 => Self::TooOld,
             _ => Self::Unknown,
-        })
+        }
     }
 }
 
@@ -111,6 +162,8 @@ pub enum BrainState {
     Stopping = 3,
     /// The areas of the brain were replaced. The last frame of this registration. The agent may register again at once
     AreasChanged = 4,
+    /// The brain stands still for a moment on its own, as for an edit. Nobody asked for it, and it goes on by itself
+    Busy = 5,
     /// Of a newer brain
     Unknown = 255,
 }
@@ -123,6 +176,7 @@ impl BrainState {
             2 => Self::Replaced,
             3 => Self::Stopping,
             4 => Self::AreasChanged,
+            5 => Self::Busy,
             _ => Self::Unknown,
         }
     }
@@ -133,6 +187,27 @@ pub struct SensorHeader {
     pub session: u32,
     /// From 1, and 1 more for every frame. Wraps around
     pub sequence: u32,
+    /// [`BrainHeader::time_ms`] as it was when the oldest new value of this frame was set
+    pub echo_ms: u32,
+}
+
+/// What a brain frame says of the agent's sensor frames
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensorNote {
+    Nothing,
+    /// The newest one that was used in this burst or before
+    Used(u32),
+    /// The newest one that arrived. Only during the brain's own pause and just after it, when nothing is used
+    Received(u32),
+}
+
+impl SensorNote {
+    pub const fn used(self) -> Option<u32> {
+        match self {
+            Self::Used(sequence) => Some(sequence),
+            Self::Nothing | Self::Received(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,11 +216,14 @@ pub struct BrainHeader {
     pub session: u32,
     /// Only tells bursts apart. Wraps around
     pub burst: u32,
-    /// The newest sensor frame that was used in this burst or before, if any was
-    pub newest_sensor_frame: Option<u32>,
+    pub sensor_note: SensorNote,
     /// The last sensor frame that was refused since the last brain frame
     pub refused: Option<(u32, FrameError)>,
     pub microseconds_between_bursts: u32,
+    /// Off for a frame that only says that the brain is there
+    pub has_motor_values: bool,
+    /// The brain's monotonic time. Wraps around
+    pub time_ms: u32,
 }
 
 //region Voxels
@@ -195,23 +273,37 @@ impl<'a> FrameWriter<'a> {
         writer.write(&[KIND_SENSOR, FRAME_VERSION, 0, 0])?;
         writer.write(&header.session.to_le_bytes())?;
         writer.write(&header.sequence.to_le_bytes())?;
+        writer.write(&header.echo_ms.to_le_bytes())?;
         Ok(writer)
     }
 
     pub fn new_brain(buffer: &'a mut [u8], header: BrainHeader) -> Result<Self, BufferFull> {
+        let mut flags = if header.has_motor_values { FLAG_MOTOR_VALUES } else { 0 };
+        let (note_flag, noted) = match header.sensor_note {
+            SensorNote::Nothing => (0, 0),
+            SensorNote::Used(sequence) => (FLAG_USED, sequence),
+            SensorNote::Received(sequence) => (FLAG_RECEIVED, sequence),
+        };
+        flags |= note_flag;
+        if header.refused.is_some() {
+            flags |= FLAG_REFUSED;
+        }
+        // Not looked at without their flag
         let (refused_sequence, refused) = header.refused.map_or((0, 0), |(sequence, error)| (sequence, error.code()));
         let mut writer = Self::new(buffer, 24);
         writer.write(&[KIND_BRAIN, FRAME_VERSION, header.state as u8, refused])?;
         for number in [
             header.session,
             header.burst,
-            header.newest_sensor_frame.unwrap_or(0),
+            noted,
             refused_sequence,
             header.microseconds_between_bursts,
-            0,
         ] {
             writer.write(&number.to_le_bytes())?;
         }
+        // The number of areas is written by `finish`
+        writer.write(&[0, 0, flags, 0])?;
+        writer.write(&header.time_ms.to_le_bytes())?;
         Ok(writer)
     }
 
@@ -275,10 +367,37 @@ impl<'a> FrameWriter<'a> {
 
 //region Reading
 
+/// Areas of a registration, by their numbers in the frames
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AreaSet(u128);
+
+impl AreaSet {
+    /// One more than the highest number it takes
+    pub const NUMBERS: u16 = 128;
+
+    /// A number from [`Self::NUMBERS`] up is not taken
+    pub fn insert(&mut self, number: u16) {
+        self.0 |= 1_u128.checked_shl(number.into()).unwrap_or(0);
+    }
+
+    pub fn contains(self, number: u16) -> bool {
+        1_u128.checked_shl(number.into()).is_some_and(|bit| self.0 & bit != 0)
+    }
+}
+
 /// The areas of a frame whose lengths and encodings are right. Anything else about them is not checked yet
 #[derive(Debug, Clone)]
 pub struct FrameAreas<'a> {
     bytes: &'a [u8],
+    left_out: AreaSet,
+}
+
+impl FrameAreas<'_> {
+    /// The same without these areas
+    pub fn without(mut self, left_out: AreaSet) -> Self {
+        self.left_out = left_out;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -312,10 +431,14 @@ impl<'a> Iterator for FrameAreas<'a> {
     type Item = FrameArea<'a>;
 
     fn next(&mut self) -> Option<FrameArea<'a>> {
-        // Checked before, so the only error is the end
-        let (area, rest) = split_area(self.bytes).ok()?;
-        self.bytes = rest;
-        Some(area)
+        loop {
+            // Checked before, so the only error is the end
+            let (area, rest) = split_area(self.bytes).ok()?;
+            self.bytes = rest;
+            if !self.left_out.contains(area.number) {
+                return Some(area);
+            }
+        }
     }
 }
 
@@ -327,6 +450,7 @@ pub fn read_sensor_frame(bytes: &[u8]) -> Result<(SensorHeader, FrameAreas<'_>),
         SensorHeader {
             session: u32_at(header, 4),
             sequence: u32_at(header, 8),
+            echo_ms: u32_at(header, 12),
         },
         areas,
     ))
@@ -340,9 +464,16 @@ pub fn read_brain_frame(bytes: &[u8]) -> Result<(BrainHeader, FrameAreas<'_>), F
         state: BrainState::from_byte(header[2]),
         session: u32_at(header, 4),
         burst: u32_at(header, 8),
-        newest_sensor_frame: Some(u32_at(header, 12)).filter(|sequence| *sequence != 0),
-        refused: FrameError::from_code(header[3]).map(|error| (u32_at(header, 16), error)),
+        sensor_note: match header[26] & (FLAG_USED | FLAG_RECEIVED) {
+            0 => SensorNote::Nothing,
+            FLAG_USED => SensorNote::Used(u32_at(header, 12)),
+            FLAG_RECEIVED => SensorNote::Received(u32_at(header, 12)),
+            _ => return Err(FrameError::WrongKind),
+        },
+        refused: (header[26] & FLAG_REFUSED != 0).then(|| (u32_at(header, 16), FrameError::from_code(header[3]))),
         microseconds_between_bursts: u32_at(header, 20),
+        has_motor_values: header[26] & FLAG_MOTOR_VALUES != 0,
+        time_ms: u32_at(header, 28),
     };
     Ok((header, areas))
 }
@@ -375,7 +506,7 @@ fn check_areas(bytes: &[u8], number_areas: u16) -> Result<FrameAreas<'_>, FrameE
     if !rest.is_empty() {
         return Err(FrameError::TooLong);
     }
-    Ok(FrameAreas { bytes })
+    Ok(FrameAreas { bytes, left_out: AreaSet::default() })
 }
 
 fn split_area(bytes: &[u8]) -> Result<(FrameArea<'_>, &[u8]), FrameError> {
