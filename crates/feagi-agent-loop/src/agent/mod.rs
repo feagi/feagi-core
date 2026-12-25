@@ -7,6 +7,7 @@ mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::agent_loop::{BurstReport, LostReason};
+use crate::description::{write_description, DescriptionRecord, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
 use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::MotorGate;
@@ -342,6 +343,8 @@ pub struct FeagiAgent {
     stale_time: bool,
     /// When the newest sensor frame went
     last_sent: Option<Instant>,
+    /// Written for the registration
+    description: Vec<u8>,
 }
 
 impl FeagiAgent {
@@ -373,6 +376,7 @@ impl FeagiAgent {
             death_unsaid: false,
             stale_time: false,
             last_sent: None,
+            description: Vec::new(),
         })
     }
 
@@ -391,6 +395,17 @@ impl FeagiAgent {
     /// more. On a slower brain only a frame after every burst keeps it
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.state.link.set_motor_rate(motor_rate_hz);
+    }
+
+    /// Says what the units and channels are called and what their values mean, from the next registration on. Takes the place
+    /// of what was said before
+    pub fn describe(&mut self, records: &[DescriptionRecord<'_>]) -> Result<(), WriteDescriptionError> {
+        let mut description = vec![0; MAX_DESCRIBED_REGISTRATION_BYTES];
+        let length = write_description(&mut description, 0, &self.requests, records)?;
+        description.truncate(length);
+        description.shrink_to_fit();
+        self.description = description;
+        Ok(())
     }
 
     /// Connects to the network now, if the agent isn't on it, and waits for that. It doesn't look for a brain.
@@ -595,6 +610,7 @@ impl FeagiAgent {
             &self.requests,
             &StimulatedAreas::new(),
             self.state.link.motor_rate(),
+            &self.description,
         )
         .await
     }

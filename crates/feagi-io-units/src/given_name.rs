@@ -21,7 +21,8 @@ impl GivenName {
     }
 }
 
-fn check_given_name(name: &str) -> Result<(), GivenNameError> {
+/// If a text could be a [`GivenName`]
+pub fn check_given_name(name: &str) -> Result<(), GivenNameError> {
     if name.chars().all(shows_nothing) {
         return Err(GivenNameError::Empty);
     }

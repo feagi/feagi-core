@@ -5,7 +5,7 @@ use super::format::{
     PointerBlock, PositioningName, Resolution, SegmentsBlock, ServoBlock, SpectrumBlock, TaggedCoder, UnitDefinition, Units,
 };
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
-use crate::runtimes::brain_server::request_agents::AgentUnit;
+use crate::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 use serde_json::{json, Value};
 

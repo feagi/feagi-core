@@ -2,9 +2,10 @@
 //! connected by this. The brain server worker answers these calls, one at a time, beside its other work
 
 use super::agent_store::{AgentKey, StoredAgent};
+use super::agent_unit::{description_of, AgentUnit};
 use super::peripheral_worker::{new_session, KeptRegistration, RegistrationKeeper};
 use super::request_agents::{
-    AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses, AgentUnit, CreateDeviceRegistrationsFeagiRequestMessageResponse,
+    AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses, CreateDeviceRegistrationsFeagiRequestMessageResponse,
     CreateRegisterFeagiRequestMessageResponse, CreatedArea, RegisterAgentError, RegistrationSizeConflict,
 };
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
@@ -17,6 +18,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
+use feagi_agent_loop::description::WriteDescriptionError;
 use feagi_agent_loop::registration::{check_units, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
 use feagi_io_units::GivenName;
 
@@ -80,16 +82,16 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
     ) -> Result<Vec<CreatedArea>, RegisterAgentError> {
         let requests: Vec<CorticalUnitSpawnRequest> = units.iter().map(|unit| unit.request).collect();
         check_size(agent_id, &requests)?;
-        let names = units.iter().zip(0..).map(|(unit, place)| {
-            let name = unit.name.as_deref().map(GivenName::new).transpose();
-            name.map_err(|reason| RegisterAgentError::NameRefused { unit: place, reason })
-        });
-        let unit_names = names.collect::<Result<Vec<_>, _>>()?;
+        let description = description_of(units).map_err(|error| match error {
+            WriteDescriptionError::Refused(refused) => RegisterAgentError::DescriptionRefused(refused),
+            WriteDescriptionError::TooLarge | WriteDescriptionError::BufferTooSmall => RegisterAgentError::DescriptionTooLarge,
+        })?;
+        let unit_names = units.iter().map(|unit| GivenName::new(unit.name.as_deref()?).ok()).collect();
         let number = new_session().get();
         let question = UnitAreasQuestion {
             number,
             kind: UnitAreasQuestionKind::Find,
-            units: requests,
+            units: requests.clone(),
             unit_names,
             stimulated_areas: Vec::new(),
             creation: self.creates_missing_areas.then(|| CreationLimits {
@@ -99,7 +101,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
             }),
         };
         let answer = self.unit_areas.make_request(question).await.map_err(|_| RegisterAgentError::Stopped)?;
-        let registered = self.keep(&answer, agent_id, units, motor_rate_hz).await;
+        let registered = self.keep(&answer, agent_id, requests, description, motor_rate_hz).await;
         // No agent is connected, so nothing goes on using the areas
         let release = UnitAreasQuestion { number, kind: UnitAreasQuestionKind::Release, ..UnitAreasQuestion::default() };
         let _ = self.unit_areas.make_request(release).await;
@@ -111,7 +113,8 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         &mut self,
         answer: &UnitAreasAnswer<FIQ>,
         agent_id: &str,
-        units: &[AgentUnit],
+        units: Vec<CorticalUnitSpawnRequest>,
+        description: Vec<u8>,
         motor_rate_hz: Option<f32>,
     ) -> Result<Vec<CreatedArea>, RegisterAgentError> {
         // Also when no area had to be made
@@ -129,7 +132,8 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
             key: AgentKey::of(agent_id.to_owned()),
             // It gave no name
             name: None,
-            units: units.to_vec(),
+            units,
+            description,
         };
         // Answered once it is kept, so that a read right after this call sees it
         match self.keeper.make_request(KeptRegistration(Some(agent))).await {

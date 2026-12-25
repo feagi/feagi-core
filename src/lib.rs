@@ -75,6 +75,13 @@ pub mod pns {
         pub use feagi_agent_loop::agent::{AgentEvent, FeagiAgent};
     }
 
+    /// What an agent can say about its units, for [`agent::FeagiAgent::describe`]
+    pub mod description {
+        pub use feagi_agent_loop::description::{
+            ChannelDescription, CommandStep, DescriptionFault, DescriptionRecord, PhysicalRange, UnitDescription, WriteDescriptionError,
+        };
+    }
+
     pub mod registration {
         pub use feagi_agent_loop::registration::FeagiAgentIdentifier;
     }

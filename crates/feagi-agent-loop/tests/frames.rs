@@ -5,6 +5,7 @@
 use core::num::{NonZeroU16, NonZeroU32};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+use feagi_agent_loop::description::Description;
 use feagi_agent_loop::frames::*;
 use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key};
 use feagi_agent_loop::registration::*;
@@ -227,7 +228,9 @@ fn random_frames_do_no_harm() {
             bytes
         };
         let _ = read_brain_frame(&bytes);
-        let _ = AgentRegistrationRequest::read(&bytes);
+        if let Ok((request, rest)) = AgentRegistrationRequest::read(&bytes) {
+            let _ = Description::read(rest, bytes.len() - rest.len(), &request.units);
+        }
         let mut registry = registry();
         let result = registry.receive(node(1), NOW, 0, &bytes, |area, frame, _| {
             let voxels = area.size.iter().product::<u32>();
@@ -314,7 +317,8 @@ fn the_largest_registration_fits_and_is_read_back() {
     let request = AgentRegistrationRequest::new(id(&"\u{1F980}".repeat(FeagiAgentIdentifier::MAX_LENGTH)), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
     let mut buffer = [0; MAX_REGISTRATION_BYTES];
     let bytes = request.write(&mut buffer).unwrap();
-    let read = AgentRegistrationRequest::read(bytes).unwrap();
+    let (read, rest) = AgentRegistrationRequest::read(bytes).unwrap();
+    assert!(rest.is_empty());
     assert_eq!(read.units, request.units);
     assert_eq!(read.stimulated_areas, request.stimulated_areas);
     assert_eq!(read.agent_id, request.agent_id);
@@ -338,6 +342,7 @@ fn the_largest_registration_fits_and_is_read_back() {
         has_death_signal: true,
         time_ms: u32::MAX,
         created: Default::default(),
+        skipped_kinds: u32::MAX,
     };
     let first = MAX_AREAS_OF_AGENT as u16;
     assert_eq!(accepted.number_of_stimulated_area(0), Some(first));
@@ -406,7 +411,9 @@ fn requests_no_brain_could_accept_are_refused() {
             version: 9,
             ..request(&[proximity])
         }),
-        Some(RegistrationRefusal::UnknownVersion { supported: FRAME_VERSION })
+        Some(RegistrationRefusal::UnknownVersion {
+            supported: REGISTRATION_VERSION
+        })
     );
     let too_deep = proximity.with_channel_size(0, [1, 1, 1025]).unwrap();
     assert_eq!(read(request(&[servo, too_deep])), Some(RegistrationRefusal::UnitRefused { unit: 1 }));
@@ -414,7 +421,7 @@ fn requests_no_brain_could_accept_are_refused() {
     assert_eq!(read(request(&[many_channels])), Some(RegistrationRefusal::TooManyVoxels));
     assert_eq!(AgentRegistrationRequest::read(&[]).err(), Some(RegistrationRefusal::Unreadable));
     assert_eq!(
-        AgentRegistrationRequest::read(&[FRAME_VERSION; 100_000]).err(),
+        AgentRegistrationRequest::read(&[REGISTRATION_VERSION; 100_000]).err(),
         Some(RegistrationRefusal::Unreadable)
     );
 }

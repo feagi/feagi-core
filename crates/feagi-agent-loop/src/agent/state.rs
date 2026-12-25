@@ -330,6 +330,7 @@ mod tests {
             let now = Instant::now();
             let mut state = AgentState::new(units, MotorGate::new(slots), motor_slots, 1024, now);
             let registration = AcceptedRegistration {
+                skipped_kinds: 0,
                 session: core::num::NonZeroU32::MIN,
                 time_ms: 0,
                 areas: areas.iter().copied().collect(),
