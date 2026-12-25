@@ -1,6 +1,7 @@
 //! The motor side of [`FeagiAgent`]: decoding what fired and reading the values
 
-use super::state::AgentLoop;
+use std::time::Instant;
+use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
@@ -141,25 +142,25 @@ impl FeagiAgent {
     /// a second. None as well while the link is down: the position has to be given again
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         let slot = self.servo_slot(unit, channel)?;
-        self.state.gate.read(slot, self.state.started.elapsed())
+        self.state.link.gate.read(slot, self.state.time(Instant::now()))
     }
 
     /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]
     pub fn report_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
-        self.state.gate.report_position(slot, position, self.state.started.elapsed())
+        self.state.link.gate.report_position(slot, position, self.state.time(Instant::now()))
     }
 
     /// See [`crate::motor_gate::MotorGate::set_start_position`]: a wrong position makes the servo jump
     pub fn set_start_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
-        self.state.gate.set_start_position(slot, position)
+        self.state.link.gate.set_start_position(slot, position)
     }
 
     /// The servo's top speed as a fraction of its range per second, which sets how far one read may move it. None takes it back
     pub fn set_top_speed(&mut self, unit: usize, channel: u16, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
-        self.state.gate.set_top_speed(slot, per_second)
+        self.state.link.gate.set_top_speed(slot, per_second)
     }
 
     fn servo_slot(&self, unit: usize, channel: u16) -> Option<usize> {
@@ -183,7 +184,7 @@ impl FeagiAgent {
     //endregion
 }
 
-impl AgentLoop {
+impl AgentState {
     /// Gives the gate what the burst just decoded
     pub(super) fn pass_gate(&mut self) {
         for (unit, areas) in self.units.iter().zip(&self.motor_slots) {
@@ -192,9 +193,9 @@ impl AgentLoop {
                     let Some(first) = areas.first() else { continue };
                     for (channel, state) in states.iter().enumerate() {
                         if state.absolute_fired() {
-                            self.gate.add(first + channel, Command::Absolute(state.target()));
+                            self.link.gate.add(first + channel, Command::Absolute(state.target()));
                         } else if state.incremental_fired() {
-                            self.gate.add(first + channel, Command::Step(state.step()));
+                            self.link.gate.add(first + channel, Command::Step(state.step()));
                         }
                     }
                 }
