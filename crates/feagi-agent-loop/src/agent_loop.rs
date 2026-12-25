@@ -56,7 +56,7 @@ pub enum LoopEvent<'a> {
 
 /// The state of one agent's link to a brain. `S` holds the slots of the speed gate, one per servo or step motor
 pub struct AgentLoop<S> {
-    /// Servos and step motors pass it. Temporary, see [`crate::motor_gate`]
+    /// Only servos pass it. Temporary, see [`crate::motor_gate`]
     pub gate: MotorGate<S>,
     /// Without a registration: when to try next, or never
     next_attempt: Option<Duration>,
