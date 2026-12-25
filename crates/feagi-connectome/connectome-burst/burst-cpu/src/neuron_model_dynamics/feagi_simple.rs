@@ -1,5 +1,6 @@
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::modulation::FiringFactors;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::neuron_models::model_basis::{NeuronModel};
@@ -59,5 +60,13 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> where NM: NMFeagiSimp
 
          */
         false
+    }
+
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
+        _cortical_properties: &NM::CorticalDataProperties,
+    ) {
+        add_signals(potentials, signals);
     }
 }
