@@ -1,8 +1,9 @@
 use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryNeuronDynamics;
 use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::{ModulatedStrength, ModulatorList, ModulatorSignal};
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -64,6 +65,10 @@ impl NeuronCPUAreaState for NMFeagiLegacyMemoryQuantStandard32Bit {
 // it gets input), once the engine can do that for others
 impl<FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFeagiLegacyMemoryTrait {
+    fn rest_neuron(_neuron_internal: &mut NM::NeuronDataInternal) {
+        // Never asked: a memory area is not put to rest, it forgets
+    }
+
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         _modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
@@ -161,5 +166,13 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFea
         }
         *processing_buffer = charge;
         true
+    }
+
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
+        _cortical_properties: &NM::CorticalDataProperties,
+    ) {
+        add_signals(potentials, signals);
     }
 }

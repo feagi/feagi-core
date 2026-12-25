@@ -7,13 +7,14 @@ pub mod feagi_legacy;
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::potential_loops::PotentialLoops;
 use super::seeded_random::SeededRandom;
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
 use feagi_basis::create_wrapped_quantized_decimal;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 
 create_wrapped_quantized_decimal!(
     /// What a neuron multiplies its outgoing potential with where its synapses share it: 1 divided by how many it has
@@ -29,6 +30,16 @@ impl<Q: QuantizedDecimalUnwrappedTrait> InverseOutgoingConnectionCount<Q> {
             number_connections
         };
         Self(Q::from_quantized_unsigned_integer(at_least_one).reciprocal())
+    }
+}
+
+/// Adds signals from outside to what the neurons of an area hold or to their sums, in the order they came
+fn add_signals<FIQ: FeagiIndexQuantization, Q: QuantizedDecimalUnwrappedTrait>(
+    to: &mut [CorticalAreaNeuronPotential<Q>],
+    signals: &[NeuronSignal<FIQ>],
+) {
+    for signal in signals {
+        to[signal.neuron.quant_to_usize()] += CorticalAreaNeuronPotential::new(Q::from_quantization(signal.potential));
     }
 }
 
@@ -128,6 +139,15 @@ where
         potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
         sums: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
         got_input: NeuronMask,
+        cortical_properties: &NM::CorticalDataProperties,
+    );
+
+    /// Called per area with signals from outside, all for neurons it has. Adds to each potential what the neuron takes in of them.
+    /// The `sums` of the area are 0 before and after it
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        sums: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
         cortical_properties: &NM::CorticalDataProperties,
     );
 

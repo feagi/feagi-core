@@ -1,6 +1,7 @@
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::ModulatorList;
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::SpikeTrain;
@@ -16,6 +17,11 @@ impl NeuronCPUAreaState for NMFeagiSimpleQuantStandard32Bit {
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> where NM: NMFeagiSimpleTrait {
+    fn rest_neuron(neuron_internal: &mut NM::NeuronDataInternal) {
+        use connectome_basis::neuron_models::neuron_models::feagi_simple::wrapped::Period;
+        neuron_internal.refractory_countdown = Period::QUANT_ZERO;
+    }
+
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         _modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
@@ -65,5 +71,13 @@ for CPUParallelNeuronDynamics<FIQ, NMFeagiSimpleQuantKind> where NM: NMFeagiSimp
 
          */
         false
+    }
+
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
+        _cortical_properties: &NM::CorticalDataProperties,
+    ) {
+        add_signals(potentials, signals);
     }
 }

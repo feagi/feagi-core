@@ -1,11 +1,11 @@
 //! The burst engine of the ESP32-S3 to whatever runs it
 
 use super::burst::fired_neurons;
-use super::connectome::{Potential, S3Connectome, S3ConnectomeError, S3NeuronModel, S3TableCorticalElement};
+use super::connectome::{S3Connectome, S3ConnectomeError, S3NeuronModel, S3TableCorticalElement};
 use super::edits::S3ConnectomeAllocator;
 use super::memory_pieces::S3MemoryPieces;
 use super::memory_plan::S3MemoryPlan;
-use super::neuron_block::{mark_neuron, NeuronMask};
+use super::neuron_block::mark_neuron;
 use super::neuron_model_dynamics::NeuronS3Dynamics;
 use super::saving::S3SavedBrain;
 use super::seeded_random::SeededRandom;
@@ -19,7 +19,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations:
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// Keeps the chance of neurons apart from anything else worked out from the same seed. The same number as in `burst-cpu`, so
 /// that the same neurons fire
@@ -47,7 +47,6 @@ impl<FIQ: FeagiIndexQuantization> S3BurstEngine<FIQ> {
         self.connectome.run_burst(&self.run_random);
     }
 
-    /// Every neuron takes in a signal as it does what its inputs add up to in a burst
     fn add_input_to_model<NM: S3NeuronModel<FIQ>>(
         &mut self,
         index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
@@ -59,17 +58,13 @@ impl<FIQ: FeagiIndexQuantization> S3BurstEngine<FIQ> {
             return Err(NeuronIoError::UnknownNeuron);
         }
         let properties = &NM::collection_mut(models).areas[area.model_cortical_index].properties.cortical_properties;
-        let potentials = &mut neurons.potentials[area.potentials()];
         let got_input = &mut neurons.got_input[area.blocks()];
-        for signal in input {
-            let potential = Potential::new(QuantizedDecimalTrait::from_quantization(signal.potential));
-            if potential == Potential::QUANT_ZERO {
-                continue;
-            }
-            let neuron = signal.neuron.quant_to_usize();
-            mark_neuron(got_input, neuron);
-            NM::Dynamics::process_model_block_inputs(&mut potentials[neuron..=neuron], &mut [potential], NeuronMask::first(1), properties);
+        // Signals that cancel each other out are still input
+        for signal in input.iter().filter(|signal| signal.potential != 0.0) {
+            mark_neuron(got_input, signal.neuron.quant_to_usize());
         }
+        let (potentials, sums) = (&mut neurons.potentials[area.potentials()], &mut neurons.sums[area.potentials()]);
+        NM::Dynamics::process_model_outside_signals(potentials, sums, input, properties);
         Ok(())
     }
 }
@@ -110,7 +105,7 @@ impl<FIQ: FeagiIndexQuantization> BurstEngine<FIQ, ()> for S3BurstEngine<FIQ> {
 }
 
 impl<FIQ: FeagiIndexQuantization> BurstEngineNeuronIo<FIQ> for S3BurstEngine<FIQ> {
-    /// Goes straight to the charge, one signal after another
+    /// Goes straight to the charge. Each call is judged by itself, apart from other calls and from what comes through synapses
     fn add_neuron_input(
         &mut self,
         area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,

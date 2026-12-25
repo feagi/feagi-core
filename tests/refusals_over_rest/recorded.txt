@@ -156,6 +156,8 @@ cortical_area::CreateVoxelNeuronsFeagiRequestMessageError::IntrospectionUnavaila
 cortical_area::CreateVoxelNeuronsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 cortical_area::EditResetFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has one of the IDs"}
 cortical_area::EditResetFeagiRequestMessageError::EmptyAreaList 400 {"code":400,"message":"area_list is empty"}
+cortical_area::EditResetFeagiRequestMessageError::ConnectomeEditFailed 500 {"code":500,"message":"The connectome did not take the change"}
+cortical_area::EditResetFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again"}
 cortical_area::EditResetFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 cortical_area::EditLearningFrozenFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"No cortical area has that ID"}
 cortical_area::EditLearningFrozenFeagiRequestMessageError::NotAMemoryArea 400 {"code":400,"message":"The cortical area is not a memory area. The learning of a connection is stopped on the connection"}

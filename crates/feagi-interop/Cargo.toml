@@ -39,6 +39,11 @@ transport_ws = [
     "zenoh?/transport_ws"
 ]
 
+# Large payloads stay off the network between programs of one computer
+shared_memory = [
+    "zenoh?/shared-memory"
+]
+
 transport_quic = []
 
 open_api_endpoint = [

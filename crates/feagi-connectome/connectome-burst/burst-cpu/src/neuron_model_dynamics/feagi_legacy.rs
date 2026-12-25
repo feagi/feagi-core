@@ -2,9 +2,10 @@
 #[cfg_attr(not(feature = "rayon"), allow(dead_code))]
 pub(crate) mod leak_regulation;
 
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
 use crate::shared_structs::NeuronRandom;
 use crate::modulator_dynamics::{ModulatorList, ModulatorSignal};
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::modulation::ModulatorKind;
 use connectome_basis::neuron_layout::NeuronLayoutOf;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -73,6 +74,10 @@ impl<FIQ: FeagiIndexQuantization, NM> NeuronCPUParallelDynamics<FIQ, NM> for CPU
 where
     NM: NMFeagiLegacyTrait + NeuronCPUAreaState<AreaState = FeagiLegacyAreaState<NM>>,
 {
+    fn rest_neuron(neuron_internal: &mut NM::NeuronDataInternal) {
+        neuron_internal.refractory_countdown = Period::QUANT_ZERO;
+    }
+
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
@@ -179,6 +184,32 @@ where
     fn is_lowered_by_negative_input(cortical_properties: &NM::CorticalDataProperties) -> bool {
         // The previous engine let an accumulating neuron ignore an input that is negative overall
         !cortical_properties.is_accumulating_charge
+    }
+
+    /// Neurons that keep their charge leave out what the signals of a call add up to if it is below 0. Without a signal below 0 they are
+    /// added one by one, which saves the sums
+    fn process_model_outside_signals(
+        potentials: &mut [CorticalAreaNeuronPotential<NM::MembranePotentialQuant>],
+        signals: &[NeuronSignal<FIQ>],
+        cortical_properties: &NM::CorticalDataProperties,
+    ) {
+        // Looks at every signal, as the compiler can then look at several at once. Not true for one that is not a number either
+        let all_zero_or_above = || signals.iter().fold(true, |all, signal| all & (signal.potential >= 0.0));
+        if !cortical_properties.is_accumulating_charge || all_zero_or_above() {
+            return add_signals(potentials, signals);
+        }
+        let mut sums = vec![0.0; potentials.len()];
+        for signal in signals {
+            sums[signal.neuron.quant_to_usize()] += signal.potential;
+        }
+        // The first signal of a neuron takes its sum and leaves 0, so it is judged once
+        for signal in signals {
+            let neuron = signal.neuron.quant_to_usize();
+            let sum = core::mem::take(&mut sums[neuron]);
+            if sum > 0.0 {
+                potentials[neuron] += CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization(sum));
+            }
+        }
     }
 }
 

@@ -428,7 +428,8 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ModulationNeuronModelHasNone(_)
             | Error::ModulationTargetListIsNone
             | Error::ModulationTargetListDoesNotFit
-            | Error::ModulationTargetNamedTwice => None,
+            | Error::ModulationTargetNamedTwice
+            | Error::MemoriesForgetAreaNotMemory(_) => None,
             Error::MappingSourceIsMemory(_) => Some("MappingSourceIsMemory"),
             Error::LearnedMappingSourceNotMemory(_) => Some("LearnedMappingSourceNotMemory"),
             Error::LearnedMappingNotAssociative => Some("LearnedMappingNotAssociative"),

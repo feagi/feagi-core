@@ -244,6 +244,7 @@ fn neurons_of<FIQ: FeagiIndexQuantization>(
         first_free,
         first_of_slot,
         fired_words: _,
+        fired_slots: _,
     } = memory.replay.as_mut()?;
     let place = twins
         .iter()

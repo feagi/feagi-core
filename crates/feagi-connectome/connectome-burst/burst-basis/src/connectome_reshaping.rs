@@ -131,6 +131,7 @@ create_step_and_result_enums! {
     LearnedMappingAdd: ConnectomeReshapeStepLearnedMappingAdd<FIQ> => ConnectomeReshapeResultantLearnedMappingAdd,
     LearnedMappingRemove: ConnectomeReshapeStepLearnedMappingRemove<FIQ> => ConnectomeReshapeResultantLearnedMappingRemove,
     LearnedMappingSettingsReplace: ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ> => ConnectomeReshapeResultantLearnedMappingSettingsReplace,
+    MemoriesForget: ConnectomeReshapeStepMemoriesForget<FIQ> => ConnectomeReshapeResultantMemoriesForget,
 }
 
 //region Steps
@@ -267,6 +268,22 @@ pub struct ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ: FeagiIndexQuantizati
 
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantMemoryTemporalDepthSet {
+    /// How many memories the area held, which are gone now
+    pub memories: u32,
+}
+
+//endregion
+
+//region Forget Memories
+
+/// Has a memory area forget every memory, with what was learned at its ends and the bursts it has seen lately. Settings, inputs and twins
+/// stay. Memory areas that watch it are not looked at. An error changes nothing.
+pub struct ConnectomeReshapeStepMemoriesForget<FIQ: FeagiIndexQuantization> {
+    pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantMemoriesForget {
     /// How many memories the area held, which are gone now
     pub memories: u32,
 }
@@ -475,6 +492,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     UnknownFailure,
     #[error("Cortical area index {0} is invalid and cannot be selected for this operation")]
     InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area index {0} is not a memory area, so it holds no memories to forget")]
+    MemoriesForgetAreaNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("A computation exceeding possible quantized indexing limits was attempted!")]
     ExceedsIndexQuantization,
     #[error("The stored synapse data does not match its connectivity rule. Nothing was changed")]

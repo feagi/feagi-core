@@ -1,10 +1,11 @@
-use super::{BlockSpikeTrains, NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
+use super::{add_signals, BlockSpikeTrains, NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
 use crate::esp_32_s3::connectome::{S3CorticalModelElement, S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
 use crate::esp_32_s3::memory_plan::{S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed};
 use crate::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
 use crate::esp_32_s3::neuron_block::NeuronMask;
 use crate::esp_32_s3::potential_loops::PotentialLoops;
 use crate::esp_32_s3::spike_train::{fires_in_a_row, fires_in_a_word, with_fires};
+use burst_basis::neuron_io::NeuronSignal;
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
@@ -109,6 +110,28 @@ where
         cortical_properties: &NM::CorticalDataProperties,
     ) {
         PotentialLoops::add_inputs(potentials, sums, got_input, !cortical_properties.is_accumulating_charge);
+    }
+
+    /// Neurons that accumulate charge leave out what their signals add up to if it is below 0. Without a signal below 0 they are added
+    /// one by one, as in `burst-cpu`: another order can change the last digit
+    fn process_model_outside_signals(
+        potentials: &mut [Potential<NM>],
+        sums: &mut [Potential<NM>],
+        signals: &[NeuronSignal<FIQ>],
+        cortical_properties: &NM::CorticalDataProperties,
+    ) {
+        if !cortical_properties.is_accumulating_charge || signals.iter().all(|signal| signal.potential >= 0.0) {
+            return add_signals(potentials, signals);
+        }
+        add_signals(sums, signals);
+        for signal in signals {
+            let neuron = signal.neuron.quant_to_usize();
+            let sum = core::mem::replace(&mut sums[neuron], Potential::<NM>::QUANT_ZERO);
+            // Not for a sum that isn't a number either
+            if sum >= Potential::<NM>::QUANT_ZERO {
+                potentials[neuron] += sum;
+            }
+        }
     }
 }
 

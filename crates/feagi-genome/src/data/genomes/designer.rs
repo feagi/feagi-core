@@ -10,7 +10,11 @@ use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use core::cell::Cell;
+use core::future::{poll_fn, Future};
 use core::num::NonZeroU16;
+use core::pin::pin;
+use core::task::Poll;
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
@@ -48,7 +52,31 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAx
 use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
 use crate::data::genomes::storage::sealed::GenesisDensity;
 
+/// Edits sent ahead of their answers, the connectome's request queue
+const EDITS_AT_ONCE: usize = 8;
+
+/// One of the requesters of `request_edits_ahead`: sends the next edit nobody has sent, until there is none or one failed
+async fn send_edits<FIQ: FeagiIndexQuantization>(
+    requester: &mut ConnectomeRequester<FIQ, SingleEngineIndexing>,
+    count: usize,
+    next: &Cell<usize>,
+    has_failed: &Cell<bool>,
+    edit_at: &impl Fn(usize) -> ConnectomeEditEnum<FIQ>,
+) -> Vec<(usize, Result<NeuralProcessingUnitResultant<FIQ, SingleEngineIndexing>, FeagiRequestResponseError>)> {
+    let mut answers = Vec::new();
+    while !has_failed.get() && next.get() < count {
+        let edit = next.replace(next.get() + 1);
+        let answer = requester.make_request(NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, edit_at(edit))).await;
+        if !matches!(answer, Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(_)))) {
+            has_failed.set(true);
+        }
+        answers.push((edit, answer));
+    }
+    answers
+}
+
 mod add_block;
+mod area_reset;
 mod board;
 mod clone;
 mod delete;
@@ -76,6 +104,7 @@ pub(crate) use clone::CloneCorticalAreaError;
 pub(crate) use delete::DeleteCorticalAreasError;
 pub(crate) use insert_parts::InsertParts;
 pub(crate) use learned_mapping_edit::SetLearnedMappingError;
+pub(crate) use area_reset::AreaResetError;
 pub(crate) use learning_edit::LearningEditError;
 pub(crate) use memory_edit::CreateMemoryInputError;
 pub(crate) use modulators::{EditModulatorError, ModulatorUser};
@@ -320,6 +349,63 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 Err(FeagiRequestResponseError::UnexpectedResponse.into())
             }
         }
+    }
+
+    /// Sends `count` edits, up to `EDITS_AT_ONCE` ahead of their answers, and gives the answers of those sent, in order. None are sent after
+    /// a failed answer. Only for edits that write values, as those sent behind a failed one still run, also behind one that reports damage
+    async fn request_edits_ahead(
+        &mut self,
+        count: usize,
+        edit_at: impl Fn(usize) -> ConnectomeEditEnum<FIQ>,
+    ) -> Vec<Result<ConnectomeEditResultantEnum<FIQ>, GenomeConnectomeEditError<FIQ>>> {
+        if count == 0 {
+            return Vec::new();
+        }
+        if self.is_engine_damaged {
+            return vec![Err(GenomeConnectomeEditError::EngineDamaged)];
+        }
+        if (0..count).any(|edit| edit_at(edit).pauses_bursting()) {
+            self.state = DesignerGenomeState::Paused;
+        }
+        let (next, has_failed) = (Cell::new(0), Cell::new(false));
+        // As many requesters as the connectome queues. Each sends its next edit as soon as it has its answer, so the queue doesn't run empty
+        let mut requesters: [_; EDITS_AT_ONCE] = core::array::from_fn(|_| self.connectome.clone());
+        let [a, b, c, d, e, f, g, h] = &mut requesters;
+        let lane = |requester| send_edits(requester, count, &next, &has_failed, &edit_at);
+        let mut lanes = [pin!(lane(a)), pin!(lane(b)), pin!(lane(c)), pin!(lane(d)), pin!(lane(e)), pin!(lane(f)), pin!(lane(g)), pin!(lane(h))];
+        let mut is_open = [true; EDITS_AT_ONCE];
+        let mut answers = Vec::with_capacity(count);
+        poll_fn(|context| {
+            for (lane, is_open) in lanes.iter_mut().zip(&mut is_open) {
+                if *is_open {
+                    if let Poll::Ready(of_lane) = lane.as_mut().poll(context) {
+                        answers.extend(of_lane);
+                        *is_open = false;
+                    }
+                }
+            }
+            if is_open.contains(&true) { Poll::Pending } else { Poll::Ready(()) }
+        })
+        .await;
+        answers.sort_unstable_by_key(|(edit, _)| *edit);
+        answers
+            .into_iter()
+            .map(|(_, answer)| match answer {
+                Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, result)) => result.map_err(|error| {
+                    self.is_engine_damaged |= error.is_connectome_corrupted();
+                    error.into()
+                }),
+                // Without its reply nobody knows if the edit happened
+                Err(error) => {
+                    self.is_engine_damaged = true;
+                    Err(error.into())
+                }
+                Ok(_) => {
+                    self.is_engine_damaged = true;
+                    Err(FeagiRequestResponseError::UnexpectedResponse.into())
+                }
+            })
+            .collect()
     }
 
     /// Has the connectome burst again. Needed after connectome edits that change something, as each of those pauses it
