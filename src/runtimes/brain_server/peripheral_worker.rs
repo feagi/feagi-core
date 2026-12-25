@@ -1066,7 +1066,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 }
                 let mut death = self.deaths.iter_mut().find(|death| death.session == agent.session());
                 let died = death.as_ref().is_some_and(|death| {
-                    output.areas.iter().any(|fired| fired.area == death.area && usize::try_from(fired.number_fired).is_ok_and(|number| number > 0))
+                    output.areas.iter().any(|fired| fired.area == death.area && fired.number_fired.quant_to_usize() > 0)
                 });
                 // Only bursts are skipped. That the brain paused is always said
                 if state == BrainState::Running {
