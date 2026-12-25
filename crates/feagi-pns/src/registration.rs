@@ -3,6 +3,7 @@
 use crate::frames::{areas_bytes, FRAME_VERSION};
 use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
+pub use feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
 use feagi_io_units::{CorticalUnitSpawnRequest, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
@@ -22,62 +23,20 @@ pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
 const _: () = assert!(MAX_REGISTRATION_BYTES > MAX_AREAS_OF_AGENT * (2 + 8 + 2 * 3 * 5) + 16);
 
 const _: () =
-    assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + 64);
+    assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + FeagiAgentIdentifier::MAX_BYTES + 48);
 
 /// The ID of a cortical area, as the brain writes it
 pub type CorticalIdBytes = [u8; 8];
 
 pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_OF_AGENT>;
 
-/// A human-readable identifier of an agent instance. Up to 16 characters, none of `/ * $ ? #`
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "heapless::String<16>")]
-pub struct FeagiAgentIdentifier(heapless::String<16>);
-
-impl FeagiAgentIdentifier {
-    pub const MAX_LENGTH: usize = 16;
-
-    pub fn try_new(identifier: &str) -> Result<Self, FeagiAgentIdentifierError> {
-        heapless::String::try_from(identifier)
-            .map_err(|_| FeagiAgentIdentifierError::TooLong)?
-            .try_into()
-    }
-
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl TryFrom<heapless::String<16>> for FeagiAgentIdentifier {
-    type Error = FeagiAgentIdentifierError;
-
-    fn try_from(identifier: heapless::String<16>) -> Result<Self, Self::Error> {
-        if identifier.is_empty() {
-            return Err(FeagiAgentIdentifierError::Empty);
-        }
-        if identifier.bytes().any(|byte| matches!(byte, b'/' | b'*' | b'$' | b'?' | b'#')) {
-            return Err(FeagiAgentIdentifierError::InvalidCharacter);
-        }
-        Ok(Self(identifier))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum FeagiAgentIdentifierError {
-    #[error("Agent identifier must not be empty")]
-    Empty,
-    #[error("Agent identifier must be at most 16 characters")]
-    TooLong,
-    #[error("Agent identifier must not contain '/', '*', '$', '?', or '#'")]
-    InvalidCharacter,
-}
-
 /// Sent by an agent to register with a brain
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentRegistrationRequest {
     /// Stays the first field in every version
     pub version: u8,
-    pub agent_id: FeagiAgentIdentifier,
+    /// None for an agent without a name
+    pub agent_id: Option<FeagiAgentIdentifier>,
     pub agent_node_id: FeagiNodeID,
     pub units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
     /// Areas of any kind that the agent wants to give extra charge now and then, like a reward. What several agents give
@@ -90,14 +49,14 @@ pub struct AgentRegistrationRequest {
 
 impl AgentRegistrationRequest {
     pub fn new(
-        agent_id: FeagiAgentIdentifier,
+        agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         agent_node_id: FeagiNodeID,
         units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: StimulatedAreas,
     ) -> Self {
         Self {
             version: FRAME_VERSION,
-            agent_id,
+            agent_id: agent_id.into(),
             agent_node_id,
             units,
             stimulated_areas,
@@ -211,6 +170,18 @@ impl AcceptedRegistration {
     }
 }
 
+/// How the agent that has a sensor is named to a person
+struct AgentInUse<'a>(Option<&'a FeagiAgentIdentifier>);
+
+impl core::fmt::Display for AgentInUse<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(name) => write!(formatter, "the agent \"{}\"", name.as_str()),
+            None => formatter.write_str("an agent without a name"),
+        }
+    }
+}
+
 /// A brain's reply to a registration request
 #[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the areas
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,8 +250,8 @@ pub enum RegistrationRefusal {
     #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
     NotSupportedYet { unit: u8, area: u8 },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
-    #[error("Area {area} of unit {unit} is a sensor that already gets its values from the agent \"{}\"", used_by.as_str())]
-    SensorInUse { unit: u8, area: u8, used_by: FeagiAgentIdentifier },
+    #[error("Area {area} of unit {unit} is a sensor that already gets its values from {}. Disconnect that agent first", AgentInUse(used_by.as_ref()))]
+    SensorInUse { unit: u8, area: u8, used_by: Option<FeagiAgentIdentifier> },
     /// `place` is the place of the area in the request
     #[error("The brain has no area with the ID of stimulated area {place}")]
     StimulatedAreaMissing { place: u8 },

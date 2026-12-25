@@ -27,7 +27,7 @@ pub struct AgentArea<Link> {
 }
 
 pub struct RegisteredAgent<Link> {
-    id: FeagiAgentIdentifier,
+    id: Option<FeagiAgentIdentifier>,
     node_id: FeagiNodeID,
     session: NonZeroU32,
     areas: Vec<AgentArea<Link>>,
@@ -39,8 +39,8 @@ pub struct RegisteredAgent<Link> {
 }
 
 impl<Link> RegisteredAgent<Link> {
-    pub fn id(&self) -> &FeagiAgentIdentifier {
-        &self.id
+    pub fn id(&self) -> Option<&FeagiAgentIdentifier> {
+        self.id.as_ref()
     }
 
     pub fn node_id(&self) -> FeagiNodeID {
@@ -166,12 +166,12 @@ impl<Link> AgentRegistry<Link> {
     /// Adds an agent. One of the same name or on the same node makes room for it, and is given back
     pub fn register(
         &mut self,
-        id: FeagiAgentIdentifier,
+        id: Option<FeagiAgentIdentifier>,
         node_id: FeagiNodeID,
         session: NonZeroU32,
         areas: Vec<AgentArea<Link>>,
     ) -> Result<Vec<RegisteredAgent<Link>>, TooManyAgents> {
-        let is_replaced = |agent: &RegisteredAgent<Link>| agent.id == id || agent.node_id == node_id;
+        let is_replaced = |agent: &RegisteredAgent<Link>| (id.is_some() && agent.id == id) || agent.node_id == node_id;
         if self.agents.iter().filter(|agent| !is_replaced(agent)).count() >= MAX_AGENTS {
             return Err(TooManyAgents);
         }

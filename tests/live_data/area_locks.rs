@@ -58,7 +58,7 @@ impl Brain {
         found.unwrap_or_else(|| panic!("no {cortical_type} in {body}")).0.clone()
     }
 
-    fn sensor(&self) -> String {
+    pub fn sensor(&self) -> String {
         self.area_of_type("IPU")
     }
 
@@ -231,7 +231,7 @@ fn sensor_in_use(unit: u8) -> RegistrationRefusal {
     RegistrationRefusal::SensorInUse {
         unit,
         area: 0,
-        used_by: id("first"),
+        used_by: Some(id("first")),
     }
 }
 
@@ -251,7 +251,7 @@ fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
     assert_eq!(refused(&[servo(), proximity()]), sensor_in_use(1));
     assert_eq!(
         sensor_in_use(1).to_string(),
-        "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\""
+        "Area 0 of unit 1 is a sensor that already gets its values from the agent \"first\". Disconnect that agent first"
     );
 
     // A connection lost in between would show here

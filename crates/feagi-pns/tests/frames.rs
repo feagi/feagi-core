@@ -29,7 +29,7 @@ fn registry() -> AgentRegistry<()> {
         area(AreaDirection::Motor, [1, 1, 10]),
         area(AreaDirection::Sensor, [1, 1, 1]),
     ];
-    registry.register(id("one"), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
+    registry.register(Some(id("one")), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
     registry
 }
 
@@ -257,7 +257,7 @@ fn a_buffer_that_is_too_short_is_an_error() {
 fn the_same_name_replaces_the_older_agent() {
     let mut registry = registry();
     let new_session = NonZeroU32::new(99).unwrap();
-    let replaced = registry.register(id("one"), node(2), new_session, vec![]).unwrap();
+    let replaced = registry.register(Some(id("one")), node(2), new_session, vec![]).unwrap();
     assert_eq!(replaced.iter().map(|agent| agent.node_id()).collect::<Vec<_>>(), [node(1)]);
     assert_eq!(registry.agents().len(), 1);
     assert_eq!(
@@ -276,10 +276,10 @@ fn the_number_of_agents_is_limited_but_known_ones_can_come_back() {
     let mut registry = AgentRegistry::<()>::default();
     let session = NonZeroU32::MIN;
     for number in 0..MAX_AGENTS {
-        registry.register(id(&number.to_string()), node(number as u8), session, vec![]).unwrap();
+        registry.register(Some(id(&number.to_string())), node(number as u8), session, vec![]).unwrap();
     }
-    assert!(registry.register(id("one more"), node(200), session, vec![]).is_err());
-    assert_eq!(registry.register(id("7"), node(201), session, vec![]).unwrap().len(), 1);
+    assert!(registry.register(Some(id("one more")), node(200), session, vec![]).is_err());
+    assert_eq!(registry.register(Some(id("7")), node(201), session, vec![]).unwrap().len(), 1);
     assert_eq!(registry.agents().len(), MAX_AGENTS);
     assert!(registry.remove_node(node(201)).is_some());
     assert!(registry.remove_node(node(201)).is_none());
@@ -303,7 +303,7 @@ fn the_largest_registration_fits_and_is_read_back() {
         largest = largest.with_channel_size(area, [6, 1, 1024]).unwrap();
     }
     let stimulated = heapless::Vec::from_slice(&[[u8::MAX; 8]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap();
-    let request = AgentRegistrationRequest::new(id("sixteen letters!"), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
+    let request = AgentRegistrationRequest::new(id(&"\u{1F980}".repeat(FeagiAgentIdentifier::MAX_LENGTH)), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
     let mut buffer = [0; MAX_REGISTRATION_BYTES];
     let bytes = request.write(&mut buffer).unwrap();
     let read = AgentRegistrationRequest::read(bytes).unwrap();
@@ -358,7 +358,7 @@ fn a_stimulated_area_is_written_like_a_sensor_and_counts_in_the_longest_frame() 
         link: (),
     };
     let areas = vec![area(AreaDirection::Motor), area(AreaDirection::Stimulated)];
-    registry.register(id("one"), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
+    registry.register(Some(id("one")), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
     assert_eq!(receive(&mut registry, &sensor_frame(SESSION, 1, &[(1, &[(0, 0.5)])])), Ok(1));
     assert_eq!(
         receive(&mut registry, &sensor_frame(SESSION, 2, &[(1, &[(1, 0.5)])])),
@@ -410,14 +410,27 @@ fn requests_no_brain_could_accept_are_refused() {
 }
 
 #[test]
+fn agents_without_a_name_do_not_replace_each_other() {
+    let mut registry = AgentRegistry::<()>::default();
+    let session = NonZeroU32::new(SESSION).unwrap();
+    assert!(registry.register(None, node(1), session, Vec::new()).unwrap().is_empty());
+    assert!(registry.register(None, node(2), session, Vec::new()).unwrap().is_empty());
+    assert_eq!(registry.agents().len(), 2);
+}
+
+#[test]
 fn names_are_checked_when_read_too() {
     assert_eq!(FeagiAgentIdentifier::try_new(""), Err(FeagiAgentIdentifierError::Empty));
+    let longest = "\u{e9}".repeat(32);
+    assert_eq!(id(&longest).as_str(), longest);
     assert_eq!(
-        FeagiAgentIdentifier::try_new("seventeen letters"),
+        FeagiAgentIdentifier::try_new(&"a".repeat(33)),
         Err(FeagiAgentIdentifierError::TooLong)
     );
     assert_eq!(FeagiAgentIdentifier::try_new("a/b"), Err(FeagiAgentIdentifierError::InvalidCharacter));
-    let mut buffer = [0; 32];
+    let mut buffer = [0; 64];
+    let written = postcard::to_slice(&*"a".repeat(33), &mut buffer).unwrap();
+    assert!(postcard::from_bytes::<FeagiAgentIdentifier>(written).is_err());
     let written = postcard::to_slice("a/b", &mut buffer).unwrap();
     assert!(postcard::from_bytes::<FeagiAgentIdentifier>(written).is_err());
 }

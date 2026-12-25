@@ -6,8 +6,8 @@ use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 /// What one agent has sent since it registered
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentFrameStats {
-    /// The name the agent registered with
-    pub source_id: String,
+    /// The name the agent registered with. None if it gave none
+    pub source_id: Option<String>,
     /// Frames of values that were taken. Refused ones don't count, and it starts from 0 when the agent registers again
     pub frames_received: u64,
     /// Frames that go to the brain one after another, and not newest first. Always 0, as there are none
@@ -24,7 +24,7 @@ define_request_message_category! {
             description: "Get the names of all registered agents",
             alloc_only: true,
             response: {
-                agent_ids: Vec<String>, "The name of every agent, which it registered with. Never two of the same",
+                agent_ids: Vec<String>, "The name of every agent that gave one. Never two of the same",
             },
         },
     },

@@ -41,9 +41,9 @@ pub struct Connection {
 
 impl Connection {
     /// Connects to the network, finds a brain that accepts bodies, and registers. Waits for all of it
-    pub fn open(
+    pub fn open<'a>(
         zenoh_config: ZenohConfiguration,
-        agent_id: &FeagiAgentIdentifier,
+        agent_id: impl Into<Option<&'a FeagiAgentIdentifier>>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
     ) -> Result<Self, ConnectionError> {
@@ -51,9 +51,9 @@ impl Connection {
     }
 
     /// Like [`Self::open`], with [`AgentRegistrationRequest::motor_rate_hz`]
-    pub fn open_with_motor_rate(
+    pub fn open_with_motor_rate<'a>(
         zenoh_config: ZenohConfiguration,
-        agent_id: &FeagiAgentIdentifier,
+        agent_id: impl Into<Option<&'a FeagiAgentIdentifier>>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
         motor_rate_hz: Option<f32>,
@@ -66,7 +66,7 @@ impl Connection {
         let builder = ZenohWorkerBuilder::new(zenoh_config, flags);
         let node_id = builder.feagi_node_id();
         let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, None)?;
-        match block_on_thread(Self::register(&mut worker, node_id, agent_id, units, stimulated_areas, motor_rate_hz)) {
+        match block_on_thread(Self::register(&mut worker, node_id, agent_id.into(), units, stimulated_areas, motor_rate_hz)) {
             Ok((sender, brain_frames, sensor_key, registration)) => Ok(Self {
                 worker,
                 sender,
@@ -84,7 +84,7 @@ impl Connection {
     async fn register(
         worker: &mut ZenohStdWorker,
         node_id: FeagiNodeID,
-        agent_id: &FeagiAgentIdentifier,
+        agent_id: Option<&FeagiAgentIdentifier>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
         motor_rate_hz: Option<f32>,
@@ -96,7 +96,7 @@ impl Connection {
             .declare_subscriber(motor_key(brain, node_id).as_str().to_owned(), BRAIN_FRAME_CAPACITY)
             .await?;
 
-        let mut request = AgentRegistrationRequest::new(agent_id.clone(), node_id, units.clone(), stimulated_areas.clone());
+        let mut request = AgentRegistrationRequest::new(agent_id.cloned(), node_id, units.clone(), stimulated_areas.clone());
         request.motor_rate_hz = motor_rate_hz;
         let mut buffer = [0; MAX_REGISTRATION_BYTES];
         let payload = request.write(&mut buffer)?.to_vec();

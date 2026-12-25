@@ -466,7 +466,7 @@ pub struct RemoteConnection {
 pub struct AgentIdentity {
     /// Who made the agent. FEAGI doesn't take it.
     pub manufacturer: String,
-    /// Name FEAGI registers this agent under: 1 to 16 characters, without `/`, `*`, `$`, `?` or
+    /// Name FEAGI registers this agent under: 1 to 32 characters, without `/`, `*`, `$`, `?` or
     /// `#`. A second agent with the same name replaces the first.
     pub agent_name: String,
     /// Version of the agent. FEAGI doesn't take it.

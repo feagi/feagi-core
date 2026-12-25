@@ -4,7 +4,9 @@ use super::area_kinds::{fired_after, frame_of};
 use super::area_locks::Brain;
 use super::genome::connected_genome;
 use super::*;
+use core::num::NonZeroU16;
 use feagi_genome::basis::cortical_unit::MotorUnit;
+use feagi_pns::agent::ValueShape;
 use serde_json::json;
 
 const NUMBER_CLASSES: u32 = 19;
@@ -106,5 +108,53 @@ fn a_whole_picture_comes_back() {
     // Not `assert_eq`, which would print all of it
     assert!(sorted(fired_after(&agent, 1)) == [(1, picture)]);
     agent.close();
+    brain.stop();
+}
+
+/// Two channels of 4 x 3 x 2, through the agent library. The channel that falls silent keeps its values
+#[test]
+fn an_agent_writes_and_reads_grids() {
+    const VALUES_PER_CHANNEL: usize = 4 * 3 * 2;
+    const BURSTS: u32 = 100;
+    let units = [Unit::Sensor(SensorUnit::MiscInput), Unit::Motor(MotorUnit::MiscOutput)].map(|unit| {
+        let request = CorticalUnitSpawnRequest::new(unit).with_channels(NonZeroU16::new(2).unwrap());
+        request.with_channel_size(0, [4, 3, 2]).unwrap()
+    });
+    let brain = Brain::start_with_genome(connected_genome(BURSTS_PER_SECOND, &units, &[(0, 1)]));
+    for area in [brain.sensor(), brain.motor()] {
+        let edit = json!({ "cortical_id": area, "neuron_fire_threshold": 0.1 });
+        let (status, body) = brain.call("PUT", "/v1/cortical_area/cortical_area", &edit.to_string());
+        assert_eq!(status, 200, "{body}");
+    }
+    let mut agent = FeagiAgent::new(network(brain.zenoh), id("grids"), &units, SafeStop::LeftToController).unwrap();
+    let shape = Some(ValueShape::Grid {
+        channels: 2,
+        size: [4, 3, 2],
+    });
+    assert_eq!((agent.sensor_shape(0, 0), agent.motor_shape(1, 0)), (shape, shape));
+    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected));
+
+    let mut expected = vec![0.0; 2 * VALUES_PER_CHANNEL];
+    for (place, value) in [(0, 0.2), (1, 0.4), (2, 0.6), (7, 0.8), (23, 1.0), (VALUES_PER_CHANNEL + 5, 0.5)] {
+        expected[place] = value;
+    }
+    let (first, second) = expected.split_at(VALUES_PER_CHANNEL);
+    agent.set_sensor(0, 0, 0, first).unwrap();
+    agent.set_sensor(0, 0, 1, second).unwrap();
+    let wait_for = |agent: &mut FeagiAgent, changed: [bool; 2]| {
+        agent.send_confirmed(LIMIT).unwrap();
+        let arrived = (0..BURSTS).any(|_| {
+            next_burst(agent);
+            agent.changed_channels(1).unwrap() == changed
+        });
+        assert!(arrived, "{:?}", agent.changed_channels(1));
+    };
+    wait_for(&mut agent, [true, true]);
+    assert_eq!(agent.motor_values(1, 0).unwrap(), expected);
+
+    agent.set_sensor(0, 0, 1, &[0.0; VALUES_PER_CHANNEL]).unwrap();
+    wait_for(&mut agent, [true, false]);
+    assert_eq!(agent.motor_values(1, 0).unwrap(), expected);
+    agent.stop();
     brain.stop();
 }
