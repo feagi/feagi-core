@@ -302,6 +302,9 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     last_burst_at: Option<(u32, SystemTime)>,
     /// After a standstill: motor values are also held back until this long after it was noticed
     held_after_standstill: Option<(u32, u32)>,
+    /// The outputs since the standstill still follow each other at once: they waited for the worker, and don't count as
+    /// bursts after it
+    is_reading_waiting: bool,
     /// What the burst loop last said, for the frames in between
     last_burst: u32,
     last_state: BrainState,
@@ -364,6 +367,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         stale_bursts: 0,
         last_burst_at: None,
         held_after_standstill: None,
+        is_reading_waiting: false,
         last_burst: 0,
         last_state: BrainState::Running,
         kept_motors: KeptMotors::default(),
@@ -1032,10 +1036,13 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.last_state = state;
             // What was on its way through the brain when it stood still comes out after it, as old as the standstill. A
             // pause that the burst loop says is none: what a person does in it has to be seen in the bursts after it
+            let mut did_wait = false;
             if state == BrainState::Running {
                 let limit = max_data_age_ms(longest_period.as_micros().try_into().unwrap_or(u32::MAX));
                 let wall_now = SystemTime::now();
-                let stood = self.last_burst_at.replace((now_ms, wall_now)).is_some_and(|(last_ms, last_wall)| {
+                let last = self.last_burst_at.replace((now_ms, wall_now));
+                let gap = last.map(|(last_ms, _)| Duration::from_millis(now_ms.wrapping_sub(last_ms).into()));
+                let stood = last.is_some_and(|(last_ms, last_wall)| {
                     // None if the wall clock was set back, which says nothing about a standstill
                     let wall = wall_now.duration_since(last_wall).ok();
                     stood_still(Duration::from_millis(now_ms.wrapping_sub(last_ms).into()), wall, Duration::from_millis(limit.into()))
@@ -1045,15 +1052,26 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     // Outputs that already waited use up the two bursts at once, so it holds for two periods as well
                     let two_periods = u32::try_from(longest_period.saturating_mul(2).as_millis()).unwrap_or(u32::MAX);
                     self.held_after_standstill = Some((now_ms, two_periods));
+                    self.is_reading_waiting = true;
+                } else if self.is_reading_waiting {
+                    // Only the first ones: later on, outputs that come close together are bursts all the same
+                    self.is_reading_waiting = gap.is_some_and(|gap| gap < longest_period / 4);
+                    if self.is_reading_waiting {
+                        self.stale_bursts = 2;
+                        did_wait = true;
+                    }
                 }
             } else {
                 self.last_burst_at = None;
                 self.held_after_standstill = None;
+                self.is_reading_waiting = false;
             }
             self.held_after_standstill = self.held_after_standstill.filter(|(since, time)| now_ms.wrapping_sub(*since) < *time);
             let is_held_back = self.stale_bursts > 0 || self.held_after_standstill.is_some();
             let has_motor_values = !is_held_back && state != BrainState::Busy;
-            self.stale_bursts = self.stale_bursts.saturating_sub(1);
+            if !did_wait {
+                self.stale_bursts = self.stale_bursts.saturating_sub(1);
+            }
             // Before any agent's frame is left out. What is held back now must not come back later
             if state == BrainState::Running && has_motor_values && !self.is_held {
                 keep_motors(&mut self.kept_motors, self.agents.agents(), &output, now_ms);

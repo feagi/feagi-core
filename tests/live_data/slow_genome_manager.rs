@@ -412,7 +412,7 @@ fn motor_values_wait_two_bursts_after_a_standstill_and_not_between_the_bursts_of
 
 /// Outputs that waited when the worker stood still are read at once, and use up the two bursts. The two after them are
 /// held all the same
-fn motor_values_with_outputs_waiting(rate: u32) -> Vec<u32> {
+fn motor_values_with_outputs_waiting(rate: u32, late: Duration) -> Vec<u32> {
     let mut stand = Stand::start(4);
     let (address, units) = (stand.address, [CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)), servo()]);
     let asked = units.clone();
@@ -449,7 +449,8 @@ fn motor_values_with_outputs_waiting(rate: u32) -> Vec<u32> {
     std::thread::sleep(period / 2);
     for burst in 6..=9 {
         send(burst);
-        std::thread::sleep(period);
+        // Burst 7 comes this much later than the others, as on a slow computer
+        std::thread::sleep(period + if burst == 6 { late } else { Duration::ZERO });
     }
     let bursts = agent.join().expect("the agent");
     stand.stop();
@@ -459,6 +460,9 @@ fn motor_values_with_outputs_waiting(rate: u32) -> Vec<u32> {
 #[test]
 fn outputs_that_waited_do_not_use_up_the_hold() {
     for rate in [30, 1] {
-        assert_eq!(motor_values_with_outputs_waiting(rate), [1, 2, 3, 8, 9], "at {rate} Hz");
+        // Late by more than what is left of the two periods
+        for late in [Duration::ZERO, Duration::from_secs(3) / (4 * rate)] {
+            assert_eq!(motor_values_with_outputs_waiting(rate, late), [1, 2, 3, 8, 9], "at {rate} Hz, late by {late:?}");
+        }
     }
 }
