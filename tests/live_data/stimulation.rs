@@ -105,12 +105,17 @@ impl StimulatedBrain {
 
 /// Sends one voxel to an area, by its number in the frames
 fn send(connection: &Connection, sequence: u32, area: u16, place: u32, strength: f32) {
+    send_at(connection, super::time_now(connection), sequence, area, place, strength);
+}
+
+/// With the echoed time given. [`send`] reads frames away to get a fresh one, which a test that counts every burst can't
+fn send_at(connection: &Connection, echo_ms: u32, sequence: u32, area: u16, place: u32, strength: f32) {
     let mut buffer = [0; 64];
     let session = connection.registration().session.get();
     let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader {
         session,
         sequence,
-        echo_ms: super::time_now(connection),
+        echo_ms,
     }).unwrap();
     writer.start_area(area).unwrap();
     writer.write_voxel(place, strength).unwrap();
@@ -197,7 +202,8 @@ fn a_sensor_can_be_stimulated_while_another_agent_feeds_it() {
     let stimulating = stimulating_connection(brain.address, "stimulates", &[], &[brain.sensor]).unwrap();
     let mut seen = Vec::new();
     for sequence in 1..=60 {
-        send(&feeding, sequence, 0, FED, 1.0);
+        // Read every round, so its newest time is fresh
+        send_at(&feeding, feeding.brain_time_ms(), sequence, 0, FED, 1.0);
         if sequence == 20 {
             send(&stimulating, 1, 0, STIMULATED, 1.0);
         }

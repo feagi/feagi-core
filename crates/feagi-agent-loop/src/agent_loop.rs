@@ -22,57 +22,6 @@ const KEPT_WHILE_SILENT: Duration = Duration::from_secs(2);
 
 const TIME_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(250);
 
-/// How a sensor is named to a person: by its kind, as a program's number for it says nothing
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SensorName {
-    pub kind: &'static str,
-    /// The agent has more than one sensor of this kind
-    pub is_one_of_several: bool,
-}
-
-impl core::fmt::Display for SensorName {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        if self.is_one_of_several {
-            write!(formatter, "one of the \"{}\" sensors", self.kind)
-        } else {
-            write!(formatter, "the \"{}\" sensor", self.kind)
-        }
-    }
-}
-
-/// A data frame that was refused for its age: the sensor with its oldest value, and the limit
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TooOldData {
-    pub sensor: SensorName,
-    pub limit_ms: u32,
-}
-
-impl core::fmt::Display for TooOldData {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(
-            formatter,
-            "The value of {} was older than {} seconds, so FEAGI didn't use any value in the data frame. Send new values \
-             for all its sensors",
-            self.sensor,
-            Seconds(self.limit_ms)
-        )
-    }
-}
-
-/// Milliseconds as seconds, with no more digits than say the value
-pub(crate) struct Seconds(pub(crate) u32);
-
-impl core::fmt::Display for Seconds {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let (mut thousandths, mut digits) = (self.0 % 1000, 3);
-        while digits > 1 && thousandths % 10 == 0 {
-            thousandths /= 10;
-            digits -= 1;
-        }
-        write!(formatter, "{}.{thousandths:0digits$}", self.0 / 1000)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BurstReport {
     /// Only tells bursts apart. Wraps around
@@ -82,9 +31,6 @@ pub struct BurstReport {
     pub newest_sensor_frame: Option<u32>,
     /// A sensor frame the brain refused since the last report
     pub refused: Option<(u32, FrameError)>,
-    /// What can be said to a person about a frame refused for its age. None when its sensor isn't known any more, and
-    /// without the computer's library
-    pub too_old: Option<TooOldData>,
     /// The Death area fired in this burst. Only for an agent with a motor
     pub is_dead: bool,
     /// The time between bursts, as the brain reports it
@@ -327,7 +273,6 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                     burst: header.burst,
                     newest_sensor_frame: header.sensor_note.used(),
                     refused: header.refused,
-                    too_old: None,
                     is_dead,
                     burst_period_us: header.microseconds_between_bursts,
                 };
