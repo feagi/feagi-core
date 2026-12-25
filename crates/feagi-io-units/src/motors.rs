@@ -135,7 +135,7 @@ const POSITIONAL_SERVO: UnitDefinition = UnitDefinition {
             [1, 1, 1],
             [1, 1, 1024],
         )
-        .named("Positional Servo Speed"),
+        .with_ending("Speed"),
     ],
 };
 

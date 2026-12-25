@@ -3,7 +3,18 @@
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use feagi_io_units::GivenNameError;
 use std::collections::BTreeMap;
+
+/// A unit of an agent, with what the agent says about it
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentUnit {
+    #[serde(flatten)]
+    pub request: CorticalUnitSpawnRequest,
+    /// Areas that are made for the unit are called after it
+    #[serde(default)]
+    pub name: Option<String>,
+}
 
 /// What one registered agent does
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -15,7 +26,7 @@ pub struct AgentSummary {
     /// Whether it registered a motor
     pub has_motors: bool,
     /// What it registered, if that was asked for
-    pub units: Option<Vec<CorticalUnitSpawnRequest>>,
+    pub units: Option<Vec<AgentUnit>>,
 }
 
 /// Which agents are asked about. With both false, none
@@ -69,7 +80,7 @@ define_request_message_category! {
             description: "Get what an agent registered last, also after it left",
             alloc_only: true,
             response: {
-                units: Option<Vec<CorticalUnitSpawnRequest>>, "None for an unknown agent",
+                units: Option<Vec<AgentUnit>>, "None for an unknown agent",
                 agent_id: String, "The agent that was asked about",
             },
         },
@@ -122,6 +133,9 @@ pub enum RegisterAgentError {
         rounded(*bursts_per_second)
     )]
     MotorRateRefused { rate_hz: f32, bursts_per_second: f64 },
+    /// `unit` is the place of the unit in the request
+    #[error("FEAGI refused this agent. Unit {unit} (counted from 0): the unit's name {reason}")]
+    NameRefused { unit: u32, reason: GivenNameError },
     #[error("{0}")]
     Refused(String),
     #[error(
@@ -149,7 +163,7 @@ define_request_message_category! {
             alloc_only: true,
             payload: {
                 agent_id: String,
-                units: Vec<CorticalUnitSpawnRequest>,
+                units: Vec<AgentUnit>,
                 motor_rate_hz: Option<f32>, "At most the burst rate",
             },
             response: {
@@ -166,7 +180,7 @@ define_request_message_category! {
             description: "Replace what an agent registered, and make the areas its units lack",
             alloc_only: true,
             payload: {
-                units: Vec<CorticalUnitSpawnRequest>,
+                units: Vec<AgentUnit>,
             },
             response: {
                 agent_id: String,

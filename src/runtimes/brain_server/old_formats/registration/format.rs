@@ -147,6 +147,8 @@ pub(super) enum TaggedCoder {
     MidiInput(Vec<Item>),
     MidiOutput(Vec<Item>),
     ImageFilteringSettings(Vec<Item>),
+    /// The depth of the area for the direction, then of the one for the size, then the positioning
+    GazeProperties(Vec<Item>),
     PositionalServo(ServoBlock),
     PositionalServoTargetSpeed(ServoBlock),
 }
@@ -229,6 +231,18 @@ pub(super) enum Colors {
 }
 
 impl Colors {
+    /// None if no layout has as many channels
+    pub(super) fn of(count: u32) -> Option<Self> {
+        let name = match count {
+            1 => ColorName::GrayScale,
+            2 => ColorName::RG,
+            3 => ColorName::RGB,
+            4 => ColorName::RGBA,
+            _ => return None,
+        };
+        Some(Self::Name(name))
+    }
+
     pub(super) fn count(&self) -> Option<u32> {
         match self {
             Self::Name(ColorName::GrayScale) => Some(1),
@@ -279,6 +293,8 @@ pub(super) struct PointerBlock {
     pub(super) depth: u32,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub(super) width: Field<u32>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(super) height: Field<u32>,
     #[serde(flatten)]
     pub(super) other: Other,
 }

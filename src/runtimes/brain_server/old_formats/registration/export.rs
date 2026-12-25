@@ -1,65 +1,34 @@
-//! Unit requests back to old registration JSON; units needing settings a request lacks are listed as not written.
+//! Unit requests back to old registration JSON. Every kind is written; settings the old JSON can't say are left empty.
 
 use super::format::{
-    Channel, Coder, Depth, DimensionsBlock, Entry, Flags, FrameName, Item, LegacyRegistration, Loose, MidiBlock, Other, PositioningName, ServoBlock,
-    TaggedCoder, UnitDefinition, Units,
+    Channel, Coder, Colors, Depth, DimensionsBlock, Entry, Flags, FrameName, Item, LegacyRegistration, Loose, MidiBlock, Other, PictureBlock,
+    PointerBlock, PositioningName, Resolution, SegmentsBlock, ServoBlock, SpectrumBlock, TaggedCoder, UnitDefinition, Units,
 };
-use super::{MOTOR_KEYS, SENSOR_KEYS};
-use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
+use crate::runtimes::brain_server::request_agents::AgentUnit;
+use feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 use serde_json::{json, Value};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct LegacyExport {
-    pub registration: LegacyRegistration,
-    pub unwritten: Vec<UnwrittenUnit>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct UnwrittenUnit {
-    pub request: CorticalUnitSpawnRequest,
-    pub reason: UnwrittenReason,
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum UnwrittenReason {
-    #[error("The old core had no unit of this kind")]
-    NoSuchKind,
-    #[error("The settings of this kind need more than the request says")]
-    NeedsMore,
-    #[error("The areas of the unit differ in a way the old settings can't say")]
-    AreasDiffer,
-    #[error(transparent)]
-    Request(#[from] RequestError),
-}
-
 impl LegacyRegistration {
-    pub fn from_requests(requests: &[CorticalUnitSpawnRequest]) -> LegacyExport {
+    /// The units of an agent, all of which `check` took. Others are left out
+    pub fn from_units(units: &[AgentUnit]) -> LegacyRegistration {
         let (mut sensors, mut motors) = (Units::new(), Units::new());
-        let mut unwritten = Vec::new();
-        for request in requests {
-            let (units, key) = match request.unit() {
-                Unit::Sensor(sensor) => (&mut sensors, SENSOR_KEYS.iter().find(|(_, unit)| *unit == sensor).map(|(key, _)| *key)),
-                Unit::Motor(motor) => (&mut motors, MOTOR_KEYS.iter().find(|(_, unit)| *unit == motor).map(|(key, _)| *key)),
+        for unit in units {
+            let Ok(entry) = entry(unit) else { continue };
+            let (units, key) = match unit.request.unit() {
+                Unit::Sensor(sensor) => (&mut sensors, sensor_key(sensor)),
+                Unit::Motor(motor) => (&mut motors, motor_key(motor)),
             };
-            let written = key.ok_or(UnwrittenReason::NoSuchKind).and_then(|key| Ok((key, entry(request)?)));
-            match written {
-                Ok((key, entry)) => {
-                    if let Loose::Known(entries) = units.entry(key.to_string()).or_insert_with(|| Loose::Known(Vec::new())) {
-                        entries.push(entry);
-                    }
-                }
-                Err(reason) => unwritten.push(UnwrittenUnit { request: *request, reason }),
+            if let Loose::Known(entries) = units.entry(key.to_string()).or_insert_with(|| Loose::Known(Vec::new())) {
+                entries.push(entry);
             }
         }
         let mut other = Other::new();
         other.insert("feedbacks".to_string(), json!({ "registered_feedbacks": [] }));
-        LegacyExport {
-            registration: LegacyRegistration {
-                input_units_and_encoder_properties: Some(Some(sensors)),
-                output_units_and_decoder_properties: Some(Some(motors)),
-                other,
-            },
-            unwritten,
+        LegacyRegistration {
+            input_units_and_encoder_properties: Some(Some(sensors)),
+            output_units_and_decoder_properties: Some(Some(motors)),
+            other,
         }
     }
 }
@@ -68,7 +37,8 @@ fn value<T>(value: T) -> Option<Option<Loose<T>>> {
     Some(Some(Loose::Known(value)))
 }
 
-fn entry(request: &CorticalUnitSpawnRequest) -> Result<Entry, UnwrittenReason> {
+fn entry(unit: &AgentUnit) -> Result<Entry, RequestError> {
+    let request = &unit.request;
     let checked = request.check()?;
     let channels = request.channels().get();
     // The sizes of one channel
@@ -79,7 +49,7 @@ fn entry(request: &CorticalUnitSpawnRequest) -> Result<Entry, UnwrittenReason> {
             ([width / u32::from(channels), height, depth], area.unit_area().coding())
         })
         .collect();
-    let coder = coder(request.unit(), &areas)?;
+    let coder = coder(request.unit(), request.placement(), &areas).unwrap_or_else(|| Coder::Unknown(json!({})));
 
     // The old programs expect these keys on every channel
     let mut channel = Channel {
@@ -104,7 +74,7 @@ fn entry(request: &CorticalUnitSpawnRequest) -> Result<Entry, UnwrittenReason> {
         }
     }
     let definition = UnitDefinition {
-        friendly_name: Some(None),
+        friendly_name: Some(unit.name.clone().map(Loose::Known)),
         cortical_unit_index: value(request.group()),
         io_configuration_flags: value(flags),
         device_grouping: value(vec![channel; usize::from(channels)]),
@@ -134,54 +104,53 @@ fn positioning_item(placement: Placement) -> Item {
     )
 }
 
-fn coder(unit: Unit, areas: &[([u32; 3], AreaCoding)]) -> Result<Coder, UnwrittenReason> {
-    let Some(&([width, height, z], coding)) = areas.first() else {
-        return Err(UnwrittenReason::NeedsMore);
-    };
-    let dimensions = DimensionsBlock {
+/// None if the old settings can't say the sizes of the areas
+fn coder(unit: Unit, placement: Placement, areas: &[([u32; 3], AreaCoding)]) -> Option<Coder> {
+    let &(size, coding) = areas.first()?;
+    let [width, height, z] = size;
+    let are_alike = areas.iter().all(|(size, _)| size[2] == z);
+    let dimensions = || DimensionsBlock {
         width,
         height,
         depth: z,
         other: Other::new(),
     };
-    let alike = areas.iter().all(|(size, _)| size[2] == z);
-    let placement = match coding {
-        AreaCoding::Percentage { placement, .. } => placement,
-        _ => Placement::Linear,
+    let pointer = || PointerBlock {
+        depth: z,
+        width: value(width),
+        height: value(height),
+        other: Other::new(),
+    };
+    let spectrum = || SpectrumBlock {
+        bin_count: width,
+        phase_steps: height,
+        other: Other::new(),
     };
     let percentage = || {
         let AreaCoding::Percentage { values, signed, .. } = coding else {
-            return Err(UnwrittenReason::NeedsMore);
+            return None;
         };
-        if !alike {
-            return Err(UnwrittenReason::AreasDiffer);
-        }
-        Ok(Coder::Tagged(TaggedCoder::Percentage(vec![
-            depth(z),
-            positioning_item(placement),
-            Item::Flag(signed),
-            Item::Text(format!("D{}", values.count())),
-        ])))
+        are_alike.then(|| {
+            TaggedCoder::Percentage(vec![
+                depth(z),
+                positioning_item(placement),
+                Item::Flag(signed),
+                Item::Text(format!("D{}", values.count())),
+            ])
+        })
     };
+    // The depth is that of the second area, for the controls
     let midi = || {
-        let [_, ([_, _, expression_depth], coding)] = areas else {
-            return Err(UnwrittenReason::NeedsMore);
+        let ([_, _, expression_depth], _) = areas.get(1)?;
+        let block = MidiBlock {
+            note_columns: width,
+            expression_depth: *expression_depth,
+            other: Other::new(),
         };
-        let placement = match coding {
-            AreaCoding::Percentage { placement, .. } => *placement,
-            _ => Placement::Linear,
-        };
-        Ok(vec![
-            Item::Midi(MidiBlock {
-                note_columns: width,
-                expression_depth: *expression_depth,
-                other: Other::new(),
-            }),
-            positioning_item(placement),
-        ])
+        Some(vec![Item::Midi(block), positioning_item(placement)])
     };
     let tagged = match unit {
-        Unit::Sensor(SensorUnit::DigitalGpio) => return Ok(Coder::Unknown(json!("Boolean"))),
+        Unit::Sensor(SensorUnit::DigitalGpio) | Unit::Motor(MotorUnit::DigitalGpioOutput) => return Some(Coder::Unknown(json!("Boolean"))),
         Unit::Sensor(
             SensorUnit::Infrared
             | SensorUnit::Proximity
@@ -195,17 +164,64 @@ fn coder(unit: Unit, areas: &[([u32; 3], AreaCoding)]) -> Result<Coder, Unwritte
             | SensorUnit::SmartImu
             | SensorUnit::CartesianPosition,
         )
-        | Unit::Motor(MotorUnit::RotaryMotor | MotorUnit::CountOutput) => return percentage(),
-        Unit::Sensor(SensorUnit::MiscInput) | Unit::Motor(MotorUnit::MiscOutput) => TaggedCoder::MiscData(dimensions),
-        Unit::Motor(MotorUnit::PoseEstimation) => TaggedCoder::PoseEstimation(dimensions),
-        Unit::Motor(MotorUnit::Muscle) => TaggedCoder::Muscle(vec![depth(z), positioning_item(placement)]),
-        Unit::Motor(MotorUnit::PositionalServo) if alike => {
-            TaggedCoder::PositionalServo(ServoBlock::List(vec![depth(z), positioning_item(placement)]))
-        }
-        Unit::Motor(MotorUnit::PositionalServo) => return Err(UnwrittenReason::AreasDiffer),
+        | Unit::Motor(MotorUnit::RotaryMotor | MotorUnit::CountOutput | MotorUnit::AnalogGpioOutput) => percentage()?,
+        Unit::Sensor(SensorUnit::MiscInput | SensorUnit::TextInput | SensorUnit::DepthMap | SensorUnit::ObjectSegmentationInput)
+        | Unit::Motor(MotorUnit::MiscOutput | MotorUnit::TextOutput | MotorUnit::ObjectSegmentationOutput) => TaggedCoder::MiscData(dimensions()),
+        Unit::Sensor(SensorUnit::SimpleVision) | Unit::Motor(MotorUnit::SimpleVisionOutput) => TaggedCoder::CartesianPlane(picture(size)?),
+        Unit::Sensor(SensorUnit::SegmentedVision) => TaggedCoder::SegmentedImageFrame(segments(areas)?),
+        Unit::Sensor(SensorUnit::AudioInput) | Unit::Motor(MotorUnit::AudioOutput) => TaggedCoder::AudioSpectrum(spectrum()),
         Unit::Sensor(SensorUnit::MidiInput) => TaggedCoder::MidiInput(midi()?),
         Unit::Motor(MotorUnit::MidiOutput) => TaggedCoder::MidiOutput(midi()?),
-        _ => return Err(UnwrittenReason::NeedsMore),
+        Unit::Motor(MotorUnit::PoseEstimation) => TaggedCoder::PoseEstimation(dimensions()),
+        Unit::Motor(MotorUnit::Muscle) => TaggedCoder::Muscle(vec![depth(z), positioning_item(placement)]),
+        Unit::Motor(MotorUnit::PositionalServo) if are_alike => {
+            TaggedCoder::PositionalServo(ServoBlock::List(vec![depth(z), positioning_item(placement)]))
+        }
+        Unit::Motor(MotorUnit::PositionalServo) => return None,
+        // The old settings have no place for the width and height of the area for the direction
+        Unit::Motor(MotorUnit::Gaze) => {
+            let ([_, _, size_depth], _) = areas.get(1)?;
+            TaggedCoder::GazeProperties(vec![depth(z), depth(*size_depth), positioning_item(placement)])
+        }
+        Unit::Motor(MotorUnit::ImageEnhancements) => {
+            TaggedCoder::ImageFilteringSettings(vec![depth(z), depth(z), depth(z), positioning_item(placement)])
+        }
+        Unit::Motor(MotorUnit::SpatialPointer) => TaggedCoder::SpatialPointer(pointer()),
+        Unit::Motor(MotorUnit::AngularPointer) => TaggedCoder::AngularPointer(pointer()),
     };
-    Ok(Coder::Tagged(tagged))
+    Some(Coder::Tagged(tagged))
+}
+
+fn picture([width, height, colors]: [u32; 3]) -> Option<PictureBlock> {
+    Some(PictureBlock {
+        image_resolution: resolution(width, height),
+        color_channel_layout: Colors::of(colors)?,
+        other: Other::new(),
+    })
+}
+
+fn resolution(width: u32, height: u32) -> Resolution {
+    Resolution {
+        width,
+        height,
+        other: Other::new(),
+    }
+}
+
+/// None if the pictures around the center don't all have the same colors
+fn segments(areas: &[([u32; 3], AreaCoding)]) -> Option<SegmentsBlock> {
+    let colors_at = |place: usize| areas.get(place).map(|([_, _, colors], _)| *colors);
+    let around = colors_at(0)?;
+    if !(0..SEGMENTS.len()).all(|place| place == CENTER_SEGMENT || colors_at(place) == Some(around)) {
+        return None;
+    }
+    let sizes = SEGMENTS.iter().zip(areas);
+    Some(SegmentsBlock {
+        segment_xy_resolutions: sizes
+            .map(|(name, ([width, height, _], _))| (name.to_string(), resolution(*width, *height)))
+            .collect(),
+        center_color_channel: Colors::of(colors_at(CENTER_SEGMENT)?)?,
+        peripheral_color_channels: Colors::of(around)?,
+        other: Other::new(),
+    })
 }

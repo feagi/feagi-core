@@ -1,7 +1,7 @@
 //! The last registration of each agent, kept after it left, for programs that ask
 
+use super::request_agents::AgentUnit;
 use feagi_basis::feagi_id::base_64::FeagiIDBase64;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
 use feagi_agent_loop::registration::FeagiAgentIdentifier;
@@ -34,7 +34,7 @@ impl AgentKey {
 pub(super) struct StoredAgent {
     pub(super) key: AgentKey,
     pub(super) name: Option<String>,
-    pub(super) units: Vec<CorticalUnitSpawnRequest>,
+    pub(super) units: Vec<AgentUnit>,
 }
 
 struct Kept {
