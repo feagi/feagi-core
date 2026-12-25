@@ -93,6 +93,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 first_free,
                 first_of_slot,
                 fired_words: _,
+                fired_slots: _,
             } = replay;
             blocks.clear();
             *first_free = NO_REPLAY_BLOCK;
