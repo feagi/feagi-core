@@ -8,13 +8,13 @@
 use crate::frames::is_newer;
 use core::time::Duration;
 
+use crate::frames::BURSTS_AFTER_PAUSE;
+
 /// How many send times are remembered
 const SENT_REMEMBERED: usize = 16;
 /// Send times are remembered at least this far apart, so that they reach back far enough at any send rate. Further
 /// apart for a slow brain, whose used frames are older
 const BETWEEN_REMEMBERED: Duration = Duration::from_millis(50);
-/// Bursts after the brain's own pause in which what arrived still counts, the same the brain keeps to
-const BURSTS_AFTER_PAUSE: u8 = 3;
 
 #[derive(Debug, Clone, Copy)]
 struct Pause {

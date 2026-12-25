@@ -8,15 +8,19 @@
 //!  4  u32  session                       3  u8   why a sensor frame was refused
 //!  8  u32  sequence number               4  u32  session
 //! 12  u32  the brain's time, echoed      8  u32  burst
-//! 16       areas                        12  u32  newest sensor frame used
-//!                                       16  u32  the refused sensor frame
-//! area                                  20  u32  microseconds between bursts
-//!  0  u16  number, from registration    24  u16  number of areas
-//!  2  u8   encoding                     26  u8   flags: 1 = has the motor values of this burst,
-//!  3  u8   0                                      2 = offset 12 is set, 4 = offsets 3 and 16 are set
-//!  4  u32  number of voxels             27  u8   0
-//!  8       voxels: u32 place,           28  u32  the brain's time in milliseconds
-//!          f32 strength                 32       areas
+//! 16       areas                        12  u32  sensor frame number: the newest used,
+//!                                                 or with flag 8 the newest that arrived
+//! area                                  16  u32  the refused sensor frame
+//!  0  u16  number, from registration    20  u32  microseconds between bursts
+//!  2  u8   encoding                     24  u16  number of areas
+//!  3  u8   0                            26  u8   flags: 1 = has the motor values of this burst,
+//!  4  u32  number of voxels                        2 = offset 12 holds a used number,
+//!  8       voxels: u32 place,                      4 = offsets 3 and 16 are set,
+//!          f32 strength                            8 = offset 12 holds an arrived number,
+//!                                                 never together with 2
+//!                                       27  u8   0
+//!                                       28  u32  the brain's time in milliseconds
+//!                                       32       areas
 //! ```
 //!
 //! The brain's time is its own monotonic clock and wraps around. A sensor frame echoes the time of the newest brain
@@ -37,6 +41,9 @@ pub const MAX_DATA_AGE_MS: u32 = 400;
 
 /// A brain sends a frame to each agent at least this often
 pub const MAX_TIME_BETWEEN_BRAIN_FRAMES_MS: u32 = 100;
+
+/// Bursts after the brain's own pause in which brain frames still say what arrived, and in which the agent counts it
+pub const BURSTS_AFTER_PAUSE: u8 = 3;
 
 /// How old sensor data may be with this time between bursts: three bursts and the time between brain frames for a slow
 /// brain, [`MAX_DATA_AGE_MS`] otherwise. 0 for a time that isn't known yet

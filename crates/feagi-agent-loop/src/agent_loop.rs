@@ -26,7 +26,8 @@ const TIME_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(250);
 pub struct BurstReport {
     /// Only tells bursts apart. Wraps around
     pub burst: u32,
-    /// The newest sensor frame that was used in this burst or before
+    /// The newest sensor frame that was used in this burst or before. None when the brain doesn't say, also for up to
+    /// three bursts after a pause of its own
     pub newest_sensor_frame: Option<u32>,
     /// A sensor frame the brain refused since the last report
     pub refused: Option<(u32, FrameError)>,
@@ -228,9 +229,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             if header.state == BrainState::Running {
                 motion.runs(link.silent_at(link.silent_after), now);
                 // A short frame only says that the brain runs: the values a program holds could be old at a low motor rate
-                // A cut towards the brain shows only here, so never longer than the silence rule
-                let age = Duration::from_millis(u64::from(max_data_age_ms(header.microseconds_between_bursts)));
-                let limit = age.min(silence_of(header.microseconds_between_bursts));
+                let limit = proof_limit(header.microseconds_between_bursts);
                 match header.sensor_note {
                     SensorNote::Used(used) if header.has_motor_values => motion.used(used, limit, now),
                     SensorNote::Received(received) => motion.received(received, limit, Some(header.burst), now),
@@ -286,9 +285,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             BrainState::Busy => {
                 link.was_busy = true;
                 if let SensorNote::Received(received) = header.sensor_note {
-                    let limit = max_data_age_ms(header.microseconds_between_bursts);
-                    let limit = Duration::from_millis(u64::from(limit)).min(silence_of(header.microseconds_between_bursts));
-                    motion.received(received, limit, None, now);
+                    motion.received(received, proof_limit(header.microseconds_between_bursts), None, now);
                 }
                 None
             }
@@ -347,6 +344,13 @@ impl Link {
         let at_read = if at_read < 1 << 31 { at_read } else { 0 };
         self.last_read + after.saturating_sub(Duration::from_millis(u64::from(at_read)))
     }
+}
+
+/// How long a sensor frame the brain got shows that the path to it holds, from when it was sent. A cut towards the brain
+/// shows only here, so never longer than the silence rule
+fn proof_limit(microseconds_between_bursts: u32) -> Duration {
+    let age = Duration::from_millis(u64::from(max_data_age_ms(microseconds_between_bursts)));
+    age.min(silence_of(microseconds_between_bursts))
 }
 
 fn silence_of(microseconds_between_bursts: u32) -> Duration {
@@ -505,6 +509,42 @@ mod tests {
         assert!(agent.on_frame(short, START + SILENCE, &mut Motion::new()).is_none());
         assert_eq!(agent.brain_time_ms(), Some(450));
         assert_eq!(agent.on_time(START + SILENCE, &mut Motion::new()), Some(LostReason::Silence));
+    }
+
+    #[test]
+    fn a_body_stops_when_all_that_is_sent_arrives_too_late() {
+        let mut agent = registered();
+        let mut motion = Motion::new();
+        let mut now = START;
+        let mut stopped_at = None;
+        // 30 Hz. The first ten frames are used, every later one is refused for its age
+        for burst in 1..=60u32 {
+            now = START + Duration::from_millis(u64::from(burst) * 33);
+            motion.sent(burst, now);
+            let mut buffer = [0; 64];
+            let header = BrainHeader {
+                state: BrainState::Running,
+                session: 7,
+                burst,
+                sensor_note: SensorNote::Used(burst.min(10)),
+                refused: (burst > 10).then_some((burst, FrameError::TooOld)),
+                microseconds_between_bursts: 33_000,
+                has_motor_values: true,
+                time_ms: (now - START).as_millis() as u32,
+            };
+            let bytes = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
+            agent.on_frame(bytes, now, &mut motion);
+            motion.allow(now);
+            if burst <= 10 {
+                assert!(motion.may_move(now));
+            } else if !motion.may_move(now) {
+                stopped_at.get_or_insert(burst);
+            }
+        }
+        let tenth = START + Duration::from_millis(330);
+        let stopped = START + Duration::from_millis(u64::from(stopped_at.expect("stopped")) * 33);
+        assert!(stopped - tenth <= Duration::from_millis(450));
+        assert!(!motion.may_move(now));
     }
 
     #[test]

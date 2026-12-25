@@ -1,9 +1,6 @@
 //! The agents a brain knows, and the checks on what they send. Plain data: no threads, no network, no clock
 
-use crate::frames::{claimed_sequence, is_newer, is_too_old, read_sensor_frame, voxel_at, FrameArea, FrameError, SensorHeader, SensorNote, SENSOR_HEADER_BYTES};
-
-/// Bursts after the brain's own pause in which brain frames still say what arrived
-const BURSTS_AFTER_PAUSE: u8 = 3;
+use crate::frames::{claimed_sequence, is_newer, is_too_old, read_sensor_frame, voxel_at, FrameArea, FrameError, SensorHeader, SensorNote, BURSTS_AFTER_PAUSE, SENSOR_HEADER_BYTES};
 use crate::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT, MAX_STIMULATED_AREAS_OF_AGENT};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
