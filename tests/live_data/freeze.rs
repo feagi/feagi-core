@@ -4,14 +4,8 @@
 use super::area_locks::Brain;
 use super::genome::connected_genome;
 use super::slow_genome_manager::Stand;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use super::*;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
-use feagi_genome::genome_worker::genome_server::unit_areas::{FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestionKind};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -293,38 +287,6 @@ fn burst_until_done(stand: &mut Stand, period: Duration, pauses: &mpsc::Receiver
     }
 }
 
-/// The brain's side of a registration of [`body`]: its areas, one after the other in the engine
-fn answer_registration(stand: &Stand, rate: f64) {
-    let number = stand.next_of_kind(UnitAreasQuestionKind::Find);
-    let requests = body();
-    let asked = requests.iter().enumerate().flat_map(|(unit, request)| request.clone().check().expect("a unit").areas(0).map(move |area| (unit, area)));
-    let areas = asked
-        .enumerate()
-        .map(|(index, (unit, area))| FoundUnitArea {
-            unit: unit as u8,
-            unit_area: area.unit_area(),
-            size: area.size(),
-            engine_index: EngineCorticalIndex::new(index as u32),
-            layout: NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
-                DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([area.size()[0] as usize, area.size()[1] as usize, area.size()[2] as usize, 1]),
-            ),
-        })
-        .collect();
-    let answer = UnitAreasAnswer {
-        number,
-        kind: UnitAreasAnswerKind::Find,
-        areas,
-        stimulated_areas: Vec::new(),
-        death_signal: None,
-        bursts_per_second: rate,
-        refused: None,
-        size_conflicts: Vec::new(),
-        created: Vec::new(),
-        stimuli: Stimuli::default(),
-    };
-    FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().expect("room");
-}
-
 /// FEAGI throws input away while it pauses, so the agent must not take a cut towards it for the pause
 #[test]
 fn a_cut_towards_the_brain_just_before_a_pause_of_its_own_stops_a_body_in_time() {
@@ -339,7 +301,7 @@ fn a_cut_towards_the_brain_just_before_a_pause_of_its_own_stops_a_body_in_time()
             let mut stand = Stand::start(4);
             let (address, cut_to_brain, _cut_from_brain) = cable(stand.address);
             let (pauses, told) = mpsc::channel();
-            let body = thread::spawn(move || {
+            let program = thread::spawn(move || {
                 let mut agent = body_agent(address);
                 move_steadily(&mut agent, wait);
                 // Without a cut the body moves on through the pause
@@ -353,9 +315,9 @@ fn a_cut_towards_the_brain_just_before_a_pause_of_its_own_stops_a_body_in_time()
                 after
             });
             // The agent's thread makes the network connection that the question comes from
-            answer_registration(&stand, rate);
-            burst_until_done(&mut stand, period, &told, || body.is_finished());
-            longest = longest.max(body.join().expect("the body"));
+            stand.answer_with_areas(&body(), rate);
+            burst_until_done(&mut stand, period, &told, || program.is_finished());
+            longest = longest.max(program.join().expect("the program"));
             stand.stop();
         }
         println!("cut before a pause at {rate} Hz: longest of {runs}: {} ms", longest.as_millis());
