@@ -2,9 +2,9 @@
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
 use super::{AgentEvent, BurstReport, UnitState};
-use crate::agent_loop::{AgentLoop, LoopEvent};
+use crate::agent_loop::{AgentLoop, LoopEvent, SensorName, TooOldData};
 use crate::connection::Registered;
-use crate::frames::{is_newer, FrameError};
+use crate::frames::{is_newer, max_data_age_ms, FrameError};
 use crate::keys::Key;
 use crate::motor_gate::{MotorGate, Slot};
 use core::ops::ControlFlow;
@@ -60,6 +60,26 @@ impl AgentState {
         (of == sequence && sequence != 0).then_some(unit)
     }
 
+    /// The one place that turns a program's number for a sensor into words for a person
+    pub(super) fn sensor_name(&self, unit: u8) -> Option<SensorName> {
+        let kind_of = |unit: &UnitState| match unit {
+            UnitState::Sensor { kind, .. } => Some(*kind),
+            _ => None,
+        };
+        let kind = kind_of(self.units.get(usize::from(unit))?)?;
+        let of_this_kind = self.units.iter().filter(|unit| kind_of(unit) == Some(kind)).count();
+        Some(SensorName { kind, is_one_of_several: of_this_kind > 1 })
+    }
+
+    /// What can be said about a frame refused for its age
+    pub(super) fn too_old(&self, sequence: u32, burst_period_us: u32) -> Option<TooOldData> {
+        let sensor = self.sensor_name(self.oldest_of(sequence)?)?;
+        Some(TooOldData {
+            sensor,
+            limit_ms: max_data_age_ms(burst_period_us),
+        })
+    }
+
     /// The loop's time at `now`
     pub(super) fn time(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.started)
@@ -104,7 +124,10 @@ impl AgentState {
     pub(super) fn on_frame(&mut self, payload: &[u8], now: Instant) -> Option<AgentEvent> {
         let now = self.time(now);
         Some(match self.link.on_frame(payload, now)? {
-            LoopEvent::Burst(report, areas) => {
+            LoopEvent::Burst(mut report, areas) => {
+                if let Some((sequence, FrameError::TooOld)) = report.refused {
+                    report.too_old = self.too_old(sequence, report.burst_period_us);
+                }
                 self.units.iter_mut().for_each(|unit| unit.read_burst(areas.clone()));
                 self.pass_gate();
                 AgentEvent::Burst(report)
@@ -192,6 +215,7 @@ mod tests {
             burst: 0,
             newest_sensor_frame,
             refused: None,
+            too_old: None,
             is_dead: false,
             burst_period_us: 1000,
         })
@@ -214,6 +238,7 @@ mod tests {
             burst: 0,
             newest_sensor_frame: Some(9),
             refused: Some((7, FrameError::TooOld)),
+            too_old: None,
             is_dead: false,
             burst_period_us: 1000,
         };
