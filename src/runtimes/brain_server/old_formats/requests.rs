@@ -168,11 +168,6 @@ struct OldImport {
     device_registrations: LegacyRegistration,
 }
 
-/// The registration as a text, to give back when it is read
-fn kept(registration: &LegacyRegistration) -> Option<String> {
-    serde_json::to_string(registration).ok()
-}
-
 /// The units of an old registration, or why not all of it can be taken
 fn units_of(registration: &LegacyRegistration) -> Result<Vec<CorticalUnitSpawnRequest>, RegisterAgentError> {
     let import = registration.units();
@@ -194,18 +189,17 @@ impl OldCalls for AgentRegistrationRequestCategory {
         match &call {
             AgentRegistrationPathMatch::CreateRegister(_) => {
                 if let Some(old) = sent.body_as::<OldRegister>() {
-                    let as_sent = old.capabilities.device_registrations.as_ref().and_then(kept);
                     let units = old.capabilities.device_registrations.as_ref().map_or_else(|| Ok(Vec::new()), units_of);
                     let units = units.map_err(|error| ReadError::Refused(AgentRegistrationResponses::CreateRegister(Err(error))))?;
                     let rate = old.capabilities.motor.and_then(|motor| motor.rate_hz);
-                    return Ok(CreateRegisterFeagiRequestMessage::new(old.agent_id, units, rate, as_sent).into());
+                    return Ok(CreateRegisterFeagiRequestMessage::new(old.agent_id, units, rate).into());
                 }
             }
             AgentRegistrationPathMatch::CreateDeviceRegistrations(path) => {
                 if let Some(old) = sent.body_as::<OldImport>() {
                     let units = units_of(&old.device_registrations)
                         .map_err(|error| ReadError::Refused(AgentRegistrationResponses::CreateDeviceRegistrations(Err(error))))?;
-                    return Ok(CreateDeviceRegistrationsFeagiRequestMessage::new(path.agent_id.clone(), units, kept(&old.device_registrations)).into());
+                    return Ok(CreateDeviceRegistrationsFeagiRequestMessage::new(path.agent_id.clone(), units).into());
                 }
             }
         }

@@ -16,8 +16,6 @@ pub struct AgentSummary {
     pub has_motors: bool,
     /// What it registered, if that was asked for
     pub units: Option<Vec<CorticalUnitSpawnRequest>>,
-    /// The registration the program sent, if that was asked for and is kept
-    pub as_sent: Option<String>,
 }
 
 /// Which agents are asked about. With both false, none
@@ -73,7 +71,6 @@ define_request_message_category! {
             response: {
                 units: Option<Vec<CorticalUnitSpawnRequest>>, "None for an unknown agent",
                 agent_id: String, "The agent that was asked about",
-                as_sent: Option<String>, "The registration the program sent, if it is kept",
             },
         },
     },
@@ -154,7 +151,6 @@ define_request_message_category! {
                 agent_id: String,
                 units: Vec<CorticalUnitSpawnRequest>,
                 motor_rate_hz: Option<f32>, "At most the burst rate",
-                as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
                 agent_id: String,
@@ -171,7 +167,6 @@ define_request_message_category! {
             alloc_only: true,
             payload: {
                 units: Vec<CorticalUnitSpawnRequest>,
-                as_sent: Option<String>, "The registration the program sent, with all its fields. Only given back",
             },
             response: {
                 agent_id: String,
