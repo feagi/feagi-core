@@ -5,16 +5,17 @@ use super::format::{
     PointerBlock, PositioningName, Resolution, SegmentsBlock, ServoBlock, SpectrumBlock, TaggedCoder, UnitDefinition, Units,
 };
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
-use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use crate::runtimes::brain_server::request_agents::AgentUnit;
+use feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 use serde_json::{json, Value};
 
 impl LegacyRegistration {
     /// The units of an agent, all of which `check` took. Others are left out
-    pub fn from_requests(requests: &[CorticalUnitSpawnRequest]) -> LegacyRegistration {
+    pub fn from_units(units: &[AgentUnit]) -> LegacyRegistration {
         let (mut sensors, mut motors) = (Units::new(), Units::new());
-        for request in requests {
-            let Ok(entry) = entry(request) else { continue };
-            let (units, key) = match request.unit() {
+        for unit in units {
+            let Ok(entry) = entry(unit) else { continue };
+            let (units, key) = match unit.request.unit() {
                 Unit::Sensor(sensor) => (&mut sensors, sensor_key(sensor)),
                 Unit::Motor(motor) => (&mut motors, motor_key(motor)),
             };
@@ -36,7 +37,8 @@ fn value<T>(value: T) -> Option<Option<Loose<T>>> {
     Some(Some(Loose::Known(value)))
 }
 
-fn entry(request: &CorticalUnitSpawnRequest) -> Result<Entry, RequestError> {
+fn entry(unit: &AgentUnit) -> Result<Entry, RequestError> {
+    let request = &unit.request;
     let checked = request.check()?;
     let channels = request.channels().get();
     // The sizes of one channel
@@ -72,7 +74,7 @@ fn entry(request: &CorticalUnitSpawnRequest) -> Result<Entry, RequestError> {
         }
     }
     let definition = UnitDefinition {
-        friendly_name: Some(None),
+        friendly_name: Some(unit.name.clone().map(Loose::Known)),
         cortical_unit_index: value(request.group()),
         io_configuration_flags: value(flags),
         device_grouping: value(vec![channel; usize::from(channels)]),

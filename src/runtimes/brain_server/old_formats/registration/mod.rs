@@ -5,7 +5,7 @@ mod format;
 mod import;
 
 pub use format::LegacyRegistration;
-pub use import::{LegacyImport, LegacyRefusal, LegacyRefusedUnit, LegacyUnitAreas};
+pub use import::{LegacyImport, LegacyLeftOut, LegacyRefusal, LegacyRefusedUnit, LegacyUnitAreas};
 
 use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
 

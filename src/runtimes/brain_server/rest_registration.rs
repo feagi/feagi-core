@@ -4,7 +4,7 @@
 use super::agent_store::{AgentKey, StoredAgent};
 use super::peripheral_worker::{new_session, KeptRegistration, RegistrationKeeper};
 use super::request_agents::{
-    AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses, CreateDeviceRegistrationsFeagiRequestMessageResponse,
+    AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses, AgentUnit, CreateDeviceRegistrationsFeagiRequestMessageResponse,
     CreateRegisterFeagiRequestMessageResponse, CreatedArea, RegisterAgentError, RegistrationSizeConflict,
 };
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
@@ -17,6 +17,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
+use feagi_io_units::GivenName;
 use feagi_pns::registration::{check_units, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
 
 /// The longest ID of an agent that registers over REST
@@ -74,16 +75,22 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
     async fn register(
         &mut self,
         agent_id: &str,
-        units: &[CorticalUnitSpawnRequest],
+        units: &[AgentUnit],
         motor_rate_hz: Option<f32>,
     ) -> Result<Vec<CreatedArea>, RegisterAgentError> {
-        check_size(agent_id, units)?;
+        let requests: Vec<CorticalUnitSpawnRequest> = units.iter().map(|unit| unit.request).collect();
+        check_size(agent_id, &requests)?;
+        let names = units.iter().zip(0..).map(|(unit, place)| {
+            let name = unit.name.as_deref().map(GivenName::new).transpose();
+            name.map_err(|reason| RegisterAgentError::NameRefused { unit: place, reason })
+        });
+        let unit_names = names.collect::<Result<Vec<_>, _>>()?;
         let number = new_session().get();
         let question = UnitAreasQuestion {
             number,
             kind: UnitAreasQuestionKind::Find,
-            units: units.to_vec(),
-            unit_names: Vec::new(),
+            units: requests,
+            unit_names,
             stimulated_areas: Vec::new(),
             creation: self.creates_missing_areas.then(|| CreationLimits {
                 motor_rate_hz,
@@ -104,7 +111,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         &mut self,
         answer: &UnitAreasAnswer<FIQ>,
         agent_id: &str,
-        units: &[CorticalUnitSpawnRequest],
+        units: &[AgentUnit],
         motor_rate_hz: Option<f32>,
     ) -> Result<Vec<CreatedArea>, RegisterAgentError> {
         // Also when no area had to be made

@@ -3,7 +3,9 @@
 
 use core::num::NonZeroU16;
 use feagi_core::runtimes::brain_server::old_formats::registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas};
+use feagi_core::runtimes::brain_server::request_agents::AgentUnit;
 use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use feagi_io_units::NewArea;
 use serde_json::{json, Value};
 
 fn read(blob: &Value) -> LegacyImport {
@@ -14,6 +16,17 @@ fn read(blob: &Value) -> LegacyImport {
 
 fn sizes(unit: &LegacyUnitAreas) -> Vec<[u32; 3]> {
     unit.request.check().unwrap().areas(0).map(|area| area.size()).collect()
+}
+
+/// What new areas of the unit are called
+fn names(unit: &LegacyUnitAreas) -> Vec<String> {
+    let areas = unit.request.check().unwrap().areas(0).collect::<Vec<_>>();
+    let name = |area: &NewArea| unit.name.as_ref().map_or(area.name(), |given| area.name_from(given)).to_string();
+    areas.iter().map(name).collect()
+}
+
+fn unnamed(requests: &[CorticalUnitSpawnRequest]) -> Vec<AgentUnit> {
+    requests.iter().map(|request| AgentUnit { request: *request, name: None }).collect()
 }
 
 fn channels(count: usize) -> Value {
@@ -67,11 +80,11 @@ fn vision_and_segmented_vision() {
     };
     assert_eq!(vision.request.unit(), Unit::Sensor(SensorUnit::SimpleVision));
     assert_eq!(sizes(vision), [[64, 48, 3]]);
-    assert_eq!(vision.names, ["head_camera"]);
+    assert_eq!(names(vision), ["head_camera"]);
     assert_eq!(segmented.request.group(), 1);
     let parts = sizes(segmented);
     assert_eq!((parts.len(), parts[0], parts[4]), (9, [32, 32, 1], [128, 128, 3]));
-    assert_eq!(segmented.names[4], "rear_camera-4");
+    assert_eq!(names(segmented)[4], "rear_camera-4");
 }
 
 #[test]
@@ -109,18 +122,18 @@ fn servos_sensors_and_motors() {
         panic!("five units, got {:?}", import.units)
     };
     assert_eq!(sizes(misc), [[8, 2, 3]]);
-    assert_eq!(misc.names, ["Miscellaneous Output-0-0"]);
+    assert_eq!(names(misc), ["Miscellaneous Output-0-0"]);
     assert_eq!(servo.request.unit(), Unit::Motor(MotorUnit::PositionalServo));
     assert_eq!(sizes(servo), [[3, 1, 40], [6, 1, 40], [3, 1, 40]]);
-    assert_eq!(servo.names, ["left_leg-0", "left_leg-1", "left_leg Speed"]);
+    assert_eq!(names(servo), ["left_leg-0", "left_leg-1", "left_leg Speed"]);
     assert_eq!(rotary.request.frames(), Frames::Incremental);
     assert_eq!(rotary.request.placement(), Placement::Linear);
     assert_eq!(sizes(rotary), [[2, 1, 9]]);
-    assert_eq!(rotary.names, ["wheels"]);
+    assert_eq!(names(rotary), ["wheels"]);
     assert_eq!(sizes(imu), [[6, 1, 10]; 3]);
-    assert_eq!(imu.names, ["Raw IMU-0-0", "Raw IMU-0-1", "Raw IMU-0-2"]);
+    assert_eq!(names(imu), ["Raw IMU-0-0", "Raw IMU-0-1", "Raw IMU-0-2"]);
     assert_eq!(sizes(encoder), [[6, 1, 20]]);
-    assert_eq!(encoder.names, ["Servo Encoder-2-0"]);
+    assert_eq!(names(encoder), ["Servo Encoder-2-0"]);
 }
 
 #[test]
@@ -171,7 +184,7 @@ fn requests_written_out_are_read_back() {
             .with_hold_last_frame(false),
         CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SmartImu)).with_placement(Placement::Fractional),
     ];
-    let export = LegacyRegistration::from_requests(&requests);
+    let export = LegacyRegistration::from_units(&unnamed(&requests));
     let blob = serde_json::to_value(&export).unwrap();
     let import = read(&blob);
     assert_eq!(import.refused, vec![]);
@@ -188,7 +201,7 @@ fn requests_written_out_are_read_back() {
 
 /// Written out as JSON and read again
 fn there_and_back(request: CorticalUnitSpawnRequest) -> CorticalUnitSpawnRequest {
-    let export = LegacyRegistration::from_requests(&[request]);
+    let export = LegacyRegistration::from_units(&unnamed(&[request]));
     let import = read(&serde_json::to_value(&export).unwrap());
     assert_eq!(import.refused, vec![], "{:?}", request.unit());
     let [unit] = import.units.as_slice() else {
@@ -260,7 +273,7 @@ fn a_camera_is_written_in_the_old_form_without_its_color_space() {
     let camera = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SimpleVision))
         .with_channel_size(0, [64, 48, 3])
         .unwrap();
-    let blob = serde_json::to_value(LegacyRegistration::from_requests(&[camera])).unwrap();
+    let blob = serde_json::to_value(LegacyRegistration::from_units(&unnamed(&[camera]))).unwrap();
     assert_eq!(
         blob["input_units_and_encoder_properties"]["Vision"][0][1],
         json!({"CartesianPlane": {"image_resolution": {"width": 64, "height": 48}, "color_channel_layout": "RGB"}})
@@ -275,11 +288,32 @@ fn what_the_old_settings_cannot_say_is_left_out_and_the_unit_stays() {
         of(Unit::Sensor(SensorUnit::SegmentedVision), 8, [32, 32, 3]),
         of(Unit::Motor(MotorUnit::Gaze), 0, [16, 16, 1]),
     ];
-    let export = LegacyRegistration::from_requests(&requests);
+    let export = LegacyRegistration::from_units(&unnamed(&requests));
     let blob = serde_json::to_value(&export).unwrap();
     let motors = &blob["output_units_and_decoder_properties"];
     assert_eq!(motors["PositionalServo"][0][1], json!({}));
     assert_eq!(blob["input_units_and_encoder_properties"]["SegmentedVision"][0][1], json!({}));
     assert_eq!(motors["Gaze"][0][1], json!({"GazeProperties": [{"value": 1}, {"value": 10}, "Linear"]}));
     assert_eq!(motors["PositionalServo"][0][0]["cortical_unit_index"], 0);
+}
+
+#[test]
+fn the_name_of_a_unit_comes_from_what_the_program_named() {
+    let read_with = |kind: &str, unit_name: Value, bundle: Value, channel_name: Value| {
+        let mut channel = channels(1);
+        channel[0]["friendly_name"] = channel_name;
+        channel[0]["device_properties"] = json!({ "bundle_id": bundle });
+        let unit = json!({"friendly_name": unit_name, "cortical_unit_index": 0, "frame_change_handling": "Absolute", "device_grouping": channel});
+        read(&json!({"output_units_and_decoder_properties": {kind: [[unit, {}]]}}))
+    };
+    let name = |import: LegacyImport| import.units[0].name.as_ref().map(|name| name.as_str().to_string());
+    let long = json!("a".repeat(97));
+    assert_eq!(name(read_with("Muscle", json!(" Arm "), json!("hand"), json!("Left"))).as_deref(), Some("Arm"));
+    assert_eq!(name(read_with("Muscle", json!(" "), json!("hand"), json!("Left"))).as_deref(), Some("hand"));
+    assert_eq!(name(read_with("Muscle", Value::Null, Value::Null, json!("Left"))).as_deref(), Some("Left"));
+    assert_eq!(name(read_with("Muscle", Value::Null, long.clone(), Value::Null)), None);
+    assert_eq!(name(read_with("SpatialPointer", json!("SpatialPointer_abs_0"), json!("hand"), Value::Null)), None);
+    let import = read_with("Muscle", long, Value::Null, Value::Null);
+    assert!(import.left_out[0].fault.to_string().starts_with("is too long. Use at most 96 plain letters."));
+    assert_eq!((import.refused.len(), name(import)), (0, None));
 }

@@ -198,7 +198,7 @@ impl<'a> OldSummary<'a> {
         Self {
             agent_name: agent.agent_name.as_deref().unwrap_or(""),
             capabilities: sends.into_iter().chain(receives).flatten().map(|word| (word, true)).collect(),
-            device_registrations: agent.units.as_ref().map(|units| LegacyRegistration::from_requests(units)),
+            device_registrations: agent.units.as_ref().map(|units| LegacyRegistration::from_units(units)),
         }
     }
 }
@@ -270,7 +270,7 @@ pub(super) fn registered_agents(response: RegisteredAgentsResponses) -> RestRepl
                 .collect::<BTreeMap<_, _>>(),
         ),
         RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(reply)) => bare(&OldRegistrations {
-            device_registrations: LegacyRegistration::from_requests(reply.units.as_deref().unwrap_or_default()),
+            device_registrations: LegacyRegistration::from_units(reply.units.as_deref().unwrap_or_default()),
             agent_id: &reply.agent_id,
         }),
         _ => None,

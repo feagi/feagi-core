@@ -1,5 +1,8 @@
 //! The name an agent gives one of its units
 
+use core::fmt;
+use serde::{Deserialize, Serialize};
+
 /// The most bytes of a name that an agent gives
 pub const MAX_GIVEN_NAME_BYTES: usize = 96;
 
@@ -36,7 +39,8 @@ fn shows_nothing(sign: char) -> bool {
     sign.is_whitespace() || matches!(sign, '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}')
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The texts go on after what the name is of
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GivenNameError {
     /// Or only spaces, also ones without a width
     Empty,
@@ -45,3 +49,18 @@ pub enum GivenNameError {
     /// Has a line break, a tab or another control character among others
     NotShown,
 }
+
+impl fmt::Display for GivenNameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("is empty. Enter a name or leave it out"),
+            Self::TooLong => write!(
+                f,
+                "is too long. Use at most {MAX_GIVEN_NAME_BYTES} plain letters. Accented letters and other alphabets take more room, so fewer of them fit"
+            ),
+            Self::NotShown => f.write_str("has a line break, a tab or another character that can't be shown. Remove it"),
+        }
+    }
+}
+
+impl core::error::Error for GivenNameError {}
