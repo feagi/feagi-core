@@ -1257,6 +1257,25 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
+/// Errors of resetting areas
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditResetFeagiRequestMessageError {
+    #[error("No cortical area has one of the IDs")]
+    CorticalAreaNotFound,
+    #[error("area_list is empty")]
+    EmptyAreaList,
+    #[error("The connectome did not take the change")]
+    ConnectomeEditFailed,
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
+    EngineDamaged,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 /// Errors of resetting the weights of areas. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum EditResetWeightsFeagiRequestMessageError {
@@ -1677,10 +1696,7 @@ define_request_message_category! {
                 message: String,
                 results: Vec<CorticalAreaResetItem>, "Neurons reset per area",
             },
-            error: {
-                CorticalAreaNotFound: "No cortical area has one of the IDs",
-                EmptyAreaList: "area_list is empty",
-            },
+            error: EditResetFeagiRequestMessageError,
         },
         "ResetWeights": {
             path: "reset_weights",

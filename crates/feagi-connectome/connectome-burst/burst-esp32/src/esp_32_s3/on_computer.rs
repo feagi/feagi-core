@@ -407,7 +407,9 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             // How long a burst may take on the engine that is asked, which says nothing about the brain
             ConnectomeEditEnum::TimeBudget(_) => Ok(()),
             ConnectomeEditEnum::CorticalAreaProperties(_) => Err(S3FillingError::UnsupportedEdit),
-            ConnectomeEditEnum::LearningSwitch(_) | ConnectomeEditEnum::ResetWeights(_) => Err(S3FillingError::UnsupportedEdit),
+            ConnectomeEditEnum::LearningSwitch(_) | ConnectomeEditEnum::ResetWeights(_) | ConnectomeEditEnum::AreaReset(_) => {
+                Err(S3FillingError::UnsupportedEdit)
+            }
         }
     }
 
@@ -444,9 +446,9 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             // Those before a refused one stay, but the brain can't be finished any more
             ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntriesAdd(add) => add.mappings.iter().try_for_each(|add| self.take_mapping(add)),
             ConnectomeReshapeStepEnum::MemoryInputAdd(_) | ConnectomeReshapeStepEnum::MemoryInputRemove(_) => Err(S3FillingError::UnsupportedMemory),
-            ConnectomeReshapeStepEnum::MemoryReplayAdd(_) | ConnectomeReshapeStepEnum::MemoryTemporalDepthSet(_) => {
-                Err(S3FillingError::UnsupportedMemory)
-            }
+            ConnectomeReshapeStepEnum::MemoryReplayAdd(_)
+            | ConnectomeReshapeStepEnum::MemoryTemporalDepthSet(_)
+            | ConnectomeReshapeStepEnum::MemoriesForget(_) => Err(S3FillingError::UnsupportedMemory),
             // Without any it takes away what there was, and here there never are any
             ConnectomeReshapeStepEnum::ModulationReplace(replace) if replace.modulators.is_empty() => Ok(()),
             ConnectomeReshapeStepEnum::ModulationReplace(_) => Err(S3FillingError::UnsupportedModulators),

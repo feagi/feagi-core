@@ -155,7 +155,10 @@ without_data! {
     ReadAreaMemoryUsageFeagiRequestMessageError {}
     CreateCorticalAreaPropertiesFeagiRequestMessageError {}
     CreateVoxelNeuronsFeagiRequestMessageError {}
-    EditResetFeagiRequestMessageError {}
+    EditResetFeagiRequestMessageError {
+        EditResetFeagiRequestMessageError::ConnectomeEditFailed => 500,
+        EditResetFeagiRequestMessageError::EngineDamaged => 500,
+    }
     EditLearningFrozenFeagiRequestMessageError {}
     DeleteCorticalAreaFeagiRequestMessageError {
         DeleteCorticalAreaFeagiRequestMessageError::AreaUsedByAgent => 409,

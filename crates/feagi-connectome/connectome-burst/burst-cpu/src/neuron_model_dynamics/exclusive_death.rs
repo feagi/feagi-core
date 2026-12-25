@@ -32,6 +32,10 @@ impl NeuronCPUAreaState for NMExclusiveDeathQuantFloat64 {
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMExclusiveDeathQuantKind> where NM: NMExclusiveDeathTrait {
+    fn rest_neuron(_neuron_internal: &mut NM::NeuronDataInternal) {
+        // Its neurons carry nothing from burst to burst
+    }
+
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         _modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,

@@ -12,6 +12,8 @@ mod area_kinds;
 mod area_creation;
 #[path = "live_data/area_locks.rs"]
 mod area_locks;
+#[path = "live_data/area_reset.rs"]
+mod area_reset;
 #[path = "live_data/death_and_rate.rs"]
 mod death_and_rate;
 #[path = "live_data/genome.rs"]

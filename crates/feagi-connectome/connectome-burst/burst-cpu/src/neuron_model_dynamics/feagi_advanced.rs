@@ -17,6 +17,11 @@ impl NeuronCPUAreaState for NMFeagiAdvancedQuantStandard32Bit {
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiAdvancedQuantKind> where NM: NMFeagiAdvancedTrait {
+    fn rest_neuron(neuron_internal: &mut NM::NeuronDataInternal) {
+        use connectome_basis::neuron_models::neuron_models::feagi_advanced::wrapped::Period;
+        neuron_internal.refractory_countdown = Period::QUANT_ZERO;
+    }
+
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         _modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,

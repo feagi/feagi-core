@@ -318,6 +318,8 @@ fn what_it_cant_run_is_refused_by_name() {
         twin_index: area(3),
     };
     assert_eq!(both.load(replay.into()), Err(UnsupportedMemory));
+    let forget = ConnectomeReshapeStepMemoriesForget { memory_area: memory_index };
+    assert_eq!(both.load(forget.into()), Err(UnsupportedMemory));
     let learned = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: memory_index,
         destination_index: area(2),
@@ -357,7 +359,7 @@ fn a_brain_it_refused_a_part_of_isnt_finished() {
 fn a_brain_is_only_built_up() {
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
     let bundle = EngineAxonBundleIndex::quant_from_usize_unchecked(0);
-    let changes: [Edit; 4] = [
+    let changes: [Edit; 5] = [
         ConnectomeReshapeStepCorticalAreaRemove { area: area(0) }.into(),
         ConnectomeReshapeStepAxonBundleRemove { bundles: vec![bundle] }.into(),
         ConnectomeEditLearningSwitch {
@@ -369,6 +371,7 @@ fn a_brain_is_only_built_up() {
             target: WeightsTarget::AxonBundle(bundle),
         }
         .into(),
+        ConnectomeEditAreaReset { area: area(0) }.into(),
     ];
     for change in changes {
         assert_eq!(filler.take(&change), Err(S3FillingError::UnsupportedEdit));
