@@ -7,7 +7,8 @@ mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::agent_loop::{BurstReport, LostReason};
-use crate::description::{write_description, DescriptionRecord, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
+use feagi_io_units::GivenName;
+use crate::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
 use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::MotorGate;
@@ -68,34 +69,40 @@ pub enum FeagiAgentError {
 }
 
 /// Why a value that had to arrive did not
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotConfirmed {
     #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
     Lost(LostReason),
     /// No answer in time. `sensor` has the oldest value of the data frame that was waited for
     #[error(
         "FEAGI didn't confirm the data frame with the value of {sensor} in time, so its values may not have been used. \
-         FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them"
+         FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them{}",
+        .sensor.hint()
     )]
     TimedOut { sensor: SensorName },
     /// FEAGI refused the data frame for its age. None when the sensor with its oldest value isn't known any more
-    #[error("{}", RefusedWhenWaited(*.0))]
+    #[error("{}", RefusedWhenWaited(.0.clone()))]
     TooOld(Option<TooOldData>),
     #[error("There is no new sensor value to send. Set one after the program is connected to FEAGI")]
     NothingNew,
 }
 
-/// How a sensor is named to a person: by its kind, as a program's number for it says nothing
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a sensor is named to a person: by the name the agent gave it, else by its kind, as a program's number for it says
+/// nothing
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SensorName {
     pub kind: &'static str,
+    /// From [`FeagiAgent::describe`], as it was when the agent registered
+    pub name: Option<GivenName>,
     /// The agent has more than one sensor of this kind
     pub is_one_of_several: bool,
 }
 
 impl core::fmt::Display for SensorName {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        if self.is_one_of_several {
+        if let Some(name) = &self.name {
+            write!(formatter, "the sensor \"{}\" ({})", name.as_str(), self.kind)
+        } else if self.is_one_of_several {
             write!(formatter, "one of the \"{}\" sensors", self.kind)
         } else {
             write!(formatter, "the \"{}\" sensor", self.kind)
@@ -103,8 +110,19 @@ impl core::fmt::Display for SensorName {
     }
 }
 
+impl SensorName {
+    /// Said after a message about this sensor, where the message can't tell which one it was
+    fn hint(&self) -> &'static str {
+        if self.is_one_of_several && self.name.is_none() {
+            ". Give your sensors names to see which one it was"
+        } else {
+            ""
+        }
+    }
+}
+
 /// A data frame that was refused for its age: the sensor with its oldest value, and the limit
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TooOldData {
     pub sensor: SensorName,
     pub limit_ms: u32,
@@ -115,9 +133,10 @@ impl core::fmt::Display for TooOldData {
         write!(
             formatter,
             "The value of {} was older than {} seconds, so FEAGI didn't use any value in the data frame. Send new values \
-             for all its sensors",
+             for all its sensors{}",
             self.sensor,
-            Seconds(self.limit_ms)
+            Seconds(self.limit_ms),
+            self.sensor.hint()
         )
     }
 }
@@ -141,14 +160,15 @@ struct RefusedWhenWaited(Option<TooOldData>);
 
 impl core::fmt::Display for RefusedWhenWaited {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let Some(TooOldData { sensor, limit_ms }) = self.0 else {
+        let Some(TooOldData { sensor, limit_ms }) = &self.0 else {
             return FrameError::TooOld.fmt(formatter);
         };
         write!(
             formatter,
             "The value of {sensor} was older than {} seconds when it reached FEAGI, so FEAGI didn't use any value in the \
-             data frame. Set new values and send them. If this happens again, check for a slow connection",
-            Seconds(limit_ms)
+             data frame. Set new values and send them. If this happens again, check for a slow connection{}",
+            Seconds(*limit_ms),
+            sensor.hint()
         )
     }
 }
@@ -161,6 +181,8 @@ enum UnitState {
     Sensor {
         /// As users see it
         kind: &'static str,
+        /// Of the registration in force
+        name: Option<GivenName>,
         areas: Vec<SensorArea>,
         has_new: bool,
         /// If any channel ever got a value
@@ -233,6 +255,7 @@ impl UnitState {
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Sensor {
                     kind: request.unit().definition().name,
+                    name: None,
                     areas,
                     has_new: false,
                     was_set: false,
@@ -619,6 +642,7 @@ impl FeagiAgent {
         match outcome {
             Ok(registered) => {
                 self.state.registered(registered, Instant::now());
+                self.take_names();
                 AgentEvent::Connected
             }
             Err(error) => {
@@ -629,6 +653,20 @@ impl FeagiAgent {
                 self.not_connected(error)
             }
         }
+    }
+
+    /// The names that went with the registration. What [`Self::describe`] says later waits for the next one
+    fn take_names(&mut self) {
+        let mut names: Vec<Option<GivenName>> = vec![None; self.requests.len()];
+        // Nothing is read only if nothing was said: what `describe` wrote can be read
+        if let Ok(description) = Description::read(&self.description, 0, &self.requests) {
+            for record in description.records() {
+                if let DescriptionRecord::Unit(UnitDescription { unit, name: Some(name), .. }) = record {
+                    names[usize::from(unit)] = GivenName::new(name).ok();
+                }
+            }
+        }
+        self.state.set_names(names);
     }
 
     fn not_connected(&mut self, error: ConnectionError) -> AgentEvent {
