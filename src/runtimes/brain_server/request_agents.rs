@@ -1,20 +1,10 @@
 //! What programs ask about agents, and registering over REST, under the paths the old core had for it. Agents that send and
 //! receive register over the network, not here
 
+use super::agent_unit::AgentUnit;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
-use feagi_io_units::GivenNameError;
+use feagi_pns::description::DescriptionRefused;
 use std::collections::BTreeMap;
-
-/// A unit of an agent, with what the agent says about it
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentUnit {
-    #[serde(flatten)]
-    pub request: CorticalUnitSpawnRequest,
-    /// Areas that are made for the unit are called after it
-    #[serde(default)]
-    pub name: Option<String>,
-}
 
 /// What one registered agent does
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -133,9 +123,10 @@ pub enum RegisterAgentError {
         rounded(*bursts_per_second)
     )]
     MotorRateRefused { rate_hz: f32, bursts_per_second: f64 },
-    /// `unit` is the place of the unit in the request
-    #[error("FEAGI refused this agent. Unit {unit} (counted from 0): the unit's name {reason}")]
-    NameRefused { unit: u32, reason: GivenNameError },
+    #[error("FEAGI refused this agent. {0}")]
+    DescriptionRefused(DescriptionRefused),
+    #[error("This agent can't connect to FEAGI, because its description is larger than 64 KiB. Use shorter names, or leave some out")]
+    DescriptionTooLarge,
     #[error("{0}")]
     Refused(String),
     #[error(

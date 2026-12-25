@@ -1,11 +1,15 @@
 //! What an agent and a brain say to each other when the agent registers. Sent as `postcard`, which needs no heap
 
-use crate::frames::{areas_bytes, FRAME_VERSION};
+use crate::description::ReadDescriptionError;
+use crate::frames::areas_bytes;
 use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 pub use feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
 use feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
+
+/// Changes with the request, apart from the version of the frames. Lower ones were in use when both had one
+pub const REGISTRATION_VERSION: u8 = 4;
 
 pub const MAX_UNITS_OF_AGENT: usize = 32;
 pub const MAX_AREAS_OF_AGENT: usize = 96;
@@ -16,7 +20,7 @@ pub const MAX_STIMULATED_AREAS_OF_AGENT: usize = 16;
 /// Of all areas of an agent together. Keeps a frame below 17 megabytes
 pub const MAX_VOXELS_OF_AGENT: u64 = 2_000_000;
 
-/// No request or reply is longer. A unit takes at most 170 bytes and an area at most 20
+/// No request, without its description, or reply is longer. A unit takes at most 170 bytes and an area at most 20
 pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
 
 /// A conflict takes at most 40 bytes, and a refusal has room for every area an agent can have
@@ -30,7 +34,7 @@ pub type CorticalIdBytes = [u8; 8];
 
 pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_OF_AGENT>;
 
-/// Sent by an agent to register with a brain
+/// Sent by an agent to register with a brain. After it can come what [`crate::description`] writes
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentRegistrationRequest {
     /// Stays the first field in every version
@@ -55,7 +59,7 @@ impl AgentRegistrationRequest {
         stimulated_areas: StimulatedAreas,
     ) -> Self {
         Self {
-            version: FRAME_VERSION,
+            version: REGISTRATION_VERSION,
             agent_id: agent_id.into(),
             agent_node_id,
             units,
@@ -64,27 +68,26 @@ impl AgentRegistrationRequest {
         }
     }
 
-    /// Reads a request that can come from anywhere, and checks all that can be without the brain
-    pub fn read(bytes: &[u8]) -> Result<Self, RegistrationRefusal> {
+    /// Reads a request that can come from anywhere, and checks all that can be without the brain. Gives the rest too, for
+    /// [`crate::description::Description::read`]
+    pub fn read(bytes: &[u8]) -> Result<(Self, &[u8]), RegistrationRefusal> {
         match bytes.first() {
-            Some(&FRAME_VERSION) => {}
-            Some(_) => return Err(RegistrationRefusal::UnknownVersion { supported: FRAME_VERSION }),
+            Some(&REGISTRATION_VERSION) => {}
+            Some(_) => {
+                return Err(RegistrationRefusal::UnknownVersion {
+                    supported: REGISTRATION_VERSION,
+                })
+            }
             None => return Err(RegistrationRefusal::Unreadable),
         }
-        if bytes.len() > MAX_REGISTRATION_BYTES {
-            return Err(RegistrationRefusal::Unreadable);
-        }
-        let (request, rest) = postcard::take_from_bytes::<Self>(bytes).map_err(|_| RegistrationRefusal::Unreadable)?;
-        if !rest.is_empty() {
-            return Err(RegistrationRefusal::Unreadable);
-        }
+        let (request, description) = postcard::take_from_bytes::<Self>(bytes).map_err(|_| RegistrationRefusal::Unreadable)?;
         // How fast is too fast only the brain knows
         if request.motor_rate_hz.is_some_and(|rate| !(rate.is_finite() && rate > 0.0)) {
             return Err(RegistrationRefusal::MotorRateRefused);
         }
         match check_units(&request.units) {
-            Ok(_) => Ok(request),
-            Err(UnitsError::NoUnits) if !request.stimulated_areas.is_empty() => Ok(request),
+            Ok(_) => Ok((request, description)),
+            Err(UnitsError::NoUnits) if !request.stimulated_areas.is_empty() => Ok((request, description)),
             Err(UnitsError::NoUnits) => Err(RegistrationRefusal::NoUnits),
             Err(UnitsError::Unit { unit, .. }) => Err(RegistrationRefusal::UnitRefused { unit }),
             Err(UnitsError::TooManyAreas) => Err(RegistrationRefusal::TooManyAreas),
@@ -156,6 +159,8 @@ pub struct AcceptedRegistration {
     pub has_death_signal: bool,
     /// The areas the brain made for this registration: the place of each in `areas`, and its ID
     pub created: heapless::Vec<(u8, CorticalIdBytes), MAX_AREAS_OF_AGENT>,
+    /// The parts of the description the brain doesn't know and left out, a bit for the number of each kind
+    pub skipped_kinds: u32,
 }
 
 impl AcceptedRegistration {
@@ -262,4 +267,6 @@ pub enum RegistrationRefusal {
     /// Nothing was made
     #[error("The brain has no area {area} of unit {unit} and could not make it: {reason}")]
     CreationRefused { unit: u8, area: u8, reason: CreationFailure },
+    #[error(transparent)]
+    Description(ReadDescriptionError),
 }

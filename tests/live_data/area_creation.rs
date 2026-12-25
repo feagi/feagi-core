@@ -2,8 +2,9 @@
 
 use super::*;
 use feagi_core::runtimes::brain_server::old_formats::registration::LegacyRegistration;
-use feagi_core::runtimes::brain_server::request_agents::AgentUnit;
+use feagi_core::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
+use feagi_pns::description::{ChannelDescription, CommandStep, DescriptionRecord, PhysicalRange, UnitDescription};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -121,7 +122,7 @@ fn as_written(devices: &Value) -> LegacyRegistration {
     let registration: LegacyRegistration = serde_json::from_value(devices.clone()).unwrap();
     let import = registration.units();
     assert!(import.refused.is_empty(), "{:?}", import.refused);
-    let units: Vec<AgentUnit> = import.units.into_iter().map(|unit| AgentUnit { request: unit.request, name: None }).collect();
+    let units: Vec<AgentUnit> = import.units.into_iter().map(|unit| AgentUnit::new(unit.request)).collect();
     LegacyRegistration::from_units(&units)
 }
 
@@ -198,6 +199,45 @@ fn areas_made_over_rest_are_called_as_the_program_named_the_unit() {
     assert_eq!(register(3, "Front eye"), json!("Front eye"));
     // One that can't be used is left out
     assert_eq!(register(4, "Front\neye"), json!("Infrared Sensor-4-0"));
+    stop_brain(worker);
+}
+
+#[test]
+fn what_an_agent_says_about_its_units_names_new_areas_and_is_read_over_rest() {
+    let (zenoh, rest, worker) = start_rest_brain();
+    let arm = servo().with_group(7).with_channels(2.try_into().unwrap());
+    let unit = |name| {
+        DescriptionRecord::Unit(UnitDescription {
+            unit: 1,
+            name: Some(name),
+            step: Some(CommandStep::new(0.05).unwrap()),
+        })
+    };
+    let elbow = DescriptionRecord::Channel(ChannelDescription {
+        unit: 1,
+        channel: 1,
+        joint: Some("elbow"),
+        range: Some(PhysicalRange::new(-0.05, 1.5, "rad").unwrap()),
+        ..ChannelDescription::default()
+    });
+    let mut agent = FeagiAgent::new(network(zenoh), id("arm"), &[proximity(), arm], SafeStop::LeftToController).unwrap();
+    assert!(agent.describe(&[unit("Left\narm")]).is_err());
+    agent.describe(&[elbow, unit("Left arm")]).unwrap();
+    next_burst(&mut agent);
+    let (_, names) = call(rest, "GET", "/v1/cortical_area/cortical_id_name_mapping", None);
+    let names: Vec<_> = names.as_object().unwrap().values().filter_map(Value::as_str).collect();
+    assert!(["Left arm-0", "Left arm-1", "Left arm Speed"].iter().all(|name| names.contains(name)), "{names:?}");
+    agent.stop();
+
+    let units = heapless::Vec::from_slice(&[proximity()]).unwrap();
+    let open = |description: &[u8]| Connection::open_described(network(zenoh), &id("parts"), &units, &heapless::Vec::new(), None, description);
+    // A kind, its length and what it holds. The first may be left out, the second not, and the third is a unit cut off
+    let skipped = open(&[5, 1, 0]).unwrap();
+    assert_eq!(skipped.registration().skipped_kinds, 1 << 5);
+    skipped.close();
+    let refused = |description| open(description).err().unwrap().to_string();
+    assert!(refused(&[32, 1, 0]).starts_with("This agent can't connect to FEAGI, because it needs something"));
+    assert!(refused(&[0, 1, 0]).starts_with("This agent can't connect to FEAGI, because part of its description can't be read"));
     stop_brain(worker);
 }
 

@@ -6,11 +6,12 @@ use crate::runtimes::brain_server::request_agents::{
     ReadDeviceRegistrationsFeagiRequestMessage, RegisteredAgentsResponses,
 };
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestPayloadDecoder;
+use crate::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_basis::feagi_warn;
 use feagi_basis::observability::component;
 use super::registration::{LegacyImport, LegacyLeftOut, LegacyRegistration};
 use crate::runtimes::brain_server::request_agents::{
-    AgentRegistrationPathMatch, AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses, AgentUnit,
+    AgentRegistrationPathMatch, AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses,
     CreateDeviceRegistrationsFeagiRequestMessage, CreateRegisterFeagiRequestMessage, RegisterAgentError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::AgentRequestCategory;
@@ -184,8 +185,8 @@ fn import_of(agent_id: &str, registration: &LegacyRegistration) -> Result<Legacy
 
 fn units_of(import: LegacyImport) -> Vec<AgentUnit> {
     let units = import.units.into_iter().map(|unit| AgentUnit {
-        request: unit.request,
         name: unit.name.map(|name| name.as_str().to_owned()),
+        ..AgentUnit::new(unit.request)
     });
     units.collect()
 }

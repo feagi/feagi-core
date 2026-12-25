@@ -1,6 +1,7 @@
 //! One connection of an agent to a brain, from finding it to the end of the link. What to do when it ends is up to
 //! [`crate::agent`]
 
+use crate::description::{ReadDescriptionError, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::frames::{read_brain_frame, BrainHeader, FrameAreas};
 use crate::keys::{motor_key, registration_key, sensor_key, Key};
 use crate::registration::{
@@ -47,7 +48,7 @@ impl Connection {
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
     ) -> Result<Self, ConnectionError> {
-        Self::open_with_motor_rate(zenoh_config, agent_id, units, stimulated_areas, None)
+        Self::open_described(zenoh_config, agent_id, units, stimulated_areas, None, &[])
     }
 
     /// Like [`Self::open`], with [`AgentRegistrationRequest::motor_rate_hz`]
@@ -58,6 +59,20 @@ impl Connection {
         stimulated_areas: &StimulatedAreas,
         motor_rate_hz: Option<f32>,
     ) -> Result<Self, ConnectionError> {
+        Self::open_described(zenoh_config, agent_id, units, stimulated_areas, motor_rate_hz, &[])
+    }
+
+    /// Like [`Self::open_with_motor_rate`], with what [`write_description`] wrote for the units
+    ///
+    /// [`write_description`]: crate::description::write_description
+    pub fn open_described<'a>(
+        zenoh_config: ZenohConfiguration,
+        agent_id: impl Into<Option<&'a FeagiAgentIdentifier>>,
+        units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+        stimulated_areas: &StimulatedAreas,
+        motor_rate_hz: Option<f32>,
+        description: &[u8],
+    ) -> Result<Self, ConnectionError> {
         let mut roles = FeagiRoles::new();
         roles.set_role(FeagiRole::FeagiEmbodimentAgent, true);
         let mut flags = FeagiNodeFlags::new();
@@ -66,7 +81,9 @@ impl Connection {
         let builder = ZenohWorkerBuilder::new(zenoh_config, flags);
         let node_id = builder.feagi_node_id();
         let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, None)?;
-        match block_on_thread(Self::register(&mut worker, node_id, agent_id.into(), units, stimulated_areas, motor_rate_hz)) {
+        let mut request = AgentRegistrationRequest::new(agent_id.into().cloned(), node_id, units.clone(), stimulated_areas.clone());
+        request.motor_rate_hz = motor_rate_hz;
+        match block_on_thread(Self::register(&mut worker, request, description)) {
             Ok((sender, brain_frames, sensor_key, registration)) => Ok(Self {
                 worker,
                 sender,
@@ -83,12 +100,15 @@ impl Connection {
 
     async fn register(
         worker: &mut ZenohStdWorker,
-        node_id: FeagiNodeID,
-        agent_id: Option<&FeagiAgentIdentifier>,
-        units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
-        stimulated_areas: &StimulatedAreas,
-        motor_rate_hz: Option<f32>,
+        request: AgentRegistrationRequest,
+        description: &[u8],
     ) -> Result<(ZenohSender, ZenohReceiver<ZenohSample>, Key, AcceptedRegistration), ConnectionError> {
+        let mut buffer = [0; MAX_REGISTRATION_BYTES];
+        let payload = [request.write(&mut buffer)?, description].concat();
+        if payload.len() > MAX_DESCRIBED_REGISTRATION_BYTES {
+            return Err(WriteDescriptionError::TooLarge.into());
+        }
+        let node_id = request.agent_node_id;
         let brain = find_first_brain(worker, node_id).await?;
         let sender = worker.get_sender().await?;
         // Before registering, so that no frame is missed
@@ -96,10 +116,6 @@ impl Connection {
             .declare_subscriber(motor_key(brain, node_id).as_str().to_owned(), BRAIN_FRAME_CAPACITY)
             .await?;
 
-        let mut request = AgentRegistrationRequest::new(agent_id.cloned(), node_id, units.clone(), stimulated_areas.clone());
-        request.motor_rate_hz = motor_rate_hz;
-        let mut buffer = [0; MAX_REGISTRATION_BYTES];
-        let payload = request.write(&mut buffer)?.to_vec();
         let replies = worker
             .query(registration_key(brain).as_str().to_owned(), payload, REGISTRATION_TIMEOUT, REPLY_CAPACITY)
             .await?;
@@ -109,6 +125,7 @@ impl Connection {
             };
             return match postcard::from_bytes(&sample.payload)? {
                 AgentRegistrationReply::Accepted(registration) => Ok((sender, brain_frames, sensor_key(brain, node_id), registration)),
+                AgentRegistrationReply::Refused(RegistrationRefusal::Description(error)) => Err(ConnectionError::DescriptionRefused(error)),
                 AgentRegistrationReply::Refused(refusal) => Err(ConnectionError::Refused(refusal)),
             };
         }
@@ -185,4 +202,8 @@ pub enum ConnectionError {
     NoReply,
     #[error("The brain refused the registration: {0}")]
     Refused(RegistrationRefusal),
+    #[error(transparent)]
+    DescriptionRefused(ReadDescriptionError),
+    #[error(transparent)]
+    DescriptionNotSent(#[from] WriteDescriptionError),
 }
