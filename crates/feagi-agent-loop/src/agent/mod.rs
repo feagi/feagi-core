@@ -93,6 +93,7 @@ fn moves(motor: MotorUnit) -> bool {
         | MotorUnit::MiscOutput
         | MotorUnit::DigitalGpioOutput
         | MotorUnit::AnalogGpioOutput => true,
+        // A count is a number for the program to read, which no body takes as a command
         MotorUnit::CountOutput
         | MotorUnit::ImageEnhancements
         | MotorUnit::SimpleVisionOutput
@@ -281,6 +282,8 @@ pub struct FeagiAgent {
     node: Option<Node>,
     /// An event of frames that were read while the program set a value, to give at the next look
     pending: Option<AgentEvent>,
+    /// A body died, in a burst that was not given as it came with a pause: the next burst given says so
+    death_unsaid: bool,
     /// The frames that waited had filled their queue, so newer ones were dropped and the brain's time is behind
     stale_time: bool,
     /// When the newest sensor frame went
@@ -313,6 +316,7 @@ impl FeagiAgent {
             state: AgentState::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
             node: None,
             pending: None,
+            death_unsaid: false,
             stale_time: false,
             last_sent: None,
         })
@@ -440,7 +444,7 @@ impl FeagiAgent {
                 .await
             };
             if let Some(event) = event {
-                self.pending = Some(merge(self.pending.take(), event));
+                self.keep(event);
                 // With what else arrived in the meantime
                 if let Some(event) = self.try_next_event() {
                     return event;
@@ -468,13 +472,13 @@ impl FeagiAgent {
                 }
             };
             if let Some(event) = event {
-                self.pending = Some(merge(self.pending.take(), event));
+                self.keep(event);
             }
         }
         if is_closed {
             self.node = None;
             if let Some(event) = self.state.network_ended(Instant::now()) {
-                self.pending = Some(merge(self.pending.take(), event));
+                self.keep(event);
             }
         }
         if taken >= BRAIN_FRAME_CAPACITY {
@@ -483,8 +487,22 @@ impl FeagiAgent {
             self.stale_time = false;
         }
         if let Some(event) = self.state.on_time(Instant::now()) {
-            self.pending = Some(merge(self.pending.take(), event));
+            self.keep(event);
         }
+    }
+
+    /// Adds an event to what waits to be given. A death is never lost on the way
+    fn keep(&mut self, event: AgentEvent) {
+        let is_death = |event: &AgentEvent| matches!(event, AgentEvent::Burst(report) if report.is_dead);
+        let has_death = self.pending.as_ref().is_some_and(is_death) || is_death(&event);
+        let mut kept = merge(self.pending.take(), event);
+        match &mut kept {
+            AgentEvent::Burst(report) => report.is_dead |= core::mem::take(&mut self.death_unsaid),
+            AgentEvent::Paused => self.death_unsaid |= has_death,
+            // What was before is of no use to the program any more
+            _ => self.death_unsaid = false,
+        }
+        self.pending = Some(kept);
     }
 
     /// What there is to say without waiting and without connecting
@@ -572,6 +590,31 @@ mod tests {
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
     use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
     use feagi_io_units::{MotorUnit, SensorUnit};
+
+    #[test]
+    fn a_death_in_a_burst_that_a_pause_covers_is_said_with_the_next() {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target("127.0.0.1:1".parse().unwrap());
+        let network = network.build().unwrap();
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
+        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
+        let burst = |is_dead| {
+            AgentEvent::Burst(BurstReport {
+                burst: 1,
+                newest_sensor_frame: None,
+                refused: None,
+                is_dead,
+                burst_period_us: 10_000,
+            })
+        };
+        agent.keep(burst(true));
+        agent.keep(AgentEvent::Paused);
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Paused)));
+        agent.keep(burst(false));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.is_dead));
+        agent.keep(burst(false));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if !report.is_dead));
+    }
 
     /// [`FeagiAgent::next_event_async`] drops its wait for a frame when the sleep ends first
     #[test]

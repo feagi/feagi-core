@@ -2,6 +2,7 @@
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
 use super::{AgentEvent, BurstReport, NotConfirmed, UnitState};
+use crate::frames::AreaSet;
 use crate::agent_loop::{AgentLoop, LoopEvent};
 use crate::connection::Registered;
 use crate::frames::{is_newer, FrameError};
@@ -71,9 +72,13 @@ impl AgentState {
     pub(super) fn registered(&mut self, registered: Registered, now: Instant) {
         let Registered { sensor_key, registration } = registered;
         self.units.iter_mut().for_each(UnitState::forget_values);
+        let mut movable = AreaSet::default();
         for (number, area) in registration.areas.iter().enumerate() {
             if let Some(unit) = self.units.get_mut(usize::from(area.unit)) {
                 unit.set_area_number(area.area, number as u16);
+                if unit.is_movable() {
+                    movable.insert(number as u16);
+                }
             }
         }
         self.sensor_key = Some(sensor_key);
@@ -81,6 +86,7 @@ impl AgentState {
         self.link.registered(
             registration.session.get(),
             registration.number_of_death_signal(),
+            movable,
             registration.time_ms,
             self.time(now),
             &mut self.motion,

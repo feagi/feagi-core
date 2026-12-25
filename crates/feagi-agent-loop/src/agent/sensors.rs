@@ -278,44 +278,27 @@ impl FeagiAgent {
         self.last_sent = Some(Instant::now());
     }
 
-    /// If a value set at `date` may still be sent: set in this registration, and not too old
-    fn is_young(&self, date: Instant) -> bool {
-        let limit = Duration::from_millis(u64::from(max_data_age_ms(self.state.link.burst_period_us())));
-        date >= self.state.registered_at && date.elapsed() <= limit
-    }
-
-    /// Takes the mark from new values that are too old. Gives the date of the oldest that stays new
+    /// Takes the mark from new values that are too old: set before this registration, or longer ago than the brain
+    /// takes. Gives the date of the oldest that stays new
     fn leave_old_out(&mut self) -> Option<Instant> {
+        let limit = Duration::from_millis(u64::from(max_data_age_ms(self.state.link.burst_period_us())));
+        let registered_at = self.state.registered_at;
         let mut oldest: Option<Instant> = None;
-        for unit in 0..self.state.units.len() {
-            let UnitState::Sensor { areas, has_new: true, .. } = &self.state.units[unit] else {
+        for unit in &mut self.state.units {
+            let UnitState::Sensor { areas, has_new, .. } = unit else { continue };
+            if !*has_new {
                 continue;
-            };
-            let mut any = false;
-            for area in 0..areas.len() {
-                let UnitState::Sensor { areas, .. } = &self.state.units[unit] else {
-                    continue;
-                };
-                for channel in 0..areas[area].is_new.len() {
-                    let UnitState::Sensor { areas, .. } = &self.state.units[unit] else {
-                        continue;
-                    };
-                    let (Some(date), true) = (areas[area].dates[channel], areas[area].is_new[channel]) else {
-                        continue;
-                    };
-                    let young = self.is_young(date);
-                    if young {
-                        any = true;
+            }
+            *has_new = false;
+            for area in areas {
+                for (is_new, date) in area.is_new.iter_mut().zip(&area.dates) {
+                    let Some(date) = date.filter(|_| *is_new) else { continue };
+                    *is_new = date >= registered_at && date.elapsed() <= limit;
+                    if *is_new {
+                        *has_new = true;
                         oldest = Some(oldest.map_or(date, |oldest| oldest.min(date)));
                     }
-                    let UnitState::Sensor { areas, .. } = &mut self.state.units[unit] else {
-                        continue;
-                    };
-                    areas[area].is_new[channel] = young;
                 }
-            }
-            if let UnitState::Sensor { has_new, .. } = &mut self.state.units[unit] {
-                *has_new = any;
             }
         }
         oldest

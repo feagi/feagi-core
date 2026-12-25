@@ -175,6 +175,25 @@ mod tests {
         assert!(!motion.may_move(ms(530)));
     }
 
+    /// The longest the body moves on after a cut towards FEAGI: its own pause begins just before what was used gets too
+    /// old, and it bursts again just before it would count as silent
+    #[test]
+    fn a_cut_towards_the_brain_before_its_own_pause_stops_the_body_within_850_ms() {
+        let mut motion = Motion::new();
+        motion.sent(1, ms(0));
+        motion.runs(ms(450), ms(0));
+        motion.used(1, ms(400), ms(0));
+        assert!(motion.allow(ms(0)));
+        // The cut is here: nothing sent from now on arrives
+        motion.runs(ms(849), ms(399));
+        motion.paused_by_itself(ms(399));
+        motion.runs(ms(1298), ms(848));
+        motion.used(1, ms(400), ms(848));
+        motion.resumed(ms(400), ms(848));
+        assert!(motion.may_move(ms(848)));
+        assert!(!motion.may_move(ms(849)));
+    }
+
     /// At one burst a second, with a frame sent every 100 ms, what was used is a second old
     #[test]
     fn a_slow_brain_is_not_taken_for_a_lost_one() {

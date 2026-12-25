@@ -337,10 +337,37 @@ impl<'a> FrameWriter<'a> {
 
 //region Reading
 
+/// Areas of a registration, by their numbers in the frames
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AreaSet(u128);
+
+impl AreaSet {
+    /// One more than the highest number it takes
+    pub const NUMBERS: u16 = 128;
+
+    /// A number from [`Self::NUMBERS`] up is not taken
+    pub fn insert(&mut self, number: u16) {
+        self.0 |= 1_u128.checked_shl(number.into()).unwrap_or(0);
+    }
+
+    pub fn contains(self, number: u16) -> bool {
+        1_u128.checked_shl(number.into()).is_some_and(|bit| self.0 & bit != 0)
+    }
+}
+
 /// The areas of a frame whose lengths and encodings are right. Anything else about them is not checked yet
 #[derive(Debug, Clone)]
 pub struct FrameAreas<'a> {
     bytes: &'a [u8],
+    left_out: AreaSet,
+}
+
+impl FrameAreas<'_> {
+    /// The same without these areas
+    pub fn without(mut self, left_out: AreaSet) -> Self {
+        self.left_out = left_out;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -374,10 +401,14 @@ impl<'a> Iterator for FrameAreas<'a> {
     type Item = FrameArea<'a>;
 
     fn next(&mut self) -> Option<FrameArea<'a>> {
-        // Checked before, so the only error is the end
-        let (area, rest) = split_area(self.bytes).ok()?;
-        self.bytes = rest;
-        Some(area)
+        loop {
+            // Checked before, so the only error is the end
+            let (area, rest) = split_area(self.bytes).ok()?;
+            self.bytes = rest;
+            if !self.left_out.contains(area.number) {
+                return Some(area);
+            }
+        }
     }
 }
 
@@ -440,7 +471,7 @@ fn check_areas(bytes: &[u8], number_areas: u16) -> Result<FrameAreas<'_>, FrameE
     if !rest.is_empty() {
         return Err(FrameError::TooLong);
     }
-    Ok(FrameAreas { bytes })
+    Ok(FrameAreas { bytes, left_out: AreaSet::default() })
 }
 
 fn split_area(bytes: &[u8]) -> Result<(FrameArea<'_>, &[u8]), FrameError> {

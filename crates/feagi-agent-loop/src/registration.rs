@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_UNITS_OF_AGENT: usize = 32;
 pub const MAX_AREAS_OF_AGENT: usize = 96;
+/// A set of areas of an agent holds all of them
+const _: () = assert!(MAX_AREAS_OF_AGENT <= crate::frames::AreaSet::NUMBERS as usize);
 
 /// How many areas an agent can stimulate besides the ones of its units
 pub const MAX_STIMULATED_AREAS_OF_AGENT: usize = 16;

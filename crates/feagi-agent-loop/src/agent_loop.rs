@@ -1,7 +1,7 @@
 //! The agent's loop without `std` and without a heap. It never waits and reads no clock: it gets the brain frames and
 //! the time, and says what happened. Time is counted from a start that the caller picks
 
-use crate::frames::{is_newer, max_data_age_ms, read_brain_frame, BrainState, FrameAreas, FrameError};
+use crate::frames::{is_newer, max_data_age_ms, read_brain_frame, AreaSet, BrainState, FrameAreas, FrameError};
 use crate::motion::Motion;
 use crate::motor_gate::{MotorGate, Slot};
 use core::time::Duration;
@@ -51,7 +51,8 @@ pub enum LostReason {
 
 /// What a brain frame or time alone led to
 pub enum LoopEvent<'a> {
-    /// A burst ran. Its areas are for the caller to read, and to give to the gate
+    /// A burst ran. Its areas are for the caller to read, and to give to the gate. Those that can move are only there
+    /// while the brain may move the body
     Burst(BurstReport, FrameAreas<'a>),
     /// No bursts run. Given once
     Paused,
@@ -74,6 +75,8 @@ struct Link {
     session: u32,
     /// The number of the Death area in the frames of this registration
     death_number: Option<u16>,
+    /// The areas of motors that can move something
+    movable: AreaSet,
     /// When the newest frame was read
     last_read: Duration,
     /// The brain's time of the newest frame that showed a burst
@@ -180,12 +183,21 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
     }
 
     /// `brain_time_ms` is the one of the accepted registration
-    pub fn registered(&mut self, session: u32, death_number: Option<u16>, brain_time_ms: u32, now: Duration, motion: &mut Motion) {
+    pub fn registered(
+        &mut self,
+        session: u32,
+        death_number: Option<u16>,
+        movable: AreaSet,
+        brain_time_ms: u32,
+        now: Duration,
+        motion: &mut Motion,
+    ) {
         motion.reset();
         self.gate.clear();
         self.link = Some(Link {
             session,
             death_number,
+            movable,
             last_read: now,
             last_advance_ms: brain_time_ms,
             burst_period_us: 0,
@@ -254,6 +266,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 // Areas that didn't fire are not in a frame
                 let death_number = link.death_number;
                 let is_dead = areas.clone().any(|area| Some(area.number) == death_number);
+                let areas = if motion.may_move(now) { areas } else { areas.without(link.movable) };
                 let report = BurstReport {
                     burst: header.burst,
                     newest_sensor_frame: header.newest_sensor_frame,
@@ -362,7 +375,7 @@ mod tests {
     fn registered() -> AgentLoop<[Slot; 2]> {
         let mut agent = AgentLoop::new(MotorGate::new([Slot::new(), Slot::new()]), START);
         assert!(agent.attempt_is_due(START));
-        agent.registered(7, None, 0, START, &mut Motion::new());
+        agent.registered(7, None, AreaSet::default(), 0, START, &mut Motion::new());
         agent
     }
 
@@ -425,6 +438,45 @@ mod tests {
             }
             assert!(now - frozen <= Duration::from_millis(500), "at {rate} Hz: {:?}", now - frozen);
         }
+    }
+
+    #[test]
+    fn areas_that_can_move_are_lent_only_while_the_brain_may_move_the_body() {
+        let mut agent = AgentLoop::new(MotorGate::new([Slot::new(), Slot::new()]), START);
+        let mut motion = Motion::new();
+        let mut movable = AreaSet::default();
+        movable.insert(1);
+        assert!(agent.attempt_is_due(START));
+        agent.registered(7, None, movable, 0, START, &mut motion);
+        motion.sent(1, START);
+        let mut lent = |motion: &mut Motion, burst| {
+            let mut buffer = [0; 64];
+            let header = BrainHeader {
+                state: BrainState::Running,
+                session: 7,
+                burst,
+                newest_sensor_frame: Some(1),
+                refused: None,
+                microseconds_between_bursts: 10_000,
+                has_motor_values: true,
+                time_ms: 0,
+            };
+            let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("the header fits");
+            for area in [0, 1] {
+                writer.start_area(area).expect("room");
+                writer.write_voxel(0, 1.0).expect("room");
+            }
+            let length = writer.finish().len();
+            let Some(LoopEvent::Burst(_, areas)) = agent.on_frame(&buffer[..length], START, motion) else {
+                panic!("a burst");
+            };
+            areas.map(|area| area.number).sum::<u16>()
+        };
+        assert_eq!(lent(&mut motion, 1), 0, "only area 0 before it is allowed");
+        assert!(motion.allow(START));
+        assert_eq!(lent(&mut motion, 2), 1);
+        motion.block();
+        assert_eq!(lent(&mut motion, 3), 0);
     }
 
     #[test]
