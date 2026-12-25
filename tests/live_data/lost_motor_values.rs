@@ -116,6 +116,8 @@ struct Lockstep {
     layouts: Vec<NeuronLayoutVoxel<Fiq>>,
     units: [CorticalUnitSpawnRequest; 3],
     burst: u32,
+    /// The data frame the burst loop says it used
+    newest_input: u32,
 }
 
 fn register(stand: &Stand, name: &'static str, units: &[CorticalUnitSpawnRequest; 3]) -> Connection {
@@ -132,7 +134,7 @@ impl Lockstep {
             .map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
         let link = register(&stand, "all of it", &units);
         let layouts = layouts(&units);
-        Self { stand, link, layouts, units, burst: 0 }
+        Self { stand, link, layouts, units, burst: 0, newest_input: 0 }
     }
 
     /// One burst, in which these fired: area, column and depth
@@ -142,6 +144,7 @@ impl Lockstep {
         let mut output = self.stand.burst_loop.output.try_send_ref().expect("room");
         output.state = state;
         output.burst = self.burst;
+        output.newest_input = self.newest_input;
         output.time_between_bursts = Duration::from_secs(1) / 30;
         output.areas.clear();
         output.fired.clear();
@@ -258,5 +261,50 @@ fn nothing_from_before_a_pause_or_a_new_agent_is_repeated() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(brain.burst(&[]), [], "what was held back");
+    brain.stop();
+}
+
+#[test]
+fn nothing_is_repeated_after_a_burst_output_got_lost() {
+    let mut brain = Lockstep::new();
+    brain.burst(&[(ROTARY, 0, 0)]);
+    // The output of a burst that never gets to the worker
+    brain.burst += 1;
+    assert_eq!(brain.burst(&[]), []);
+    brain.stop();
+}
+
+#[test]
+fn nothing_is_repeated_after_input_was_used_too_late() {
+    let mut brain = Lockstep::new();
+    let (address, sensors) = (brain.stand.address, [proximity()]);
+    let sensing = std::thread::spawn(move || connection(address, "sensing", &[proximity()]).expect("registered"));
+    brain.stand.answer_with_areas(&sensors, 30.0);
+    let sensing = sensing.join().expect("the agent");
+    std::thread::sleep(Duration::from_millis(100));
+
+    sensing.send_sensor_frame(&sensor_frame(&sensing, 1, 0, 0));
+    let start = Instant::now();
+    let input = loop {
+        if let Some(number) = brain.stand.burst_loop.input.try_recv_ref().ok().filter(|input| !input.signals.is_empty()).map(|input| input.number) {
+            break number;
+        }
+        assert!(start.elapsed() < LIMIT, "no input");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    // The bursts go on for longer than data may be old, without using it
+    for _ in 0..18 {
+        brain.run(BurstLoopState::Running, &[]);
+        std::thread::sleep(Duration::from_millis(33));
+    }
+    brain.burst(&[(ROTARY, 0, 0)]);
+    assert_eq!(brain.burst(&[]), [(0, 1)]);
+    brain.newest_input = input;
+    for _ in 0..2 {
+        brain.run(BurstLoopState::Running, &[(ROTARY, 0, 0)]);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(brain.burst(&[]), [], "made from old input, or kept before it was used");
+    sensing.close();
     brain.stop();
 }

@@ -985,6 +985,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 BurstLoopState::Paused if self.is_held => BrainState::Paused,
                 BurstLoopState::Paused => BrainState::Busy,
             };
+            // Bursts whose output didn't get here may have ended what is kept
+            if state == BrainState::Running && output.burst != self.last_burst.wrapping_add(1) {
+                self.kept_motors.clear();
+            }
             self.last_burst = output.burst;
             self.last_state = state;
             // What was on its way through the brain when it stood still comes out after it, as old as the standstill. A
