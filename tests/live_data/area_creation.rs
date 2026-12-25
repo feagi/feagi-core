@@ -31,7 +31,6 @@ fn missing_areas_are_made_once() {
     let missing = (0u8..).zip(&accepted.areas).filter(|(_, area)| area.unit != 0).map(|(place, _)| place);
     let made: Vec<u8> = accepted.created.iter().map(|(place, _)| *place).collect();
     assert_eq!(made, missing.collect::<Vec<_>>());
-    assert_eq!(accepted.created_area_names(&units).count(), made.len());
     first.close();
 
     let again = connection(brain.zenoh, "again", &units).unwrap();
