@@ -867,6 +867,61 @@ fn many_twins_of_a_large_source_play_the_same_on_1_2_and_8_threads() {
     assert!(traces[0] == traces[2], "1 thread against 8");
 }
 
+/// Every burst: whether the area fired, and its counters. Then the neurons it holds at the end
+type ManyMemoriesTrace = (Vec<(bool, MemoryCounters)>, Vec<Listed>);
+
+/// A memory area that holds so many short-term neurons that they are aged in several parts. Some are seen again and become
+/// long-term, and in the last bursts the others expire
+fn many_memories_trace() -> ManyMemoriesTrace {
+    trace_of_many_memories(&MemorySpec { depth: 1, initial_lifespan: 4_300, growth: 1_000, threshold: 4_800, most_neurons: None, slots: 8_192 })
+}
+
+fn trace_of_many_memories(spec: &MemorySpec) -> ManyMemoriesTrace {
+    const BURSTS: usize = 5_000;
+    let mut brain = Brain::new();
+    let source = brain.source(BURSTS);
+    let memory = brain.memory(spec);
+    brain.input(&source, &memory, 1);
+    // One burst in a hundred shows the pattern of five bursts before
+    let firings: Vec<(usize, Vec<usize>)> = (0..BURSTS).map(|step| (step + 2, vec![if step % 100 == 9 { step - 5 } else { step }])).collect();
+    brain.play(&source, &firings);
+    let bursts = (0..BURSTS + 8)
+        .map(|_| {
+            let frame = brain.burst();
+            (frame.memory_fired(&memory), brain.counters(&memory))
+        })
+        .collect();
+    (bursts, brain.listed(&memory))
+}
+
+#[test]
+fn many_memories_of_an_area_age_the_same_on_1_2_and_8_threads() {
+    let traces: Vec<ManyMemoriesTrace> = [1, 2, 8]
+        .into_iter()
+        .map(|threads| rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(many_memories_trace))
+        .collect();
+    let (bursts, listed) = &traces[0];
+    assert!(bursts.iter().any(|(_, counters)| counters.short_term_listed > 4_096), "enough short-term neurons for two parts");
+    assert_eq!(listed.iter().filter(|neuron| neuron.1).count(), 50, "every pattern that came back is long-term");
+    assert!(bursts.windows(2).any(|pair| pair[1].1.in_use < pair[0].1.in_use), "some expired");
+    assert!(traces[0] == traces[1], "1 thread against 2");
+    assert!(traces[0] == traces[2], "1 thread against 8");
+}
+
+/// The neuron that goes is looked for in several parts, among short-term neurons and then among long-term ones
+#[test]
+fn many_memories_of_a_full_area_make_room_the_same_on_1_and_8_threads() {
+    for (initial_lifespan, threshold) in [(20_000, 100_000), (50, 40)] {
+        let spec = MemorySpec { depth: 1, initial_lifespan, growth: 1_000, threshold, most_neurons: Some(4_500), slots: 8_192 };
+        let trace = |threads| rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| trace_of_many_memories(&spec));
+        let one_thread = trace(1);
+        let (bursts, listed) = &one_thread;
+        assert_eq!((listed.len(), bursts.last().unwrap().1.evicted), (4_500, 450), "of 4,950 patterns");
+        assert_eq!(listed.iter().any(|neuron| neuron.1), initial_lifespan == 50, "long-term neurons");
+        assert!(one_thread == trace(8), "1 thread against 8");
+    }
+}
+
 //endregion
 
 //region Errors of the memory input step
