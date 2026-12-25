@@ -154,7 +154,7 @@ impl FeagiAgent {
         set: impl FnOnce(&mut SensorArea, Instant) -> Result<(), FeagiAgentError>,
     ) -> Result<(), FeagiAgentError> {
         let date = Instant::now();
-        let Some(UnitState::Sensor { areas, has_new, was_set }) = self.state.units.get_mut(unit) else {
+        let Some(UnitState::Sensor { areas, has_new, was_set, .. }) = self.state.units.get_mut(unit) else {
             return Err(FeagiAgentError::NoSuchSensor);
         };
         set(areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?, date)?;
@@ -349,7 +349,7 @@ impl FeagiAgent {
             }
             let event = self.next_event(remaining);
             match confirmation.take(event) {
-                ControlFlow::Break(outcome) => return self.confirmed(outcome, sensor),
+                ControlFlow::Break(outcome) => return self.confirmed(outcome),
                 ControlFlow::Continue(true) => match self.send_again() {
                     Some(sent) => {
                         confirmation.sent = Some(sent);
@@ -385,7 +385,7 @@ impl FeagiAgent {
             }
             let event = self.next_event_async(remaining, &mut sleep).await;
             match confirmation.take(event) {
-                ControlFlow::Break(outcome) => return self.confirmed(outcome, sensor),
+                ControlFlow::Break(outcome) => return self.confirmed(outcome),
                 ControlFlow::Continue(true) => match self.send_again() {
                     Some(sent) => {
                         confirmation.sent = Some(sent);
@@ -402,24 +402,17 @@ impl FeagiAgent {
         }
     }
 
-    fn confirmed(&self, outcome: Outcome, sensor: Option<u8>) -> Result<BurstReport, NotConfirmed> {
+    fn confirmed(&self, outcome: Outcome) -> Result<BurstReport, NotConfirmed> {
         match outcome {
             Outcome::Used(report) => Ok(report),
-            Outcome::Refused { sequence, burst_period_us } => Err(match self.state.oldest_of(sequence) {
-                Some(sensor) => NotConfirmed::TooOld {
-                    sensor,
-                    limit_ms: max_data_age_ms(burst_period_us),
-                },
-                // No longer known which sensor it was: say only what is known of the frame waited for
-                None => self.unanswered(sensor),
-            }),
+            Outcome::Refused { sequence, burst_period_us } => Err(NotConfirmed::TooOld(self.state.too_old(sequence, burst_period_us))),
             Outcome::Lost(reason) => Err(NotConfirmed::Lost(reason)),
         }
     }
 
     /// Why a wait ends without an answer. `sensor` is of the frame that was sent, if one was
     fn unanswered(&self, sensor: Option<u8>) -> NotConfirmed {
-        match sensor.or_else(|| self.oldest_waiting()) {
+        match sensor.or_else(|| self.oldest_waiting()).and_then(|unit| self.state.sensor_name(unit)) {
             Some(sensor) => NotConfirmed::TimedOut { sensor },
             None => NotConfirmed::NothingNew,
         }
@@ -455,6 +448,7 @@ impl FeagiAgent {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+    use crate::agent_loop::{SensorName, TooOldData};
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
@@ -498,14 +492,23 @@ mod picture_tests {
         assert_eq!(agent.oldest_waiting(), Some(1));
         agent.state.frame_sent(7, 1);
         let refused = Outcome::Refused { sequence: 7, burst_period_us: 10_000 };
-        let too_old = agent.confirmed(refused, Some(0)).expect_err("refused");
         assert_eq!(
-            too_old.to_string(),
-            "The value of sensor 1 was older than 0.4 seconds when it reached FEAGI, so FEAGI didn't use any value in the \
-             data frame. Set new values and send them. If this happens again, check for a slow connection"
+            agent.confirmed(refused).expect_err("refused").to_string(),
+            "The value of the \"Proximity Sensor\" sensor was older than 0.4 seconds when it reached FEAGI, so FEAGI didn't \
+             use any value in the data frame. Set new values and send them. If this happens again, check for a slow connection"
         );
-        assert_eq!(super::super::Seconds(1099).to_string(), "1.099");
-        assert_eq!(super::super::Seconds(1000).to_string(), "1.0");
+        // Not remembered: only what is known
+        let unknown = Outcome::Refused { sequence: 8, burst_period_us: 10_000 };
+        assert_eq!(agent.confirmed(unknown).expect_err("refused").to_string(), "The data frame is too old");
+        let several = TooOldData {
+            sensor: SensorName { kind: "Simple Vision", is_one_of_several: true },
+            limit_ms: 1099,
+        };
+        assert_eq!(
+            several.to_string(),
+            "The value of one of the \"Simple Vision\" sensors was older than 1.099 seconds, so FEAGI didn't use any value \
+             in the data frame. Send new values for all its sensors. Give your sensors names to see which one it was"
+        );
     }
 
     #[test]
