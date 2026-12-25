@@ -1,11 +1,15 @@
 use super::{BlockSpikeTrains, NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
+use crate::esp_32_s3::connectome::{S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
+use crate::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
 use crate::esp_32_s3::neuron_block::NeuronMask;
 use crate::esp_32_s3::potential_loops::PotentialLoops;
 use crate::esp_32_s3::spike_train::{fires_in_a_row, fires_in_a_word, with_fires};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use connectome_basis::spike_train::BURSTS_PER_WORD;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 
@@ -257,4 +261,80 @@ fn bursts_resting<P: QuantizedDecimalTrait>(period: P) -> usize {
     } else {
         whole_bursts
     }
+}
+
+impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMFeagiLegacyQuantStandard32Bit {
+    type Dynamics = S3NeuronDynamics<FIQ, Self::QuantKind>;
+
+    fn collection_mut(models: &mut S3NeuronModelCollections<FIQ>) -> &mut S3NeuronModelCollection<FIQ, Self> {
+        &mut models.feagi_legacy_32_bit
+    }
+
+    /// Not a constant leak or one that tunes itself. `burst-cpu` also has a rule of its own for a share that isn't finite
+    fn is_supported(properties: &Self::CorticalDataProperties) -> bool {
+        properties.constant_leak == CorticalAreaNeuronPotential::QUANT_ZERO
+            && properties.homeostat.is_none()
+            && properties.leak_coefficient.quant_to_f32().is_finite()
+    }
+
+    /// If a neuron can rest after it fired
+    fn changes_internal(properties: &Self::CorticalDataProperties) -> bool {
+        // A pause below 0 could shorten the rest, so any other than 0 counts
+        properties.refractory_period != Period::QUANT_ZERO || properties.snooze_period != Period::QUANT_ZERO
+    }
+
+    fn is_internal_needed(internal: &Self::NeuronDataInternal) -> bool {
+        internal.refractory_countdown > Period::QUANT_ZERO
+    }
+
+    fn is_variance_needed(variance: &Self::NeuronDataVariance) -> bool {
+        variance.firing_threshold_offset != CorticalAreaNeuronPotential::QUANT_ZERO
+    }
+
+    fn spike_train_bursts(properties: &Self::CorticalDataProperties) -> usize {
+        spike_train_bursts::<Self>(properties)
+    }
+
+    type AreaMemory = LegacyAreaMemory;
+
+    fn area_memory(properties: &Self::CorticalDataProperties, is_any_resting: bool, has_own_values: bool) -> Result<LegacyAreaMemory, S3SizeError> {
+        if !<Self as S3NeuronModel<FIQ>>::is_supported(properties) {
+            return Err(S3SizeError::UnsupportedSettings);
+        }
+        let words = spike_train_bursts::<Self>(properties).div_ceil(BURSTS_PER_WORD as usize);
+        Ok(LegacyAreaMemory {
+            spike_train_words_per_neuron: u32::try_from(words).map_err(|_| S3SizeError::TooLarge)?,
+            has_rests: is_any_resting || <Self as S3NeuronModel<FIQ>>::changes_internal(properties),
+            has_own_thresholds: has_own_values,
+        })
+    }
+
+    fn add_area_memory(sizes: &mut S3MemorySizes, areas: u32, neurons_per_area: u32, each: &LegacyAreaMemory) -> Result<(), S3SizeError> {
+        let model = &mut sizes.feagi_legacy_32_bit;
+        add(&mut model.cortical_areas, areas, 1)?;
+        if each.has_rests {
+            add(&mut model.neurons_with_internal, areas, neurons_per_area)?;
+        }
+        if each.has_own_thresholds {
+            add(&mut model.neurons_with_variance, areas, neurons_per_area)?;
+        }
+        let words_per_area = neurons_per_area.checked_mul(each.spike_train_words_per_neuron);
+        add(&mut sizes.spike_train_words, areas, words_per_area.ok_or(S3SizeError::TooLarge)?)
+    }
+
+    fn model_sizes(sizes: &S3MemorySizes) -> S3ModelMemorySizes {
+        sizes.feagi_legacy_32_bit
+    }
+
+    /// 14 decimals, how often a neuron fires in a row, if it accumulates charge, and that its leak doesn't tune itself
+    const SAVED_SETTINGS_BYTES: u32 = 14 * 4 + 5 + 1 + 1;
+    const SAVED_INTERNAL_BYTES: u32 = 4;
+}
+
+/// What the neurons of an area need besides their charge
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacyAreaMemory {
+    pub spike_train_words_per_neuron: u32,
+    pub has_rests: bool,
+    pub has_own_thresholds: bool,
 }

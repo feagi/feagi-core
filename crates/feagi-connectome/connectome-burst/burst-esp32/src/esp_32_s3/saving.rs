@@ -2,6 +2,7 @@
 //! the engine reads where they are (on the chip in flash). Signals in flight aren't saved: in a loaded brain there are none yet
 
 use super::connectome::*;
+use super::memory_sizes::{add, S3ListSizes, S3MemorySizes, S3ModelMemorySizes, S3SizeError, S3TooLittleMemory};
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::neuron_model_dynamics::{InverseOutgoingConnectionCount, NeuronS3Dynamics};
 use super::synapse_dynamics::S3Row;
@@ -33,89 +34,26 @@ const CHECKSUM_END: usize = LENGTH_END + size_of::<u32>();
 /// the same on every chip and computer
 const LISTS_ALIGNMENT: usize = 8;
 
-/// What a brain needs in memory, or what a program has room for, by kind. A kind that this engine doesn't know is refused
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct S3MemorySizes {
-    pub cortical_areas: u32,
-    pub exclusive_power_float_32: S3ModelMemorySizes,
-    pub feagi_legacy_32_bit: S3ModelMemorySizes,
-    /// Where each area takes a multiple of [`NEURONS_PER_GROUP`]
-    pub neurons: u32,
-    pub neurons_with_shares: u32,
-    pub spike_train_words: u32,
-    pub blocks: u32,
-    pub axon_bundles: u32,
-    pub axon_bundle_parts: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct S3ModelMemorySizes {
-    pub cortical_areas: u32,
-    pub neurons_with_internal: u32,
-    pub neurons_with_variance: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("The brain has {needed} {what}, the program has room for {available}")]
-pub struct S3TooLittleMemory {
-    pub what: &'static str,
-    pub needed: u32,
-    pub available: u32,
-}
-
-impl S3MemorySizes {
-    /// Every kind that a brain with these sizes needs more of than there is room for
-    pub fn too_much_for(&self, room: &Self) -> impl Iterator<Item = S3TooLittleMemory> {
-        let kinds = self.kinds().into_iter().zip(room.kinds());
-        kinds
-            .filter(|((_, needed), (_, available))| needed > available)
-            .map(|((what, needed), (_, available))| S3TooLittleMemory { what, needed, available })
-    }
-
-    fn kinds(&self) -> [(&'static str, u32); 13] {
-        let (power, legacy) = (&self.exclusive_power_float_32, &self.feagi_legacy_32_bit);
-        [
-            ("cortical areas", self.cortical_areas),
-            ("cortical areas of the Power model", power.cortical_areas),
-            ("neurons with a state of the Power model", power.neurons_with_internal),
-            ("neurons with a variance of the Power model", power.neurons_with_variance),
-            ("cortical areas of the FEAGI legacy model", legacy.cortical_areas),
-            ("neurons that can rest", legacy.neurons_with_internal),
-            ("neurons with a threshold of their own", legacy.neurons_with_variance),
-            ("neurons", self.neurons),
-            ("neurons that share their potential", self.neurons_with_shares),
-            ("words of spike trains", self.spike_train_words),
-            ("blocks of neurons", self.blocks),
-            ("mappings", self.axon_bundles),
-            ("parts of mappings", self.axon_bundle_parts),
-        ]
-    }
-}
-
 /// How much there is of everything, so that a brain that is too big is refused before anything of it is read
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct SavedSizes {
     /// Bytes in the index of an area, a neuron, an axon bundle and a synapse
     index_bytes: [u8; 4],
     in_memory: S3MemorySizes,
-    rows: u32,
-    list_starts: u32,
-    list_destinations: u32,
+    lists: S3ListSizes,
 }
 
 /// A [`S3CorticalModelElement`] without what follows from the rest of it, as does the variance of its neurons
 #[derive(Serialize, Deserialize)]
 #[serde(bound = "")]
-struct SavedModelElement<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> {
-    cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    layout: NeuronLayoutOf<FIQ, NM>,
-    universal_properties: NeuronModelUniversalCorticalProperties<NM>,
-    cortical_properties: NM::CorticalDataProperties,
-    cortical_variance: NM::CorticalDataVariance,
-    first_internal: Option<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>>,
-    first_variance: Option<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>>,
+pub(super) struct SavedModelElement<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> {
+    pub(super) cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub(super) layout: NeuronLayoutOf<FIQ, NM>,
+    pub(super) universal_properties: NeuronModelUniversalCorticalProperties<NM>,
+    pub(super) cortical_properties: NM::CorticalDataProperties,
+    pub(super) cortical_variance: NM::CorticalDataVariance,
+    pub(super) first_internal: Option<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>>,
+    pub(super) first_variance: Option<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>>,
 }
 
 impl<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> From<SavedModelElement<FIQ, NM>> for S3CorticalModelElement<FIQ, NM> {
@@ -220,6 +158,14 @@ impl<FIQ: FeagiIndexQuantization> S3Connectome<FIQ> {
         }
     }
 
+    pub fn list_sizes(&self) -> S3ListSizes {
+        S3ListSizes {
+            rows: size(self.axon_bundles.rows.len()),
+            list_starts: size(self.axon_bundles.list_starts.len()),
+            list_destinations: size(self.axon_bundles.list_destinations.len()),
+        }
+    }
+
     /// Writes the brain as it is between two bursts, and gives how many bytes that took. Loaded again, its neurons have the charge and
     /// the rest they had. One that got enough input to fire waits for its next, and fires in a row are counted from the start
     pub fn save(&self, bytes: &mut [u8]) -> Result<usize, S3SavingError> {
@@ -230,9 +176,7 @@ impl<FIQ: FeagiIndexQuantization> S3Connectome<FIQ> {
         output.value(&SavedSizes {
             index_bytes: index_bytes::<FIQ>(),
             in_memory: self.memory_sizes(),
-            rows: size(axon_bundles.rows.len()),
-            list_starts: size(axon_bundles.list_starts.len()),
-            list_destinations: size(axon_bundles.list_destinations.len()),
+            lists: self.list_sizes(),
         })?;
         output.value(&(self.burst_index, self.burst_index_started_over))?;
         output.values(neurons.table_cortical.iter())?;
@@ -263,6 +207,63 @@ impl<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> S3NeuronModelCollectio
             neurons_with_internal: size(self.internal.len()),
             neurons_with_variance: size(self.variance.len()),
         }
+    }
+}
+
+/// Bytes that a number, or an index of so many bytes, takes at most in a saved brain, where the small ones take fewer
+const fn varying(bytes: usize) -> u32 {
+    if bytes == 1 {
+        1
+    } else {
+        (bytes as u32 * u8::BITS).div_ceil(7)
+    }
+}
+
+/// Bytes in a saved brain of what shows which kind something is, or that it is there
+const TAG: u32 = 1;
+
+impl S3MemorySizes {
+    /// How many bytes a brain with these sizes and connection lists takes at most once it is saved. As numbers in it have varying lengths,
+    /// only saving it tells how many it really takes
+    pub fn saved_bytes_at_most<FIQ: FeagiIndexQuantization>(&self, lists: &S3ListSizes) -> Result<u32, S3SizeError> {
+        let [area, neuron, _, synapse] = index_bytes::<FIQ>().map(|bytes| varying(bytes as usize));
+        let [number, potential] = [varying(size_of::<u32>()), size_of::<Potential>() as u32];
+        let model_area = area + (TAG + 4 * neuron) + (potential + 2) + 2 * (TAG + neuron);
+        let (power, legacy) = (&self.exclusive_power_float_32, &self.feagi_legacy_32_bit);
+        let ([_, neuron_in_list, _, synapse_in_list], most_padding) = (index_bytes::<FIQ>().map(u32::from), LISTS_ALIGNMENT as u32 - 1);
+
+        // The sizes, and the index of the next burst with whether it started over
+        let mut bytes = CHECKSUM_END as u32 + 4 + 16 * number + (number + TAG);
+        for (items, bytes_of_one) in [
+            (self.cortical_areas, 2 * TAG + area + 4 * neuron + 2 * synapse + (TAG + neuron)),
+            (
+                power.cortical_areas,
+                model_area + <NMExclusivePowerQuantFloat32 as S3NeuronModel<FIQ>>::SAVED_SETTINGS_BYTES,
+            ),
+            (
+                power.neurons_with_internal,
+                <NMExclusivePowerQuantFloat32 as S3NeuronModel<FIQ>>::SAVED_INTERNAL_BYTES,
+            ),
+            (
+                legacy.cortical_areas,
+                model_area + <NMFeagiLegacyQuantStandard32Bit as S3NeuronModel<FIQ>>::SAVED_SETTINGS_BYTES,
+            ),
+            (
+                legacy.neurons_with_internal,
+                <NMFeagiLegacyQuantStandard32Bit as S3NeuronModel<FIQ>>::SAVED_INTERNAL_BYTES,
+            ),
+            (self.neurons, potential),
+            (self.neurons_with_shares, potential),
+            (self.axon_bundles, 2 * area + potential + 2 * synapse),
+            (self.axon_bundle_parts, TAG + synapse),
+            (3, most_padding),
+            (lists.rows, 2 * neuron_in_list),
+            (lists.list_starts, synapse_in_list),
+            (lists.list_destinations, neuron_in_list),
+        ] {
+            add(&mut bytes, items, bytes_of_one)?;
+        }
+        Ok(bytes)
     }
 }
 
@@ -486,9 +487,9 @@ impl<FIQ: FeagiIndexQuantization> S3Connectome<FIQ> {
         let axon_bundles = S3AxonBundles {
             table_axon_bundle: QuantIndexedSlice::new(table_axon_bundle),
             parts,
-            rows: QuantIndexedSlice::new(input.list(saved_sizes.rows)?),
-            list_starts: QuantIndexedSlice::new(input.list(saved_sizes.list_starts)?),
-            list_destinations: QuantIndexedSlice::new(input.list(saved_sizes.list_destinations)?),
+            rows: QuantIndexedSlice::new(input.list(saved_sizes.lists.rows)?),
+            list_starts: QuantIndexedSlice::new(input.list(saved_sizes.lists.list_starts)?),
+            list_destinations: QuantIndexedSlice::new(input.list(saved_sizes.lists.list_destinations)?),
         };
         if !input.rest.is_empty() {
             return Err(S3LoadingError::Damaged);

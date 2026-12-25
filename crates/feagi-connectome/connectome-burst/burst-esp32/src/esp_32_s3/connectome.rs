@@ -1,8 +1,9 @@
 //! A brain as the engine holds it: tables by index and one array per kind of value, as in `burst-cpu`. The arrays are handed
 //! over filled and never grow. What an area doesn't need, such as rests in one whose neurons don't rest, has no place in them
 
+use super::memory_sizes::{S3MemorySizes, S3ModelMemorySizes, S3SizeError};
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
-use super::neuron_model_dynamics::{feagi_legacy, InverseOutgoingConnectionCount, NeuronS3Dynamics, S3NeuronDynamics};
+use super::neuron_model_dynamics::{InverseOutgoingConnectionCount, NeuronS3Dynamics};
 use super::synapse_dynamics::S3Row;
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
@@ -14,7 +15,6 @@ use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizatio
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::spike_train::BURSTS_PER_WORD;
@@ -24,7 +24,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, En
 use core::ops::Range;
 use feagi_basis::collections::quant_indexed::quant_indexed::{QuantIndexedSlice, QuantIndexedSliceMut};
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 use feagi_basis::{create_wrapped_quantized_unsigned_integer, BurstIndex};
 
 /// The number type of all potentials of this engine: that of both neuron models it runs
@@ -139,6 +139,21 @@ pub trait S3NeuronModel<FIQ: FeagiIndexQuantization>: NeuronModel<MembranePotent
 
     /// How many bursts back its neurons look at their own fires
     fn spike_train_bursts(properties: &Self::CorticalDataProperties) -> usize;
+
+    /// What the neurons of an area need in memory besides what those of every model do
+    type AreaMemory;
+
+    /// `is_any_resting` is for a brain that was saved with neurons whose internal data matters, `has_own_values` for neurons whose variance does
+    fn area_memory(properties: &Self::CorticalDataProperties, is_any_resting: bool, has_own_values: bool) -> Result<Self::AreaMemory, S3SizeError>;
+
+    /// Adds areas of this model that are alike to what only it counts
+    fn add_area_memory(sizes: &mut S3MemorySizes, areas: u32, neurons_per_area: u32, each: &Self::AreaMemory) -> Result<(), S3SizeError>;
+
+    fn model_sizes(sizes: &S3MemorySizes) -> S3ModelMemorySizes;
+
+    /// How many bytes the properties and the variance of an area take at most in a saved brain, and the internal data of a neuron
+    const SAVED_SETTINGS_BYTES: u32;
+    const SAVED_INTERNAL_BYTES: u32;
 }
 
 pub type AreaValuesOf<FIQ, NM> = <<NM as S3NeuronModel<FIQ>>::Dynamics as NeuronS3Dynamics<FIQ, NM>>::AreaValues;
@@ -165,65 +180,6 @@ pub struct S3NeuronModelCollection<FIQ: FeagiIndexQuantization, NM: S3NeuronMode
 pub struct S3NeuronModelCollections<FIQ: FeagiIndexQuantization> {
     pub(super) exclusive_power_float_32: S3NeuronModelCollection<FIQ, NMExclusivePowerQuantFloat32>,
     pub(super) feagi_legacy_32_bit: S3NeuronModelCollection<FIQ, NMFeagiLegacyQuantStandard32Bit>,
-}
-
-impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMExclusivePowerQuantFloat32 {
-    type Dynamics = S3NeuronDynamics<FIQ, Self::QuantKind>;
-
-    fn collection_mut(models: &mut S3NeuronModelCollections<FIQ>) -> &mut S3NeuronModelCollection<FIQ, Self> {
-        &mut models.exclusive_power_float_32
-    }
-
-    fn is_supported(_properties: &Self::CorticalDataProperties) -> bool {
-        true
-    }
-
-    fn changes_internal(_properties: &Self::CorticalDataProperties) -> bool {
-        false
-    }
-
-    fn is_internal_needed(_internal: &Self::NeuronDataInternal) -> bool {
-        false
-    }
-
-    fn is_variance_needed(_variance: &Self::NeuronDataVariance) -> bool {
-        false
-    }
-
-    fn spike_train_bursts(_properties: &Self::CorticalDataProperties) -> usize {
-        0
-    }
-}
-
-impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMFeagiLegacyQuantStandard32Bit {
-    type Dynamics = S3NeuronDynamics<FIQ, Self::QuantKind>;
-
-    fn collection_mut(models: &mut S3NeuronModelCollections<FIQ>) -> &mut S3NeuronModelCollection<FIQ, Self> {
-        &mut models.feagi_legacy_32_bit
-    }
-
-    /// Not a constant leak or one that tunes itself. `burst-cpu` also has a rule of its own for a share that isn't finite
-    fn is_supported(properties: &Self::CorticalDataProperties) -> bool {
-        properties.constant_leak == Potential::QUANT_ZERO && properties.homeostat.is_none() && properties.leak_coefficient.quant_to_f32().is_finite()
-    }
-
-    /// If a neuron can rest after it fired
-    fn changes_internal(properties: &Self::CorticalDataProperties) -> bool {
-        // A pause below 0 could shorten the rest, so any other than 0 counts
-        properties.refractory_period != Period::QUANT_ZERO || properties.snooze_period != Period::QUANT_ZERO
-    }
-
-    fn is_internal_needed(internal: &Self::NeuronDataInternal) -> bool {
-        internal.refractory_countdown > Period::QUANT_ZERO
-    }
-
-    fn is_variance_needed(variance: &Self::NeuronDataVariance) -> bool {
-        variance.firing_threshold_offset != Potential::QUANT_ZERO
-    }
-
-    fn spike_train_bursts(properties: &Self::CorticalDataProperties) -> usize {
-        feagi_legacy::spike_train_bursts::<Self>(properties)
-    }
 }
 
 /// What the neurons of all models have

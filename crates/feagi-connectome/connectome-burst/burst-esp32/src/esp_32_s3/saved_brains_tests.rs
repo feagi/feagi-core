@@ -3,9 +3,10 @@
 
 use super::connectome::{Potential, S3Connectome, S3ConnectomeError, S3TableCorticalElement, NEURONS_PER_GROUP};
 use super::engine::S3BurstEngine;
+use super::memory_sizes::{S3MemorySizes, S3ModelMemorySizes, S3TooLittleMemory};
 use super::neuron_block::NeuronMask;
 use super::on_computer::S3ConnectomeFiller;
-use super::saving::{S3ConnectomeMemory, S3LoadingError, S3MemorySizes, S3ModelMemorySizes, S3NeuronModelMemory, S3SavingError, S3TooLittleMemory};
+use super::saving::{S3ConnectomeMemory, S3LoadingError, S3NeuronModelMemory, S3SavingError};
 use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
@@ -61,7 +62,7 @@ fn layout() -> NeuronLayoutVoxel<Fiq> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(SIZE))
 }
 
-fn power() -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
+pub(super) fn power() -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
     let generator = NeurogenesisGeneratorUniformDefault {
         universal_properties: NeuronModelUniversalCorticalProperties {
             cortical_level_psp: CorticalAreaNeuronPotential::new(1.0),
@@ -79,7 +80,7 @@ fn power() -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
 
 /// Rests, a limit of fires in a row, chance, a leak, and a potential that the synapses share. Has a threshold per neuron if
 /// the threshold increases along x
-fn legacy(threshold_increment: f32, is_accumulating_charge: bool) -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
+pub(super) fn legacy(threshold_increment: f32, is_accumulating_charge: bool) -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<Fiq>> {
     let potential = CorticalAreaNeuronPotential::new;
     let generator = NeurogenesisGeneratorUniformDefault {
         universal_properties: NeuronModelUniversalCorticalProperties {
@@ -119,7 +120,7 @@ fn legacy(threshold_increment: f32, is_accumulating_charge: bool) -> NMEnum<NMNe
     )))
 }
 
-fn brain() -> S3Connectome<Fiq> {
+pub(super) fn brain() -> S3Connectome<Fiq> {
     let mut filler = S3ConnectomeFiller::<Fiq>::default();
     let power = add_area(&mut filler, 0, &power()).unwrap();
     let first = add_area(&mut filler, 1, &legacy(0.25, true)).unwrap();
@@ -212,7 +213,7 @@ fn in_flash(bytes: &[u8], behind: usize) -> &'static [u8] {
     &flash.leak()[start..start + bytes.len()]
 }
 
-fn save(brain: &S3Connectome<Fiq>) -> Vec<u8> {
+pub(super) fn save(brain: &S3Connectome<Fiq>) -> Vec<u8> {
     let mut bytes = vec![0; 1 << 16];
     let used = brain.save(&mut bytes).unwrap();
     bytes.truncate(used);

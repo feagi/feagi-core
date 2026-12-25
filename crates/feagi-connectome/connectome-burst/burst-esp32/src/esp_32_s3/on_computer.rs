@@ -7,6 +7,7 @@ use self::alloc::collections::BTreeMap;
 use self::alloc::vec;
 use self::alloc::vec::Vec;
 use super::connectome::*;
+use super::memory_sizes::{S3MemorySizes, S3SizeError};
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::neuron_model_dynamics::{InverseOutgoingConnectionCount, NeuronS3Dynamics};
 use super::synapse_dynamics::S3Row;
@@ -27,7 +28,6 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations:
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::BURSTS_PER_WORD;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
@@ -70,8 +70,20 @@ pub enum S3FillingError {
     MismatchedCorticalAreaSize,
     #[error("The stored data doesn't fit what it is for")]
     InvalidStoredData,
+    #[error("The brain is larger than can be counted")]
+    TooLarge,
     #[error("There are {needed} {what}, and the index quantization counts to {most}")]
     ExceedsIndexQuantization { what: &'static str, needed: usize, most: usize },
+}
+
+impl From<S3SizeError> for S3FillingError {
+    fn from(error: S3SizeError) -> Self {
+        match error {
+            S3SizeError::UnsupportedNeuronModel => Self::UnsupportedNeuronModel,
+            S3SizeError::UnsupportedSettings => Self::UnsupportedLeakRegulation,
+            S3SizeError::TooLarge => Self::TooLarge,
+        }
+    }
 }
 
 /// One neuron model's areas and the data of their neurons
@@ -87,9 +99,10 @@ pub struct S3ConnectomeFiller<FIQ: FeagiIndexQuantization> {
     table_cortical: Vec<S3TableCorticalElement<FIQ>>,
     exclusive_power_float_32: ModelOnComputer<FIQ, NMExclusivePowerQuantFloat32>,
     feagi_legacy_32_bit: ModelOnComputer<FIQ, NMFeagiLegacyQuantStandard32Bit>,
+    /// What the brain needs so far, so also where the data of the next area starts
+    sizes: S3MemorySizes,
+    /// Without the places that no neuron takes
     number_neurons: usize,
-    number_potentials: usize,
-    number_spike_train_words: usize,
     /// How many synapses leave each neuron, by engine neuron
     synapses_out: Vec<usize>,
     table_axon_bundle: Vec<S3TableAxonBundleElement<FIQ>>,
@@ -127,9 +140,8 @@ impl<FIQ: FeagiIndexQuantization> Default for S3ConnectomeFiller<FIQ> {
             table_cortical: vec![],
             exclusive_power_float_32: Default::default(),
             feagi_legacy_32_bit: Default::default(),
+            sizes: S3MemorySizes::default(),
             number_neurons: 0,
-            number_potentials: 0,
-            number_spike_train_words: 0,
             synapses_out: vec![],
             table_axon_bundle: vec![],
             parts: vec![],
@@ -189,36 +201,43 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
         }
         let number_neurons = layout.get_number_neurons_to_allocate_for();
         let neurons = number_neurons.quant_to_usize();
-        let words_per_neuron = NM::spike_train_bursts(&properties.cortical_properties).div_ceil(BURSTS_PER_WORD as usize);
-
-        // Everything that can fail comes before the first change
-        let cortical_index = index(self.table_cortical.len(), "cortical areas")?;
-        let area = S3TableCorticalElement {
-            neuron_model,
-            model_cortical_index: index(model(self).areas.len(), "cortical areas")?,
-            number_neurons,
-            first_engine_neuron: index(self.number_neurons, "neurons")?,
-            first_potential: index(self.number_potentials, "neurons")?,
-            first_block: index(self.number_blocks(), "neurons")?,
-            first_spike_train_word: index(self.number_spike_train_words, "bursts to look back at")?,
-            spike_train_words_per_neuron: index(words_per_neuron, "bursts to look back at")?,
-            first_share: match properties.universal_properties.is_psp_uniform {
-                true => None,
-                false => Some(index(self.number_shares(), "neurons")?),
-            },
-        };
-        // The next area starts at a whole group again. Its index is checked when it is added
-        let number_potentials = (area.potentials().end).next_multiple_of(NEURONS_PER_GROUP);
-        index::<PotentialIndex<FIQ::NeuronIndexCountQuant>>(area.potentials().end, "neurons")?;
-        index::<SpikeTrainWordIndex<FIQ::SynapseIndexCountQuant>>(area.spike_train_words().end, "bursts to look back at")?;
+        let before = self.sizes;
+        // Before the data of neurons is made that have no place
+        index::<PotentialIndex<FIQ::NeuronIndexCountQuant>>(before.neurons as usize + neurons, "neurons")?;
 
         let local_indexes = || (0..neurons).map(CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked);
         let internal: Vec<_> = local_indexes().map(|neuron| method.spawn_neuron_data_at(&layout, &neuron).0).collect();
         let variance: Vec<_> = local_indexes()
             .map(|neuron| NM::generate_neuron_variance::<FIQ>(&neuron, &layout, &properties.cortical_variance))
             .collect();
-        let is_internal_needed = NM::changes_internal(&properties.cortical_properties) || internal.iter().any(NM::is_internal_needed);
-        let is_variance_needed = variance.iter().any(NM::is_variance_needed);
+        let (is_any_resting, has_own_values) = (internal.iter().any(NM::is_internal_needed), variance.iter().any(NM::is_variance_needed));
+        let memory = NM::area_memory(&properties.cortical_properties, is_any_resting, has_own_values)?;
+
+        // Everything that can fail comes before the first change
+        let cortical_index = index(self.table_cortical.len(), "cortical areas")?;
+        let splits_output = !properties.universal_properties.is_psp_uniform;
+        let mut sizes = before;
+        sizes.add_areas::<FIQ, NM>(1, u32::try_from(neurons).map_err(|_| S3FillingError::TooLarge)?, splits_output, &memory)?;
+        // A layout has at least one neuron
+        let words_per_neuron = (sizes.spike_train_words - before.spike_train_words) as usize / neurons;
+        let area = S3TableCorticalElement {
+            neuron_model,
+            model_cortical_index: index(model(self).areas.len(), "cortical areas")?,
+            number_neurons,
+            first_engine_neuron: index(self.number_neurons, "neurons")?,
+            first_potential: index(before.neurons as usize, "neurons")?,
+            first_block: index(before.blocks as usize, "neurons")?,
+            first_spike_train_word: index(before.spike_train_words as usize, "bursts to look back at")?,
+            spike_train_words_per_neuron: index(words_per_neuron, "bursts to look back at")?,
+            first_share: match splits_output {
+                true => Some(index(before.neurons_with_shares as usize, "neurons")?),
+                false => None,
+            },
+        };
+        index::<SpikeTrainWordIndex<FIQ::SynapseIndexCountQuant>>(sizes.spike_train_words as usize, "bursts to look back at")?;
+        let (model_before, model_sizes) = (NM::model_sizes(&before), NM::model_sizes(&sizes));
+        let is_internal_needed = model_sizes.neurons_with_internal > model_before.neurons_with_internal;
+        let is_variance_needed = model_sizes.neurons_with_variance > model_before.neurons_with_variance;
 
         let model = model(self);
         let first_internal = is_internal_needed.then(|| QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(model.internal.len()));
@@ -237,21 +256,11 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             first_internal,
             first_variance,
         });
+        self.sizes = sizes;
         self.number_neurons += neurons;
-        self.number_potentials = number_potentials;
-        self.number_spike_train_words = area.spike_train_words().end;
         self.synapses_out.resize(self.number_neurons, 0);
         self.table_cortical.push(area);
         Ok(cortical_index)
-    }
-
-    fn number_blocks(&self) -> usize {
-        self.table_cortical.last().map_or(0, |area| area.blocks().end)
-    }
-
-    fn number_shares(&self) -> usize {
-        let last = self.table_cortical.iter().rfind(|area| area.first_share.is_some());
-        last.and_then(|area| place(area.first_share, area.neurons())).map_or(0, |place| place.end)
     }
 
     fn add_mapping(
@@ -286,6 +295,8 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
         index::<EngineSynapseIndex<FIQ::SynapseIndexCountQuant>>(self.list_destinations.len() + synapses, "synapses")?;
         index::<SourceEntryIndex<FIQ::SynapseIndexCountQuant>>(self.list_starts.len().max(self.rows.len()) + rows, "synapses")?;
         index::<FIQ::AxonBundleIndexCountQuant>(self.table_axon_bundle.len(), "mappings")?;
+        let mut sizes = self.sizes;
+        sizes.add_mappings(1, u32::try_from(parts.len()).map_err(|_| S3FillingError::TooLarge)?)?;
 
         let first_engine_neuron = source_area.first_engine_neuron.quant_to_usize();
         let is_same_size = source_area.number_neurons == destination_area.number_neurons;
@@ -303,6 +314,7 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             first_part,
             parts_end: index(self.parts.len(), "mappings")?,
         });
+        self.sizes = sizes;
         Ok(())
     }
 
@@ -356,13 +368,13 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             );
         }
         let number_blocks = busy.len();
-        Ok(S3Connectome {
+        let connectome = S3Connectome {
             neurons: S3NeuronArrays {
                 table_cortical: QuantIndexedSliceMut::new(self.table_cortical.leak()),
-                potentials: aligned_zeros(self.number_potentials),
-                sums: aligned_zeros(self.number_potentials),
+                potentials: aligned_zeros(self.sizes.neurons as usize),
+                sums: aligned_zeros(self.sizes.neurons as usize),
                 shares: shares.leak(),
-                spike_trains: vec![0; self.number_spike_train_words].leak(),
+                spike_trains: vec![0; self.sizes.spike_train_words as usize].leak(),
                 fired: vec![NeuronMask::NONE; number_blocks].leak(),
                 got_input: vec![NeuronMask::NONE; number_blocks].leak(),
                 busy: busy.leak(),
@@ -380,7 +392,9 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             },
             burst_index: BurstIndex::default(),
             burst_index_started_over: false,
-        })
+        };
+        debug_assert_eq!(connectome.memory_sizes(), self.sizes, "counted otherwise than filled");
+        Ok(connectome)
     }
 }
 

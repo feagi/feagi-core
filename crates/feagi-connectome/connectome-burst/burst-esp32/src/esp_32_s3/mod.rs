@@ -7,6 +7,9 @@ pub mod connectome;
 pub mod edits;
 pub mod engine;
 pub mod input_output;
+pub mod memory_sizes;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod memory_sizes_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod narrowing_tests;
 pub mod neuron_block;
