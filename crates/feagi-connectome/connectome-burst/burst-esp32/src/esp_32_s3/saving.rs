@@ -2,9 +2,11 @@
 //! the engine reads where they are (on the chip in flash). Signals in flight aren't saved: in a loaded brain there are none yet
 
 use super::connectome::*;
-use super::memory_sizes::{add, S3ListSizes, S3MemorySizes, S3ModelMemorySizes, S3SizeError, S3TooLittleMemory};
+use super::memory_pieces::{Cutter, S3MemoryPieces};
+use super::memory_plan::{S3Layouts, S3MemoryItem, S3MemoryPlan, S3PlanError, MASKS_PER_BLOCK};
+use super::memory_sizes::{add, S3ListSizes, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
-use super::neuron_model_dynamics::{InverseOutgoingConnectionCount, NeuronS3Dynamics};
+use super::neuron_model_dynamics::NeuronS3Dynamics;
 use super::synapse_dynamics::S3Row;
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
@@ -13,11 +15,12 @@ use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizatio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineSynapseIndex;
+use core::iter::repeat;
+use core::marker::PhantomData;
 use feagi_basis::collections::quant_indexed::quant_indexed::{QuantIndexedSlice, QuantIndexedSliceMut};
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 use feagi_basis::BurstIndex;
-use heapless::VecView;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -295,28 +298,6 @@ fn index_bytes<FIQ: FeagiIndexQuantization>() -> [u8; 4] {
 
 //region Loading
 
-/// What a program sets aside for a brain when it is built, one array per type. What is in it is overwritten
-pub struct S3ConnectomeMemory<FIQ: FeagiIndexQuantization> {
-    pub table_cortical: &'static mut VecView<S3TableCorticalElement<FIQ>>,
-    pub exclusive_power_float_32: S3NeuronModelMemory<FIQ, NMExclusivePowerQuantFloat32>,
-    pub feagi_legacy_32_bit: S3NeuronModelMemory<FIQ, NMFeagiLegacyQuantStandard32Bit>,
-    /// The potentials and the sums, so 2 for each neuron, where each area takes a multiple of [`NEURONS_PER_GROUP`]. Has to begin at a
-    /// multiple of [`POTENTIALS_ALIGNMENT`] bytes
-    pub potentials: &'static mut [Potential],
-    pub shares: &'static mut VecView<InverseOutgoingConnectionCount<PotentialQuant>>,
-    pub spike_trains: &'static mut VecView<u32>,
-    /// 3 for each block of neurons
-    pub masks: &'static mut VecView<NeuronMask>,
-    pub table_axon_bundle: &'static mut VecView<S3TableAxonBundleElement<FIQ>>,
-    pub parts: &'static mut VecView<S3SynapsesShape<FIQ>>,
-}
-
-pub struct S3NeuronModelMemory<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> {
-    pub areas: &'static mut VecView<S3CorticalModelElement<FIQ, NM>>,
-    pub internal: &'static mut VecView<NM::NeuronDataInternal>,
-    pub variance: &'static mut VecView<NM::NeuronDataVariance>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum S3LoadingError {
     #[error("This isn't a brain for the ESP32-S3 engine")]
@@ -326,7 +307,9 @@ pub enum S3LoadingError {
     #[error("The brain was saved with indexes of {saved:?} bytes, this program has {here:?}")]
     AnotherIndexQuantization { saved: [u8; 4], here: [u8; 4] },
     #[error(transparent)]
-    DoesntFit(#[from] S3TooLittleMemory),
+    DoesntFit(#[from] S3PlanError),
+    #[error("The pieces of memory aren't those that the brain was planned for, or the plan is that of another brain")]
+    NotAsPlanned,
     #[error("The saved brain is damaged or ends too early")]
     Damaged,
     #[error("The saved brain must start at a multiple of {LISTS_ALIGNMENT} bytes in memory")]
@@ -348,42 +331,36 @@ impl Input {
         Ok(value)
     }
 
-    /// Reads `number` values, each as an `S` that becomes a `V`, into memory that has room for them
-    fn values_from<S: DeserializeOwned, V: From<S>>(
-        &mut self,
-        number: u32,
-        memory: &'static mut VecView<V>,
-    ) -> Result<&'static mut [V], S3LoadingError> {
-        memory.clear();
-        for _ in 0..number {
-            let value: S = self.value()?;
-            memory.push(value.into()).map_err(|_| S3LoadingError::Damaged)?;
-        }
-        Ok(memory.as_mut_slice())
+    /// Ends at the first value that can't be read, so whoever takes a number of them has to see that there are as many
+    fn values<V: DeserializeOwned>(&mut self) -> impl Iterator<Item = V> + '_ {
+        core::iter::from_fn(|| self.value().ok())
     }
 
-    fn values<V: DeserializeOwned>(&mut self, number: u32, memory: &'static mut VecView<V>) -> Result<&'static mut [V], S3LoadingError> {
-        self.values_from::<V, V>(number, memory)
-    }
-
+    /// The areas of a neuron model and the data of their neurons
     fn model<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>>(
         &mut self,
         sizes: S3ModelMemorySizes,
-        memory: S3NeuronModelMemory<FIQ, NM>,
+        cutter: &mut Cutter,
     ) -> Result<S3NeuronModelCollection<FIQ, NM>, S3LoadingError> {
-        let areas = self.values_from::<SavedModelElement<FIQ, NM>, _>(sizes.cortical_areas, memory.areas)?;
-        memory.variance.clear();
-        for area in areas.iter().filter(|area| area.first_variance.is_some()) {
-            for neuron in 0..area.layout.get_number_neurons_to_allocate_for().quant_to_usize() {
+        let saved_areas = self.values::<SavedModelElement<FIQ, NM>>();
+        let areas = cutter.cut(NM::AREAS, sizes.cortical_areas, saved_areas.map(S3CorticalModelElement::from))?;
+        let internal = cut_if_any(cutter, NM::INTERNAL, sizes.neurons_with_internal, self.values())?;
+        // The variances aren't saved, as they follow from the areas. So their number has to as well
+        let with_variance = areas.iter().filter(|area| area.first_variance.is_some());
+        let mut variances = with_variance.flat_map(|area| {
+            (0..area.layout.get_number_neurons_to_allocate_for().quant_to_usize()).map(|neuron| {
                 let neuron = CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron);
-                let variance = NM::generate_neuron_variance::<FIQ>(&neuron, &area.layout, &area.properties.cortical_variance);
-                memory.variance.push(variance).map_err(|_| S3LoadingError::Damaged)?;
-            }
+                NM::generate_neuron_variance::<FIQ>(&neuron, &area.layout, &area.properties.cortical_variance)
+            })
+        });
+        let variance = cut_if_any(cutter, NM::VARIANCE, sizes.neurons_with_variance, variances.by_ref())?;
+        if variances.next().is_some() {
+            return Err(S3LoadingError::Damaged);
         }
         Ok(S3NeuronModelCollection {
             areas: QuantIndexedSliceMut::new(areas),
-            internal: self.values(sizes.neurons_with_internal, memory.internal)?,
-            variance: memory.variance.as_mut_slice(),
+            internal,
+            variance,
         })
     }
 
@@ -397,16 +374,23 @@ impl Input {
         let (list, rest) = from_first.split_at_checked(bytes).ok_or(S3LoadingError::Damaged)?;
         self.rest = rest;
         // SAFETY: any bytes are a `V`, as `InPlace` promises. There are as many bytes as `number` of them take, they never change, and
-        // `load` checked that they begin at a multiple of LISTS_ALIGNMENT
+        // `open` checked that they begin at a multiple of LISTS_ALIGNMENT
         Ok(unsafe { core::slice::from_raw_parts(list.as_ptr().cast::<V>(), number) })
     }
 }
 
-/// Memory with as many of the same value. Has room for them, as the sizes of the brain were compared with it
-fn filled<V: Clone>(memory: &'static mut VecView<V>, number: usize, value: V) -> &'static mut [V] {
-    memory.clear();
-    while memory.len() < number && memory.push(value.clone()).is_ok() {}
-    memory.as_mut_slice()
+/// Data that the neurons of a model may not have at all
+fn cut_if_any<T>(
+    cutter: &mut Cutter,
+    item: Option<S3MemoryItem>,
+    count: u32,
+    values: impl Iterator<Item = T>,
+) -> Result<&'static mut [T], S3LoadingError> {
+    match item {
+        Some(item) => cutter.cut(item, count, values),
+        None if count == 0 => Ok(&mut []),
+        None => Err(S3LoadingError::Damaged),
+    }
 }
 
 /// # Safety
@@ -419,10 +403,18 @@ unsafe impl<Q: QuantizedUnsignedIntegerUnwrappedTrait> InPlace for CorticalAreaN
 // SAFETY: it is `repr(C)` with two numbers of the same such type, so there is nothing between them
 unsafe impl<FIQ: FeagiIndexQuantization> InPlace for S3Row<FIQ> {}
 
-impl<FIQ: FeagiIndexQuantization> S3Connectome<FIQ> {
-    /// Reads a saved brain into memory. Every burst reads its connection lists from `saved`, so nothing may write there any more.
-    /// An error doesn't give the memory back, so a chip has to restart before it can load another brain
-    pub fn load(saved: &'static [u8], memory: S3ConnectomeMemory<FIQ>) -> Result<Self, S3LoadingError> {
+/// A saved brain that is whole and of this version, but not in memory yet
+pub struct S3SavedBrain<FIQ: FeagiIndexQuantization> {
+    /// From behind the sizes on
+    input: Input,
+    checksum: u32,
+    sizes: SavedSizes,
+    index_quantization: PhantomData<FIQ>,
+}
+
+impl<FIQ: FeagiIndexQuantization> S3SavedBrain<FIQ> {
+    /// `saved` begins with what [`S3Connectome::save`] wrote. Takes no memory, so after an error another one can be tried
+    pub fn open(saved: &'static [u8]) -> Result<Self, S3LoadingError> {
         match saved.strip_prefix(&NAME) {
             Some([SAVED_VERSION, ..]) => {}
             Some([version, ..]) => {
@@ -455,32 +447,59 @@ impl<FIQ: FeagiIndexQuantization> S3Connectome<FIQ> {
                 here,
             });
         }
-        let sizes = saved_sizes.in_memory;
-        if let Some(too_little) = sizes.too_much_for(&memory.sizes()).next() {
-            return Err(too_little.into());
-        }
+        Ok(Self {
+            input,
+            checksum: saved_checksum,
+            sizes: saved_sizes,
+            index_quantization: PhantomData,
+        })
+    }
+
+    /// How many bytes [`S3Connectome::save`] gave, without what is behind them
+    pub fn length(&self) -> u32 {
+        size(self.input.saved.len())
+    }
+
+    /// The CRC-32 of its length and of all that is behind the checksum. With the length it tells one saved brain from another
+    pub fn checksum(&self) -> u32 {
+        self.checksum
+    }
+
+    pub fn memory_sizes(&self) -> &S3MemorySizes {
+        &self.sizes.in_memory
+    }
+
+    /// Where its arrays go in pieces with so many bytes. Takes nothing of them, so a brain that is too large is refused before it does harm
+    pub fn plan(&self, piece_bytes: &[u32]) -> Result<S3MemoryPlan, S3PlanError> {
+        S3MemoryPlan::new(&self.memory_sizes().needs::<FIQ>(S3Layouts::Here), piece_bytes)
+    }
+
+    /// Reads it into the pieces it was planned for. Every burst reads its connection lists from where it is saved, so nothing may write
+    /// there any more. An error doesn't give the pieces back, so a chip has to restart before it can load another brain
+    pub fn load(self, plan: &S3MemoryPlan, pieces: S3MemoryPieces) -> Result<S3Connectome<FIQ>, S3LoadingError> {
+        let (mut input, sizes, lists) = (self.input, self.sizes.in_memory, self.sizes.lists);
+        let mut cutter = Cutter::new(plan, pieces);
+        // First, as they have to begin at a multiple of 16 bytes. The saved potentials are behind the areas, and are read over the zeros
+        let potentials = cutter.cut(S3MemoryItem::Potentials, sizes.neurons, repeat(Potential::QUANT_ZERO))?;
+        let sums = cutter.cut(S3MemoryItem::Sums, sizes.neurons, repeat(Potential::QUANT_ZERO))?;
 
         let (burst_index, burst_index_started_over): (BurstIndex, bool) = input.value()?;
         if burst_index.get_u32() < BurstIndex::HALF_WAY.get_u32() {
             // The core never counts from below it, and bursts are counted from there
             return Err(S3LoadingError::Damaged);
         }
-        let table_cortical = input.values(sizes.cortical_areas, memory.table_cortical)?;
+        let table_cortical: &mut [S3TableCorticalElement<FIQ>] = cutter.cut(S3MemoryItem::CorticalAreas, sizes.cortical_areas, input.values())?;
         let models = S3NeuronModelCollections {
-            exclusive_power_float_32: input.model(sizes.exclusive_power_float_32, memory.exclusive_power_float_32)?,
-            feagi_legacy_32_bit: input.model(sizes.feagi_legacy_32_bit, memory.feagi_legacy_32_bit)?,
+            exclusive_power_float_32: input.model(sizes.exclusive_power_float_32, &mut cutter)?,
+            feagi_legacy_32_bit: input.model(sizes.feagi_legacy_32_bit, &mut cutter)?,
         };
-        let (potentials, rest_of_potentials) = memory.potentials.split_at_mut(sizes.neurons as usize);
-        let sums = &mut rest_of_potentials[..sizes.neurons as usize];
         for potential in potentials.iter_mut() {
             *potential = input.value()?;
         }
-        sums.fill(Potential::QUANT_ZERO);
-        let shares = input.values(sizes.neurons_with_shares, memory.shares)?;
-        let spike_trains = filled(memory.spike_trains, sizes.spike_train_words as usize, 0);
-        let blocks = sizes.blocks as usize;
-        let (fired, other_masks) = filled(memory.masks, 3 * blocks, NeuronMask::NONE).split_at_mut(blocks);
-        let (got_input, busy) = other_masks.split_at_mut(blocks);
+        let shares = cutter.cut(S3MemoryItem::Shares, sizes.neurons_with_shares, input.values())?;
+        let spike_trains = cutter.cut(S3MemoryItem::SpikeTrainWords, sizes.spike_train_words, repeat(0))?;
+        let masks = [(); MASKS_PER_BLOCK].map(|()| repeat(NeuronMask::NONE));
+        let [fired, got_input, busy] = cutter.cut_each(S3MemoryItem::Blocks, sizes.blocks, masks)?;
         // Any neuron can change in the first burst
         for area in table_cortical.iter() {
             for (block, first_neuron) in (0..area.neurons()).step_by(NEURONS_PER_BLOCK).enumerate() {
@@ -498,52 +517,25 @@ impl<FIQ: FeagiIndexQuantization> S3Connectome<FIQ> {
             got_input,
             busy,
         };
-        let table_axon_bundle = input.values(sizes.axon_bundles, memory.table_axon_bundle)?;
-        let parts = input.values(sizes.axon_bundle_parts, memory.parts)?;
+        let table_axon_bundle = cutter.cut(S3MemoryItem::AxonBundles, sizes.axon_bundles, input.values())?;
+        let parts = cutter.cut(S3MemoryItem::AxonBundleParts, sizes.axon_bundle_parts, input.values())?;
         let axon_bundles = S3AxonBundles {
             table_axon_bundle: QuantIndexedSlice::new(table_axon_bundle),
             parts,
-            rows: QuantIndexedSlice::new(input.list(saved_sizes.lists.rows)?),
-            list_starts: QuantIndexedSlice::new(input.list(saved_sizes.lists.list_starts)?),
-            list_destinations: QuantIndexedSlice::new(input.list(saved_sizes.lists.list_destinations)?),
+            rows: QuantIndexedSlice::new(input.list(lists.rows)?),
+            list_starts: QuantIndexedSlice::new(input.list(lists.list_starts)?),
+            list_destinations: QuantIndexedSlice::new(input.list(lists.list_destinations)?),
         };
         if !input.rest.is_empty() {
             return Err(S3LoadingError::Damaged);
         }
-        Ok(Self {
+        Ok(S3Connectome {
             neurons,
             models,
             axon_bundles,
             burst_index,
             burst_index_started_over,
         })
-    }
-}
-
-impl<FIQ: FeagiIndexQuantization> S3ConnectomeMemory<FIQ> {
-    /// What it has room for
-    pub fn sizes(&self) -> S3MemorySizes {
-        S3MemorySizes {
-            cortical_areas: size(self.table_cortical.capacity()),
-            exclusive_power_float_32: self.exclusive_power_float_32.sizes(),
-            feagi_legacy_32_bit: self.feagi_legacy_32_bit.sizes(),
-            neurons: size(self.potentials.len() / 2),
-            neurons_with_shares: size(self.shares.capacity()),
-            spike_train_words: size(self.spike_trains.capacity()),
-            blocks: size(self.masks.capacity() / 3),
-            axon_bundles: size(self.table_axon_bundle.capacity()),
-            axon_bundle_parts: size(self.parts.capacity()),
-        }
-    }
-}
-
-impl<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>> S3NeuronModelMemory<FIQ, NM> {
-    fn sizes(&self) -> S3ModelMemorySizes {
-        S3ModelMemorySizes {
-            cortical_areas: size(self.areas.capacity()),
-            neurons_with_internal: size(self.internal.capacity()),
-            neurons_with_variance: size(self.variance.capacity()),
-        }
     }
 }
 

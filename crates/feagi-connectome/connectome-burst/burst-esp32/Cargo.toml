@@ -53,6 +53,7 @@ heapless = {workspace = true, default-features = false}
 half = {workspace = true, default-features = false, features = ["serde"]} # Required by wrapped decimals
 thiserror = {workspace = true}
 crc32fast = {workspace = true} # Tells a damaged brain, as it does a genome file
+bump-into = "=0.8.3" # Cuts the memory of the ESP32-S3 into the arrays of a brain. Without a heap. Another version has to be read first, as it is `unsafe` inside
 
 [dev-dependencies]
 # This crate itself, with what prepares a brain on a computer from the steps it is loaded with

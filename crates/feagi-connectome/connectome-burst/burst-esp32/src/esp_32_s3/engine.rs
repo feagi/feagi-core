@@ -3,9 +3,11 @@
 use super::burst::fired_neurons;
 use super::connectome::{Potential, S3Connectome, S3ConnectomeError, S3NeuronModel, S3TableCorticalElement};
 use super::edits::S3ConnectomeAllocator;
+use super::memory_pieces::S3MemoryPieces;
+use super::memory_plan::S3MemoryPlan;
 use super::neuron_block::{mark_neuron, NeuronMask};
 use super::neuron_model_dynamics::NeuronS3Dynamics;
-use super::saving::S3ConnectomeMemory;
+use super::saving::S3SavedBrain;
 use super::seeded_random::SeededRandom;
 #[cfg(all(target_os = "none", not(feature = "allow-reshape-edits")))]
 use burst_basis::burst_engine::BurstEngine;
@@ -75,9 +77,10 @@ impl<FIQ: FeagiIndexQuantization> S3BurstEngine<FIQ> {
 pub struct S3BurstEngineInitParameters<FIQ: FeagiIndexQuantization> {
     /// Decides everything that is left to chance while running, as in every other engine
     pub run_seed: u64,
-    /// As [`S3Connectome::save`] wrote it
-    pub saved_brain: &'static [u8],
-    pub memory: S3ConnectomeMemory<FIQ>,
+    pub saved_brain: S3SavedBrain<FIQ>,
+    /// Made with [`S3SavedBrain::plan`] for the pieces, so a brain that is too large was refused before they are taken
+    pub plan: S3MemoryPlan,
+    pub pieces: S3MemoryPieces,
 }
 
 // Only on the chip, for the reason given at `ConnectomeAllocator`
@@ -93,7 +96,7 @@ impl<FIQ: FeagiIndexQuantization> BurstEngine<FIQ, ()> for S3BurstEngine<FIQ> {
         engine_index: BurstEngineIndex,
         _visualization_transmitter: (),
     ) -> Result<Self, Self::InitError> {
-        let connectome = S3Connectome::load(parameters.saved_brain, parameters.memory)?;
+        let connectome = parameters.saved_brain.load(&parameters.plan, parameters.pieces)?;
         Ok(Self::new(connectome, parameters.run_seed, engine_index)?)
     }
 

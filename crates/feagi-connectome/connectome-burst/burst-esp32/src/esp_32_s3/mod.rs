@@ -7,6 +7,7 @@ pub mod connectome;
 pub mod edits;
 pub mod engine;
 pub mod input_output;
+pub mod memory_pieces;
 pub mod memory_plan;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod memory_plan_tests;

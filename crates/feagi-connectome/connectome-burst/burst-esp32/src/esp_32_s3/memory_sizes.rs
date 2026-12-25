@@ -6,7 +6,7 @@ use super::neuron_block::NEURONS_PER_BLOCK;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 
-/// What a brain needs in memory, or what a program has room for, by kind. A kind that this engine doesn't know is refused
+/// How much of each kind a brain has in memory. A kind that this engine doesn't know is refused
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct S3MemorySizes {
@@ -50,14 +50,6 @@ pub enum S3SizeError {
     TooLarge,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("The brain has {needed} {what}, the program has room for {available}")]
-pub struct S3TooLittleMemory {
-    pub what: &'static str,
-    pub needed: u32,
-    pub available: u32,
-}
-
 impl S3MemorySizes {
     /// Areas that are alike. An error leaves the sizes as they were
     pub fn add_areas<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FIQ>>(
@@ -87,33 +79,6 @@ impl S3MemorySizes {
         add(&mut sizes.axon_bundle_parts, mappings, parts)?;
         *self = sizes;
         Ok(())
-    }
-
-    /// Every kind that a brain with these sizes needs more of than there is room for
-    pub fn too_much_for(&self, room: &Self) -> impl Iterator<Item = S3TooLittleMemory> {
-        let kinds = self.kinds().into_iter().zip(room.kinds());
-        kinds
-            .filter(|((_, needed), (_, available))| needed > available)
-            .map(|((what, needed), (_, available))| S3TooLittleMemory { what, needed, available })
-    }
-
-    fn kinds(&self) -> [(&'static str, u32); 13] {
-        let (power, legacy) = (&self.exclusive_power_float_32, &self.feagi_legacy_32_bit);
-        [
-            ("cortical areas", self.cortical_areas),
-            ("cortical areas of the Power model", power.cortical_areas),
-            ("neurons with a state of the Power model", power.neurons_with_internal),
-            ("neurons with a variance of the Power model", power.neurons_with_variance),
-            ("cortical areas of the FEAGI legacy model", legacy.cortical_areas),
-            ("neurons that can rest", legacy.neurons_with_internal),
-            ("neurons with a threshold of their own", legacy.neurons_with_variance),
-            ("neurons", self.neurons),
-            ("neurons that share their potential", self.neurons_with_shares),
-            ("words of spike trains", self.spike_train_words),
-            ("blocks of neurons", self.blocks),
-            ("mappings", self.axon_bundles),
-            ("parts of mappings", self.axon_bundle_parts),
-        ]
     }
 }
 

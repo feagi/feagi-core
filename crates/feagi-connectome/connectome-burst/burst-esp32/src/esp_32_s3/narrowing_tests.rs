@@ -3,7 +3,10 @@
 
 use super::connectome::S3Connectome;
 use super::engine::S3BurstEngine;
+use super::memory_plan::{S3Layouts, S3PlanError, PIECE_ALIGNMENT};
 use super::on_computer::{S3ConnectomeFiller, S3FillingError};
+use super::saved_brains_tests::in_flash;
+use super::saving::S3SavedBrain;
 use super::test_brains::{add_area, add_mapping};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::BurstEngineNeuronIo;
@@ -290,4 +293,21 @@ fn too_many_mappings_are_refused() {
     };
     assert_eq!(reasons(with_mappings(MOST)), []);
     assert_eq!(reasons(with_mappings(MOST + 1)), [("mappings", MOST + 1)]);
+}
+
+/// With larger indexes its tables are larger too, so the ones of the chip would promise that it fits
+#[test]
+fn loading_plans_with_the_layouts_of_its_own_index_sizes() {
+    let mut bytes = vec![0; 1 << 16];
+    let used = brain::<Wide>().save(&mut bytes).unwrap();
+    let saved = S3SavedBrain::<Wide>::open(in_flash(&bytes[..used], 0)).unwrap();
+    let bytes_with = |layouts| -> u32 {
+        let needs = saved.memory_sizes().needs::<Wide>(layouts);
+        needs.iter().map(|need| need.count * need.layout.bytes).sum()
+    };
+    let needed = bytes_with(S3Layouts::Here);
+    assert!(needed > bytes_with(S3Layouts::Chip) + PIECE_ALIGNMENT);
+    let available = needed.next_multiple_of(PIECE_ALIGNMENT) - PIECE_ALIGNMENT;
+    assert!(matches!(saved.plan(&[available]), Err(S3PlanError::TooLarge { needed: said, .. }) if said == needed));
+    assert!(saved.plan(&[available + PIECE_ALIGNMENT]).is_ok());
 }

@@ -1,8 +1,12 @@
 //! Which piece of a program's memory each array of a brain goes into. Only calculated, so a computer gets the same answer for a chip as the
 //! chip itself. Nothing here touches that memory
 
-use super::connectome::{S3NeuronModel, S3SynapsesShape, S3TableAxonBundleElement, S3TableCorticalElement, POTENTIALS_ALIGNMENT};
+use super::connectome::{
+    Potential, PotentialQuant, S3NeuronModel, S3SynapsesShape, S3TableAxonBundleElement, S3TableCorticalElement, POTENTIALS_ALIGNMENT,
+};
 use super::memory_sizes::S3MemorySizes;
+use super::neuron_block::NeuronMask;
+use super::neuron_model_dynamics::InverseOutgoingConnectionCount;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
@@ -17,6 +21,9 @@ pub const PIECE_ALIGNMENT: u32 = POTENTIALS_ALIGNMENT as u32;
 
 const MOST_NEEDS: usize = 16;
 
+/// Which neurons fired, got input, and can change
+pub(super) const MASKS_PER_BLOCK: usize = 3;
+
 //region What a brain needs
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +37,7 @@ pub enum S3MemoryItem {
     LegacyThresholds,
     Shares,
     SpikeTrainWords,
-    /// The three masks of a block
+    /// All masks of a block together
     Blocks,
     AxonBundles,
     AxonBundleParts,
@@ -115,11 +122,11 @@ const BLOCK: S3ItemLayout = S3ItemLayout::new(12, 4);
 const AXON_BUNDLE: S3ItemLayout = S3ItemLayout::new(16, 4);
 const AXON_BUNDLE_PART: S3ItemLayout = S3ItemLayout::new(8, 4);
 
-type Block = [super::neuron_block::NeuronMask; 3];
-type Share = super::neuron_model_dynamics::InverseOutgoingConnectionCount<super::connectome::PotentialQuant>;
+type Block = [NeuronMask; MASKS_PER_BLOCK];
+type Share = InverseOutgoingConnectionCount<PotentialQuant>;
 
 const _: () = {
-    NUMBER.check_on_chip::<super::connectome::Potential>();
+    NUMBER.check_on_chip::<Potential>();
     NUMBER.check_on_chip::<Share>();
     NUMBER.check_on_chip::<u32>();
     AREA.check_on_chip::<S3TableCorticalElement<FeagiIndexQuantizationLow>>();
@@ -135,7 +142,7 @@ impl S3MemorySizes {
     }
 
     pub fn needs<FIQ: FeagiIndexQuantization>(&self, layouts: S3Layouts) -> S3MemoryNeeds {
-        let numbers = layouts.of::<super::connectome::Potential>(NUMBER);
+        let numbers = layouts.of::<Potential>(NUMBER);
         let for_vectors = [S3MemoryItem::Potentials, S3MemoryItem::Sums].map(|item| S3MemoryNeed {
             is_for_vectors: true,
             ..S3MemoryNeed::new(item, self.neurons, numbers)

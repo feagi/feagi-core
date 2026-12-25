@@ -1,12 +1,14 @@
 //! Saves brains of the ESP32-S3 engine and loads them into memory of a fixed size, as the chip does. A loaded brain has to go on as
 //! the saved one would without the signals it had in flight, and a damaged one has to be refused
 
-use super::connectome::{Potential, S3Connectome, S3ConnectomeError, S3TableCorticalElement, NEURONS_PER_GROUP};
+use super::connectome::{Potential, S3Connectome, S3ConnectomeError, S3TableCorticalElement};
 use super::engine::S3BurstEngine;
-use super::memory_sizes::{S3MemorySizes, S3ModelMemorySizes, S3TooLittleMemory};
+use super::memory_pieces::{Cutter, S3MemoryPieces, S3MemoryUnit};
+use super::memory_plan::{S3Layouts, S3MemoryItem, S3PlanError, PIECE_ALIGNMENT};
+use super::memory_sizes::{S3MemorySizes, S3ModelMemorySizes};
 use super::neuron_block::NeuronMask;
 use super::on_computer::S3ConnectomeFiller;
-use super::saving::{S3ConnectomeMemory, S3LoadingError, S3NeuronModelMemory, S3SavingError, SAVED_VERSION};
+use super::saving::{S3LoadingError, S3SavedBrain, S3SavingError, SAVED_VERSION};
 use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
@@ -47,7 +49,8 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
 use super::test_brains::{add_area, add_mapping};
-use heapless::Vec as FixedVec;
+use core::iter::repeat;
+use core::mem::MaybeUninit;
 
 type Fiq = FeagiIndexQuantizationLow;
 type Area = EngineCorticalIndex<<Fiq as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -172,41 +175,20 @@ pub(super) fn brain() -> S3Connectome<Fiq> {
 
 //region Memory and bytes
 
-/// `value` where it stays, as a `static` of the firmware does
-fn forever<V>(value: V) -> &'static mut V {
-    &mut vec![value].leak()[0]
-}
+/// Of the program the tests act out
+const PIECES: [u32; 3] = [1600, 2048, 1200];
 
-#[repr(align(16))]
-struct Aligned([Potential; 240]);
-
-/// Room for exactly the brain above, but for the axon bundles and their parts
-fn memory() -> S3ConnectomeMemory<Fiq> {
-    const POTENTIALS: usize = 3 * NEURONS.next_multiple_of(NEURONS_PER_GROUP);
-    S3ConnectomeMemory {
-        table_cortical: forever(FixedVec::<_, 3>::new()),
-        exclusive_power_float_32: S3NeuronModelMemory {
-            areas: forever(FixedVec::<_, 1>::new()),
-            internal: forever(FixedVec::<_, 0>::new()),
-            variance: forever(FixedVec::<_, 0>::new()),
-        },
-        feagi_legacy_32_bit: S3NeuronModelMemory {
-            areas: forever(FixedVec::<_, 2>::new()),
-            internal: forever(FixedVec::<_, { 2 * NEURONS }>::new()),
-            variance: forever(FixedVec::<_, NEURONS>::new()),
-        },
-        // Not zeros, as after another brain
-        potentials: &mut forever(Aligned([Potential::new(9.0); 240])).0[..2 * POTENTIALS],
-        shares: forever(FixedVec::<_, { 2 * NEURONS }>::new()),
-        spike_trains: forever(FixedVec::<_, { 2 * NEURONS }>::new()),
-        masks: forever(FixedVec::<_, 18>::new()),
-        table_axon_bundle: forever(FixedVec::<_, 8>::new()),
-        parts: forever(FixedVec::<_, 64>::new()),
-    }
+/// Not zeros, as after another brain. Miri gets memory that nobody wrote yet, to see that nobody reads it
+pub(super) fn pieces(bytes: &[u32]) -> S3MemoryPieces {
+    let unit = match cfg!(miri) {
+        true => MaybeUninit::uninit(),
+        false => MaybeUninit::new(S3MemoryUnit([0xA5; 16])),
+    };
+    bytes.iter().map(|bytes| vec![unit; *bytes as usize / 16].leak()).collect()
 }
 
 /// `bytes`, starting so many behind a multiple of 8
-fn in_flash(bytes: &[u8], behind: usize) -> &'static [u8] {
+pub(super) fn in_flash(bytes: &[u8], behind: usize) -> &'static [u8] {
     let mut flash = vec![0xFF; bytes.len() + 16];
     let start = flash.as_ptr().align_offset(8) + behind;
     flash[start..start + bytes.len()].copy_from_slice(bytes);
@@ -221,7 +203,13 @@ pub(super) fn save(brain: &S3Connectome<Fiq>) -> Vec<u8> {
 }
 
 fn load(bytes: &[u8]) -> Result<S3Connectome<Fiq>, S3LoadingError> {
-    S3Connectome::load(in_flash(bytes, 0), memory())
+    load_into(in_flash(bytes, 0), &PIECES)
+}
+
+fn load_into(saved: &'static [u8], piece_bytes: &[u32]) -> Result<S3Connectome<Fiq>, S3LoadingError> {
+    let saved = S3SavedBrain::open(saved)?;
+    let plan = saved.plan(piece_bytes)?;
+    saved.load(&plan, pieces(piece_bytes))
 }
 
 /// With a length and a checksum that are right for what the bytes are now, so that the rest of loading has to find what is wrong
@@ -405,7 +393,7 @@ fn what_is_no_saved_brain_is_refused() {
     other_indexes[16] = 4;
     let other_indexes = sealed(other_indexes);
     assert!(matches!(refused(&other_indexes), Some(S3LoadingError::AnotherIndexQuantization { .. })));
-    assert_eq!(S3Connectome::load(in_flash(&bytes, 4), memory()).err(), Some(S3LoadingError::NotAligned));
+    assert_eq!(S3SavedBrain::<Fiq>::open(in_flash(&bytes, 4)).err(), Some(S3LoadingError::NotAligned));
     // Whatever is behind it doesn't matter, as the place for it in flash is larger
     let mut longer = bytes.clone();
     longer.extend([0xFF; 100]);
@@ -435,69 +423,187 @@ fn every_shorter_one_is_refused() {
 }
 
 #[test]
-fn one_that_is_too_big_is_refused_with_its_sizes() {
-    let bytes = in_flash(&save(&brain()), 0);
-    let refused = |change: fn(&mut S3ConnectomeMemory<Fiq>)| {
-        let mut memory = memory();
-        change(&mut memory);
-        match S3Connectome::load(bytes, memory).err() {
-            Some(S3LoadingError::DoesntFit(S3TooLittleMemory { what, needed, available })) => {
-                assert!(needed > available);
-                what
-            }
-            other => panic!("{other:?}"),
-        }
-    };
-    assert_eq!(refused(|m| m.table_cortical = forever(FixedVec::<_, 2>::new())), "cortical areas");
-    assert_eq!(
-        refused(|m| m.exclusive_power_float_32.areas = forever(FixedVec::<_, 0>::new())),
-        "cortical areas of the Power model"
-    );
-    assert_eq!(
-        refused(|m| m.feagi_legacy_32_bit.areas = forever(FixedVec::<_, 1>::new())),
-        "cortical areas of the FEAGI legacy model"
-    );
-    assert_eq!(
-        refused(|m| m.feagi_legacy_32_bit.internal = forever(FixedVec::<_, 69>::new())),
-        "neurons that can rest"
-    );
-    assert_eq!(
-        refused(|m| m.feagi_legacy_32_bit.variance = forever(FixedVec::<_, 34>::new())),
-        "neurons with a threshold of their own"
-    );
-    assert_eq!(refused(|m| m.potentials = &mut []), "neurons");
-    assert_eq!(
-        refused(|m| m.shares = forever(FixedVec::<_, 69>::new())),
-        "neurons that share their potential"
-    );
-    assert_eq!(refused(|m| m.spike_trains = forever(FixedVec::<_, 69>::new())), "words of spike trains");
-    assert_eq!(refused(|m| m.masks = forever(FixedVec::<_, 17>::new())), "blocks of neurons");
-    assert_eq!(refused(|m| m.table_axon_bundle = forever(FixedVec::<_, 2>::new())), "mappings");
-    assert_eq!(refused(|m| m.parts = forever(FixedVec::<_, 0>::new())), "parts of mappings");
+fn one_with_more_behind_its_last_list_is_damaged() {
+    let bytes = save(&brain());
+    for more in [1, 8, 100] {
+        let longer = sealed([&bytes[..], &vec![0; more]].concat());
+        assert_eq!(load(&longer).err(), Some(S3LoadingError::Damaged), "{more} more bytes");
+    }
 }
 
-/// What a computer needs to know before it gives a brain to a chip
+/// Whoever keeps a brain writes them down beside it, to see later that it is still the same one
 #[test]
-fn all_that_doesnt_fit_is_known_before_loading() {
-    let needed = brain().memory_sizes();
-    let mut room = memory().sizes();
-    assert_eq!(needed.too_much_for(&room).count(), 0);
-    assert_eq!(needed.too_much_for(&needed).count(), 0);
-    room.cortical_areas = 2;
-    room.feagi_legacy_32_bit.neurons_with_internal = 0;
-    room.axon_bundles = 1;
-    let too_much: Vec<_> = needed
-        .too_much_for(&room)
-        .map(|S3TooLittleMemory { what, needed, available }| (what, needed, available))
-        .collect();
+fn a_saved_brain_tells_its_length_and_checksum() {
+    let mut original = engine(brain()).unwrap();
+    let mut before = None;
+    for _ in 0..3 {
+        run(&mut original, 1);
+        let bytes = save(&original.connectome);
+        // As in flash, where something else is behind it
+        let saved = S3SavedBrain::<Fiq>::open(in_flash(&[&bytes[..], &[0x5A; 40]].concat(), 0)).unwrap();
+        assert_eq!(saved.length() as usize, bytes.len());
+        assert_eq!(saved.checksum().to_le_bytes(), bytes[12..16]);
+        assert_ne!(Some(saved.checksum()), before);
+        before = Some(saved.checksum());
+    }
+}
+
+/// How many bytes a brain takes here
+fn bytes_of(brain: &S3SavedBrain<Fiq>) -> u32 {
+    let needs = brain.memory_sizes().needs::<Fiq>(S3Layouts::Here);
+    needs.iter().map(|need| need.count * need.layout.bytes).sum()
+}
+
+#[test]
+fn one_that_is_too_large_is_refused_before_it_takes_memory() {
+    let open = || S3SavedBrain::<Fiq>::open(in_flash(&save(&brain()), 0)).unwrap();
+    let needed = bytes_of(&open());
+    // What it needs up to the next whole unit is enough, and one unit less isn't
+    let enough = needed.next_multiple_of(PIECE_ALIGNMENT);
+    let plan = open().plan(&[enough]).unwrap();
+    assert!(plan.places().iter().any(|place| place.first_byte < PIECE_ALIGNMENT), "there is room left");
+    let mut loaded = engine(open().load(&plan, pieces(&[enough])).unwrap()).unwrap();
+    assert_eq!(run(&mut loaded, 20), run(&mut engine(brain()).unwrap(), 20));
+
+    let available = enough - PIECE_ALIGNMENT;
+    let too_large = S3PlanError::TooLarge {
+        needed,
+        available,
+        largest: S3MemoryItem::Potentials,
+    };
+    assert_eq!(open().plan(&[available]).err(), Some(too_large));
     assert_eq!(
-        too_much,
-        [
-            ("cortical areas", 3, 2),
-            ("neurons that can rest", 2 * NEURONS as u32, 0),
-            ("mappings", 3, 1)
-        ]
+        load_into(in_flash(&save(&brain()), 0), &[available]).err(),
+        Some(S3LoadingError::DoesntFit(too_large))
     );
+}
+
+/// A computer says where each array of a brain goes, and the chip relies on it
+#[test]
+fn every_array_lies_where_the_plan_says() {
+    let saved = in_flash(&save(&brain()), 0);
+    let mut in_other_pieces = false;
+    for piece_bytes in [&PIECES[..], &[4096], &[512, 512, 512, 512, 512, 512, 512], &[0, 1024, 3072]] {
+        let saved = S3SavedBrain::<Fiq>::open(saved).unwrap();
+        let plan = saved.plan(piece_bytes).unwrap();
+        in_other_pieces |= plan.places().iter().any(|place| place.piece > 1);
+        let pieces = pieces(piece_bytes);
+        let starts: Vec<usize> = pieces.iter().map(|piece| piece.as_ptr().addr()).collect();
+        let loaded = saved.load(&plan, pieces).unwrap();
+
+        let (neurons, bundles) = (&loaded.neurons, &loaded.axon_bundles);
+        let (power, legacy) = (&loaded.models.exclusive_power_float_32, &loaded.models.feagi_legacy_32_bit);
+        let at = [
+            (S3MemoryItem::Potentials, neurons.potentials.as_ptr().addr()),
+            (S3MemoryItem::Sums, neurons.sums.as_ptr().addr()),
+            (S3MemoryItem::CorticalAreas, neurons.table_cortical.store().as_ptr().addr()),
+            (S3MemoryItem::PowerAreas, power.areas.store().as_ptr().addr()),
+            (S3MemoryItem::LegacyAreas, legacy.areas.store().as_ptr().addr()),
+            (S3MemoryItem::LegacyRests, legacy.internal.as_ptr().addr()),
+            (S3MemoryItem::LegacyThresholds, legacy.variance.as_ptr().addr()),
+            (S3MemoryItem::Shares, neurons.shares.as_ptr().addr()),
+            (S3MemoryItem::SpikeTrainWords, neurons.spike_trains.as_ptr().addr()),
+            // The last of its three arrays is the lowest
+            (S3MemoryItem::Blocks, neurons.busy.as_ptr().addr()),
+            (S3MemoryItem::AxonBundles, bundles.table_axon_bundle.store().as_ptr().addr()),
+            (S3MemoryItem::AxonBundleParts, bundles.parts.as_ptr().addr()),
+        ];
+        let planned = plan
+            .places()
+            .iter()
+            .map(|place| (place.item, starts[place.piece] + place.first_byte as usize));
+        assert!(planned.eq(at), "{plan:?}");
+    }
+    assert!(in_other_pieces);
+}
+
+#[test]
+fn a_plan_for_something_else_is_refused() {
+    let saved = in_flash(&save(&brain()), 0);
+    let open = || S3SavedBrain::<Fiq>::open(saved).unwrap();
+    let plan = open().plan(&PIECES).unwrap();
+    let not_as_planned = Some(S3LoadingError::NotAsPlanned);
+    // Pieces that are smaller, or fewer
+    assert_eq!(open().load(&plan, pieces(&[800, 2048, 1200])).err(), not_as_planned);
+    assert_eq!(open().load(&plan, pieces(&PIECES[..1])).err(), not_as_planned);
+    assert_eq!(open().load(&plan, pieces(&[])).err(), not_as_planned);
+    // The plan of a brain with one area less
+    let mut filler = S3ConnectomeFiller::<Fiq>::default();
+    add_area(&mut filler, 0, &power()).unwrap();
+    add_area(&mut filler, 1, &legacy(0.25, true)).unwrap();
+    let smaller = S3SavedBrain::<Fiq>::open(in_flash(&save(&filler.finish().unwrap()), 0)).unwrap();
+    assert_eq!(open().load(&smaller.plan(&PIECES).unwrap(), pieces(&PIECES)).err(), not_as_planned);
+    assert!(open().load(&plan, pieces(&PIECES)).is_ok());
+}
+
+#[test]
+fn only_the_next_array_of_the_plan_is_cut() {
+    let saved = S3SavedBrain::<Fiq>::open(in_flash(&save(&brain()), 0)).unwrap();
+    let plan = saved.plan(&PIECES).unwrap();
+    let neurons = saved.memory_sizes().neurons;
+    let cut = |item, count| {
+        Cutter::new(&plan, pieces(&PIECES))
+            .cut(item, count, repeat(0u32))
+            .map(|array| array.len())
+    };
+    assert_eq!(cut(S3MemoryItem::Potentials, neurons), Ok(neurons as usize));
+    // There are as many sums, but they come later
+    assert_eq!(cut(S3MemoryItem::Sums, neurons), Err(S3LoadingError::NotAsPlanned));
+    assert_eq!(cut(S3MemoryItem::Potentials, neurons - 4), Err(S3LoadingError::NotAsPlanned));
+    let mut cutter = Cutter::new(&plan, pieces(&PIECES));
+    for place in plan.places() {
+        assert!(cutter.cut(place.item, place.count, repeat(0u8)).is_ok());
+    }
+    assert_eq!(
+        cutter.cut(S3MemoryItem::Potentials, 0, repeat(0u8)).err(),
+        Some(S3LoadingError::NotAsPlanned)
+    );
+}
+
+/// The number of each kind is a byte of its own in a brain as small as this
+#[test]
+fn a_number_that_isnt_that_of_the_brain_is_damage() {
+    const NUMBERS: usize = 20;
+    let bytes = save(&brain());
+    let sizes = brain().memory_sizes();
+    assert_eq!(
+        bytes[NUMBERS + 6..NUMBERS + 8],
+        [sizes.feagi_legacy_32_bit.neurons_with_variance as u8, sizes.neurons as u8]
+    );
+    let with = |number: usize, change: i8| {
+        let mut bytes = bytes.clone();
+        bytes[NUMBERS + number] = bytes[NUMBERS + number].wrapping_add_signed(change);
+        load(&sealed(bytes)).err()
+    };
+    let damaged = Some(S3LoadingError::Damaged);
+    // The neurons of Power have no data of their own
+    assert_eq!([with(2, 1), with(3, 1)], [damaged, damaged]);
+    // Thresholds aren't saved, so only their number can be wrong
+    assert_eq!([with(6, 1), with(6, -1)], [damaged, damaged]);
+    let half_a_group = S3PlanError::NotAligned(S3MemoryItem::Potentials);
+    assert_eq!(with(7, 2), Some(S3LoadingError::DoesntFit(half_a_group)));
+}
+
+/// Programs out there wrote brains of this version, so it has to go on being read as they meant it
+#[test]
+fn a_brain_that_was_stored_in_version_3_is_read() {
+    let stored = include_bytes!("saved_brain_version_3.bin");
+    assert_eq!(stored[7], 3);
+    let mut original = engine(brain()).unwrap();
+    run(&mut original, 20);
+    let mut loaded = engine(load(stored).unwrap()).unwrap();
+    assert_eq!(save(&loaded.connectome), stored, "it doesn't hold the same");
+    assert_eq!(loaded.connectome.neurons.potentials, original.connectome.neurons.potentials);
+    let rests = |engine: &S3BurstEngine<Fiq>| -> Vec<f32> {
+        let rests = engine.connectome.models.feagi_legacy_32_bit.internal.iter();
+        rests.map(|neuron| neuron.refractory_countdown.deref()).collect()
+    };
+    assert_eq!(rests(&loaded), rests(&original));
+    assert!(
+        rests(&loaded).iter().any(|rest| *rest > 0.0) && loaded.connectome.neurons.potentials.iter().any(|charge| *charge != Potential::QUANT_ZERO)
+    );
+    forget_signals(&mut original.connectome);
+    assert_eq!(run(&mut loaded, 25), run(&mut original, 25));
 }
 
 /// Two areas that share memory would change each other's neurons
@@ -554,7 +660,11 @@ fn damaged(bytes: &[u8]) -> impl Iterator<Item = Vec<u8>> + use<'_> {
         random = random.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
         ((random >> 33) % n as u64) as usize
     };
-    let cases = if cfg!(debug_assertions) { 6_000 } else { 60_000 };
+    let cases = match (cfg!(miri), cfg!(debug_assertions)) {
+        (true, _) => 150,
+        (_, true) => 6_000,
+        _ => 60_000,
+    };
     (0..cases).map(move |case| {
         let mut damaged = bytes.to_vec();
         if case < bytes.len() {
@@ -595,5 +705,5 @@ fn wrong_ones_with_a_right_checksum_are_refused_or_run() {
         }
     }
     println!("{refused_when_loading} refused when loading, {refused_by_the_check} by the check, {ran} ran");
-    assert!(refused_when_loading.min(refused_by_the_check).min(ran) > 50);
+    assert!(refused_when_loading.min(refused_by_the_check).min(ran) > 50 || cfg!(miri));
 }

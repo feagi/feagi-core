@@ -337,6 +337,10 @@ impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMFeagiLegacyQuantStand
         sizes.feagi_legacy_32_bit
     }
 
+    const AREAS: S3MemoryItem = S3MemoryItem::LegacyAreas;
+    const INTERNAL: Option<S3MemoryItem> = Some(S3MemoryItem::LegacyRests);
+    const VARIANCE: Option<S3MemoryItem> = Some(S3MemoryItem::LegacyThresholds);
+
     fn needs(sizes: &S3MemorySizes, layouts: S3Layouts) -> impl Iterator<Item = S3MemoryNeed> {
         let model = &sizes.feagi_legacy_32_bit;
         let (areas, rests, thresholds) = (model.cortical_areas, model.neurons_with_internal, model.neurons_with_variance);

@@ -89,11 +89,14 @@ impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMExclusivePowerQuantFl
         sizes.exclusive_power_float_32
     }
 
-    /// Its neurons have nothing of their own
+    const AREAS: S3MemoryItem = S3MemoryItem::PowerAreas;
+    const INTERNAL: Option<S3MemoryItem> = None;
+    const VARIANCE: Option<S3MemoryItem> = None;
+
     fn needs(sizes: &S3MemorySizes, layouts: S3Layouts) -> impl Iterator<Item = S3MemoryNeed> {
         let areas = sizes.exclusive_power_float_32.cortical_areas;
         [S3MemoryNeed::new(
-            S3MemoryItem::PowerAreas,
+            <Self as S3NeuronModel<FIQ>>::AREAS,
             areas,
             layouts.of::<S3CorticalModelElement<FIQ, Self>>(AREA),
         )]

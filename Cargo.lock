@@ -217,6 +217,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bump-into"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf600ae93fe40193cd88479a48b362e9ba042776c832c29780248067d2700848"
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -259,6 +265,7 @@ dependencies = [
 name = "burst-esp32"
 version = "0.1.1"
 dependencies = [
+ "bump-into",
  "burst-basis",
  "burst-cpu",
  "burst-esp32",

@@ -2,16 +2,17 @@
 //! neurons have to fire, and after it every neuron has to hold the same charge
 
 use super::burst_loop::{run_burst_loop, S3Answer, S3BurstLoopChannels, S3Request};
-use super::connectome::{S3Connectome, S3ConnectomeError, S3SynapsesShape};
+use super::connectome::{S3ConnectomeError, S3SynapsesShape};
 use super::engine::S3BurstEngine;
 use super::input_output::{S3BurstInput, S3BurstOutput, S3InputArea, S3WaitingInput};
 use super::neuron_block::NeuronMask;
 use super::on_computer::{S3ConnectomeFiller, S3FillingError};
-use super::saving::{S3ConnectomeMemory, S3NeuronModelMemory};
+use super::saved_brains_tests::pieces;
+use super::saving::S3SavedBrain;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{
-    AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties,
-    ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditHandler,
+    AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties, ConnectomeEditEnum, ConnectomeEditError,
+    ConnectomeEditHandler,
 };
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
 use burst_basis::multi_engine::BurstEngineIndex;
@@ -93,7 +94,6 @@ use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use heapless::Vec as FixedVec;
 use std::collections::HashMap;
 use std::mem::{discriminant, Discriminant};
 
@@ -473,26 +473,11 @@ impl Both {
         let used = self.s3.connectome.save(&mut saved).unwrap();
         let in_flash = &mut forever(Aligned([0; 1 << 17])).0[..used];
         in_flash.copy_from_slice(&saved[..used]);
-        let memory = S3ConnectomeMemory {
-            table_cortical: forever(FixedVec::<_, 8>::new()),
-            exclusive_power_float_32: S3NeuronModelMemory {
-                areas: forever(FixedVec::<_, 8>::new()),
-                internal: forever(FixedVec::<_, 0>::new()),
-                variance: forever(FixedVec::<_, 0>::new()),
-            },
-            feagi_legacy_32_bit: S3NeuronModelMemory {
-                areas: forever(FixedVec::<_, 8>::new()),
-                internal: forever(FixedVec::<_, 1024>::new()),
-                variance: forever(FixedVec::<_, 1024>::new()),
-            },
-            potentials: &mut forever(Aligned([Potential::new(9.0); 2048])).0,
-            shares: forever(FixedVec::<_, 1024>::new()),
-            spike_trains: forever(FixedVec::<_, 4096>::new()),
-            masks: forever(FixedVec::<_, 128>::new()),
-            table_axon_bundle: forever(FixedVec::<_, 16>::new()),
-            parts: forever(FixedVec::<_, 1024>::new()),
-        };
-        let connectome = S3Connectome::load(in_flash, memory).unwrap();
+        // Small ones, so that the arrays of a brain spread over them
+        const PIECES: [u32; 6] = [1 << 13, 1 << 14, 1 << 12, 1 << 14, 1 << 15, 1 << 16];
+        let saved = S3SavedBrain::open(in_flash).unwrap();
+        let plan = saved.plan(&PIECES).unwrap();
+        let connectome = saved.load(&plan, pieces(&PIECES)).unwrap();
         self.s3 = S3Engine::new(connectome, run_seed, BurstEngineIndex(run_seed as u8 % 3)).unwrap();
     }
 
