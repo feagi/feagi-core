@@ -1,7 +1,7 @@
 //! The agent's loop without `std` and without a heap. It never waits and reads no clock: it gets the brain frames and
 //! the time, and says what happened. Time is counted from a start that the caller picks
 
-use crate::frames::{is_newer, read_brain_frame, BrainHeader, BrainState, FrameAreas, FrameError};
+use crate::frames::{is_newer, read_brain_frame, BrainState, FrameAreas, FrameError};
 use crate::motor_gate::{MotorGate, Slot};
 use core::time::Duration;
 
@@ -318,7 +318,7 @@ fn silence_of(microseconds_between_bursts: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frames::FrameWriter;
+    use crate::frames::{BrainHeader, FrameWriter};
 
     const START: Duration = Duration::from_secs(10);
 
