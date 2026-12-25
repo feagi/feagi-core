@@ -86,7 +86,7 @@ fn check_conversion(name: &str, migrated: &Migrated, recording: &Recording, powe
                 "{} -> {} ({})",
                 connection.source,
                 connection.destination,
-                connection.skip_reason.as_deref().unwrap_or("no reason given")
+                connection.skip_reason.map_or(String::from("no reason given"), |reason| reason.to_string())
             )
         })
         .collect();
@@ -102,7 +102,7 @@ fn check_conversion(name: &str, migrated: &Migrated, recording: &Recording, powe
             left_out || !fired_areas.contains(area.old_id.as_str()),
             "{name}: area {} was skipped ({}), but it fires in the recording",
             area.name,
-            area.skip_reason.as_deref().unwrap_or("no reason given")
+            area.skip_reason.map_or(String::from("no reason given"), |reason| reason.to_string())
         );
     }
     let converted: BTreeSet<&str> = migrated.areas.iter().map(|area| area.old_id.as_str()).collect();

@@ -11,6 +11,7 @@ use migrator_legacy_v7::built::{built_connections, BuiltConnection};
 use migrator_legacy_v7::constants::*;
 use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
 use migrator_legacy_v7::report::ChainSummary;
+use migrator_legacy_v7::skip_reason::SkipReason;
 use migrator_legacy_v7::{migrate_to_feagi_v8_lite_or_full, Migrated};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -114,8 +115,8 @@ fn learning_of(connection: Value) -> Option<(PlasticityMode, PlasticityRuleSetti
 }
 
 /// Why each connection was skipped, in order
-fn reasons(migrated: &Migrated) -> Vec<Option<&str>> {
-    migrated.report.connections.iter().map(|entry| entry.skip_reason.as_deref()).collect()
+fn reasons(migrated: &Migrated) -> Vec<Option<SkipReason>> {
+    migrated.report.connections.iter().map(|entry| entry.skip_reason).collect()
 }
 
 //endregion
@@ -234,136 +235,136 @@ fn numbers_are_read_as_the_old_core_casts_them() {
 
 #[test]
 fn every_skip_has_its_own_reason() {
-    let cases: Vec<(&str, Value, &str)> = vec![
+    let cases: Vec<(&str, Value, SkipReason)> = vec![
         (
             "no window",
             with(learning(), &[("plasticity_window", Value::Null)]),
-            SKIP_CONNECTION_PLASTIC_NO_WINDOW,
+            SkipReason::ConnectionPlasticNoWindow,
         ),
         (
             "window 0",
             with(learning(), &[("plasticity_window", json!(0))]),
-            SKIP_CONNECTION_PLASTIC_NO_WINDOW,
+            SkipReason::ConnectionPlasticNoWindow,
         ),
         (
             "window below 1",
             with(learning(), &[("plasticity_window", json!(0.5))]),
-            SKIP_CONNECTION_PLASTIC_NO_WINDOW,
+            SkipReason::ConnectionPlasticNoWindow,
         ),
         (
             "window negative",
             with(learning(), &[("plasticity_window", json!(-4))]),
-            SKIP_CONNECTION_PLASTIC_NO_WINDOW,
+            SkipReason::ConnectionPlasticNoWindow,
         ),
         (
             "window text",
             with(learning(), &[("plasticity_window", json!("4"))]),
-            SKIP_CONNECTION_PLASTIC_NO_WINDOW,
+            SkipReason::ConnectionPlasticNoWindow,
         ),
         (
             "reward source",
             with(learning(), &[("reward_source_area", json!("x"))]),
-            SKIP_CONNECTION_PLASTIC_SOURCE_AREA,
+            SkipReason::ConnectionPlasticSourceArea,
         ),
         (
             "punishment source",
             with(learning(), &[("punishment_source_area", json!("x"))]),
-            SKIP_CONNECTION_PLASTIC_SOURCE_AREA,
+            SkipReason::ConnectionPlasticSourceArea,
         ),
         (
             "classifier reward",
             with(learning(), &[("classifier_instance_reward", json!("x"))]),
-            SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD,
+            SkipReason::ConnectionPlasticClassifierReward,
         ),
         (
             "no constant",
             with(learning(), &[("plasticity_constant", Value::Null)]),
-            SKIP_CONNECTION_PLASTIC_NUMBER_MISSING,
+            SkipReason::ConnectionPlasticNumberMissing,
         ),
         (
             "no ltp",
             with(learning(), &[("ltp_multiplier", Value::Null)]),
-            SKIP_CONNECTION_PLASTIC_NUMBER_MISSING,
+            SkipReason::ConnectionPlasticNumberMissing,
         ),
         (
             "ltd text",
             with(learning(), &[("ltd_multiplier", json!("1"))]),
-            SKIP_CONNECTION_PLASTIC_NUMBER_MISSING,
+            SkipReason::ConnectionPlasticNumberMissing,
         ),
         (
             "ltp above i8",
             with(learning(), &[("ltp_multiplier", json!(128))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "ltd below i8",
             with(learning(), &[("ltd_multiplier", json!(-129))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "eta 0",
             with(learning(), &[("plasticity_eta", json!(0))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "eta negative",
             with(learning(), &[("plasticity_eta", json!(-1.5))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "eta text",
             with(learning(), &[("plasticity_eta", json!("big"))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "max weight 0",
             with(learning(), &[("max_weight", json!(0))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "max weight text",
             with(learning(), &[("max_weight", json!("big"))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "one sided unknown",
             with(learning(), &[("one_sided_firing", json!("bogus"))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "one sided number",
             with(learning(), &[("one_sided_firing", json!(1))]),
-            SKIP_CONNECTION_PLASTIC_VALUE_REFUSED,
+            SkipReason::ConnectionPlasticValueRefused,
         ),
         (
             "unknown mode",
             with(learning(), &[("plasticity_mode", json!("hebb"))]),
-            SKIP_CONNECTION_PLASTIC_MODE_UNKNOWN,
+            SkipReason::ConnectionPlasticModeUnknown,
         ),
         (
             "decay without rstdp",
             with(learning(), &[("eligibility_decay_bursts", json!(5))]),
-            SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE,
+            SkipReason::ConnectionPlasticOptionNotForMode,
         ),
         (
             "max weight when off",
             with(learning(), &[("plasticity_mode", json!("off")), ("max_weight", json!(3.0))]),
-            SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE,
+            SkipReason::ConnectionPlasticOptionNotForMode,
         ),
         (
             "eta when off",
             with(learning(), &[("plasticity_mode", json!("off")), ("plasticity_eta", json!(0.5))]),
-            SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE,
+            SkipReason::ConnectionPlasticOptionNotForMode,
         ),
         (
             "window too long",
             with(learning(), &[("plasticity_window", json!(40_000))]),
-            SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES,
+            SkipReason::ConnectionPlasticNewRuleRefuses,
         ),
         (
             "window past 32 bits",
             with(learning(), &[("plasticity_window", json!(5_000_000_000u64))]),
-            SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES,
+            SkipReason::ConnectionPlasticNewRuleRefuses,
         ),
     ];
     for (name, connection, reason) in cases {
@@ -397,7 +398,7 @@ fn a_plastic_connection_keeps_its_delay() {
     assert_eq!(migrated.report.counts.plastic_connections, 1);
     // A delay of 0 is still refused first
     let migrated = convert(vec![with(learning(), &[("synaptic_delay_bursts", json!(0))])]);
-    assert_eq!(reasons(&migrated), vec![Some(SKIP_CONNECTION_DELAY_ZERO)]);
+    assert_eq!(reasons(&migrated), vec![Some(SkipReason::ConnectionDelayZero)]);
 }
 
 #[test]
@@ -437,14 +438,14 @@ fn rules_of_a_pair_that_learn_the_same_way_all_convert() {
 fn a_pair_that_mixes_learning_and_fixed_rules_is_skipped_whole() {
     for order in [vec![learning(), fixed()], vec![fixed(), learning()]] {
         let migrated = convert(order);
-        assert_eq!(reasons(&migrated), vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_MIXED); 2]);
+        assert_eq!(reasons(&migrated), vec![Some(SkipReason::ConnectionPlasticPairMixed); 2]);
         assert_eq!(migrated.report.counts.plastic_connections, 0);
     }
     // A rule in mode off is fixed to the old core, which never registers it, and the other would make it learn
     let off = with(learning(), &[("plasticity_mode", json!("off"))]);
     assert_eq!(
         reasons(&convert(vec![learning(), off])),
-        vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_MIXED); 2]
+        vec![Some(SkipReason::ConnectionPlasticPairMixed); 2]
     );
 }
 
@@ -459,10 +460,10 @@ fn a_pair_whose_rules_learn_differently_is_skipped_whole() {
     ];
     for (key, value) in other_numbers {
         let migrated = convert(vec![learning(), with(learning(), &[(key, value)])]);
-        assert_eq!(reasons(&migrated), vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS); 2], "{key}");
+        assert_eq!(reasons(&migrated), vec![Some(SkipReason::ConnectionPlasticPairDiffers); 2], "{key}");
     }
     let migrated = convert(vec![learning(), with(learning(), &[("plasticity_mode", json!("rstdp"))])]);
-    assert_eq!(reasons(&migrated), vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS); 2]);
+    assert_eq!(reasons(&migrated), vec![Some(SkipReason::ConnectionPlasticPairDiffers); 2]);
 }
 
 /// Rules that are skipped for another reason still count in the check of their pair
@@ -473,18 +474,18 @@ fn skipped_rules_take_part_in_the_pair_check() {
     let migrated = convert(vec![learning(), with(learning(), &[("plasticity_window", Value::Null)])]);
     assert_eq!(
         reasons(&migrated),
-        vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS), Some(SKIP_CONNECTION_PLASTIC_NO_WINDOW)]
+        vec![Some(SkipReason::ConnectionPlasticPairDiffers), Some(SkipReason::ConnectionPlasticNoWindow)]
     );
     let migrated = convert(vec![learning(), with(learning(), &[("reward_source_area", json!("x"))])]);
     assert_eq!(
         reasons(&migrated),
-        vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS), Some(SKIP_CONNECTION_PLASTIC_SOURCE_AREA)]
+        vec![Some(SkipReason::ConnectionPlasticPairDiffers), Some(SkipReason::ConnectionPlasticSourceArea)]
     );
     // A fixed rule that is skipped for another reason (delay 0) is still a fixed rule of the pair
     let migrated = convert(vec![learning(), with(fixed(), &[("synaptic_delay_bursts", json!(0))])]);
     assert_eq!(
         reasons(&migrated),
-        vec![Some(SKIP_CONNECTION_PLASTIC_PAIR_MIXED), Some(SKIP_CONNECTION_DELAY_ZERO)]
+        vec![Some(SkipReason::ConnectionPlasticPairMixed), Some(SkipReason::ConnectionDelayZero)]
     );
 }
 

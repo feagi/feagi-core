@@ -1,5 +1,6 @@
 //! Bridge for the old core's constant and self regulating leak; blocks it refuses are refused here and the area leaks without.
 
+use crate::skip_reason::SkipReason;
 use crate::constants::*;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     bursts_from_count, levels_from_count, LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
@@ -114,10 +115,10 @@ pub struct ConvertedLeak {
 
 /// The two leaks of an area of the legacy neuron model. Fails on a constant leak that is negative or
 /// too large
-pub fn convert_leak(constant_leak: Option<f64>, block: Option<&RateLeakBlock>) -> Result<ConvertedLeak, &'static str> {
+pub fn convert_leak(constant_leak: Option<f64>, block: Option<&RateLeakBlock>) -> Result<ConvertedLeak, SkipReason> {
     let constant_leak = constant_leak.unwrap_or(0.0) as f32;
     if !constant_leak.is_finite() || constant_leak < 0.0 {
-        return Err(SKIP_AREA_SETTING);
+        return Err(SkipReason::AreaSetting);
     }
     let mut notes = Vec::new();
     let homeostat = match block {

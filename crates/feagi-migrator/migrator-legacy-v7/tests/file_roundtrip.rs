@@ -7,6 +7,7 @@ mod genome_file_support;
 
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use migrator_legacy_v7::constants::Fiq;
+use migrator_legacy_v7::skip_reason::SkipReason;
 use migrator_legacy_v7::migrate_to_feagi_v8_lite_or_full;
 
 const FOLDER_VARIABLE: &str = "FEAGI_REFERENCE_GENOMES";
@@ -147,7 +148,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                                 .find(|entry| {
                                                     &entry.source == source_id && &entry.destination == destination && entry.position as usize == position
                                                 })
-                                                .and_then(|entry| entry.skip_reason.clone());
+                                                .and_then(|entry| entry.skip_reason);
                                             *tally.entry(format!("facts: list form -> {reason:?}")).or_insert(0) += 1;
                                             continue;
                                         };
@@ -171,9 +172,9 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                                                     .areas
                                                     .iter()
                                                     .find(|area| &area.old_id == source_id)
-                                                    .and_then(|area| area.skip_reason.clone());
+                                                    .and_then(|area| area.skip_reason);
                                                 match area_reason {
-                                                    Some(area_reason) if reason.contains("area is not converted") => {
+                                                    Some(area_reason) if matches!(reason, SkipReason::ConnectionSource | SkipReason::ConnectionDestination) => {
                                                         format!("skipped: {reason} ({area_reason})")
                                                     }
                                                     _ => format!("skipped: {reason}"),

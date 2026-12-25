@@ -1,7 +1,8 @@
 //! The old core's projector where f32 rounding makes it differ from the new one; such connections become lists of pairs.
 
+use crate::skip_reason::SkipReason;
 use crate::areas::make_layout;
-use crate::constants::{Fiq, MAX_LISTED_PAIRS, SKIP_CONNECTION_LIST_TOO_LONG, SKIP_CONNECTION_TOO_MANY_SYNAPSES};
+use crate::constants::{Fiq, MAX_LISTED_PAIRS};
 use crate::rules::Ends;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
@@ -11,7 +12,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 
 /// The old core's sorted neuron pairs, if unlike the new projector's. `from_axis` names each destination axis's source axis.
 /// The destination MUST have one neuron per voxel.
-pub fn pairs_if_different(ends: &Ends<'_>, from_axis: [usize; 3]) -> Result<Option<Vec<(usize, usize)>>, &'static str> {
+pub fn pairs_if_different(ends: &Ends<'_>, from_axis: [usize; 3]) -> Result<Option<Vec<(usize, usize)>>, SkipReason> {
     let lengths = [0, 1, 2].map(|axis| (ends.source_dimensions[from_axis[axis]], ends.destination_dimensions[axis]));
     let mut same = true;
     for (source_length, destination_length) in lengths {
@@ -30,7 +31,7 @@ pub fn pairs_if_different(ends: &Ends<'_>, from_axis: [usize; 3]) -> Result<Opti
         total.checked_mul(old_positions(*source, *destination).count())
     });
     if number_pairs.is_none_or(|number| number > MAX_LISTED_PAIRS) {
-        return Err(SKIP_CONNECTION_LIST_TOO_LONG);
+        return Err(SkipReason::ConnectionListTooLong);
     }
 
     let mut pairs = Vec::new();
@@ -72,10 +73,10 @@ fn old_positions(source_length: u32, destination_length: u32) -> impl Iterator<I
 
 /// If the new core pairs the same positions along an axis. Asks its own projector, between two rows of
 /// voxels, so that nothing here is a copy of it
-fn is_same_in_new_core(source_length: u32, destination_length: u32) -> Result<bool, &'static str> {
+fn is_same_in_new_core(source_length: u32, destination_length: u32) -> Result<bool, SkipReason> {
     let row = |length: u32| make_layout([length, 1, 1, 1]);
     let mapper = ConnectivityRuleMapperProjector::<Fiq>::init_generator(row(source_length)?, row(destination_length)?, ())
-        .map_err(|_| SKIP_CONNECTION_TOO_MANY_SYNAPSES)?;
+        .map_err(|_| SkipReason::ConnectionTooManySynapses)?;
     let new_positions = mapper.iter().map(|synapse| {
         (
             synapse.source_neuron_index.quant_to_usize() as u32,
