@@ -24,7 +24,7 @@ const TIME_BETWEEN_ATTEMPTS: Duration = Duration::from_millis(250);
 
 pub(super) struct AgentLoop {
     pub(super) units: Vec<UnitState>,
-    /// Servos and step motors pass it. Temporary, see [`crate::motor_gate`]
+    /// Only servos pass it. Temporary, see [`crate::motor_gate`]
     pub(super) gate: MotorGate<Vec<Slot>>,
     /// Where each unit's areas begin in the gate
     pub(super) motor_slots: Vec<Vec<usize>>,
