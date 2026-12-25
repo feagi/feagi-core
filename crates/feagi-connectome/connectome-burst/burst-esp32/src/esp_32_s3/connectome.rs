@@ -1,6 +1,7 @@
 //! A brain as the engine holds it: tables by index and one array per kind of value, as in `burst-cpu`. The arrays are handed
 //! over filled and never grow. What an area doesn't need, such as rests in one whose neurons don't rest, has no place in them
 
+use super::memory_plan::{S3Layouts, S3MemoryNeed};
 use super::memory_sizes::{S3MemorySizes, S3ModelMemorySizes, S3SizeError};
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::neuron_model_dynamics::{InverseOutgoingConnectionCount, NeuronS3Dynamics};
@@ -150,6 +151,9 @@ pub trait S3NeuronModel<FIQ: FeagiIndexQuantization>: NeuronModel<MembranePotent
     fn add_area_memory(sizes: &mut S3MemorySizes, areas: u32, neurons_per_area: u32, each: &Self::AreaMemory) -> Result<(), S3SizeError>;
 
     fn model_sizes(sizes: &S3MemorySizes) -> S3ModelMemorySizes;
+
+    /// The arrays for areas of this model and their neurons, in the order in which loading a brain takes them from the memory
+    fn needs(sizes: &S3MemorySizes, layouts: S3Layouts) -> impl Iterator<Item = S3MemoryNeed>;
 
     /// How many bytes the properties and the variance of an area take at most in a saved brain, and the internal data of a neuron
     const SAVED_SETTINGS_BYTES: u32;

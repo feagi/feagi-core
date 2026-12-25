@@ -1,14 +1,16 @@
 use super::{BlockSpikeTrains, NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
-use crate::esp_32_s3::connectome::{S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
+use crate::esp_32_s3::connectome::{S3CorticalModelElement, S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
+use crate::esp_32_s3::memory_plan::{S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed};
 use crate::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
 use crate::esp_32_s3::neuron_block::NeuronMask;
 use crate::esp_32_s3::potential_loops::PotentialLoops;
 use crate::esp_32_s3::spike_train::{fires_in_a_row, fires_in_a_word, with_fires};
+use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow, MembranePotentialQuantization};
 use connectome_basis::spike_train::BURSTS_PER_WORD;
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
@@ -263,6 +265,15 @@ fn bursts_resting<P: QuantizedDecimalTrait>(period: P) -> usize {
     }
 }
 
+const AREA: S3ItemLayout = S3ItemLayout::new(208, 4);
+const REST_OR_THRESHOLD: S3ItemLayout = S3ItemLayout::new(4, 4);
+
+const _: () = {
+    AREA.check_on_chip::<S3CorticalModelElement<FeagiIndexQuantizationLow, NMFeagiLegacyQuantStandard32Bit>>();
+    REST_OR_THRESHOLD.check_on_chip::<<NMFeagiLegacyQuantStandard32Bit as NeuronModel>::NeuronDataInternal>();
+    REST_OR_THRESHOLD.check_on_chip::<<NMFeagiLegacyQuantStandard32Bit as NeuronModel>::NeuronDataVariance>();
+};
+
 impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMFeagiLegacyQuantStandard32Bit {
     type Dynamics = S3NeuronDynamics<FIQ, Self::QuantKind>;
 
@@ -324,6 +335,25 @@ impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMFeagiLegacyQuantStand
 
     fn model_sizes(sizes: &S3MemorySizes) -> S3ModelMemorySizes {
         sizes.feagi_legacy_32_bit
+    }
+
+    fn needs(sizes: &S3MemorySizes, layouts: S3Layouts) -> impl Iterator<Item = S3MemoryNeed> {
+        let model = &sizes.feagi_legacy_32_bit;
+        let (areas, rests, thresholds) = (model.cortical_areas, model.neurons_with_internal, model.neurons_with_variance);
+        [
+            S3MemoryNeed::new(S3MemoryItem::LegacyAreas, areas, layouts.of::<S3CorticalModelElement<FIQ, Self>>(AREA)),
+            S3MemoryNeed::new(
+                S3MemoryItem::LegacyRests,
+                rests,
+                layouts.of::<Self::NeuronDataInternal>(REST_OR_THRESHOLD),
+            ),
+            S3MemoryNeed::new(
+                S3MemoryItem::LegacyThresholds,
+                thresholds,
+                layouts.of::<Self::NeuronDataVariance>(REST_OR_THRESHOLD),
+            ),
+        ]
+        .into_iter()
     }
 
     /// 14 decimals, how often a neuron fires in a row, if it accumulates charge, and that its leak doesn't tune itself

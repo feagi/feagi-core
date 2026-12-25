@@ -6,7 +6,7 @@ use super::engine::S3BurstEngine;
 use super::memory_sizes::{S3MemorySizes, S3ModelMemorySizes, S3TooLittleMemory};
 use super::neuron_block::NeuronMask;
 use super::on_computer::S3ConnectomeFiller;
-use super::saving::{S3ConnectomeMemory, S3LoadingError, S3NeuronModelMemory, S3SavingError};
+use super::saving::{S3ConnectomeMemory, S3LoadingError, S3NeuronModelMemory, S3SavingError, SAVED_VERSION};
 use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler};
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
@@ -390,9 +390,16 @@ fn what_is_no_saved_brain_is_refused() {
     let refused = |bytes: &[u8]| load(bytes).err();
     assert_eq!(refused(&[]), Some(S3LoadingError::NotASavedBrain));
     assert_eq!(refused(&[0xFF; 4096]), Some(S3LoadingError::NotASavedBrain), "erased flash");
-    let mut other_version = bytes.clone();
-    other_version[7] += 1;
-    assert_eq!(refused(&other_version), Some(S3LoadingError::NotASavedBrain));
+    assert_eq!(refused(&bytes[..7]), Some(S3LoadingError::NotASavedBrain), "the name without a version");
+    for version in [0, SAVED_VERSION - 1, SAVED_VERSION + 1, u8::MAX] {
+        let mut other_version = bytes.clone();
+        other_version[7] = version;
+        let error = S3LoadingError::AnotherVersion {
+            saved: version,
+            here: SAVED_VERSION,
+        };
+        assert_eq!(refused(&other_version), Some(error));
+    }
     // The first number behind the mark, the length and the checksum is the size of an index
     let mut other_indexes = bytes.clone();
     other_indexes[16] = 4;

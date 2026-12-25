@@ -21,8 +21,15 @@ use heapless::VecView;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// What a saved brain begins with. Erased flash and files of anything else don't have it. The last byte changes with the format
-const MARK: [u8; 8] = *b"FEAGIS3\x03";
+/// Goes up when a program with the number before couldn't read what is saved, or would take a size in it for something else
+pub const SAVED_VERSION: u8 = 3;
+
+/// What a saved brain begins with. Erased flash and files of anything else don't have it. The version is behind it
+const NAME: [u8; 7] = *b"FEAGIS3";
+const MARK: [u8; 8] = {
+    let [f, e, a, g, i, s, three] = NAME;
+    [f, e, a, g, i, s, three, SAVED_VERSION]
+};
 
 /// Behind the mark is how many bytes the whole brain has, as the place it is kept in can be larger
 const LENGTH_END: usize = MARK.len() + size_of::<u32>();
@@ -312,8 +319,10 @@ pub struct S3NeuronModelMemory<FIQ: FeagiIndexQuantization, NM: S3NeuronModel<FI
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum S3LoadingError {
-    #[error("This isn't a brain for the ESP32-S3 engine, or one of another version")]
+    #[error("This isn't a brain for the ESP32-S3 engine")]
     NotASavedBrain,
+    #[error("The brain was saved in version {saved}, this program reads version {here}")]
+    AnotherVersion { saved: u8, here: u8 },
     #[error("The brain was saved with indexes of {saved:?} bytes, this program has {here:?}")]
     AnotherIndexQuantization { saved: [u8; 4], here: [u8; 4] },
     #[error(transparent)]
@@ -414,8 +423,15 @@ impl<FIQ: FeagiIndexQuantization> S3Connectome<FIQ> {
     /// Reads a saved brain into memory. Every burst reads its connection lists from `saved`, so nothing may write there any more.
     /// An error doesn't give the memory back, so a chip has to restart before it can load another brain
     pub fn load(saved: &'static [u8], memory: S3ConnectomeMemory<FIQ>) -> Result<Self, S3LoadingError> {
-        if !saved.starts_with(&MARK) {
-            return Err(S3LoadingError::NotASavedBrain);
+        match saved.strip_prefix(&NAME) {
+            Some([SAVED_VERSION, ..]) => {}
+            Some([version, ..]) => {
+                return Err(S3LoadingError::AnotherVersion {
+                    saved: *version,
+                    here: SAVED_VERSION,
+                });
+            }
+            _ => return Err(S3LoadingError::NotASavedBrain),
         }
         if !saved.as_ptr().addr().is_multiple_of(LISTS_ALIGNMENT) {
             return Err(S3LoadingError::NotAligned);

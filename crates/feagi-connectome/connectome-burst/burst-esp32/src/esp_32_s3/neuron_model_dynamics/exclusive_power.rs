@@ -1,12 +1,14 @@
 use super::{NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
-use crate::esp_32_s3::connectome::{S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
+use crate::esp_32_s3::connectome::{S3CorticalModelElement, S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
+use crate::esp_32_s3::memory_plan::{S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed};
 use crate::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
 use crate::esp_32_s3::neuron_block::NeuronMask;
 use crate::esp_32_s3::potential_loops::PotentialLoops;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 
 impl<FIQ: FeagiIndexQuantization, NM: NMExclusivePowerTrait> NeuronS3Dynamics<FIQ, NM> for S3NeuronDynamics<FIQ, NMExclusivePowerQuantKind>
@@ -36,6 +38,15 @@ where
         PotentialLoops::add_inputs(potentials, sums, got_input, true);
     }
 }
+
+const AREA: S3ItemLayout = S3ItemLayout::new(44, 4);
+const NOTHING: S3ItemLayout = S3ItemLayout::new(0, 1);
+
+const _: () = {
+    AREA.check_on_chip::<S3CorticalModelElement<FeagiIndexQuantizationLow, NMExclusivePowerQuantFloat32>>();
+    NOTHING.check_on_chip::<<NMExclusivePowerQuantFloat32 as NeuronModel>::NeuronDataInternal>();
+    NOTHING.check_on_chip::<<NMExclusivePowerQuantFloat32 as NeuronModel>::NeuronDataVariance>();
+};
 
 impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMExclusivePowerQuantFloat32 {
     type Dynamics = S3NeuronDynamics<FIQ, Self::QuantKind>;
@@ -76,6 +87,17 @@ impl<FIQ: FeagiIndexQuantization> S3NeuronModel<FIQ> for NMExclusivePowerQuantFl
 
     fn model_sizes(sizes: &S3MemorySizes) -> S3ModelMemorySizes {
         sizes.exclusive_power_float_32
+    }
+
+    /// Its neurons have nothing of their own
+    fn needs(sizes: &S3MemorySizes, layouts: S3Layouts) -> impl Iterator<Item = S3MemoryNeed> {
+        let areas = sizes.exclusive_power_float_32.cortical_areas;
+        [S3MemoryNeed::new(
+            S3MemoryItem::PowerAreas,
+            areas,
+            layouts.of::<S3CorticalModelElement<FIQ, Self>>(AREA),
+        )]
+        .into_iter()
     }
 
     const SAVED_SETTINGS_BYTES: u32 = 0;
