@@ -6,9 +6,8 @@ mod sensors;
 mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
-pub use crate::agent_loop::{BurstReport, LostReason, SensorName, TooOldData};
+pub use crate::agent_loop::{BurstReport, LostReason};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
-use crate::agent_loop::Seconds;
 use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::MotorGate;
 use crate::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
@@ -82,6 +81,57 @@ pub enum NotConfirmed {
     TooOld(Option<TooOldData>),
     #[error("There is no new sensor value to send. Set one after the program is connected to FEAGI")]
     NothingNew,
+}
+
+/// How a sensor is named to a person: by its kind, as a program's number for it says nothing
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SensorName {
+    pub kind: &'static str,
+    /// The agent has more than one sensor of this kind
+    pub is_one_of_several: bool,
+}
+
+impl core::fmt::Display for SensorName {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.is_one_of_several {
+            write!(formatter, "one of the \"{}\" sensors", self.kind)
+        } else {
+            write!(formatter, "the \"{}\" sensor", self.kind)
+        }
+    }
+}
+
+/// A data frame that was refused for its age: the sensor with its oldest value, and the limit
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooOldData {
+    pub sensor: SensorName,
+    pub limit_ms: u32,
+}
+
+impl core::fmt::Display for TooOldData {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            formatter,
+            "The value of {} was older than {} seconds, so FEAGI didn't use any value in the data frame. Send new values \
+             for all its sensors",
+            self.sensor,
+            Seconds(self.limit_ms)
+        )
+    }
+}
+
+/// Milliseconds as seconds, with no more digits than say the value
+struct Seconds(u32);
+
+impl core::fmt::Display for Seconds {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (mut thousandths, mut digits) = (self.0 % 1000, 3);
+        while digits > 1 && thousandths % 10 == 0 {
+            thousandths /= 10;
+            digits -= 1;
+        }
+        write!(formatter, "{}.{thousandths:0digits$}", self.0 / 1000)
+    }
 }
 
 /// What a program that waited for a refused frame is told
@@ -575,7 +625,6 @@ mod tests {
                 burst: 1,
                 newest_sensor_frame: None,
                 refused: None,
-                too_old: None,
                 is_dead,
                 burst_period_us: 10_000,
             })

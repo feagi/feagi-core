@@ -1,8 +1,8 @@
 //! The sensor side of [`FeagiAgent`]: keeping new values and sending them
 
 use super::state::{Confirmation, Outcome};
-use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, UnitState, POLL_INTERVAL};
-use crate::frames::{max_data_age_ms, place_of, FrameWriter, SensorHeader};
+use super::{BurstReport, FeagiAgent, TooOldData, FeagiAgentError, NotConfirmed, UnitState, POLL_INTERVAL};
+use crate::frames::{max_data_age_ms, place_of, FrameError, FrameWriter, SensorHeader};
 use core::future::Future;
 use core::ops::ControlFlow;
 use core::time::Duration;
@@ -111,6 +111,15 @@ impl SensorArea {
 
 impl FeagiAgent {
     //region Sensors
+
+    /// What can be said to a person about the data frame a report names as refused for its age. None if it names none, or
+    /// the sensor with its oldest value isn't known any more
+    pub fn too_old(&self, report: &BurstReport) -> Option<TooOldData> {
+        match report.refused {
+            Some((sequence, FrameError::TooOld)) => self.state.too_old(sequence, report.burst_period_us),
+            _ => None,
+        }
+    }
 
     /// What an area of a sensor takes. Answers before any connection
     pub fn sensor_shape(&self, unit: usize, area: usize) -> Option<ValueShape> {
@@ -417,7 +426,7 @@ impl FeagiAgent {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
-    use crate::agent_loop::{SensorName, TooOldData};
+    use crate::agent::{SensorName, TooOldData};
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
@@ -469,6 +478,18 @@ mod picture_tests {
         // Not remembered: only what is known
         let unknown = Outcome::Refused { sequence: 8, burst_period_us: 10_000 };
         assert_eq!(agent.confirmed(unknown).expect_err("refused").to_string(), "The data frame is too old");
+        let report = BurstReport {
+            burst: 1,
+            newest_sensor_frame: None,
+            refused: Some((7, FrameError::TooOld)),
+            is_dead: false,
+            burst_period_us: 10_000,
+        };
+        assert_eq!(
+            agent.too_old(&report).expect("remembered").to_string(),
+            "The value of the \"Proximity Sensor\" sensor was older than 0.4 seconds, so FEAGI didn't use any value in the \
+             data frame. Send new values for all its sensors"
+        );
         let several = TooOldData {
             sensor: SensorName { kind: "Simple Vision", is_one_of_several: true },
             limit_ms: 1099,

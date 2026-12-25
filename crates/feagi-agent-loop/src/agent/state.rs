@@ -1,8 +1,8 @@
 //! What the computer's agent holds around [`crate::agent_loop::AgentLoop`]: the values of its units, the sensor frames
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
-use super::{AgentEvent, BurstReport, UnitState};
-use crate::agent_loop::{AgentLoop, LoopEvent, SensorName, TooOldData};
+use super::{AgentEvent, BurstReport, SensorName, TooOldData, UnitState};
+use crate::agent_loop::{AgentLoop, LoopEvent};
 use crate::connection::Registered;
 use crate::frames::{is_newer, max_data_age_ms, FrameError};
 use crate::keys::Key;
@@ -124,10 +124,7 @@ impl AgentState {
     pub(super) fn on_frame(&mut self, payload: &[u8], now: Instant) -> Option<AgentEvent> {
         let now = self.time(now);
         Some(match self.link.on_frame(payload, now)? {
-            LoopEvent::Burst(mut report, areas) => {
-                if let Some((sequence, FrameError::TooOld)) = report.refused {
-                    report.too_old = self.too_old(sequence, report.burst_period_us);
-                }
+            LoopEvent::Burst(report, areas) => {
                 self.units.iter_mut().for_each(|unit| unit.read_burst(areas.clone()));
                 self.pass_gate();
                 AgentEvent::Burst(report)
@@ -215,7 +212,6 @@ mod tests {
             burst: 0,
             newest_sensor_frame,
             refused: None,
-            too_old: None,
             is_dead: false,
             burst_period_us: 1000,
         })
@@ -238,7 +234,6 @@ mod tests {
             burst: 0,
             newest_sensor_frame: Some(9),
             refused: Some((7, FrameError::TooOld)),
-            too_old: None,
             is_dead: false,
             burst_period_us: 1000,
         };
