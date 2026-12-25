@@ -284,9 +284,10 @@ impl FeagiAgent {
         }
     }
 
-    /// Sends new values like [`Self::send`], waits until a burst used them, and sends them again if none did. The motor
-    /// values are those after that burst. For values of which none may be lost
-    /// Known gap: after a pause of the brain shorter than 100 ms, it can report values as arrived that were lost
+    /// Sends new values like [`Self::send`], waits until a burst used their frame or a later one, and sends them again if
+    /// none did. The motor values are those after that burst.
+    /// Arrival is not certain: a value sent while the brain pauses for less than 100 ms can be lost although this says it
+    /// arrived, and a sensor that sends only on change doesn't send it again
     pub fn send_confirmed(&mut self, timeout: Duration) -> Result<BurstReport, NotConfirmed> {
         let end = Instant::now() + timeout;
         let mut confirmation = Confirmation::new(self.send());
