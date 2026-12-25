@@ -1,7 +1,7 @@
 //! The agent's loop without `std` and without a heap. It never waits and reads no clock: it gets the brain frames and
 //! the time, and says what happened. Time is counted from a start that the caller picks
 
-use crate::frames::{read_brain_frame, BrainHeader, BrainState, FrameAreas, FrameError};
+use crate::frames::{BrainHeader, BrainState, FrameAreas, FrameError, read_brain_frame};
 use crate::motor_gate::{MotorGate, Slot};
 use core::time::Duration;
 
@@ -254,7 +254,10 @@ mod tests {
     fn a_brain_that_falls_silent_is_lost_once_and_later_given_up() {
         let mut agent = registered();
         let mut buffer = [0; 64];
-        assert!(matches!(agent.on_frame(frame(&mut buffer, BrainState::Running), START), Some(LoopEvent::Burst(..))));
+        assert!(matches!(
+            agent.on_frame(frame(&mut buffer, BrainState::Running), START),
+            Some(LoopEvent::Burst(..))
+        ));
         let silent = START + MIN_SILENCE;
         assert_eq!(agent.wake_at(), Some(silent));
         assert_eq!(agent.on_time(silent - Duration::from_millis(1)), None);
@@ -269,7 +272,10 @@ mod tests {
     fn a_pause_is_said_once_and_a_replaced_agent_stays_away() {
         let mut agent = registered();
         let mut buffer = [0; 64];
-        assert!(matches!(agent.on_frame(frame(&mut buffer, BrainState::Paused), START), Some(LoopEvent::Paused)));
+        assert!(matches!(
+            agent.on_frame(frame(&mut buffer, BrainState::Paused), START),
+            Some(LoopEvent::Paused)
+        ));
         assert!(agent.on_frame(frame(&mut buffer, BrainState::Paused), START).is_none());
         let replaced = agent.on_frame(frame(&mut buffer, BrainState::Replaced), START);
         assert!(matches!(replaced, Some(LoopEvent::Lost(LostReason::Replaced))));
