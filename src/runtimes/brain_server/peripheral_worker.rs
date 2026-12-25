@@ -2,6 +2,7 @@
 
 use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
+use super::motor_repeats::{KeptMotors, Repeat};
 use super::request_agents::{
     AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, ReadAllCapabilitiesFeagiRequestMessage,
     ReadAllCapabilitiesFeagiRequestMessageResponse, ReadDeviceRegistrationsFeagiRequestMessageResponse, ReadListFeagiRequestMessageResponse,
@@ -11,10 +12,12 @@ use super::waiting_input::{Frame, WaitingInput};
 use core::num::NonZeroU32;
 use core::ops::ControlFlow;
 use core::time::Duration;
+use feagi_agent_loop::agent_loop::silence_of;
 use feagi_agent_loop::frames::{
-    is_newer, place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES, max_data_age_ms,
-    MAX_TIME_BETWEEN_BRAIN_FRAMES_MS, VOXEL_BYTES,
+    brain_area_bytes, is_newer, place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES,
+    max_data_age_ms, MAX_TIME_BETWEEN_BRAIN_FRAMES_MS, VOXEL_BYTES,
 };
+use feagi_agent_loop::motor_units::{is_in_steps, moves};
 use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
 use feagi_agent_loop::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
@@ -44,9 +47,10 @@ use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
-    BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
+    BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
 };
-use feagi_genome::basis::cortical_unit::{AreaCoding, Unit, UnitArea, UnitAreaRole};
+use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Unit, UnitArea, UnitAreaRole};
+use feagi_io_units::{AreaCoder, UnitCoder};
 use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer,
@@ -58,7 +62,7 @@ use feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
 };
 use std::collections::{BTreeMap, VecDeque};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 /// Of every voxel that fired in an area that only cares if one did
 const STRENGTH: f32 = 1.0;
@@ -95,6 +99,8 @@ struct AreaLink<FIQ: FeagiIndexQuantization> {
     is_held_for_a_burst: bool,
     /// If its agent gets the charge every neuron fired with, and not only that it fired
     has_strengths: bool,
+    /// What of a motor's values goes into later frames
+    repeat: Repeat<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
 impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
@@ -114,6 +120,22 @@ impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
         let [x, y, z, _] = coordinates.as_slice().map(|axis| axis.quant_to_usize() as u32);
         place_of([x, y, z], size)
     }
+}
+
+/// If the burst loop stood still between two bursts. The worker's clock doesn't count a computer's sleep, the wall clock
+/// does
+fn stood_still(steady: Duration, wall: Option<Duration>, limit: Duration) -> bool {
+    steady > limit || wall.is_some_and(|wall| wall > limit)
+}
+
+/// The Death area of an agent: it can fire once, so a burst whose areas aren't sent must not lose it
+struct Death<FIQ: FeagiIndexQuantization> {
+    session: NonZeroU32,
+    area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// In the agent's frames
+    number: u16,
+    /// It fired in a burst whose areas weren't sent
+    is_due: bool,
 }
 
 /// Spreads the brain frames of an agent that wants fewer than one per burst
@@ -251,6 +273,7 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     waiting_registrations: Vec<WaitingRegistration>,
     /// Of the agents with a motor rate
     motor_gates: Vec<MotorGate>,
+    deaths: Vec<Death<FIQ>>,
     /// The sessions of registrations that ended, or never began, whose areas the genome manager still has to release
     ended_sessions: Vec<NonZeroU32>,
 
@@ -275,11 +298,15 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     started: Instant,
     /// The bursts from now on whose motor values are not passed on, as they may come of old input
     stale_bursts: u8,
-    /// When the last burst was said, by the worker's clock
-    last_burst_ms: Option<u32>,
+    /// When the last burst was said, by the worker's clock and by the wall clock
+    last_burst_at: Option<(u32, SystemTime)>,
+    /// After a standstill: motor values are also held back until this long after it was noticed
+    held_after_standstill: Option<(u32, u32)>,
     /// What the burst loop last said, for the frames in between
     last_burst: u32,
     last_state: BrainState,
+    /// What motor channels fired last, to be repeated. Never anything that was held back
+    kept_motors: KeptMotors<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
     /// A person or a program asked for the bursts to stand still. Otherwise a pause is the brain's own
     is_held: bool,
     /// The burst loop said that it stands still since it was held
@@ -321,6 +348,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         stored_agents: AgentStore::default(),
         waiting_registrations: Vec::new(),
         motor_gates: Vec::new(),
+        deaths: Vec::new(),
         ended_sessions: Vec::new(),
         waiting_input: WaitingInput::default(),
         waiting_frames: Vec::new(),
@@ -334,9 +362,11 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         time_between_bursts: Duration::ZERO,
         started: Instant::now(),
         stale_bursts: 0,
-        last_burst_ms: None,
+        last_burst_at: None,
+        held_after_standstill: None,
         last_burst: 0,
         last_state: BrainState::Running,
+        kept_motors: KeptMotors::default(),
         is_held: false,
         held_was_paused: false,
         next_short_frame_at: Instant::now(),
@@ -486,6 +516,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         self.outputs_changed = true;
         let ended = &self.ended_sessions;
         self.motor_gates.retain(|gate| !ended.contains(&gate.session));
+        self.deaths.retain(|death| !ended.contains(&death.session));
         // The area may be gone when this would be passed on
         let agents = self.agents.agents();
         self.waiting_input.keep_sensors(|sensor| {
@@ -663,6 +694,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         if !is_held {
             return;
         }
+        self.kept_motors.clear();
         self.last_state = BrainState::Paused;
         let now_ms = self.now_ms();
         for agent in self.agents.agents_mut() {
@@ -685,6 +717,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     /// The areas the agents know may be gone, or be others. Those that still fit are back as soon as their agents register again
     fn end_all_registrations(&mut self) {
+        self.kept_motors.clear();
         let ended = core::mem::take(&mut self.agents).into_agents();
         for agent in &ended {
             self.send_last_frame(agent, BrainState::AreasChanged);
@@ -740,9 +773,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             direction: AreaDirection::Motor,
             ..stimulated_link(area)
         });
+        let repeats: Vec<_> = found.iter().map(|area| repeat_of(&request.units, area, &found)).collect();
         let links = found
             .into_iter()
-            .map(|area| AgentArea {
+            .zip(repeats)
+            .map(|(area, repeat)| AgentArea {
                 direction: match area.unit_area.role() {
                     UnitAreaRole::Sensor { .. } => AreaDirection::Sensor,
                     UnitAreaRole::Motor { .. } => AreaDirection::Motor,
@@ -753,11 +788,15 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     layout: area.layout,
                     is_held_for_a_burst: area.unit_area.hold_last_frame(),
                     has_strengths: has_strengths(&area.unit_area),
+                    repeat,
                 },
             })
             .chain(stimulated_links)
             .chain(death_link)
-            .collect();
+            .collect::<Vec<_>>();
+        // The last one, if there is a Death area
+        let death = links.iter().enumerate().next_back().filter(|_| has_death_signal);
+        let death = death.map(|(number, area)| (number as u16, area.link.engine_index));
         let kept = StoredAgent {
             key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
@@ -775,6 +814,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.waiting_frames.retain(|(of_session, _)| *of_session != session);
         }
         self.forget(&replaced);
+        self.kept_motors.clear();
         let agents = self.agents.agents();
         self.stored_agents.keep(kept, |key| agents.iter().any(|agent| key_of(agent) == *key));
         if let Some(rate) = request.motor_rate_hz {
@@ -783,6 +823,9 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 rate_hz: rate.into(),
                 credit: 1.0,
             });
+        }
+        if let Some((number, area)) = death {
+            self.deaths.push(Death { session, area, number, is_due: false });
         }
         let mut created = heapless::Vec::new();
         for (place, id) in made_places {
@@ -981,28 +1024,57 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 BurstLoopState::Paused if self.is_held => BrainState::Paused,
                 BurstLoopState::Paused => BrainState::Busy,
             };
+            // Bursts whose output didn't get here may have ended what is kept
+            if state == BrainState::Running && output.burst != self.last_burst.wrapping_add(1) {
+                self.kept_motors.clear();
+            }
             self.last_burst = output.burst;
             self.last_state = state;
             // What was on its way through the brain when it stood still comes out after it, as old as the standstill. A
             // pause that the burst loop says is none: what a person does in it has to be seen in the bursts after it
             if state == BrainState::Running {
                 let limit = max_data_age_ms(longest_period.as_micros().try_into().unwrap_or(u32::MAX));
-                if self.last_burst_ms.replace(now_ms).is_some_and(|last| now_ms.wrapping_sub(last) > limit) {
+                let wall_now = SystemTime::now();
+                let stood = self.last_burst_at.replace((now_ms, wall_now)).is_some_and(|(last_ms, last_wall)| {
+                    // None if the wall clock was set back, which says nothing about a standstill
+                    let wall = wall_now.duration_since(last_wall).ok();
+                    stood_still(Duration::from_millis(now_ms.wrapping_sub(last_ms).into()), wall, Duration::from_millis(limit.into()))
+                });
+                if stood {
                     self.stale_bursts = 2;
+                    // Outputs that already waited use up the two bursts at once, so it holds for two periods as well
+                    let two_periods = u32::try_from(longest_period.saturating_mul(2).as_millis()).unwrap_or(u32::MAX);
+                    self.held_after_standstill = Some((now_ms, two_periods));
                 }
             } else {
-                self.last_burst_ms = None;
+                self.last_burst_at = None;
+                self.held_after_standstill = None;
             }
-            let has_motor_values = self.stale_bursts == 0 && state != BrainState::Busy;
+            self.held_after_standstill = self.held_after_standstill.filter(|(since, time)| now_ms.wrapping_sub(*since) < *time);
+            let is_held_back = self.stale_bursts > 0 || self.held_after_standstill.is_some();
+            let has_motor_values = !is_held_back && state != BrainState::Busy;
             self.stale_bursts = self.stale_bursts.saturating_sub(1);
+            // Before any agent's frame is left out. What is held back now must not come back later
+            if state == BrainState::Running && has_motor_values && !self.is_held {
+                keep_motors(&mut self.kept_motors, self.agents.agents(), &output, now_ms);
+            } else {
+                self.kept_motors.clear();
+            }
             for agent in self.agents.agents_mut() {
                 if state == BrainState::Busy {
                     agent.paused_by_itself();
                 }
+                let mut death = self.deaths.iter_mut().find(|death| death.session == agent.session());
+                let died = death.as_ref().is_some_and(|death| {
+                    output.areas.iter().any(|fired| fired.area == death.area && usize::try_from(fired.number_fired).is_ok_and(|number| number > 0))
+                });
                 // Only bursts are skipped. That the brain paused is always said
                 if state == BrainState::Running {
                     let gate = self.motor_gates.iter_mut().find(|gate| gate.session == agent.session());
                     if gate.is_some_and(|gate| !gate.is_due(output.time_between_bursts)) {
+                        if let Some(death) = &mut death {
+                            death.is_due |= died;
+                        }
                         // The agent still hears that a burst ran
                         send_short_frame(&self.sender, self.node_id, agent, state, output.burst, output.time_between_bursts, now_ms);
                         agent.burst_ran();
@@ -1019,8 +1091,21 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     has_motor_values,
                     time_ms: now_ms,
                 };
+                let has_areas = has_motor_values && state == BrainState::Running;
+                // A Death of this burst is among the areas
+                let due = death.and_then(|death| {
+                    let was_due = death.is_due;
+                    death.is_due = !has_areas && (was_due || died);
+                    (has_areas && was_due && !died).then_some(death.number)
+                });
                 let areas = if has_motor_values { agent.areas() } else { &[] };
-                let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output);
+                // Long enough for every loss that doesn't stop the body by itself
+                let gate = self.motor_gates.iter().find(|gate| gate.session == agent.session());
+                let interval = gate.map_or(0.0, |gate| gate.rate_hz.recip());
+                let interval = Duration::try_from_secs_f64(interval).unwrap_or(Duration::MAX).max(output.time_between_bursts);
+                let window = silence_of(header.microseconds_between_bursts).saturating_add(interval);
+                let window_ms = u32::try_from(window.as_millis()).unwrap_or(u32::MAX);
+                let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output, &self.kept_motors, window_ms, due);
                 // Only fails once the network worker stopped
                 let _ = self.sender.send(&motor_key(self.node_id, agent.node_id()), frame.to_vec());
                 if state == BrainState::Running {
@@ -1096,6 +1181,7 @@ fn stimulated_link<FIQ: FeagiIndexQuantization>(area: FoundStimulatedArea<FIQ>) 
             layout: area.layout,
             is_held_for_a_burst: false,
             has_strengths: false,
+            repeat: Repeat::Never,
         },
     }
 }
@@ -1109,6 +1195,91 @@ fn has_strengths(unit_area: &UnitArea) -> bool {
             AreaCoding::Picture { .. } | AreaCoding::Grid { .. } | AreaCoding::Pose { .. } => true,
         },
     }
+}
+
+/// What of an area of a motor goes into later frames
+fn repeat_of<FIQ: FeagiIndexQuantization>(
+    units: &[CorticalUnitSpawnRequest],
+    area: &FoundUnitArea<FIQ>,
+    found: &[FoundUnitArea<FIQ>],
+) -> Repeat<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>> {
+    let UnitAreaRole::Motor { unit } = area.unit_area.role() else { return Repeat::Never };
+    let checked = units.get(usize::from(area.unit)).and_then(|request| request.check().ok());
+    let Some(checked) = checked.filter(|_| moves(unit)) else { return Repeat::Never };
+    let number = area.unit_area.area();
+    let Some(channel_width) = NonZeroU32::new(checked.channel_width(number)) else { return Repeat::Never };
+    let Ok(coder) = checked.coder() else { return Repeat::Never };
+    // A motor that is off when silent would start again
+    let off_when_silent = match &coder {
+        UnitCoder::Areas(areas) => match areas.get(number) {
+            Some(AreaCoder::Percentage(layout)) => layout.zero_when_silent(),
+            Some(AreaCoder::Boolean(_)) => true,
+            _ => false,
+        },
+        _ => false,
+    };
+    if off_when_silent {
+        Repeat::Never
+    } else if !is_in_steps(area.unit_area.coding()) {
+        Repeat::Values { channel_width }
+    } else if matches!(coder, UnitCoder::Servo(_)) {
+        // The positions of a servo are in the first of its areas
+        let first = found.iter().find(|other| other.unit == area.unit && other.unit_area.area() == 0);
+        first.map_or(Repeat::Never, |first| Repeat::Steps {
+            channel_width,
+            positions: first.engine_index,
+        })
+    } else {
+        Repeat::Never
+    }
+}
+
+/// Takes note of what the channels of all agents' motors fired in this burst
+fn keep_motors<FIQ: FeagiIndexQuantization>(
+    kept: &mut KeptMotors<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    agents: &[RegisteredAgent<AreaLink<FIQ>>],
+    output: &BurstOutput<FIQ>,
+    now_ms: u32,
+) {
+    kept.drop_old(output.burst);
+    for (engine_index, fired, charges) in fired_areas(output) {
+        let mut areas = agents.iter().flat_map(|agent| agent.areas());
+        let area = areas.find(|area| area.direction == AreaDirection::Motor && area.link.engine_index == engine_index);
+        let Some(area) = area else { continue };
+        let strengths = charges.iter().copied().chain(core::iter::repeat(STRENGTH));
+        for (neuron, strength) in fired.iter().zip(strengths) {
+            let Some(place) = area.link.place_of(area.size, neuron) else { continue };
+            let Some([x, ..]) = voxel_at(place, area.size) else { continue };
+            match area.link.repeat {
+                Repeat::Never => {}
+                Repeat::Values { channel_width } => kept.keep(engine_index, x / channel_width, output.burst, now_ms, (place, strength)),
+                Repeat::Steps { channel_width, positions } => kept.end_before(positions, x / channel_width, output.burst),
+            }
+        }
+    }
+}
+
+/// The areas that fired in a burst, with their neurons and the charges of those that have them
+#[allow(clippy::type_complexity)]
+fn fired_areas<FIQ: FeagiIndexQuantization>(
+    output: &BurstOutput<FIQ>,
+) -> impl Iterator<
+    Item = (
+        EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        &[CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>],
+        &[f32],
+    ),
+> {
+    let mut fired = output.fired.as_slice();
+    let mut charges = output.charges.as_slice();
+    output.areas.iter().map(move |area| {
+        let number_fired = area.number_fired.quant_to_usize();
+        let (of_area, rest) = fired.split_at(number_fired);
+        fired = rest;
+        let (charges_of_area, rest) = charges.split_at(if area.has_charges { number_fired } else { 0 });
+        charges = rest;
+        (area.area, of_area, charges_of_area)
+    })
 }
 
 /// Of the connected agents and what they registered. An agent that left counts no more, though its registration can still
@@ -1156,12 +1327,20 @@ fn watch_motors<FIQ: FeagiIndexQuantization>(agents: &[RegisteredAgent<AreaLink<
     }
 }
 
-/// Writes the motor areas of an agent that fired. Those that didn't are left out
+/// The age, the area's number and the voxels of one channel
+type Repeated<'a> = (u8, u16, &'a [(u32, f32)]);
+
+/// Writes the motor areas of an agent that fired, after what channels fired in earlier bursts. Those without either are
+/// left out
 fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
     buffer: &'a mut Vec<u8>,
     header: BrainHeader,
     areas: &[AgentArea<AreaLink<FIQ>>],
     output: &BurstOutput<FIQ>,
+    kept: &KeptMotors<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+    window_ms: u32,
+    // The Death area, if it fired in an earlier burst whose areas weren't sent
+    died_before: Option<u16>,
 ) -> &'a [u8] {
     let number_voxels = |area: &AgentArea<AreaLink<FIQ>>| {
         output
@@ -1171,7 +1350,26 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
             .map(|output| output.number_fired.quant_to_usize())
             .sum::<usize>()
     };
+    let motors = areas.iter().enumerate().filter(|(_, area)| area.direction == AreaDirection::Motor);
+    let mut repeats: Vec<Repeated> = motors
+        .flat_map(|(number, area)| {
+            let channels = kept.repeats(area.link.engine_index, header.burst, header.time_ms, window_ms);
+            channels.map(move |(age, voxels)| (age, number as u16, voxels))
+        })
+        .collect();
+    // Oldest first, and the channels of an area that have the same age together
+    repeats.sort_by_key(|(age, number, _)| (core::cmp::Reverse(*age), *number));
+    let same = |one: &Repeated, other: &Repeated| (one.0, one.1) == (other.0, other.1);
+    let repeated_bytes: usize = repeats
+        .chunk_by(same)
+        .map(|channels| {
+            let voxels = channels.iter().map(|(_, _, voxels)| voxels.len()).sum::<usize>();
+            brain_area_bytes(u32::try_from(voxels).expect("no more than the voxels of the area"), 1) as usize
+        })
+        .sum();
     let max_bytes = BRAIN_HEADER_BYTES
+        + died_before.map_or(0, |_| AREA_HEADER_BYTES)
+        + repeated_bytes
         + areas
             .iter()
             .map(|area| AREA_HEADER_BYTES + number_voxels(area) * VOXEL_BYTES)
@@ -1181,26 +1379,21 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
     }
     const FITS: &str = "the buffer fits all that fired for every area";
     let mut writer = FrameWriter::new_brain(buffer, header).expect(FITS);
-    let mut fired = output.fired.as_slice();
-    let mut charges = output.charges.as_slice();
-    for BurstOutputArea {
-        area: engine_index,
-        number_fired,
-        has_charges,
-    } in &output.areas
-    {
-        let number_fired = number_fired.quant_to_usize();
-        let (of_area, rest) = fired.split_at(number_fired);
-        fired = rest;
-        let (charges_of_area, rest) = charges.split_at(if *has_charges { number_fired } else { 0 });
-        charges = rest;
+    for channels in repeats.chunk_by(same) {
+        let Some(&(age, number, _)) = channels.first() else { continue };
+        writer.start_repeated_area(number, age).expect(FITS);
+        for (place, strength) in channels.iter().flat_map(|(_, _, voxels)| voxels.iter()) {
+            writer.write_voxel(*place, *strength).expect(FITS);
+        }
+    }
+    for (engine_index, of_area, charges_of_area) in fired_areas(output) {
         if of_area.is_empty() {
             continue;
         }
         let of_agent = areas
             .iter()
             .enumerate()
-            .filter(|(_, area)| area.direction == AreaDirection::Motor && area.link.engine_index == *engine_index);
+            .filter(|(_, area)| area.direction == AreaDirection::Motor && area.link.engine_index == engine_index);
         for (number, area) in of_agent {
             writer.start_area(number as u16).expect(FITS);
             let strengths = charges_of_area.iter().copied().chain(core::iter::repeat(STRENGTH));
@@ -1210,6 +1403,10 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
                 }
             }
         }
+    }
+    if let Some(number) = died_before {
+        // That it is there says that it fired
+        writer.start_area(number).expect(FITS);
     }
     writer.finish()
 }
@@ -1278,6 +1475,16 @@ pub enum PeripheralWorkerStartError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_standstill_is_seen_by_either_clock_and_not_in_a_wall_clock_set_back() {
+        let (short, long, limit) = (Duration::from_millis(33), Duration::from_secs(60), Duration::from_millis(450));
+        assert!(!stood_still(short, Some(short), limit));
+        assert!(stood_still(long, Some(long), limit));
+        assert!(stood_still(short, Some(long), limit), "the computer slept");
+        assert!(!stood_still(short, None, limit), "set back");
+        assert!(stood_still(long, None, limit));
+    }
 
     #[test]
     fn what_a_stalled_burst_loop_used_is_late_also_over_the_wrap_of_the_clock() {

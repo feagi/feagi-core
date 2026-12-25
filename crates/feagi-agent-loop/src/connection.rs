@@ -213,7 +213,7 @@ impl Connection {
     }
 
     /// Reads the next brain frame of this registration, if one is there. Others are left out, and so are those that only
-    /// say that the brain is there
+    /// say that the brain is there. The areas are those of the frame's own burst, without the repeats of earlier ones
     pub fn read_next<Output>(&self, read: impl FnOnce(BrainHeader, FrameAreas<'_>) -> Output) -> Result<Option<Output>, Closed> {
         loop {
             let sample = match FeagiChannelReceiver::try_recv_ref(&self.node.brain_frames) {

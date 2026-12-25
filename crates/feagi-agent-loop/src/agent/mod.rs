@@ -10,6 +10,7 @@ pub use crate::agent_loop::{BurstReport, LostReason};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
 use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::MotorGate;
+use crate::motor_units::{is_in_steps, moves};
 use crate::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::safe_stop::SafeStop;
 use core::future::{poll_fn, Future};
@@ -20,7 +21,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, MotorUnit, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -155,31 +156,6 @@ impl core::fmt::Display for RefusedWhenWaited {
 
 //region Units
 
-/// If what this motor gives can move something. Said for each, so that a new kind has to be decided
-fn moves(motor: MotorUnit) -> bool {
-    match motor {
-        MotorUnit::RotaryMotor
-        | MotorUnit::PositionalServo
-        | MotorUnit::Muscle
-        | MotorUnit::Gaze
-        | MotorUnit::SpatialPointer
-        | MotorUnit::AngularPointer
-        // Nothing says what hangs on these
-        | MotorUnit::MiscOutput
-        | MotorUnit::DigitalGpioOutput
-        | MotorUnit::AnalogGpioOutput => true,
-        // A count is a number for the program to read, which no body takes as a command
-        MotorUnit::CountOutput
-        | MotorUnit::ImageEnhancements
-        | MotorUnit::SimpleVisionOutput
-        | MotorUnit::TextOutput
-        | MotorUnit::ObjectSegmentationOutput
-        | MotorUnit::PoseEstimation
-        | MotorUnit::AudioOutput
-        | MotorUnit::MidiOutput => false,
-    }
-}
-
 enum UnitState {
     Sensor {
         /// As users see it
@@ -292,7 +268,7 @@ impl UnitState {
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Percentages {
                     is_movable: moves(motor),
-                    in_steps: request.frames() == Frames::Incremental,
+                    in_steps: checked.areas(0).any(|area| is_in_steps(area.unit_area().coding())),
                     areas: motor_areas(),
                     motors,
                     changed: vec![false; channels],

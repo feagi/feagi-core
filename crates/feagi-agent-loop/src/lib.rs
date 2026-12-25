@@ -13,6 +13,7 @@ pub mod frames;
 pub mod keys;
 pub mod motion;
 pub mod motor_gate;
+pub mod motor_units;
 pub mod registration;
 pub mod safe_stop;
 

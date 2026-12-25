@@ -8,6 +8,8 @@ mod circuit_size;
 pub mod designer_brain_server;
 #[cfg(feature = "std")]
 mod health;
+#[cfg(feature = "std")]
+mod motor_repeats;
 #[cfg(all(feature = "std", feature = "old-formats"))]
 pub mod old_formats;
 #[cfg(feature = "std")]

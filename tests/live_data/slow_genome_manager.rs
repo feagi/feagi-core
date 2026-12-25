@@ -12,7 +12,7 @@ use feagi_basis::parallelism::feagi_channel::base_channels::implementations::all
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
 use feagi_core::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, PeripheralWorker};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
+    FoundStimulatedArea, FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
@@ -87,6 +87,11 @@ impl Stand {
 
     /// Answers a registration with the areas of these units, one after the other in the engine
     pub(super) fn answer_with_areas(&self, units: &[CorticalUnitSpawnRequest], bursts_per_second: f64) {
+        self.answer_with_death(units, bursts_per_second, None);
+    }
+
+    /// The same, with a Death area of one voxel at this place in the engine
+    pub(super) fn answer_with_death(&self, units: &[CorticalUnitSpawnRequest], bursts_per_second: f64, death: Option<u32>) {
         let number = self.next_of_kind(UnitAreasQuestionKind::Find);
         let asked = units.iter().enumerate().flat_map(|(unit, request)| {
             request.clone().check().expect("a unit").areas(0).map(move |area| (unit, area))
@@ -111,7 +116,13 @@ impl Stand {
             kind: UnitAreasAnswerKind::Find,
             areas,
             stimulated_areas: Vec::new(),
-            death_signal: None,
+            death_signal: death.map(|engine_index| FoundStimulatedArea {
+                size: [1, 1, 1],
+                engine_index: EngineCorticalIndex::new(engine_index),
+                layout: NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
+                    DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]),
+                ),
+            }),
             bursts_per_second,
             refused: None,
             size_conflicts: Vec::new(),
@@ -373,7 +384,12 @@ fn motor_values_around_a_standstill(rate: u32) -> Vec<u32> {
         while stand.burst_loop.input.try_recv_ref().is_ok() {}
         if Instant::now() >= next_burst && burst < 10 {
             burst += 1;
-            next_burst += if burst == 5 { limit + Duration::from_millis(300) } else { period };
+            // After the standstill a little further apart, so that burst 8 comes surely after two periods
+            next_burst += match burst {
+                5 => limit + Duration::from_millis(300),
+                6.. => period + period / 8,
+                _ => period,
+            };
             if let Ok(mut output) = stand.burst_loop.output.try_send_ref() {
                 output.state = BurstLoopState::Running;
                 output.burst = burst;
@@ -391,5 +407,58 @@ fn motor_values_around_a_standstill(rate: u32) -> Vec<u32> {
 fn motor_values_wait_two_bursts_after_a_standstill_and_not_between_the_bursts_of_a_slow_brain() {
     for rate in [30, 1] {
         assert_eq!(motor_values_around_a_standstill(rate), [1, 2, 3, 4, 5, 8, 9, 10], "at {rate} Hz");
+    }
+}
+
+/// Outputs that waited when the worker stood still are read at once, and use up the two bursts. The two after them are
+/// held all the same
+fn motor_values_with_outputs_waiting(rate: u32) -> Vec<u32> {
+    let mut stand = Stand::start(4);
+    let (address, units) = (stand.address, [CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)), servo()]);
+    let asked = units.clone();
+    let agent = std::thread::spawn(move || {
+        let link = connection(address, "waiting", &asked).expect("registered");
+        let (mut bursts, start) = (Vec::new(), Instant::now());
+        while bursts.last().is_none_or(|burst| *burst < 9) && start.elapsed() < Duration::from_secs(30) {
+            match link.read_next(|header, _| header.burst).expect("open") {
+                Some(burst) => bursts.push(burst),
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        link.close();
+        bursts
+    });
+    stand.answer_with_areas(&units, f64::from(rate));
+    std::thread::sleep(Duration::from_millis(500));
+    let period = Duration::from_secs(1) / rate;
+    let limit = Duration::from_millis(u64::from(feagi_agent_loop::frames::max_data_age_ms(period.as_micros() as u32)));
+    let mut send = |burst| {
+        let mut output = stand.burst_loop.output.try_send_ref().expect("room");
+        output.state = BurstLoopState::Running;
+        output.burst = burst;
+        output.time_between_bursts = period;
+    };
+    for burst in 1..=3 {
+        send(burst);
+        std::thread::sleep(period);
+    }
+    std::thread::sleep(limit + Duration::from_millis(300));
+    send(4);
+    send(5);
+    // The bursts go on within a period of the ones that waited
+    std::thread::sleep(period / 2);
+    for burst in 6..=9 {
+        send(burst);
+        std::thread::sleep(period);
+    }
+    let bursts = agent.join().expect("the agent");
+    stand.stop();
+    bursts
+}
+
+#[test]
+fn outputs_that_waited_do_not_use_up_the_hold() {
+    for rate in [30, 1] {
+        assert_eq!(motor_values_with_outputs_waiting(rate), [1, 2, 3, 8, 9], "at {rate} Hz");
     }
 }

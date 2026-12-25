@@ -22,6 +22,8 @@ mod death_and_rate;
 mod freeze;
 #[path = "live_data/genome.rs"]
 mod genome;
+#[path = "live_data/lost_motor_values.rs"]
+mod lost_motor_values;
 #[path = "live_data/manual_stimulation.rs"]
 mod manual_stimulation;
 #[path = "live_data/motor_limits.rs"]
