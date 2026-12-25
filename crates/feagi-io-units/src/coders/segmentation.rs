@@ -250,7 +250,7 @@ impl Segmentation {
         let (shape, part) = self.check_input(camera, part)?;
         let bytes = shape.bytes()?;
         require_len(out.len(), bytes)?;
-        for ((row, column, colour), byte) in shape.places().zip(out.iter_mut()) {
+        for ((row, column, colour), byte) in shape.places(0..shape.height()).zip(out.iter_mut()) {
             *byte = self.pixel(camera, part, row, column, colour);
         }
         Ok(())
@@ -267,7 +267,8 @@ impl Segmentation {
         write_voxels(
             &shape,
             first_x,
-            |row, column, colour| self.pixel(camera, part, row, column, colour),
+            0..shape.height(),
+            |row, column, colour| Some(self.pixel(camera, part, row, column, colour)),
             write,
         )
     }

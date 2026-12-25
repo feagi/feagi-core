@@ -5,7 +5,7 @@ use feagi_io_units::{
     AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, JointScratch, MotorUnit,
     PercentageLayout, Placement, PoseLayout, Segmentation, SensorUnit, SinkFull, TextLayout, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
 };
-use feagi_io_units::{MidiControl, MidiLayout, SpectrumColumn, SpectrumLayout};
+use feagi_io_units::{MidiControl, MidiLayout, PictureChanges, SpectrumColumn, SpectrumLayout};
 use std::fmt::Write;
 use std::num::NonZeroU16;
 
@@ -285,6 +285,50 @@ fn random_pictures_shapes_and_voxels_never_panic_in_the_picture_coder() {
     }
     println!("{layouts} layouts, {encoded} encodes and {decoded} decodes went through");
     assert!(layouts > 1000 && encoded > 500 && decoded > 100);
+}
+
+#[test]
+fn random_limits_rows_and_buffers_never_panic_in_the_changed_pixels() {
+    let mut random = XorShift(0xC4A6_ED00_0000_0007);
+    let (mut made, mut counted, mut encoded) = (0usize, 0usize, 0usize);
+    for _ in 0..30_000 {
+        let Some(shape) = random_shape(&mut random) else { continue };
+        let bytes = shape.bytes().expect("the shape checked it");
+        let share = |random: &mut XorShift| match random.below(8) {
+            0 => f32::from_bits(random.next() as u32),
+            _ => random.below(9) as f32 / 8.0,
+        };
+        let change = random.next() as u8..=random.next() as u8;
+        let Ok(step) = PictureChanges::new(shape, change, share(&mut random)..=share(&mut random)) else {
+            continue;
+        };
+        made += 1;
+        let _ = step.share_of(random.next() as u32);
+        let buffer = |random: &mut XorShift| {
+            let length = if bytes < 500 && random.below(4) != 0 {
+                bytes
+            } else {
+                random.below(40) as usize
+            };
+            (0..length).map(|_| random.byte()).collect::<Vec<u8>>()
+        };
+        let (last, picture) = (buffer(&mut random), buffer(&mut random));
+        let last = (random.below(3) != 0).then_some(last.as_slice());
+        let row = |random: &mut XorShift| match random.below(6) {
+            0 => u32::MAX - random.below(3) as u32,
+            1 => shape.height(),
+            _ => random.below(9) as u32,
+        };
+        let rows = row(&mut random)..row(&mut random);
+        counted += usize::from(step.count(last, &picture, rows.clone()).is_ok());
+        let Ok(layout) = PictureLayout::new(NonZeroU16::MIN, shape) else {
+            continue;
+        };
+        let channel = random.below(2) as u16;
+        encoded += usize::from(step.encode(&layout, channel, last, &picture, rows, |_| Ok(())).is_ok());
+    }
+    println!("{made} limits made, {counted} counts and {encoded} encodes went through");
+    assert!(made > 500 && counted > 50 && encoded > 20);
 }
 
 #[test]

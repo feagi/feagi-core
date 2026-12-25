@@ -1,6 +1,7 @@
 //! Pictures are bytes by row from the top, column, colour; a voxel is at `(channel * width + column, height - 1 - row, colour)`, strength the byte.
 
 use core::num::{NonZeroU16, NonZeroU32};
+use core::ops::Range;
 
 use super::blocks::{decode_blocks, first_x};
 use super::{require_len, CoderError, SinkFull, Voxel};
@@ -86,10 +87,10 @@ impl PictureShape {
         usize::try_from(bytes).map_err(|_| CoderError::PictureTooLarge)
     }
 
-    /// Every place of a picture in the order of its bytes: rows from the top, then columns, then colours.
-    pub(crate) fn places(&self) -> impl Iterator<Item = (u32, u32, u32)> {
+    /// Every place of these rows in the order of their bytes: rows from the top, then columns, then colours.
+    pub(crate) fn places(&self, rows: Range<u32>) -> impl Iterator<Item = (u32, u32, u32)> {
         let (width, colours) = (self.width(), self.colours.count());
-        (0..self.height()).flat_map(move |row| (0..width).flat_map(move |column| (0..colours).map(move |colour| (row, column, colour))))
+        rows.flat_map(move |row| (0..width).flat_map(move |column| (0..colours).map(move |colour| (row, column, colour))))
     }
 
     /// The place of a byte in a picture of this shape, or `None` outside it.
@@ -122,16 +123,16 @@ pub(crate) fn round_to_byte(value: f32) -> u8 {
 }
 
 /// Writes one picture's voxels; `byte_at` gets row, column, colour inside `shape`, `first_x` is the channel's first column.
-/// All picture writers use it.
+/// `rows` lie inside `shape`. All picture writers use it.
 pub(crate) fn write_voxels(
     shape: &PictureShape,
     first_x: u32,
-    mut byte_at: impl FnMut(u32, u32, u32) -> u8,
+    rows: Range<u32>,
+    mut byte_at: impl FnMut(u32, u32, u32) -> Option<u8>,
     mut write: impl FnMut(Voxel) -> Result<(), SinkFull>,
 ) -> Result<(), CoderError> {
-    for (row, column, colour) in shape.places() {
-        let byte = byte_at(row, column, colour);
-        if byte > LOWEST_WRITTEN {
+    for (row, column, colour) in shape.places(rows) {
+        if let Some(byte) = byte_at(row, column, colour).filter(|byte| *byte > LOWEST_WRITTEN) {
             write(Voxel::new(first_x + column, shape.height() - 1 - row, colour, f32::from(byte)))?;
         }
     }
@@ -185,13 +186,8 @@ impl PictureLayout {
         write_voxels(
             &self.shape,
             first_x,
-            |row, column, colour| {
-                self.shape
-                    .index(row, column, colour)
-                    .and_then(|index| picture.get(index))
-                    .copied()
-                    .unwrap_or(0)
-            },
+            0..self.shape.height(),
+            |row, column, colour| self.shape.index(row, column, colour).and_then(|index| picture.get(index)).copied(),
             write,
         )
     }
