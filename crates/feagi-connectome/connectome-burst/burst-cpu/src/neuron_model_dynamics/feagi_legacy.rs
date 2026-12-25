@@ -73,6 +73,10 @@ impl<FIQ: FeagiIndexQuantization, NM> NeuronCPUParallelDynamics<FIQ, NM> for CPU
 where
     NM: NMFeagiLegacyTrait + NeuronCPUAreaState<AreaState = FeagiLegacyAreaState<NM>>,
 {
+    fn rest_neuron(neuron_internal: &mut NM::NeuronDataInternal) {
+        neuron_internal.refractory_countdown = Period::QUANT_ZERO;
+    }
+
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,

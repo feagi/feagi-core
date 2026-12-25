@@ -1,6 +1,6 @@
-//! Has a memory area forget everything, for a new temporal depth, as no pattern is recognised at another one. The genome also asks for it
-//! for the memory areas behind one that forgot, and after a resize of a watched area, as a memory names the neurons of its sources by
-//! place. Everything between bursts
+//! Has a memory area forget everything. The genome asks for it for a new temporal depth, as no pattern is recognised at another one, for the
+//! memory areas behind one that forgot, after a resize of a watched area, as a memory names the neurons of its sources by place, and when
+//! the area is reset. Everything between bursts
 
 use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
 use crate::neuron_model_dynamics::feagi_legacy_memory::replay::NO_REPLAY_BLOCK;
@@ -9,7 +9,9 @@ use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
 use crate::parallel_burst_engines::rayon_engine::memory::{count_as_reported, PatternFire, RayonMemoryAreas, RayonMemoryModel, RayonMemoryReplay};
 use crate::shared_structs::InverseOutgoingConnectionCount;
-use burst_basis::connectome_reshaping::ConnectomeReshapeError;
+use burst_basis::connectome_reshaping::{
+    ConnectomeReshapeError, ConnectomeReshapeResultantMemoriesForget, ConnectomeReshapeStepHandler, ConnectomeReshapeStepMemoriesForget,
+};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
@@ -18,6 +20,24 @@ use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedElementBase;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepMemoriesForget<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepMemoriesForget<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<ConnectomeReshapeResultantMemoriesForget, ConnectomeReshapeError<FIQ>> {
+        let area = step.memory_area;
+        self.area_details(&area)?;
+        if data.memory_areas.kind_of(area).is_none() {
+            return Err(ConnectomeReshapeError::MemoriesForgetAreaNotMemory(area));
+        }
+        let memories = self.forget_memories(area, data)?;
+        Ok(ConnectomeReshapeResultantMemoriesForget { memories })
+    }
+}
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Forgets every memory of the area and empties learned mappings at either end; settings, inputs, twins, clock and birth numbers stay.
@@ -40,6 +60,12 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             .internal
             .counters;
         let memories = count_as_reported(counters.in_use);
+
+        // Looked up before the first change, so that an error changes nothing
+        let mut destinations = Vec::new();
+        for mapping in data.learned_mappings.mappings.iter().filter(|mapping| mapping.source == area || mapping.destination == area) {
+            destinations.push(number_neurons(self.area_details(&mapping.destination)?));
+        }
 
         //region The neurons, and what is known of them
         let own = memory.model_neuron_start..memory.model_neuron_start + memory.slots;
@@ -104,13 +130,13 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 .map_or(0, |memory| memory.slots)
         };
         let mut sources = Vec::new();
-        for mapping in data
+        for (mapping, destination_neurons) in data
             .learned_mappings
             .mappings
             .iter_mut()
             .filter(|mapping| mapping.source == area || mapping.destination == area)
+            .zip(destinations)
         {
-            let destination_neurons = number_neurons(self.area_details(&mapping.destination)?);
             mapping.empty(
                 mapping.source_slots,
                 slots_of(&data.memory_areas, mapping.destination),

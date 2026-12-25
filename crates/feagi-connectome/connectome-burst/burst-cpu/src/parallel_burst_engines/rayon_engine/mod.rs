@@ -8,6 +8,9 @@ mod memory_quantization_tests;
 mod memory_edits;
 mod memory_inspection;
 mod learning_edits;
+mod area_reset;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod area_reset_tests;
 mod learned_links;
 mod learned_pieces;
 #[cfg(feature = "allow-reshape-edits")]

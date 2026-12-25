@@ -145,6 +145,7 @@ create_step_and_result_enums! {
     QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks,
     LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
     ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
+    AreaReset: ConnectomeEditAreaReset<FIQ> => ConnectomeEditResultantAreaReset<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
@@ -155,7 +156,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
                 false
             }
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
-            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) => true,
+            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) | Self::AreaReset(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(ConnectomeReshapeStepEnum::CheckRoom(_)) => false,
             #[cfg(feature = "allow-reshape-edits")]
@@ -377,6 +378,22 @@ pub struct ConnectomeEditResultantResetWeights {
     /// Synapses, or links, that got the weight
     pub synapses: u64,
     pub weight: f32,
+}
+
+//endregion
+
+//region Area reset
+
+/// Puts the neurons of an area to rest: charges, model state, one-burst marks and what is on its way to them. What was learned stays.
+/// Refused for a memory area, which forgets with a reshape step
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditAreaReset<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantAreaReset<FIQ: FeagiIndexQuantization> {
+    pub neurons: FIQ::NeuronIndexCountQuant,
 }
 
 //endregion

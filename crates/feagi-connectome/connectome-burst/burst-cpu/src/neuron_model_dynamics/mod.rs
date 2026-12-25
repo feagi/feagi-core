@@ -66,6 +66,9 @@ where
         random: NeuronRandom,
     ) -> bool; // true if firing
 
+    /// Puts what a neuron carries from one burst to the next back to rest, between bursts. What it has learned stays
+    fn rest_neuron(neuron_internal: &mut NM::NeuronDataInternal);
+
     /// If a neuron of this model can only fire in bursts it gets input in. Power, for one, needs none
     const FIRES_ONLY_WITH_INPUT: bool = false;
 

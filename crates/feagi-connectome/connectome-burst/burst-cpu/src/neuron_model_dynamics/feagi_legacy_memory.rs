@@ -64,6 +64,10 @@ impl NeuronCPUAreaState for NMFeagiLegacyMemoryQuantStandard32Bit {
 // it gets input), once the engine can do that for others
 impl<FIQ: FeagiIndexQuantization, NM: NeuronCPUAreaState> NeuronCPUParallelDynamics<FIQ, NM>
 for CPUParallelNeuronDynamics<FIQ, NMFeagiLegacyMemoryQuantKind> where NM: NMFeagiLegacyMemoryTrait {
+    fn rest_neuron(_neuron_internal: &mut NM::NeuronDataInternal) {
+        // Never asked: a memory area is not put to rest, it forgets
+    }
+
     fn process_model_cortical_area_dynamics(
         layout_context: &NeuronLayoutOf<FIQ, NM>,
         _modulators: ModulatorList<'_, FIQ::CorticalAreaIndexCountQuant>,
