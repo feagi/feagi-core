@@ -1,6 +1,5 @@
 //! The last registration of each agent, kept after it left, for programs that ask
 
-use super::designer_brain_server::REST_MAX_BODY_LEN;
 use feagi_basis::feagi_id::base_64::FeagiIDBase64;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
@@ -8,10 +7,6 @@ use feagi_pns::registration::FeagiAgentIdentifier;
 
 /// More than can be registered at once, so there is always one that left to give up
 const MAX_STORED_AGENTS: usize = 256;
-
-/// All registrations kept as programs sent them, together. One has at most the length of a REST body, so this holds 8
-/// of the largest, and far more of the usual size, without 256 of the largest (512 MB)
-const MAX_STORED_TEXT_BYTES: usize = 8 * REST_MAX_BODY_LEN;
 
 /// The text programs name an agent by: its name, or its node if it has none
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,8 +34,6 @@ pub(super) struct StoredAgent {
     pub(super) key: AgentKey,
     pub(super) name: Option<String>,
     pub(super) units: Vec<CorticalUnitSpawnRequest>,
-    /// The registration a program sent over REST. The oldest are let go when they take too much room
-    pub(super) as_sent: Option<String>,
 }
 
 /// Oldest first
@@ -63,18 +56,6 @@ impl AgentStore {
             }
         }
         self.agents.push(agent);
-        self.let_go_of_old_texts(is_there);
-    }
-
-    /// Of agents that left before those of agents that are there, never that of the last one
-    fn let_go_of_old_texts(&mut self, is_there: impl Fn(&AgentKey) -> bool) {
-        let mut bytes: usize = self.agents.iter().filter_map(|agent| agent.as_sent.as_ref()).map(String::len).sum();
-        let older = self.agents.len() - 1;
-        while bytes > MAX_STORED_TEXT_BYTES {
-            let with_text = || self.agents[..older].iter().enumerate().filter(|(_, agent)| agent.as_sent.is_some());
-            let Some((place, _)) = with_text().find(|(_, agent)| !is_there(&agent.key)).or_else(|| with_text().next()) else { break };
-            bytes -= self.agents[place].as_sent.take().map_or(0, |text| text.len());
-        }
     }
 
     pub(super) fn find(&self, key: &str) -> Option<&StoredAgent> {
@@ -92,7 +73,6 @@ mod tests {
             key: AgentKey(key.to_string()),
             name: Some(key.to_string()),
             units: Vec::new(),
-            as_sent: None,
         }
     }
 
@@ -102,24 +82,6 @@ mod tests {
         store.keep(agent(1), |_| true);
         store.keep(StoredAgent { name: None, ..agent(1) }, |_| true);
         assert_eq!(store.find("1").and_then(|kept| kept.name.as_deref()), Some("1"));
-    }
-
-    #[test]
-    fn texts_over_the_limit_let_go_of_the_oldest_ones_of_agents_that_left_first() {
-        let mut store = AgentStore::default();
-        let with_text = |key| StoredAgent {
-            as_sent: Some("x".repeat(REST_MAX_BODY_LEN)),
-            ..agent(key)
-        };
-        // The first one is still there
-        for key in 0..9 {
-            store.keep(with_text(key), |kept| kept.as_str() == "0");
-        }
-        let has_text = |store: &AgentStore, key: &str| store.find(key).expect("its units stay").as_sent.is_some();
-        assert!(has_text(&store, "0") && !has_text(&store, "1") && has_text(&store, "2") && has_text(&store, "8"));
-        // With all of them there, the oldest goes, but not the new one
-        store.keep(with_text(9), |_| true);
-        assert!(!has_text(&store, "0") && has_text(&store, "9"));
     }
 
     #[test]

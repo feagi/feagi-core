@@ -41,14 +41,14 @@ impl<FIQ: FeagiIndexQuantization> RestRegistration<FIQ> {
             .async_process_next(async |request| match &request {
                 AgentRegistrationRequests::Nothing => AgentRegistrationRequestCategory::not_implemented_response(&request),
                 AgentRegistrationRequests::CreateRegister(m) => {
-                    let registered = registrar.register(&m.agent_id, &m.units, m.motor_rate_hz, &m.as_sent).await;
+                    let registered = registrar.register(&m.agent_id, &m.units, m.motor_rate_hz).await;
                     AgentRegistrationResponses::CreateRegister(registered.map(|created| CreateRegisterFeagiRequestMessageResponse {
                         agent_id: m.agent_id.clone(),
                         created,
                     }))
                 }
                 AgentRegistrationRequests::CreateDeviceRegistrations(m) => {
-                    let registered = registrar.register(&m.agent_id, &m.units, None, &m.as_sent).await;
+                    let registered = registrar.register(&m.agent_id, &m.units, None).await;
                     AgentRegistrationResponses::CreateDeviceRegistrations(registered.map(|created| {
                         CreateDeviceRegistrationsFeagiRequestMessageResponse {
                             agent_id: m.agent_id.clone(),
@@ -76,7 +76,6 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         agent_id: &str,
         units: &[CorticalUnitSpawnRequest],
         motor_rate_hz: Option<f32>,
-        as_sent: &Option<String>,
     ) -> Result<Vec<CreatedArea>, RegisterAgentError> {
         check_size(agent_id, units)?;
         let number = new_session().get();
@@ -92,7 +91,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
             }),
         };
         let answer = self.unit_areas.make_request(question).await.map_err(|_| RegisterAgentError::Stopped)?;
-        let registered = self.keep(&answer, agent_id, units, motor_rate_hz, as_sent).await;
+        let registered = self.keep(&answer, agent_id, units, motor_rate_hz).await;
         // No agent is connected, so nothing goes on using the areas
         let release = UnitAreasQuestion { number, kind: UnitAreasQuestionKind::Release, ..UnitAreasQuestion::default() };
         let _ = self.unit_areas.make_request(release).await;
@@ -106,7 +105,6 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         agent_id: &str,
         units: &[CorticalUnitSpawnRequest],
         motor_rate_hz: Option<f32>,
-        as_sent: &Option<String>,
     ) -> Result<Vec<CreatedArea>, RegisterAgentError> {
         // Also when no area had to be made
         let bursts_per_second = answer.bursts_per_second;
@@ -124,7 +122,6 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
             // It gave no name
             name: None,
             units: units.to_vec(),
-            as_sent: as_sent.clone(),
         };
         // Answered once it is kept, so that a read right after this call sees it
         match self.keeper.make_request(KeptRegistration(Some(agent))).await {
