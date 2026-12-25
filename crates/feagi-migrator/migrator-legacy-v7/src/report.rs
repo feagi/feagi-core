@@ -2,6 +2,7 @@
 //! ordered, so the same input always gives the same bytes.
 
 use crate::core_rules::CoreRulesReport;
+use crate::skip_reason::SkipReason;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -49,7 +50,7 @@ pub struct ModulatorEntry {
     pub name: String,
     pub kind: Option<String>,
     pub converted: bool,
-    pub skip_reason: Option<String>,
+    pub skip_reason: Option<SkipReason>,
     pub new_id: Option<String>,
     /// The old id of the area it watches
     pub driver: Option<String>,
@@ -62,6 +63,14 @@ pub struct ModulatorEntry {
     pub notes: Vec<String>,
 }
 
+/// One classifier of the old genome. None converts yet
+#[derive(Debug, Clone, Serialize)]
+pub struct ClassifierEntry {
+    pub old_id: String,
+    pub name: Option<String>,
+    pub skip_reason: SkipReason,
+}
+
 /// One cortical area
 #[derive(Debug, Clone, Serialize)]
 pub struct AreaEntry {
@@ -69,7 +78,7 @@ pub struct AreaEntry {
     pub name: String,
     pub kind: String,
     pub converted: bool,
-    pub skip_reason: Option<String>,
+    pub skip_reason: Option<SkipReason>,
     pub new_id: Option<String>,
     pub notes: Vec<String>,
 }
@@ -82,7 +91,7 @@ pub struct ConnectionEntry {
     pub position: u32,
     pub morphology_id: Option<String>,
     pub converted: bool,
-    pub skip_reason: Option<String>,
+    pub skip_reason: Option<SkipReason>,
     pub rule: Option<String>,
     pub entry_id: Option<String>,
     pub pairs: Option<u64>,
@@ -159,13 +168,14 @@ pub struct MigrationReport {
     pub areas: Vec<AreaEntry>,
     pub connections: Vec<ConnectionEntry>,
     pub modulators: Vec<ModulatorEntry>,
+    pub classifiers: Vec<ClassifierEntry>,
     pub regions: Vec<RegionEntry>,
     pub dropped_ports: Vec<DroppedPort>,
     pub rules: Vec<RuleEntry>,
     /// The old core's replacement of its core rule definitions, and what it changed for this genome
     pub core_rules: CoreRulesReport,
-    /// How many areas and connections each skip reason holds
-    pub skipped_by_reason: BTreeMap<String, u64>,
+    /// How many parts each skip reason holds
+    pub skipped_by_reason: BTreeMap<SkipReason, u64>,
     pub ignored_keys: Vec<IgnoredKey>,
     pub unaccounted_keys: Vec<UnaccountedKey>,
     /// Facts about the conversion as a whole

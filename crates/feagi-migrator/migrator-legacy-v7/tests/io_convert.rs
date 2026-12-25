@@ -13,6 +13,7 @@ use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit,
 use migrator_legacy_v7::constants::*;
 use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
 use migrator_legacy_v7::report::{AreaEntry, ChainSummary};
+use migrator_legacy_v7::skip_reason::SkipReason;
 use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
@@ -217,8 +218,8 @@ fn an_unknown_code_skips_that_area_only() {
         ],
         json!({}),
     );
-    assert_eq!(entry(&migrated, "unknown unit").skip_reason.as_deref(), Some(SKIP_AREA_IO_UNIT));
-    assert_eq!(entry(&migrated, "unknown coding").skip_reason.as_deref(), Some(SKIP_AREA_IO_CODING));
+    assert_eq!(entry(&migrated, "unknown unit").skip_reason, Some(SkipReason::AreaIoUnit));
+    assert_eq!(entry(&migrated, "unknown coding").skip_reason, Some(SkipReason::AreaIoCoding));
     assert!(entry(&migrated, "kept").converted);
     assert_eq!(migrated.report.counts.areas_converted, 1);
 }

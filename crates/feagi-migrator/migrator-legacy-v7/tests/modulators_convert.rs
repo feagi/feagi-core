@@ -12,6 +12,7 @@ use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteO
 use migrator_legacy_v7::constants::*;
 use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
 use migrator_legacy_v7::report::{AreaEntry, ChainSummary, ConnectionEntry, ModulatorEntry};
+use migrator_legacy_v7::skip_reason::SkipReason;
 use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
@@ -306,44 +307,49 @@ fn what_can_not_be_carried_is_left_out_with_its_driver_and_says_why() {
             "capture",
             with(gate(&[]), &[("type", json!("memory.capture"))]),
             driver_area(5, 0),
-            SKIP_MODULATOR_WAITS,
+            SkipReason::ModulatorWaits,
         ),
         (
             "forget",
             with(gate(&[]), &[("type", json!("memory.forget"))]),
             driver_area(5, 0),
-            SKIP_MODULATOR_WAITS,
+            SkipReason::ModulatorWaits,
         ),
         (
             "a kind nobody knows",
             with(gate(&[]), &[("type", json!("synaptic.magic"))]),
             driver_area(5, 0),
-            SKIP_MODULATOR_KIND,
+            SkipReason::ModulatorKind,
         ),
         (
             "no magnitude",
             with(gate(&[]), &[("magnitude_percent", json!(null))]),
             driver_area(5, 0),
-            SKIP_MODULATOR_SETTINGS,
+            SkipReason::ModulatorSettings,
         ),
         (
             "below -100 percent",
             with(gate(&[]), &[("magnitude_percent", json!(-101))]),
             driver_area(5, 0),
-            SKIP_MODULATOR_SETTINGS,
+            SkipReason::ModulatorSettings,
         ),
         (
             "graded without a full scale",
             with(gate(&[]), &[("graded", json!(true))]),
             driver_area(5, 0),
-            SKIP_MODULATOR_SETTINGS,
+            SkipReason::ModulatorSettings,
         ),
-        ("a spike train without an end", gate(&[]), driver_area(0, 0), SKIP_MODULATOR_SETTINGS),
+        (
+            "a spike train without an end",
+            gate(&[]),
+            driver_area(0, 0),
+            SkipReason::ModulatorSettings,
+        ),
         (
             "a limit without a spike train",
             gate(&[]),
             with(driver_area(5, 0), &[("spike_train", json!(false))]),
-            SKIP_MODULATOR_DRIVER_LIMIT,
+            SkipReason::ModulatorDriverLimit,
         ),
     ];
     for (what, modulator, area, reason) in cases {
@@ -352,14 +358,10 @@ fn what_can_not_be_carried_is_left_out_with_its_driver_and_says_why() {
             .modulator("one", modulator)
             .connect(&custom(A), &own(), rule(&[]))
             .convert();
-        assert_eq!(converted.entry("one").skip_reason.as_deref(), Some(reason), "{what}");
+        assert_eq!(converted.entry("one").skip_reason, Some(reason), "{what}");
         assert!(converted.genome().get_modulators().is_empty(), "{what}");
-        assert_eq!(converted.area(&own()).skip_reason.as_deref(), Some(SKIP_AREA_MODULATOR_UNUSED), "{what}");
-        assert_eq!(
-            converted.connection(0).skip_reason.as_deref(),
-            Some(SKIP_CONNECTION_DESTINATION),
-            "{what}"
-        );
+        assert_eq!(converted.area(&own()).skip_reason, Some(SkipReason::AreaModulatorUnused), "{what}");
+        assert_eq!(converted.connection(0).skip_reason, Some(SkipReason::ConnectionDestination), "{what}");
     }
 }
 
@@ -502,7 +504,7 @@ fn a_driver_that_is_not_there_leaves_the_modulator_without_one() {
 #[test]
 fn a_driver_no_modulator_names_and_one_of_two_modulators() {
     let converted = Old::new().area(driver(9), driver_area(5, 0)).convert();
-    assert_eq!(converted.area(&driver(9)).skip_reason.as_deref(), Some(SKIP_AREA_MODULATOR_UNUSED));
+    assert_eq!(converted.area(&driver(9)).skip_reason, Some(SkipReason::AreaModulatorUnused));
     let gate = || modulator("synaptic.gate", 100.0, &driver(9));
     let converted = Old::new()
         .area(driver(9), driver_area(5, 0))
@@ -510,12 +512,12 @@ fn a_driver_no_modulator_names_and_one_of_two_modulators() {
         .modulator("second", gate())
         .convert();
     assert!(converted.entry("first").converted);
-    assert_eq!(converted.entry("second").skip_reason.as_deref(), Some(SKIP_MODULATOR_DRIVER_TAKEN));
+    assert_eq!(converted.entry("second").skip_reason, Some(SkipReason::ModulatorDriverTaken));
     let converted = Old::new()
         .area(driver(9), with(driver_area(5, 0), &[("block_boundaries", json!([2, 1, 1]))]))
         .modulator("gate", gate())
         .convert();
-    assert_eq!(converted.area(&driver(9)).skip_reason.as_deref(), Some(SKIP_AREA_MODULATOR_SIZE));
+    assert_eq!(converted.area(&driver(9)).skip_reason, Some(SkipReason::AreaModulatorSize));
     assert_eq!(converted.modulator("gate").get_driver(), None);
 }
 
@@ -606,7 +608,7 @@ fn a_connection_whose_modulator_is_left_out_is_skipped_and_an_area_runs_without_
         .change(&custom(A), "modulators", json!(["leak"]))
         .connect(&custom(A), &custom(B), rule(&["gate"]))
         .convert();
-    assert_eq!(converted.connection(0).skip_reason.as_deref(), Some(SKIP_CONNECTION_MODULATORS));
+    assert_eq!(converted.connection(0).skip_reason, Some(SkipReason::ConnectionModulators));
     assert!(
         converted.area(&custom(A)).converted
             && converted
@@ -617,7 +619,7 @@ fn a_connection_whose_modulator_is_left_out_is_skipped_and_an_area_runs_without_
     );
     assert!(converted.names_on_area(&custom(A)).is_empty());
     let converted = old().connect(&old_id(b'm', 9), &custom(B), learned(&["gate"])).convert();
-    assert_eq!(converted.connection(0).skip_reason.as_deref(), Some(SKIP_CONNECTION_MODULATORS));
+    assert_eq!(converted.connection(0).skip_reason, Some(SkipReason::ConnectionModulators));
     let converted = Old::new().connect(&custom(A), &custom(B), rule(&["gate"])).convert();
     assert!(converted.connection(0).converted && converted.names_on_mapping().is_empty());
 }
@@ -637,9 +639,9 @@ fn rules_of_a_pair_that_learn_with_different_modulators_are_skipped() {
             .connect(&custom(A), &custom(B), first)
             .connect(&custom(A), &custom(B), second)
             .convert();
-        [0, 1].map(|place| converted.connection(place).skip_reason.clone())
+        [0, 1].map(|place| converted.connection(place).skip_reason)
     };
-    let differs = Some(SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS.to_string());
+    let differs = Some(SkipReason::ConnectionPlasticPairDiffers);
     assert_eq!(pair(learning(&["one"]), learning(&["two"])), [differs.clone(), differs.clone()]);
     assert_eq!(pair(learning(&["one"]), learning(&[])), [differs.clone(), differs]);
     assert_eq!(pair(learning(&["one"]), learning(&["one"])), [None, None]);
@@ -649,7 +651,7 @@ fn rules_of_a_pair_that_learn_with_different_modulators_are_skipped() {
     let memory = old_id(b'm', 9);
     let learned_pair = |first: Value, second: Value| old().connect(&memory, &custom(B), first).connect(&memory, &custom(B), second).convert();
     let converted = learned_pair(learned(&["one"]), learned(&["two"]));
-    assert_eq!(converted.connection(0).skip_reason.as_deref(), Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS));
+    assert_eq!(converted.connection(0).skip_reason, Some(SkipReason::ConnectionLearnedPairDiffers));
     let converted = learned_pair(learned(&["one"]), learned(&["one"]));
     let mapping = converted
         .genome()
@@ -675,10 +677,14 @@ fn a_connection_that_learns_into_the_area_of_its_reward_is_skipped() {
             .report
             .connections
             .iter()
-            .map(|entry| (entry.destination.clone(), entry.skip_reason.as_deref()))
+            .map(|entry| (entry.destination.clone(), entry.skip_reason))
             .collect();
         let skipped: Vec<_> = reasons.iter().filter(|(_, reason)| reason.is_some()).collect();
-        assert_eq!(skipped, [&(watched.clone(), Some(SKIP_CONNECTION_LEARNING_INTO_REWARD))], "{reasons:?}");
+        assert_eq!(
+            skipped,
+            [&(watched.clone(), Some(SkipReason::ConnectionLearningIntoReward))],
+            "{reasons:?}"
+        );
     }
 }
 
