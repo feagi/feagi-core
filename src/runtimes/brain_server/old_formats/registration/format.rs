@@ -109,17 +109,57 @@ pub(super) struct Channel {
     pub(super) friendly_name: Field<String>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub(super) device_properties: Field<Properties>,
+    /// The number of the channel, if it isn't its place in the list
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(super) channel_index_override: Field<u16>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(super) physical_range: Field<RangeBlock>,
     #[serde(flatten)]
     pub(super) other: Other,
 }
 
-/// Only plain texts count, as in the old core. Its own programs may send `{type, value}` pairs, which it did not read
+/// Of the bundle only plain texts count, as in the old core
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Properties {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub(super) bundle_id: Field<String>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(super) joint_name: Field<TextProperty>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(super) source_entity: Field<TextProperty>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(super) actuator_name: Field<TextProperty>,
     #[serde(flatten)]
     pub(super) other: Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum TextProperty {
+    Typed { r#type: TextType, value: String },
+    Plain(String),
+}
+
+impl TextProperty {
+    pub(super) fn get(&self) -> &str {
+        match self {
+            Self::Typed { value, .. } | Self::Plain(value) => value,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum TextType {
+    String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct RangeBlock {
+    pub(super) value_at_0: f32,
+    pub(super) value_at_1: f32,
+    /// Of measure. Without one the range is refused for that
+    #[serde(default)]
+    pub(super) unit: String,
 }
 
 /// The settings of an encoder or decoder
@@ -158,6 +198,7 @@ pub(super) enum TaggedCoder {
 #[serde(untagged)]
 pub(super) enum Item {
     Depth(Depth),
+    Number(f32),
     Midi(MidiBlock),
     Flag(bool),
     Text(String),

@@ -2,12 +2,13 @@
 
 use super::format::{
     Channel, Coder, Colors, Depth, DimensionsBlock, Entry, Flags, FrameName, Item, LegacyRegistration, Loose, MidiBlock, Other, PictureBlock,
-    PointerBlock, PositioningName, Resolution, SegmentsBlock, ServoBlock, SpectrumBlock, TaggedCoder, UnitDefinition, Units,
+    PointerBlock, PositioningName, Properties, RangeBlock, Resolution, SegmentsBlock, ServoBlock, SpectrumBlock, TaggedCoder, TextProperty, TextType,
+    UnitDefinition, Units,
 };
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
-use crate::runtimes::brain_server::agent_unit::AgentUnit;
+use crate::runtimes::brain_server::agent_unit::{AgentChannel, AgentUnit};
 use feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
-use serde_json::{json, Value};
+use serde_json::json;
 
 impl LegacyRegistration {
     /// The units of an agent, all of which `check` took. Others are left out
@@ -49,16 +50,23 @@ fn entry(unit: &AgentUnit) -> Result<Entry, RequestError> {
             ([width / u32::from(channels), height, depth], area.unit_area().coding())
         })
         .collect();
-    let coder = coder(request.unit(), request.placement(), &areas).unwrap_or_else(|| Coder::Unknown(json!({})));
+    let coder = coder(unit, &areas).unwrap_or_else(|| Coder::Unknown(json!({})));
 
     // The old programs expect these keys on every channel
     let mut channel = Channel {
         friendly_name: Some(None),
+        channel_index_override: Some(None),
         ..Channel::default()
     };
-    channel.other.insert("channel_index_override".to_string(), Value::Null);
     channel.other.insert("pipeline_stages".to_string(), json!([]));
     channel.device_properties = value(Default::default());
+    // Each at the place of its number, so that no program has to be told the number
+    let mut channel_list = vec![channel; usize::from(channels)];
+    for said in &unit.described_channels {
+        if let Some(channel) = channel_list.get_mut(usize::from(said.channel)) {
+            describe(channel, said);
+        }
+    }
 
     let mut flags = Flags {
         frame_change_handling: value(match request.frames() {
@@ -77,10 +85,33 @@ fn entry(unit: &AgentUnit) -> Result<Entry, RequestError> {
         friendly_name: Some(unit.name.clone().map(Loose::Known)),
         cortical_unit_index: value(request.group()),
         io_configuration_flags: value(flags),
-        device_grouping: value(vec![channel; usize::from(channels)]),
+        device_grouping: value(channel_list),
         ..UnitDefinition::default()
     };
     Ok(Entry::Pair((definition, coder)))
+}
+
+fn describe(channel: &mut Channel, said: &AgentChannel) {
+    let property = |text: &Option<String>| {
+        let typed = |text: &String| TextProperty::Typed {
+            r#type: TextType::String,
+            value: text.clone(),
+        };
+        text.as_ref().and_then(|text| value(typed(text)))
+    };
+    channel.friendly_name = Some(said.name.clone().map(Loose::Known));
+    channel.device_properties = value(Properties {
+        joint_name: property(&said.joint),
+        source_entity: property(&said.source),
+        actuator_name: property(&said.actuator),
+        ..Properties::default()
+    });
+    let range = said.range.as_ref().map(|range| RangeBlock {
+        value_at_0: range.value_at_0,
+        value_at_1: range.value_at_1,
+        unit: range.unit_of_measure.clone(),
+    });
+    channel.physical_range = range.and_then(value);
 }
 
 fn positioning(placement: Placement) -> PositioningName {
@@ -105,7 +136,9 @@ fn positioning_item(placement: Placement) -> Item {
 }
 
 /// None if the old settings can't say the sizes of the areas
-fn coder(unit: Unit, placement: Placement, areas: &[([u32; 3], AreaCoding)]) -> Option<Coder> {
+fn coder(unit: &AgentUnit, areas: &[([u32; 3], AreaCoding)]) -> Option<Coder> {
+    let (step, placement) = (unit.step, unit.request.placement());
+    let unit = unit.request.unit();
     let &(size, coding) = areas.first()?;
     let [width, height, z] = size;
     let are_alike = areas.iter().all(|(size, _)| size[2] == z);
@@ -174,10 +207,17 @@ fn coder(unit: Unit, placement: Placement, areas: &[([u32; 3], AreaCoding)]) -> 
         Unit::Motor(MotorUnit::MidiOutput) => TaggedCoder::MidiOutput(midi()?),
         Unit::Motor(MotorUnit::PoseEstimation) => TaggedCoder::PoseEstimation(dimensions()),
         Unit::Motor(MotorUnit::Muscle) => TaggedCoder::Muscle(vec![depth(z), positioning_item(placement)]),
-        Unit::Motor(MotorUnit::PositionalServo) if are_alike => {
-            TaggedCoder::PositionalServo(ServoBlock::List(vec![depth(z), positioning_item(placement)]))
-        }
-        Unit::Motor(MotorUnit::PositionalServo) => return None,
+        // FEAGI doesn't know the speed of each channel, which comes before the step. Depths that differ are left unsaid
+        Unit::Motor(MotorUnit::PositionalServo) => match step {
+            None if are_alike => TaggedCoder::PositionalServo(ServoBlock::List(vec![depth(z), positioning_item(placement)])),
+            None => return None,
+            Some(step) => TaggedCoder::PositionalServoTargetSpeed(ServoBlock::List(vec![
+                if are_alike { depth(z) } else { Item::Unknown(json!(null)) },
+                positioning_item(placement),
+                Item::Unknown(json!([])),
+                Item::Number(step),
+            ])),
+        },
         // The old settings have no place for the width and height of the area for the direction
         Unit::Motor(MotorUnit::Gaze) => {
             let ([_, _, size_depth], _) = areas.get(1)?;
