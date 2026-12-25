@@ -201,6 +201,28 @@ fn areas_made_over_rest_are_called_as_the_program_named_the_unit() {
     stop_brain(worker);
 }
 
+/// The old settings say neither the planes of a gaze nor the depth of a rotary motor
+#[test]
+fn a_saved_agent_keeps_the_sizes_the_old_form_cannot_say() {
+    let (zenoh, rest, worker) = start_rest_brain();
+    let motor = |motor, area, size| CorticalUnitSpawnRequest::new(Unit::Motor(motor)).with_channel_size(area, size).unwrap();
+    let units = [motor(MotorUnit::Gaze, 0, [16, 16, 1]), motor(MotorUnit::RotaryMotor, 0, [1, 1, 20])];
+    let wired = connection(zenoh, "wired", &units).unwrap();
+    let path = "/v1/agent/wired/device_registrations";
+    let before = area_count(rest);
+    let (_, read) = call(rest, "GET", path, None);
+    let mut devices = read["device_registrations"].clone();
+    let (status, reply) = call(rest, "POST", path, Some(&json!({ "device_registrations": devices })));
+    assert_eq!((status, area_count(rest)), (200, before), "{reply}");
+    // The depth of its second area can be said, so a change counts
+    devices["output_units_and_decoder_properties"]["Gaze"][0][1]["GazeProperties"][1]["value"] = json!(5);
+    let (status, reply) = call(rest, "POST", path, Some(&json!({ "device_registrations": devices })));
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error_data"].as_array().unwrap().len(), 1, "{reply}");
+    wired.close();
+    stop_brain(worker);
+}
+
 /// Sixteen sensors of each of two kinds, none of which the genome has
 fn many_sensors(agent: &str) -> Value {
     let sensors: Vec<_> = (1..=16).flat_map(|group| [("Infrared", group, 10), ("Shock", group, 10)]).collect();
