@@ -341,3 +341,53 @@ fn a_value_thrown_away_in_a_short_pause_is_not_reported_as_used() {
     // Both values reached FEAGI, and the program hears that both were used
     assert_eq!((thrown, used), (0, 2), "a value was thrown away and counted as used");
 }
+
+/// Which of ten bursts give motor values, when the burst loop stands still after the fifth for longer than data may be
+/// old. What was on its way to the motors then comes out after it
+fn motor_values_around_a_standstill(rate: u32) -> Vec<u32> {
+    let mut stand = Stand::start(4);
+    let (address, units) = (stand.address, [CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)), servo()]);
+    let asked = units.clone();
+    let agent = std::thread::spawn(move || {
+        let link = connection(address, "standstill", &asked).expect("registered");
+        let (mut bursts, start) = (Vec::new(), Instant::now());
+        while bursts.last().is_none_or(|burst| *burst < 10) && start.elapsed() < Duration::from_secs(30) {
+            // Only frames with motor values come out of this
+            match link.read_next(|header, _| header.burst).expect("open") {
+                Some(burst) => bursts.push(burst),
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        link.close();
+        bursts
+    });
+    stand.answer_with_areas(&units, f64::from(rate));
+    let period = Duration::from_secs(1) / rate;
+    let limit = Duration::from_millis(u64::from(feagi_agent_loop::frames::max_data_age_ms(period.as_micros() as u32)));
+    // The connection has to be up before the first burst
+    std::thread::sleep(Duration::from_millis(500));
+    let (mut burst, mut next_burst) = (0, Instant::now());
+    while !agent.is_finished() {
+        while stand.burst_loop.input.try_recv_ref().is_ok() {}
+        if Instant::now() >= next_burst && burst < 10 {
+            burst += 1;
+            next_burst += if burst == 5 { limit + Duration::from_millis(300) } else { period };
+            if let Ok(mut output) = stand.burst_loop.output.try_send_ref() {
+                output.state = BurstLoopState::Running;
+                output.burst = burst;
+                output.time_between_bursts = period;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let bursts = agent.join().expect("the agent");
+    stand.stop();
+    bursts
+}
+
+#[test]
+fn motor_values_wait_two_bursts_after_a_standstill_and_not_between_the_bursts_of_a_slow_brain() {
+    for rate in [30, 1] {
+        assert_eq!(motor_values_around_a_standstill(rate), [1, 2, 3, 4, 5, 8, 9, 10], "at {rate} Hz");
+    }
+}

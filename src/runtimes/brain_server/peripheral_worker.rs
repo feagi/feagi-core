@@ -273,6 +273,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     started: Instant,
     /// The bursts from now on whose motor values are not passed on, as they may come of old input
     stale_bursts: u8,
+    /// When the last burst was said, by the worker's clock
+    last_burst_ms: Option<u32>,
     /// What the burst loop last said, for the frames in between
     last_burst: u32,
     last_state: BrainState,
@@ -329,6 +331,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         time_between_bursts: Duration::ZERO,
         started: Instant::now(),
         stale_bursts: 0,
+        last_burst_ms: None,
         last_burst: 0,
         last_state: BrainState::Running,
         is_held: false,
@@ -927,6 +930,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let mut busy = false;
         while let Ok(output) = self.neuron_io.output.try_recv_ref() {
             busy = true;
+            // The longer one, so that a change to a faster rate is no standstill
+            let longest_period = self.time_between_bursts.max(output.time_between_bursts);
             self.time_between_bursts = output.time_between_bursts;
             let now_ms = CLOCK_START_MS.wrapping_add(self.started.elapsed().as_millis() as u32);
             let period_ms = u32::try_from(output.time_between_bursts.as_millis()).unwrap_or(u32::MAX);
@@ -967,6 +972,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             };
             self.last_burst = output.burst;
             self.last_state = state;
+            // What was on its way through the brain when it stood still comes out after it, as old as the standstill. A
+            // pause that the burst loop says is none: what a person does in it has to be seen in the bursts after it
+            if state == BrainState::Running {
+                let limit = max_data_age_ms(longest_period.as_micros().try_into().unwrap_or(u32::MAX));
+                if self.last_burst_ms.replace(now_ms).is_some_and(|last| now_ms.wrapping_sub(last) > limit) {
+                    self.stale_bursts = 2;
+                }
+            } else {
+                self.last_burst_ms = None;
+            }
             let has_motor_values = self.stale_bursts == 0 && state != BrainState::Busy;
             self.stale_bursts = self.stale_bursts.saturating_sub(1);
             for agent in self.agents.agents_mut() {
