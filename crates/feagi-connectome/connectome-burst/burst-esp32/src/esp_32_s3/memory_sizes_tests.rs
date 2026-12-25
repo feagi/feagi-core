@@ -124,6 +124,7 @@ fn settings_alone_give_what_a_filled_brain_needs() {
         let memory = legacy_memory(&properties_of(area), false, index == 0).unwrap();
         sizes.add_areas::<Fiq, Legacy>(1, 35, true, &memory).unwrap();
     }
+    assert_eq!(sizes, filler.memory_sizes());
     assert_eq!(sizes, filler.finish().unwrap().memory_sizes());
 }
 

@@ -427,6 +427,12 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
         }
     }
 
+    /// What the steps taken so far need, also when others were refused: of those nothing is counted. Of a step with several mappings, those
+    /// before the refused one are
+    pub fn memory_sizes(&self) -> S3MemorySizes {
+        self.sizes
+    }
+
     /// Has to be told what the step gave before the next one, as mappings name areas by the numbers in there
     pub fn answered(&mut self, resultant: &ConnectomeEditResultantEnum<FIQ>) {
         if let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaAdd(added)) = resultant {

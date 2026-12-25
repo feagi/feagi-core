@@ -1115,7 +1115,10 @@ fn a_mapping_it_cant_run_is_refused() {
         add_mapping(&mut filler, first, first, too_big, SynapticDelay::SHORTEST),
         Err(S3FillingError::MismatchedCorticalAreaSize)
     );
+    let before = filler.memory_sizes();
+    assert_eq!((before.cortical_areas, before.axon_bundles, before.axon_bundle_parts), (1, 0, 0));
     assert_eq!(add_mapping(&mut filler, first, first, fits(), SynapticDelay::SHORTEST), Ok(()));
+    assert_eq!(filler.memory_sizes().axon_bundles, 1);
     assert_eq!(filler.finish().err(), Some(S3FillingError::UnsupportedDelay));
 }
 
