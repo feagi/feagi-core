@@ -448,7 +448,6 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
                 RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
                     units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()),
-                    as_sent: stored.find(&asked.agent_id).and_then(|agent| agent.as_sent.clone()),
                     agent_id: asked.agent_id.clone(),
                 }))
             }
@@ -749,7 +748,6 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
             units: request.units.to_vec(),
-            as_sent: None,
         };
         let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
@@ -1109,7 +1107,6 @@ fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessag
         has_sensors,
         has_motors,
         units: (asked.include_units == Some(true)).then(|| agent.units.clone()),
-        as_sent: agent.as_sent.clone().filter(|_| asked.include_units == Some(true)),
     })
 }
 
