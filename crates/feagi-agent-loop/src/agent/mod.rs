@@ -6,9 +6,10 @@ mod sensors;
 mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
-pub use crate::agent_loop::{BurstReport, LostReason};
+pub use crate::agent_loop::{BurstReport, LostReason, SensorName, TooOldData};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
-use crate::frames::SENSOR_HEADER_BYTES;
+use crate::agent_loop::Seconds;
+use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::MotorGate;
 use crate::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::safe_stop::SafeStop;
@@ -70,10 +71,36 @@ pub enum FeagiAgentError {
 pub enum NotConfirmed {
     #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
     Lost(LostReason),
-    #[error("The brain did not confirm the value in time. It may be paused")]
-    TimedOut,
-    #[error("The value was too old when it reached the brain, so it was not used. Set it again")]
-    TooOld,
+    /// No answer in time. `sensor` has the oldest value of the data frame that was waited for
+    #[error(
+        "FEAGI didn't confirm the data frame with the value of {sensor} in time, so its values may not have been used. \
+         FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them{}",
+        .sensor.advice()
+    )]
+    TimedOut { sensor: SensorName },
+    /// FEAGI refused the data frame for its age. None when the sensor with its oldest value isn't known any more
+    #[error("{}", RefusedWhenWaited(*.0))]
+    TooOld(Option<TooOldData>),
+    #[error("There is no new sensor value to send. Set one after the program is connected to FEAGI")]
+    NothingNew,
+}
+
+/// What a program that waited for a refused frame is told
+struct RefusedWhenWaited(Option<TooOldData>);
+
+impl core::fmt::Display for RefusedWhenWaited {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let Some(TooOldData { sensor, limit_ms }) = self.0 else {
+            return FrameError::TooOld.fmt(formatter);
+        };
+        write!(
+            formatter,
+            "The value of {sensor} was older than {} seconds when it reached FEAGI, so FEAGI didn't use any value in the \
+             data frame. Set new values and send them. If this happens again, check for a slow connection{}",
+            Seconds(limit_ms),
+            sensor.advice()
+        )
+    }
 }
 
 //endregion
@@ -107,6 +134,8 @@ fn moves(motor: MotorUnit) -> bool {
 
 enum UnitState {
     Sensor {
+        /// As users see it
+        kind: &'static str,
         areas: Vec<SensorArea>,
         has_new: bool,
         /// If any channel ever got a value
@@ -178,6 +207,7 @@ impl UnitState {
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Sensor {
+                    kind: request.unit().definition().name,
                     areas,
                     has_new: false,
                     was_set: false,
@@ -605,6 +635,7 @@ mod tests {
                 burst: 1,
                 newest_sensor_frame: None,
                 refused: None,
+                too_old: None,
                 is_dead,
                 burst_period_us: 10_000,
             })

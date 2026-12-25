@@ -1,11 +1,11 @@
 //! What the computer's agent holds around [`crate::agent_loop::AgentLoop`]: the values of its units, the sensor frames
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
-use super::{AgentEvent, BurstReport, NotConfirmed, UnitState};
+use super::{AgentEvent, BurstReport, UnitState};
 use crate::frames::AreaSet;
-use crate::agent_loop::{AgentLoop, LoopEvent};
+use crate::agent_loop::{AgentLoop, LoopEvent, SensorName, TooOldData};
 use crate::connection::Registered;
-use crate::frames::{is_newer, FrameError};
+use crate::frames::{is_newer, max_data_age_ms, FrameError};
 use crate::keys::Key;
 use crate::motion::Motion;
 use crate::motor_gate::{MotorGate, Slot};
@@ -15,6 +15,9 @@ use std::time::Instant;
 
 /// A value that has to arrive is sent again after this many bursts without it being used
 const SEND_AGAIN_AFTER_BURSTS: u32 = 5;
+
+/// Of how many of the newest sensor frames the sensor with the oldest value is remembered
+const FRAMES_REMEMBERED: usize = 32;
 
 pub(super) struct AgentState {
     pub(super) link: AgentLoop<Vec<Slot>>,
@@ -28,6 +31,8 @@ pub(super) struct AgentState {
     pub(super) registered_at: Instant,
     pub(super) frame_buffer: Vec<u8>,
     pub(super) last_sequence: u32,
+    /// The unit with the oldest new value of each of the last frames, at the frame's number. 0 is no frame
+    pub(super) oldest_of_frame: [(u32, u8); FRAMES_REMEMBERED],
     /// Where the sensor frames of the registration go
     pub(super) sensor_key: Option<Key>,
 }
@@ -43,8 +48,40 @@ impl AgentState {
             registered_at: now,
             frame_buffer: vec![0; max_frame_bytes],
             last_sequence: 0,
+            oldest_of_frame: [(0, 0); FRAMES_REMEMBERED],
             sensor_key: None,
         }
+    }
+
+    /// The sensor frame `sequence` went out, with `unit` having its oldest new value
+    pub(super) fn frame_sent(&mut self, sequence: u32, unit: u8) {
+        self.oldest_of_frame[sequence as usize % FRAMES_REMEMBERED] = (sequence, unit);
+    }
+
+    /// The unit with the oldest new value of a frame, if the frame is remembered
+    pub(super) fn oldest_of(&self, sequence: u32) -> Option<u8> {
+        let (of, unit) = self.oldest_of_frame[sequence as usize % FRAMES_REMEMBERED];
+        (of == sequence && sequence != 0).then_some(unit)
+    }
+
+    /// The one place that turns a program's number for a sensor into words for a person
+    pub(super) fn sensor_name(&self, unit: u8) -> Option<SensorName> {
+        let kind_of = |unit: &UnitState| match unit {
+            UnitState::Sensor { kind, .. } => Some(*kind),
+            _ => None,
+        };
+        let kind = kind_of(self.units.get(usize::from(unit))?)?;
+        let of_this_kind = self.units.iter().filter(|unit| kind_of(unit) == Some(kind)).count();
+        Some(SensorName { kind, is_one_of_several: of_this_kind > 1 })
+    }
+
+    /// What can be said about a frame refused for its age
+    pub(super) fn too_old(&self, sequence: u32, burst_period_us: u32) -> Option<TooOldData> {
+        let sensor = self.sensor_name(self.oldest_of(sequence)?)?;
+        Some(TooOldData {
+            sensor,
+            limit_ms: max_data_age_ms(burst_period_us),
+        })
     }
 
     /// The loop's time at `now`
@@ -102,7 +139,10 @@ impl AgentState {
             self.forget_movable();
         }
         Some(match event? {
-            LoopEvent::Burst(report, areas) => {
+            LoopEvent::Burst(mut report, areas) => {
+                if let Some((sequence, FrameError::TooOld)) = report.refused {
+                    report.too_old = self.too_old(sequence, report.burst_period_us);
+                }
                 // What can move gets nothing of the brain while it may not
                 let is_read = |(_, unit): &(usize, &mut UnitState)| may_move || !unit.is_movable();
                 self.units
@@ -150,6 +190,15 @@ impl AgentState {
     }
 }
 
+/// How the wait for a sensor value ends
+#[derive(Debug, PartialEq)]
+pub(super) enum Outcome {
+    Used(BurstReport),
+    /// This frame, or one of the same values before it, was refused for its age
+    Refused { sequence: u32, burst_period_us: u32 },
+    Lost(super::LostReason),
+}
+
 /// A sensor value that has to arrive: what the events say about it
 pub(super) struct Confirmation {
     /// The newest frame that carried it, as given by `send`
@@ -163,23 +212,26 @@ impl Confirmation {
     }
 
     /// `Break` once it is known whether it arrived. Otherwise whether it has to be sent again
-    pub(super) fn take(&mut self, event: AgentEvent) -> ControlFlow<Result<BurstReport, NotConfirmed>, bool> {
+    pub(super) fn take(&mut self, event: AgentEvent) -> ControlFlow<Outcome, bool> {
         match event {
             AgentEvent::Burst(report) => {
                 if let (Some(sent), Some((refused, FrameError::TooOld))) = (self.sent, report.refused) {
                     if refused == sent || is_newer(refused, sent) {
-                        return ControlFlow::Break(Err(NotConfirmed::TooOld));
+                        return ControlFlow::Break(Outcome::Refused {
+                            sequence: refused,
+                            burst_period_us: report.burst_period_us,
+                        });
                     }
                 }
                 if let (Some(sent), Some(used)) = (self.sent, report.newest_sensor_frame) {
                     if used == sent || is_newer(used, sent) {
-                        return ControlFlow::Break(Ok(report));
+                        return ControlFlow::Break(Outcome::Used(report));
                     }
                 }
                 self.bursts_waited += 1;
             }
             AgentEvent::Connected => self.bursts_waited = SEND_AGAIN_AFTER_BURSTS,
-            AgentEvent::Lost(reason) => return ControlFlow::Break(Err(NotConfirmed::Lost(reason))),
+            AgentEvent::Lost(reason) => return ControlFlow::Break(Outcome::Lost(reason)),
             AgentEvent::Nothing | AgentEvent::NotConnected(_) | AgentEvent::Paused => {}
         }
         let again = self.bursts_waited >= SEND_AGAIN_AFTER_BURSTS;
@@ -200,6 +252,7 @@ mod tests {
             burst: 0,
             newest_sensor_frame,
             refused: None,
+            too_old: None,
             is_dead: false,
             burst_period_us: 1000,
         })
@@ -216,20 +269,21 @@ mod tests {
         }
         assert_eq!(confirmation.take(AgentEvent::Nothing), ControlFlow::Continue(false));
         assert_eq!(confirmation.take(AgentEvent::Connected), ControlFlow::Continue(true));
-        assert!(matches!(confirmation.take(burst(Some(8))), ControlFlow::Break(Ok(_))));
+        assert!(matches!(confirmation.take(burst(Some(8))), ControlFlow::Break(Outcome::Used(_))));
         let mut refused = Confirmation::new(Some(7));
         let report = BurstReport {
             burst: 0,
             newest_sensor_frame: Some(9),
             refused: Some((7, FrameError::TooOld)),
+            too_old: None,
             is_dead: false,
             burst_period_us: 1000,
         };
         // A newer frame was used, but not this one
-        assert_eq!(refused.take(AgentEvent::Burst(report)), ControlFlow::Break(Err(NotConfirmed::TooOld)));
+        assert_eq!(refused.take(AgentEvent::Burst(report)), ControlFlow::Break(Outcome::Refused { sequence: 7, burst_period_us: 1000 }));
         assert_eq!(
             confirmation.take(AgentEvent::Lost(LostReason::Silence)),
-            ControlFlow::Break(Err(NotConfirmed::Lost(LostReason::Silence)))
+            ControlFlow::Break(Outcome::Lost(LostReason::Silence))
         );
     }
 }
