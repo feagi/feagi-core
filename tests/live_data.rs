@@ -203,10 +203,14 @@ fn motor_value(agent: &FeagiAgent, unit: usize) -> f32 {
     agent.motor_values(unit, 0).unwrap()[0]
 }
 
-/// Sends every value once the one before was used, and checks each motor value, its order and its delay
-fn check_values(agent: &mut FeagiAgent, values: &[OldCoreValue]) {
+/// Sends every value once the one before was used. Gives the motor value of every burst the agent said, and of each
+/// value the first of those bursts that used it
+fn send_values(agent: &mut FeagiAgent, values: &[OldCoreValue]) -> (HashMap<u32, (f32, bool)>, Vec<u32>) {
     let mut motor_by_burst = HashMap::new();
     let mut used_in = Vec::new();
+    // The burst before the first value, too
+    let report = next_burst(agent);
+    motor_by_burst.insert(report.burst, (motor_value(agent, MOTOR), agent.changed_channels(MOTOR).unwrap()[0]));
     for value in values {
         agent.set_sensor(PROXIMITY, 0, 0, &[value.sensor]).unwrap();
         // The first frame with this value. Every frame from it on has it, and every frame before it has an older one
@@ -241,23 +245,54 @@ fn check_values(agent: &mut FeagiAgent, values: &[OldCoreValue]) {
         motor_by_burst.insert(report.burst, (target, agent.changed_channels(MOTOR).unwrap()[0]));
     }
 
+    (motor_by_burst, used_in)
+}
+
+/// Checks the delay and the motor value of one value. False if it can't: an agent that falls behind, or a network that
+/// drops one, leaves out the brain frame of a burst, and then the burst that used the value can't be told
+fn check_value(motor_by_burst: &HashMap<u32, (f32, bool)>, burst: u32, value: &OldCoreValue, number: usize) -> bool {
+    let (Some(_), Some(&(used, _)), Some(&(motor, is_moved))) = (
+        motor_by_burst.get(&burst.wrapping_sub(1)),
+        motor_by_burst.get(&burst),
+        motor_by_burst.get(&burst.wrapping_add(DELAY)),
+    ) else {
+        eprintln!(
+            "value {number}: a brain frame is missing around burst {burst}, the one before arrived: {}, the one after: {}",
+            motor_by_burst.contains_key(&burst.wrapping_sub(1)),
+            motor_by_burst.contains_key(&burst.wrapping_add(DELAY))
+        );
+        return false;
+    };
+    assert!(is_moved, "value {number}: the servo got nothing");
+    assert_eq!(
+        motor.to_bits(),
+        value.motor.to_bits(),
+        "value {number}: {} gives {motor} instead of {}",
+        value.sensor,
+        value.motor
+    );
+    assert_ne!(used.to_bits(), value.motor.to_bits(), "value {number}: came before its delay");
+    true
+}
+
+/// Checks each motor value, its order and its delay. A value whose brain frames didn't all arrive is sent again
+fn check_values(agent: &mut FeagiAgent, values: &[OldCoreValue]) {
+    let (motor_by_burst, used_in) = send_values(agent, values);
     assert!(
         used_in.is_sorted_by(|a, b| b.wrapping_sub(*a) < 1 << 31 && a != b),
         "every value has a burst of its own, in order"
     );
     for (number, (value, burst)) in values.iter().zip(&used_in).enumerate() {
-        let after = |bursts: u32| motor_by_burst.get(&burst.wrapping_add(bursts));
-        let &(motor, is_moved) = after(DELAY).unwrap_or_else(|| panic!("value {number}: the brain frame of its burst is missing"));
-        assert!(is_moved, "value {number}: the servo got nothing");
-        assert_eq!(
-            motor.to_bits(),
-            value.motor.to_bits(),
-            "value {number}: {} gives {motor} instead of {}",
-            value.sensor,
-            value.motor
-        );
-        let &(earlier, _) = after(0).unwrap();
-        assert_ne!(earlier.to_bits(), value.motor.to_bits(), "value {number}: came before its delay");
+        if check_value(&motor_by_burst, *burst, value, number) {
+            continue;
+        }
+        let other = values.iter().find(|other| other.motor.to_bits() != value.motor.to_bits()).expect("two motor values");
+        let was_checked = (0..5).any(|_| {
+            let pair = [other, value].map(|value| OldCoreValue { sensor: value.sensor, motor: value.motor });
+            let (motor_by_burst, used_in) = send_values(agent, &pair);
+            check_value(&motor_by_burst, used_in[1], value, number)
+        });
+        assert!(was_checked, "value {number}: the brain frames around it never all arrived");
     }
 }
 
