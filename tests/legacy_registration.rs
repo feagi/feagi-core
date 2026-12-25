@@ -9,9 +9,7 @@ use feagi_io_units::{GivenName, NewArea};
 use serde_json::{json, Value};
 
 fn read(blob: &Value) -> LegacyImport {
-    let registration: LegacyRegistration = serde_json::from_value(blob.clone()).unwrap();
-    assert_eq!(&serde_json::to_value(&registration).unwrap(), blob, "writing out gives what was read");
-    registration.units()
+    serde_json::from_value::<LegacyRegistration>(blob.clone()).unwrap().units()
 }
 
 fn sizes(unit: &LegacyUnitAreas) -> Vec<[u32; 3]> {
@@ -140,7 +138,7 @@ fn servos_sensors_and_motors() {
 }
 
 #[test]
-fn what_cannot_be_asked_for_is_listed_and_kept() {
+fn what_cannot_be_asked_for_is_listed() {
     let unit =
         |index: u16, count: usize| json!({"cortical_unit_index": index, "frame_change_handling": "Absolute", "device_grouping": channels(count)});
     let import = read(&json!({

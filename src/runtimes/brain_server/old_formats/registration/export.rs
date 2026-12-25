@@ -122,7 +122,7 @@ fn positioning(placement: Placement) -> PositioningName {
 }
 
 fn depth(value: u32) -> Item {
-    Item::Depth(Depth::Wrapped { value, other: Other::new() })
+    Item::Depth(Depth::Wrapped { value })
 }
 
 fn positioning_item(placement: Placement) -> Item {
@@ -142,22 +142,15 @@ fn coder(unit: &AgentUnit, areas: &[([u32; 3], AreaCoding)]) -> Option<Coder> {
     let &(size, coding) = areas.first()?;
     let [width, height, z] = size;
     let are_alike = areas.iter().all(|(size, _)| size[2] == z);
-    let dimensions = || DimensionsBlock {
-        width,
-        height,
-        depth: z,
-        other: Other::new(),
-    };
+    let dimensions = || DimensionsBlock { width, height, depth: z };
     let pointer = || PointerBlock {
         depth: z,
         width: value(width),
         height: value(height),
-        other: Other::new(),
     };
     let spectrum = || SpectrumBlock {
         bin_count: width,
         phase_steps: height,
-        other: Other::new(),
     };
     let percentage = || {
         let AreaCoding::Percentage { values, signed, .. } = coding else {
@@ -178,7 +171,6 @@ fn coder(unit: &AgentUnit, areas: &[([u32; 3], AreaCoding)]) -> Option<Coder> {
         let block = MidiBlock {
             note_columns: width,
             expression_depth: *expression_depth,
-            other: Other::new(),
         };
         Some(vec![Item::Midi(block), positioning_item(placement)])
     };
@@ -236,16 +228,11 @@ fn picture([width, height, colors]: [u32; 3]) -> Option<PictureBlock> {
     Some(PictureBlock {
         image_resolution: resolution(width, height),
         color_channel_layout: Colors::of(colors)?,
-        other: Other::new(),
     })
 }
 
 fn resolution(width: u32, height: u32) -> Resolution {
-    Resolution {
-        width,
-        height,
-        other: Other::new(),
-    }
+    Resolution { width, height }
 }
 
 /// None if the pictures around the center don't all have the same colors
@@ -262,6 +249,5 @@ fn segments(areas: &[([u32; 3], AreaCoding)]) -> Option<SegmentsBlock> {
             .collect(),
         center_color_channel: Colors::of(colors_at(CENTER_SEGMENT)?)?,
         peripheral_color_channels: Colors::of(around)?,
-        other: Other::new(),
     })
 }
