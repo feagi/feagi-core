@@ -1,6 +1,6 @@
 //! The sensor side of [`FeagiAgent`]: keeping new values and sending them
 
-use super::state::Confirmation;
+use super::state::{Confirmation, Outcome};
 use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, UnitState, POLL_INTERVAL};
 use crate::frames::{max_data_age_ms, place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use core::future::Future;
@@ -217,7 +217,7 @@ impl FeagiAgent {
         }
 
         // The oldest new value dates the frame: the brain's time less how long ago it was set
-        let oldest = self.leave_old_out()?;
+        let (oldest, oldest_unit) = self.leave_old_out()?;
         let echo_ms = self
             .state
             .link
@@ -249,6 +249,7 @@ impl FeagiAgent {
         let now = self.state.time(Instant::now());
         self.state.motion.sent(sequence, now);
         self.last_sent = Some(Instant::now());
+        self.state.frame_sent(sequence, oldest_unit);
         self.forget_new_values();
         Some(sequence)
     }
@@ -279,12 +280,12 @@ impl FeagiAgent {
     }
 
     /// Takes the mark from new values that are too old: set before this registration, or longer ago than the brain
-    /// takes. Gives the date of the oldest that stays new
-    fn leave_old_out(&mut self) -> Option<Instant> {
+    /// takes. Gives the date of the oldest that stays new, and its unit
+    fn leave_old_out(&mut self) -> Option<(Instant, u8)> {
         let limit = Duration::from_millis(u64::from(max_data_age_ms(self.state.link.burst_period_us())));
         let registered_at = self.state.registered_at;
-        let mut oldest: Option<Instant> = None;
-        for unit in &mut self.state.units {
+        let mut oldest: Option<(Instant, u8)> = None;
+        for (number, unit) in self.state.units.iter_mut().enumerate() {
             let UnitState::Sensor { areas, has_new, .. } = unit else { continue };
             if !*has_new {
                 continue;
@@ -296,12 +297,28 @@ impl FeagiAgent {
                     *is_new = date >= registered_at && date.elapsed() <= limit;
                     if *is_new {
                         *has_new = true;
-                        oldest = Some(oldest.map_or(date, |oldest| oldest.min(date)));
+                        if oldest.is_none_or(|(other, _)| date < other) {
+                            oldest = Some((date, number as u8));
+                        }
                     }
                 }
             }
         }
         oldest
+    }
+
+    /// The unit with the oldest new value that no frame carried yet
+    fn oldest_waiting(&self) -> Option<u8> {
+        let dates = self.state.units.iter().enumerate().filter_map(|(number, unit)| match unit {
+            UnitState::Sensor { areas, has_new: true, .. } => areas
+                .iter()
+                .flat_map(|area| area.dates.iter().zip(&area.is_new))
+                .filter_map(|(date, is_new)| date.filter(|_| *is_new))
+                .min()
+                .map(|date| (date, number as u8)),
+            _ => None,
+        });
+        dates.min().map(|(_, number)| number)
     }
 
     fn forget_new_values(&mut self) {
@@ -321,19 +338,27 @@ impl FeagiAgent {
     /// arrived, and a sensor that sends only on change doesn't send it again
     pub fn send_confirmed(&mut self, timeout: Duration) -> Result<BurstReport, NotConfirmed> {
         let end = Instant::now() + timeout;
-        let mut confirmation = Confirmation::new(self.send());
+        let first = self.send();
+        let mut confirmation = Confirmation::new(first);
+        // The sensor with the oldest value of the frame waited for
+        let mut sensor = first.and_then(|sequence| self.state.oldest_of(sequence));
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(NotConfirmed::TimedOut);
+                return Err(self.unanswered(sensor));
             }
             let event = self.next_event(remaining);
             match confirmation.take(event) {
-                ControlFlow::Break(outcome) => return outcome,
+                ControlFlow::Break(outcome) => return self.confirmed(outcome, sensor),
                 ControlFlow::Continue(true) => match self.send_again() {
-                    Some(sent) => confirmation.sent = Some(sent),
-                    // Only what was sent can have become too old
-                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(NotConfirmed::TooOld),
+                    Some(sent) => {
+                        confirmation.sent = Some(sent);
+                        sensor = self.state.oldest_of(sent);
+                    }
+                    // The values wait for the brain's time
+                    None if self.has_new() => {}
+                    // What was sent has become too old to send again
+                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor)),
                     None => confirmation.sent = None,
                 },
                 ControlFlow::Continue(false) => {}
@@ -349,23 +374,54 @@ impl FeagiAgent {
         Wait: Future<Output = ()>,
     {
         let end = Instant::now() + timeout;
-        let mut confirmation = Confirmation::new(self.send_async(&mut sleep).await);
+        let first = self.send_async(&mut sleep).await;
+        let mut confirmation = Confirmation::new(first);
+        // The sensor with the oldest value of the frame waited for
+        let mut sensor = first.and_then(|sequence| self.state.oldest_of(sequence));
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(NotConfirmed::TimedOut);
+                return Err(self.unanswered(sensor));
             }
             let event = self.next_event_async(remaining, &mut sleep).await;
             match confirmation.take(event) {
-                ControlFlow::Break(outcome) => return outcome,
+                ControlFlow::Break(outcome) => return self.confirmed(outcome, sensor),
                 ControlFlow::Continue(true) => match self.send_again() {
-                    Some(sent) => confirmation.sent = Some(sent),
-                    // Only what was sent can have become too old
-                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(NotConfirmed::TooOld),
+                    Some(sent) => {
+                        confirmation.sent = Some(sent);
+                        sensor = self.state.oldest_of(sent);
+                    }
+                    // The values wait for the brain's time
+                    None if self.has_new() => {}
+                    // What was sent has become too old to send again
+                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor)),
                     None => confirmation.sent = None,
                 },
                 ControlFlow::Continue(false) => {}
             }
+        }
+    }
+
+    fn confirmed(&self, outcome: Outcome, sensor: Option<u8>) -> Result<BurstReport, NotConfirmed> {
+        match outcome {
+            Outcome::Used(report) => Ok(report),
+            Outcome::Refused { sequence, burst_period_us } => Err(match self.state.oldest_of(sequence) {
+                Some(sensor) => NotConfirmed::TooOld {
+                    sensor,
+                    limit_ms: max_data_age_ms(burst_period_us),
+                },
+                // No longer known which sensor it was: say only what is known of the frame waited for
+                None => self.unanswered(sensor),
+            }),
+            Outcome::Lost(reason) => Err(NotConfirmed::Lost(reason)),
+        }
+    }
+
+    /// Why a wait ends without an answer. `sensor` is of the frame that was sent, if one was
+    fn unanswered(&self, sensor: Option<u8>) -> NotConfirmed {
+        match sensor.or_else(|| self.oldest_waiting()) {
+            Some(sensor) => NotConfirmed::TimedOut { sensor },
+            None => NotConfirmed::NothingNew,
         }
     }
 
@@ -429,6 +485,27 @@ mod picture_tests {
             panic!("a sensor")
         };
         areas[0].channels[0].as_ptr()
+    }
+
+    #[test]
+    fn an_unconfirmed_value_is_said_with_its_sensor() {
+        let mut agent = agent();
+        assert_eq!(agent.send_confirmed(Duration::from_millis(1)), Err(NotConfirmed::NothingNew));
+        // Never connected, so what was set is dropped
+        agent.set_sensor(1, 0, 0, &[1.0]).expect("a value");
+        assert_eq!(agent.send_confirmed(Duration::from_millis(1)), Err(NotConfirmed::NothingNew));
+        agent.set_sensor(1, 0, 0, &[1.0]).expect("a value");
+        assert_eq!(agent.oldest_waiting(), Some(1));
+        agent.state.frame_sent(7, 1);
+        let refused = Outcome::Refused { sequence: 7, burst_period_us: 10_000 };
+        let too_old = agent.confirmed(refused, Some(0)).expect_err("refused");
+        assert_eq!(
+            too_old.to_string(),
+            "The value of sensor 1 was older than 0.4 seconds when it reached FEAGI, so FEAGI didn't use any value in the \
+             data frame. Set new values and send them. If this happens again, check for a slow connection"
+        );
+        assert_eq!(super::super::Seconds(1099).to_string(), "1.099");
+        assert_eq!(super::super::Seconds(1000).to_string(), "1.0");
     }
 
     #[test]

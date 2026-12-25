@@ -70,10 +70,35 @@ pub enum FeagiAgentError {
 pub enum NotConfirmed {
     #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
     Lost(LostReason),
-    #[error("The brain did not confirm the value in time. It may be paused")]
-    TimedOut,
-    #[error("The value was too old when it reached the brain, so it was not used. Set it again")]
-    TooOld,
+    /// No answer in time. `sensor` has the oldest value of the data frame that was waited for
+    #[error(
+        "FEAGI didn't confirm the data frame with the value of sensor {sensor} in time, so its values may not have been \
+         used. FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them"
+    )]
+    TimedOut { sensor: u8 },
+    /// FEAGI refused the data frame for its age. `sensor` has its oldest value
+    #[error(
+        "The value of sensor {sensor} was older than {} seconds when it reached FEAGI, so FEAGI didn't use any value in \
+         the data frame. Set new values and send them. If this happens again, check for a slow connection",
+        Seconds(*.limit_ms)
+    )]
+    TooOld { sensor: u8, limit_ms: u32 },
+    #[error("There is no new sensor value to send. Set one after the program is connected to FEAGI")]
+    NothingNew,
+}
+
+/// Milliseconds as seconds, with no more digits than say the value
+struct Seconds(u32);
+
+impl core::fmt::Display for Seconds {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (mut thousandths, mut digits) = (self.0 % 1000, 3);
+        while digits > 1 && thousandths % 10 == 0 {
+            thousandths /= 10;
+            digits -= 1;
+        }
+        write!(formatter, "{}.{thousandths:0digits$}", self.0 / 1000)
+    }
 }
 
 //endregion
