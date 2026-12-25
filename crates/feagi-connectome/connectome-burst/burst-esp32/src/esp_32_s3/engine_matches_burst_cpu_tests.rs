@@ -5,6 +5,7 @@ use super::burst_loop::{run_burst_loop, S3Answer, S3BurstLoopChannels, S3Request
 use super::connectome::{S3ConnectomeError, S3SynapsesShape};
 use super::engine::S3BurstEngine;
 use super::input_output::{S3BurstInput, S3BurstOutput, S3InputArea, S3WaitingInput};
+use super::memory_sizes::S3MemorySizes;
 use super::neuron_block::NeuronMask;
 use super::on_computer::{S3ConnectomeFiller, S3FillingError};
 use super::saved_brains_tests::pieces;
@@ -1120,6 +1121,24 @@ fn a_mapping_it_cant_run_is_refused() {
     assert_eq!(add_mapping(&mut filler, first, first, fits(), SynapticDelay::SHORTEST), Ok(()));
     assert_eq!(filler.memory_sizes().axon_bundles, 1);
     assert_eq!(filler.finish().err(), Some(S3FillingError::UnsupportedDelay));
+}
+
+#[test]
+fn a_mapping_of_a_refused_area_says_its_own_reason_first() {
+    let mut filler = S3ConnectomeFiller::<Fiq>::default();
+    let mut properties = legacy_properties(&mut Random(1));
+    properties.cortical_properties.constant_leak = Potential::new(0.1);
+    let refused = add_area(&mut filler, 0, &legacy(properties, [4, 1, 1, 1], 0.0));
+    assert_eq!(refused.err(), Some(S3FillingError::UnsupportedLeakRegulation));
+    let mut add = |to, delay| {
+        let rule = ConnectivityRuleMapperAllToAll::init_generator(layout([4, 1, 1, 1]), layout([4, 1, 1, 1]), ()).unwrap();
+        add_mapping(&mut filler, area(0), to, mapping(rule.into_enum(), 1.0), delay).unwrap_err()
+    };
+    let late = SynapticDelay::new(2).unwrap();
+    assert_eq!(add(area(0), SynapticDelay::SHORTEST), S3FillingError::RefusedCorticalArea);
+    assert_eq!(add(area(0), late), S3FillingError::UnsupportedDelay);
+    assert_eq!(add(area(1), late), S3FillingError::UnknownCorticalArea);
+    assert_eq!(filler.memory_sizes(), S3MemorySizes::default());
 }
 
 /// To answer that nothing refuses the removal would mean that the engine would do it

@@ -30,10 +30,10 @@ use connectome_basis::neuron_models::neuron_models::NMKind;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
 use connectome_basis::synapse_models::voxel_to_voxel::EngineSynapseIndex;
 use feagi_basis::collections::quant_indexed::quant_indexed::{QuantIndexedSlice, QuantIndexedSliceMut};
 use feagi_basis::collections::spatial::writer::{SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
@@ -267,16 +267,8 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
         &mut self,
         source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
         destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-        synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
-        delay: SynapticDelay,
+        synaptogenesis: &VoxelToVoxelSynaptogenesisStorageOrGenerator<FIQ, SMV2VMultiplierFloat32Definition>,
     ) -> Result<(), S3FillingError> {
-        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(synaptogenesis)) = synaptogenesis else {
-            return Err(S3FillingError::UnsupportedSynapseModel);
-        };
-        if delay != SynapticDelay::SHORTEST {
-            return Err(S3FillingError::UnsupportedDelay);
-        }
-        synaptogenesis.check_against_rule().map_err(|_| S3FillingError::InvalidStoredData)?;
         let area = |index: EngineCorticalIndex<_>| self.table_cortical.get(index.quant_to_usize()).ok_or(S3FillingError::UnknownCorticalArea);
         let (source_area, destination_area) = (area(source)?, area(destination)?);
         let rule = synaptogenesis.connectivity_rule();
@@ -444,12 +436,22 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
 
     fn take_mapping(&mut self, add: &ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>) -> Result<(), S3FillingError> {
         let place = |area: EngineCorticalIndex<_>| match self.loading.places.get(&area.quant_to_usize()) {
-            Some(Some(place)) => Ok(*place),
-            Some(None) => Err(S3FillingError::RefusedCorticalArea),
+            Some(place) => Ok(*place),
             None => Err(S3FillingError::UnknownCorticalArea),
         };
         let (source, destination) = (place(add.source_index)?, place(add.destination_index)?);
-        self.add_mapping(source, destination, &add.synaptogenesis, add.delay)
+        // What is wrong with the mapping itself comes before that its area was refused, as it stays once the area is right
+        let SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(synaptogenesis)) = &add.synaptogenesis else {
+            return Err(S3FillingError::UnsupportedSynapseModel);
+        };
+        if add.delay != SynapticDelay::SHORTEST {
+            return Err(S3FillingError::UnsupportedDelay);
+        }
+        synaptogenesis.check_against_rule().map_err(|_| S3FillingError::InvalidStoredData)?;
+        let (Some(source), Some(destination)) = (source, destination) else {
+            return Err(S3FillingError::RefusedCorticalArea);
+        };
+        self.add_mapping(source, destination, synaptogenesis)
     }
 
     fn take_reshape_step(&mut self, step: &ConnectomeReshapeStepEnum<FIQ>) -> Result<(), S3FillingError> {
