@@ -48,7 +48,7 @@ impl Body {
     fn new() -> Self {
         let brain = Brain::start_with_genome(connected_genome(BURSTS_PER_SECOND, &units(), &[(0, TARGET_AREA), (1, STEP_AREA)]));
         let mut agent = FeagiAgent::new(network(brain.zenoh), id("limits"), &units(), SafeStop::LeftToController).unwrap();
-        next_burst(&mut agent);
+        allowed_burst(&mut agent);
         Self { brain, agent }
     }
 
@@ -141,7 +141,7 @@ fn nothing_old_comes_back_after_a_lost_link() {
     let zenoh = free_address();
     let brain = start_brain_of_the_body(zenoh);
     let mut agent = FeagiAgent::new(network(zenoh), id("limits"), &units(), SafeStop::LeftToController).unwrap();
-    next_burst(&mut agent);
+    allowed_burst(&mut agent);
     agent.set_start_position(SERVO_UNIT, 0, 0.5).unwrap();
     assert!(drive(&mut agent, TARGET, 0, 3).last().copied().flatten().is_some());
 
@@ -157,6 +157,7 @@ fn nothing_old_comes_back_after_a_lost_link() {
     while !matches!(agent.next_event(LIMIT), AgentEvent::Connected) {
         assert!(start.elapsed() < LIMIT, "the agent does not come back");
     }
+    allowed_burst(&mut agent);
     assert!(drive(&mut agent, TARGET, 0, 5).iter().all(Option::is_none));
     agent.report_position(SERVO_UNIT, 0, 0.8).unwrap();
     let value = drive(&mut agent, STEPS, FORWARD, 3).last().copied().flatten().unwrap();

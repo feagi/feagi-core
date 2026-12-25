@@ -73,7 +73,7 @@ impl UnitState {
                         .expect("the buffers were made for this layout");
                 }
             }
-            Self::Grids { areas, motors, changed } => {
+            Self::Grids { areas, motors, changed, .. } => {
                 read_voxels(areas);
                 changed.fill(false);
                 for (area, motor) in areas.iter().zip(motors) {
@@ -124,11 +124,17 @@ impl FeagiAgent {
         })
     }
 
+    /// A unit that may give something: not one that can move something while the brain may not move the body
+    fn open_unit(&self, unit: usize) -> Option<&UnitState> {
+        let found = self.state.units.get(unit)?;
+        (!found.is_movable() || self.may_move()).then_some(found)
+    }
+
     /// The values of all channels of an area, if the unit is a motor other than a servo and doesn't move in steps.
     /// An agent can't read a motor that moves in steps yet.
     /// While the link is down they stay those of the last burst, until a new connection
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
-        match self.state.units.get(unit)? {
+        match self.open_unit(unit)? {
             UnitState::Percentages { motors, in_steps: false, .. } => Some(&motors.get(area)?.values),
             UnitState::Grids { motors, .. } => Some(&motors.get(area)?.values),
             _ => None,
@@ -141,6 +147,7 @@ impl FeagiAgent {
     /// it is held as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times
     /// a second. None as well while the link is down: the position has to be given again
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
+        self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
         self.state.link.gate.read(slot, self.state.time(Instant::now()))
     }
@@ -175,7 +182,7 @@ impl FeagiAgent {
     /// Which channels of a motor got something in the last burst. While the link is down it stays that of the last
     /// burst, until a new connection
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
-        match self.state.units.get(unit)? {
+        match self.open_unit(unit)? {
             UnitState::Percentages { changed, .. } | UnitState::Grids { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
             UnitState::Sensor { .. } => None,
         }

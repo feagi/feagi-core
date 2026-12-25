@@ -2,7 +2,7 @@
 
 use super::state::Confirmation;
 use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, UnitState, POLL_INTERVAL};
-use crate::frames::{max_data_age_ms, place_of, FrameWriter, SensorHeader};
+use crate::frames::{max_data_age_ms, place_of, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use core::future::Future;
 use core::ops::ControlFlow;
 use core::time::Duration;
@@ -64,6 +64,9 @@ impl ValueShape {
 
 /// The longest a send waits for the brain's time, after the program read nothing for long. A brain sends one far more often
 pub const LONGEST_WAIT_FOR_TIME: Duration = Duration::from_millis(200);
+
+/// How long a body that can move sends nothing before it sends an empty frame
+const TIME_BETWEEN_EMPTY_FRAMES: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy)]
 pub(super) enum SensorLayout {
@@ -243,8 +246,36 @@ impl FeagiAgent {
         }
         node.send(sensor_key, writer.finish());
         self.state.last_sequence = sequence;
+        let now = self.state.time(Instant::now());
+        self.state.motion.sent(sequence, now);
+        self.last_sent = Some(Instant::now());
         self.forget_new_values();
         Some(sequence)
+    }
+
+    /// Sends a frame without values when none went for a while, so that the brain's answer shows that it gets what is
+    /// sent. Only for a body that can move
+    pub(super) fn send_empty_if_due(&mut self) {
+        if !self.state.has_movable() || self.stale_time || self.last_sent.is_some_and(|at| at.elapsed() < TIME_BETWEEN_EMPTY_FRAMES) {
+            return;
+        }
+        let (Some((session, sensor_key)), Some(node), Some(echo_ms)) = (
+            self.state.link.session().zip(self.state.sensor_key.as_ref()),
+            &self.node,
+            self.state.link.brain_time_ms(),
+        ) else {
+            return;
+        };
+        // 0 means "no frame"
+        let sequence = self.state.last_sequence.checked_add(1).unwrap_or(1);
+        let header = SensorHeader { session, sequence, echo_ms };
+        let mut buffer = [0; SENSOR_HEADER_BYTES];
+        let frame = FrameWriter::new_sensor(&mut buffer, header).expect("the buffer fits a header").finish();
+        node.send(sensor_key, frame);
+        self.state.last_sequence = sequence;
+        let now = self.state.time(Instant::now());
+        self.state.motion.sent(sequence, now);
+        self.last_sent = Some(Instant::now());
     }
 
     /// If a value set at `date` may still be sent: set in this registration, and not too old
