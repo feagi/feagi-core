@@ -29,17 +29,6 @@ pub struct SensorName {
     pub is_one_of_several: bool,
 }
 
-impl SensorName {
-    /// What a message about this sensor ends with
-    pub(crate) fn advice(&self) -> &'static str {
-        if self.is_one_of_several {
-            ". Give your sensors names to see which one it was"
-        } else {
-            ""
-        }
-    }
-}
-
 impl core::fmt::Display for SensorName {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         if self.is_one_of_several {
@@ -62,10 +51,9 @@ impl core::fmt::Display for TooOldData {
         write!(
             formatter,
             "The value of {} was older than {} seconds, so FEAGI didn't use any value in the data frame. Send new values \
-             for all its sensors{}",
+             for all its sensors",
             self.sensor,
-            Seconds(self.limit_ms),
-            self.sensor.advice()
+            Seconds(self.limit_ms)
         )
     }
 }

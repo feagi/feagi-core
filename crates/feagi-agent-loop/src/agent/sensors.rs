@@ -476,7 +476,7 @@ mod picture_tests {
         assert_eq!(
             several.to_string(),
             "The value of one of the \"Simple Vision\" sensors was older than 1.099 seconds, so FEAGI didn't use any value \
-             in the data frame. Send new values for all its sensors. Give your sensors names to see which one it was"
+             in the data frame. Send new values for all its sensors"
         );
     }
 

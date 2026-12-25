@@ -74,8 +74,7 @@ pub enum NotConfirmed {
     /// No answer in time. `sensor` has the oldest value of the data frame that was waited for
     #[error(
         "FEAGI didn't confirm the data frame with the value of {sensor} in time, so its values may not have been used. \
-         FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them{}",
-        .sensor.advice()
+         FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them"
     )]
     TimedOut { sensor: SensorName },
     /// FEAGI refused the data frame for its age. None when the sensor with its oldest value isn't known any more
@@ -96,9 +95,8 @@ impl core::fmt::Display for RefusedWhenWaited {
         write!(
             formatter,
             "The value of {sensor} was older than {} seconds when it reached FEAGI, so FEAGI didn't use any value in the \
-             data frame. Set new values and send them. If this happens again, check for a slow connection{}",
-            Seconds(limit_ms),
-            sensor.advice()
+             data frame. Set new values and send them. If this happens again, check for a slow connection",
+            Seconds(limit_ms)
         )
     }
 }
