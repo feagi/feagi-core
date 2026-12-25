@@ -1205,6 +1205,12 @@ fn learning_is_stopped_and_reset_and_a_memory_area_tells_what_it_holds_over_http
     let (status, reset) = call(address, "PUT", "/v1/cortical_area/reset_weights", Some(&json!({"area_list": [to]})));
     assert_eq!((status, reset), (200, json!({"results": [{"cortical_id": to, "mappings_reset": 1, "synapses_reset": 6}]})));
 
+    let (status, reset) = call(address, "PUT", "/v1/cortical_area/reset", Some(&json!({"area_list": [to, memory]})));
+    assert_eq!((status, &reset["message"], reset["results"].as_array().map(Vec::len)), (200, &json!("ok"), Some(2)), "{reset}");
+    assert_bursting(address);
+    assert_ne!(call(address, "PUT", "/v1/cortical_area/reset", Some(&json!({"area_list": []}))).0, 200);
+    assert_ne!(call(address, "PUT", "/v1/cortical_area/reset", Some(&json!({"area_list": ["AAAAAAAAAAA="]}))).0, 200);
+
     let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}&page=0&page_size=20", query(&memory)), None);
     assert_eq!((status, &detail["total_memory_neuron_ids"], &detail["page_size"]), (200, &json!(0), &json!(20)), "{detail}");
     let (status, detail) = call(address, "GET", &format!("/v1/cortical_area/memory?cortical_id={}", query(&memory)), None);

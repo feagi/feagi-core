@@ -47,6 +47,7 @@ use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, Cort
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use super::area_parameters::{area_parameters, narrow_to_memory_area, values_out_of_range, AREA_PARAMETER_CATEGORIES};
 use super::learning::{memory_detail, reset_incoming_weights, set_area_frozen};
+use crate::data::genomes::designer::AreaResetError;
 use super::cortical_mapping::{find_cortical_id, rules_between, rules_of_mapping};
 use super::learned_rule::learned_pairs;
 use super::memory_rule::memory_input_pairs;
@@ -315,9 +316,7 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                         edit_multiple_cortical_areas(graph, changes, &m.edit).await.map(|result| EditMultiCorticalAreaFeagiRequestMessageResponse { result }),
                     )
                 }
-                CorticalAreaRequests::EditReset(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
+                CorticalAreaRequests::EditReset(m) => CorticalAreaResponses::EditReset(reset_areas(graph, m).await),
                 CorticalAreaRequests::EditResetWeights(m) => CorticalAreaResponses::EditResetWeights(reset_incoming_weights(graph, m).await),
                 CorticalAreaRequests::EditLearningFrozen(m) => CorticalAreaResponses::EditLearningFrozen(set_area_frozen(graph, m).await),
                 CorticalAreaRequests::EditCoord2d(_) => CorticalAreaResponses::EditCoord2d(Err(LegacyStubError::NotYetImplemented)),
@@ -1547,6 +1546,36 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
         memory_neurons_removed: (removed > 0).then(|| removed.to_string()),
         memory_neurons_removed_reason: (removed > 0).then(|| "pattern shape changed (temporal depth, upstream set or MP encoding); neurons that no longer fit were removed".to_string()),
     })
+}
+
+async fn reset_areas<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &EditResetFeagiRequestMessage,
+) -> Result<EditResetFeagiRequestMessageResponse, EditResetFeagiRequestMessageError> {
+    use EditResetFeagiRequestMessageError as Error;
+    if request.area_list.is_empty() {
+        return Err(Error::EmptyAreaList);
+    }
+    let areas: Vec<CorticalIdentifier> = request
+        .area_list
+        .iter()
+        .map(|id| CorticalIdentifierBase64::try_from_str(id).ok().and_then(|id| find_cortical_id(graph, &id)))
+        .collect::<Option<_>>()
+        .ok_or(Error::CorticalAreaNotFound)?;
+    let counts = graph.reset_areas(&areas).await.map_err(|error| match error {
+        AreaResetError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        AreaResetError::EngineDamaged => Error::EngineDamaged,
+        AreaResetError::Connectome(_) => Error::ConnectomeEditFailed,
+    })?;
+    let results = areas
+        .iter()
+        .zip(counts)
+        .filter_map(|(area, neurons_reset)| {
+            let (_, context) = graph.get_cortical_areas().get(area)?;
+            Some(CorticalAreaResetItem { cortical_idx: context.cortical_area_index.quant_to_u32_unchecked(), neurons_reset })
+        })
+        .collect();
+    Ok(EditResetFeagiRequestMessageResponse { message: "ok".to_string(), results })
 }
 
 /// Checks every edit first, so only the connectome failing one can leave just some areas edited

@@ -92,6 +92,8 @@ enum Fate {
     CorruptAreaAddAfter(u8),
     /// Refuses the step that replaces the modulators as if the memory limit was reached
     RefuseModulators,
+    /// Fails an area reset, once this many have gone through
+    RefuseResetAfter(u8),
 }
 
 struct CountingEngineParameters {
@@ -147,7 +149,7 @@ impl BurstEngine<F, ()> for CountingEngine {
         // they like. A fate waits for an edit of the genome manager, or it would be used up by one of those first
         let is_genome_edit = matches!(
             edit,
-            ConnectomeEditEnum::CheckAxonBundleRemoval(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_)
+            ConnectomeEditEnum::CheckAxonBundleRemoval(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_) | ConnectomeEditEnum::AreaReset(_)
         );
         if self.pending_fate.is_none() {
             self.pending_fate = self.parameters.fates.try_recv().ok();
@@ -156,6 +158,13 @@ impl BurstEngine<F, ()> for CountingEngine {
             (Some(Fate::Corrupt), _) if is_genome_edit => {
                 self.pending_fate = None;
                 return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
+            }
+            (Some(Fate::RefuseResetAfter(left)), ConnectomeEditEnum::AreaReset(reset)) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::InvalidCorticalAreaIndex(reset.area));
+                }
+                self.pending_fate = Some(Fate::RefuseResetAfter(left - 1));
             }
             (Some(Fate::RefuseRemoval), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaRemove(step))) => {
                 self.pending_fate = None;
@@ -1374,6 +1383,57 @@ fn a_lost_reply_damages_the_connectome() {
 }
 
 #[test]
+fn a_reset_that_fails_partway_leaves_the_brain_running() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.fates.send(Fate::RefuseResetAfter(1)).unwrap();
+    let failed = block_on_thread(brain.designer.reset_areas(&[ids.c, ids.d, ids.e]));
+    assert!(matches!(failed, Err(AreaResetError::Connectome(_))), "{failed:?}");
+    assert!(!brain.designer.is_engine_damaged());
+    assert!(brain.is_bursting());
+    // More areas than are sent ahead of their answers, the same area each time, as it is reset every time
+    let many = [ids.c; 30];
+    let counts = block_on_thread(brain.designer.reset_areas(&many)).unwrap();
+    assert_eq!(counts, [counts[0]; 30]);
+    // A failure in a later batch is heard of too, and no answer is left behind for the next call
+    brain.fates.send(Fate::RefuseResetAfter(20)).unwrap();
+    assert!(block_on_thread(brain.designer.reset_areas(&many)).is_err());
+    assert!(!brain.designer.is_engine_damaged());
+    assert!(brain.is_bursting());
+    assert_eq!(block_on_thread(brain.designer.reset_areas(&many)).unwrap(), counts);
+    brain.stop();
+}
+
+#[test]
+fn a_reset_leaves_a_paused_brain_paused_and_a_damaged_one_refuses_it() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    block_on_thread(brain.designer.hold_connectome()).unwrap();
+    block_on_thread(brain.designer.reset_areas(&[ids.c])).unwrap();
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Paused));
+    block_on_thread(brain.designer.resume_connectome()).unwrap();
+    brain.fates.send(Fate::Corrupt).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c])), Err(AreaResetError::Connectome(_))));
+    assert!(brain.designer.is_engine_damaged());
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c])), Err(AreaResetError::EngineDamaged)));
+    brain.stop();
+}
+
+#[test]
+fn a_reset_that_damages_the_connectome_among_others_sent_ahead_leaves_the_brain_paused() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.fates.send(Fate::Corrupt).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c, ids.d, ids.e])), Err(AreaResetError::Connectome(_))));
+    assert!(brain.designer.is_engine_damaged());
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Paused));
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c])), Err(AreaResetError::EngineDamaged)));
+    brain.stop();
+}
+
+#[test]
 fn an_edit_resumes_only_what_it_paused() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
@@ -2404,6 +2464,18 @@ fn a_learned_mapping_is_stopped_and_reset_by_its_ends_and_keeps_its_links() {
     assert_eq!(u64::from(brain.learned_report(ids.memory, ids.b).unwrap().links), links);
     let into_b = block_on_thread(brain.designer.reset_incoming_weights(&[ids.b])).unwrap()[0];
     assert!(into_b.mappings >= 1 && into_b.synapses >= links);
+    brain.stop();
+}
+
+#[test]
+fn a_reset_forgets_in_a_memory_area_and_keeps_the_weights_of_the_others() {
+    let (genome, ids) = learned_genome(None, None);
+    let mut brain = TestBrain::new(genome);
+    assert!(brain.wait_for_links(ids.memory, ids.b, 1), "no link in 20 seconds");
+    let counts = block_on_thread(brain.designer.reset_areas(&[ids.b, ids.memory])).unwrap();
+    assert_eq!(counts[0], 6, "the neurons of B");
+    assert!(counts[1] >= 1, "the memories: {counts:?}");
+    assert!(!brain.designer.is_engine_damaged());
     brain.stop();
 }
 

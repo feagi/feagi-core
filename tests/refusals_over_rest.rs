@@ -306,6 +306,8 @@ fn every_refusal() -> Vec<Refused> {
     add("t21", "cortical_area::CreateVoxelNeuronsFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT21(Err(cortical_area::CreateVoxelNeuronsFeagiRequestMessageError::NotImplemented)));
     add("t22", "cortical_area::EditResetFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::CorticalAreaNotFound)));
     add("t22", "cortical_area::EditResetFeagiRequestMessageError::EmptyAreaList", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::EmptyAreaList)));
+    add("t22", "cortical_area::EditResetFeagiRequestMessageError::ConnectomeEditFailed", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::ConnectomeEditFailed)));
+    add("t22", "cortical_area::EditResetFeagiRequestMessageError::EngineDamaged", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::EngineDamaged)));
     add("t22", "cortical_area::EditResetFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::NotImplemented)));
     add("t23", "cortical_area::EditLearningFrozenFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT23(Err(cortical_area::EditLearningFrozenFeagiRequestMessageError::CorticalAreaNotFound)));
     add("t23", "cortical_area::EditLearningFrozenFeagiRequestMessageError::NotAMemoryArea", RefusalsResponses::ReadT23(Err(cortical_area::EditLearningFrozenFeagiRequestMessageError::NotAMemoryArea)));
