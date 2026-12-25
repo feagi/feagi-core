@@ -129,7 +129,7 @@ pub mod io_units {
 /// Converts genomes of the old FEAGI
 #[cfg(feature = "legacy-genomes")]
 pub mod migrator {
-    pub use feagi_migrator::{migrate_genome, MigrateError, MigrationReport};
+    pub use feagi_migrator::{migrate_genome, MigrateError, MigrationReport, SkipReason};
 }
 
 /// An agent: the program of a body, connected to a brain
