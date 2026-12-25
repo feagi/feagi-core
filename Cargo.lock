@@ -1128,6 +1128,7 @@ dependencies = [
  "feagi-io-units",
  "feagi-migrator",
  "feagi-pns",
+ "flate2",
  "heapless 0.9.3",
  "postcard",
  "serde",
