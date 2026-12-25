@@ -1,7 +1,7 @@
 //! The agent's loop without `std` and without a heap. It never waits and reads no clock: it gets the brain frames and
 //! the time, and says what happened. Time is counted from a start that the caller picks
 
-use crate::frames::{is_newer, max_data_age_ms, read_brain_frame, AreaSet, BrainState, FrameAreas, FrameError};
+use crate::frames::{is_newer, max_data_age_ms, read_brain_frame, AreaSet, BrainState, FrameAreas, FrameError, SensorNote};
 use crate::motion::Motion;
 use crate::motor_gate::{MotorGate, Slot};
 use core::time::Duration;
@@ -219,7 +219,6 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         link.brain_time_ms = header.time_ms;
         link.last_read = now;
         link.burst_period_us = header.microseconds_between_bursts;
-        let was_busy = link.was_busy;
         // A burst is shown by its motor values, or by a number not heard before
         let is_burst = header.has_motor_values || link.last_burst.is_some_and(|last| last != header.burst);
         // A frame of a standing or busy brain repeats the number. One of a person's pause says that the brain is there
@@ -232,11 +231,10 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 // A cut towards the brain shows only here, so never longer than the silence rule
                 let age = Duration::from_millis(u64::from(max_data_age_ms(header.microseconds_between_bursts)));
                 let limit = age.min(silence_of(header.microseconds_between_bursts));
-                if let Some(used) = header.newest_sensor_frame.filter(|_| header.has_motor_values) {
-                    motion.used(used, limit, now);
-                }
-                if was_busy {
-                    motion.resumed(limit, now);
+                match header.sensor_note {
+                    SensorNote::Used(used) if header.has_motor_values => motion.used(used, limit, now),
+                    SensorNote::Received(received) => motion.received(received, limit, Some(header.burst), now),
+                    SensorNote::Used(_) | SensorNote::Nothing => {}
                 }
             }
         }
@@ -262,6 +260,11 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                     error == FrameError::TooOld && link.answered_up_to.is_none_or(|answered| is_newer(sequence, answered))
                 });
                 link.resend_due |= refused_old;
+                if header.refused.is_some_and(|(sequence, error)| {
+                    error == FrameError::TooOld && matches!(header.sensor_note, SensorNote::Received(noted) if !is_newer(noted, sequence))
+                }) {
+                    motion.refused_old();
+                }
                 link.told = Told::Running;
                 // Areas that didn't fire are not in a frame
                 let death_number = link.death_number;
@@ -269,7 +272,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 let areas = if motion.may_move(now) { areas } else { areas.without(link.movable) };
                 let report = BurstReport {
                     burst: header.burst,
-                    newest_sensor_frame: header.newest_sensor_frame,
+                    newest_sensor_frame: header.sensor_note.used(),
                     refused: header.refused,
                     is_dead,
                     burst_period_us: header.microseconds_between_bursts,
@@ -282,7 +285,11 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             // Nothing to say: the brain goes on by itself, and is silent if it doesn't
             BrainState::Busy => {
                 link.was_busy = true;
-                motion.paused_by_itself(now);
+                if let SensorNote::Received(received) = header.sensor_note {
+                    let limit = max_data_age_ms(header.microseconds_between_bursts);
+                    let limit = Duration::from_millis(u64::from(limit)).min(silence_of(header.microseconds_between_bursts));
+                    motion.received(received, limit, None, now);
+                }
                 None
             }
             BrainState::Paused | BrainState::Unknown => {
@@ -353,7 +360,7 @@ fn silence_of(microseconds_between_bursts: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frames::{BrainHeader, FrameWriter};
+    use crate::frames::{BrainHeader, FrameWriter, SensorNote};
 
     const START: Duration = Duration::from_secs(10);
 
@@ -362,7 +369,7 @@ mod tests {
             state,
             session: 7,
             burst: 1,
-            newest_sensor_frame: None,
+            sensor_note: SensorNote::Nothing,
             refused: None,
             microseconds_between_bursts: 10_000,
             has_motor_values: true,
@@ -410,7 +417,7 @@ mod tests {
                     state: BrainState::Running,
                     session: 7,
                     burst,
-                    newest_sensor_frame: Some(burst),
+                    sensor_note: SensorNote::Used(burst),
                     refused: None,
                     microseconds_between_bursts: period.as_micros() as u32,
                     has_motor_values,
@@ -455,7 +462,7 @@ mod tests {
                 state: BrainState::Running,
                 session: 7,
                 burst,
-                newest_sensor_frame: Some(1),
+                sensor_note: SensorNote::Used(1),
                 refused: None,
                 microseconds_between_bursts: 10_000,
                 has_motor_values: true,
@@ -487,7 +494,7 @@ mod tests {
             state: BrainState::Running,
             session: 7,
             burst: 1,
-            newest_sensor_frame: None,
+            sensor_note: SensorNote::Nothing,
             refused: None,
             microseconds_between_bursts: 10_000,
             has_motor_values: false,
@@ -508,7 +515,7 @@ mod tests {
             state: BrainState::Running,
             session: 7,
             burst: 1,
-            newest_sensor_frame: None,
+            sensor_note: SensorNote::Nothing,
             refused: Some((3, FrameError::TooOld)),
             microseconds_between_bursts: 10_000,
             has_motor_values: true,

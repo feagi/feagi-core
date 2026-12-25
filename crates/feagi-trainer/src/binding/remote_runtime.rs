@@ -671,7 +671,7 @@ mod tests {
     use std::num::NonZeroU16;
 
     use feagi_io_units::{SensorUnit, Unit, Voxel};
-    use feagi_agent_loop::frames::{BrainHeader, BrainState};
+    use feagi_agent_loop::frames::{BrainHeader, BrainState, SensorNote};
 
     use super::*;
 
@@ -823,7 +823,7 @@ mod tests {
             state: BrainState::Running,
             session: 1,
             burst: 1,
-            newest_sensor_frame: Some(newest),
+            sensor_note: SensorNote::Used(newest),
             refused: None,
             microseconds_between_bursts: 1_000,
             has_motor_values: true,

@@ -3,7 +3,15 @@
 
 use super::area_locks::Brain;
 use super::genome::connected_genome;
+use super::slow_genome_manager::Stand;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use super::*;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
+use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
+use feagi_genome::genome_worker::genome_server::unit_areas::{FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestionKind};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -245,4 +253,115 @@ fn a_slow_brain_moves_a_body_and_is_missed_after_three_bursts() {
         agent.disconnect();
         brain.stop();
     }
+}
+
+/// Plays the burst loop: bursts, takes input, and pauses for as long as told, saying so as the burst loop does
+fn burst_until_done(stand: &mut Stand, period: Duration, pauses: &mpsc::Receiver<Duration>, is_done: impl Fn() -> bool) {
+    let (mut burst, mut newest_input, mut pause_until, mut report_at) = (0, 0, None, Instant::now());
+    let mut next_burst = Instant::now();
+    while !is_done() {
+        if let Ok(length) = pauses.try_recv() {
+            pause_until = Some(Instant::now() + length);
+            report_at = Instant::now() + Duration::from_millis(100);
+        }
+        let is_paused = pause_until.is_some_and(|until| Instant::now() < until);
+        while let Ok(input) = stand.burst_loop.input.try_recv_ref() {
+            // Thrown away while paused
+            if !is_paused {
+                newest_input = input.number;
+            }
+        }
+        if !is_paused && pause_until.take().is_some() {
+            next_burst = Instant::now();
+        }
+        let due = if is_paused { report_at } else { next_burst };
+        if Instant::now() >= due {
+            if is_paused {
+                report_at += Duration::from_millis(100);
+            } else {
+                next_burst += period;
+                burst += 1;
+            }
+            if let Ok(mut output) = stand.burst_loop.output.try_send_ref() {
+                output.state = if is_paused { BurstLoopState::Paused } else { BurstLoopState::Running };
+                output.burst = burst;
+                output.newest_input = newest_input;
+                output.time_between_bursts = period;
+            }
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The brain's side of a registration of [`body`]: its areas, one after the other in the engine
+fn answer_registration(stand: &Stand, rate: f64) {
+    let number = stand.next_of_kind(UnitAreasQuestionKind::Find);
+    let requests = body();
+    let asked = requests.iter().enumerate().flat_map(|(unit, request)| request.clone().check().expect("a unit").areas(0).map(move |area| (unit, area)));
+    let areas = asked
+        .enumerate()
+        .map(|(index, (unit, area))| FoundUnitArea {
+            unit: unit as u8,
+            unit_area: area.unit_area(),
+            size: area.size(),
+            engine_index: EngineCorticalIndex::new(index as u32),
+            layout: NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(
+                DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([area.size()[0] as usize, area.size()[1] as usize, area.size()[2] as usize, 1]),
+            ),
+        })
+        .collect();
+    let answer = UnitAreasAnswer {
+        number,
+        kind: UnitAreasAnswerKind::Find,
+        areas,
+        stimulated_areas: Vec::new(),
+        death_signal: None,
+        bursts_per_second: rate,
+        refused: None,
+        size_conflicts: Vec::new(),
+        created: Vec::new(),
+        stimuli: Stimuli::default(),
+    };
+    FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().expect("room");
+}
+
+/// FEAGI throws input away while it pauses, so the agent must not take a cut towards it for the pause
+#[test]
+fn a_cut_towards_the_brain_just_before_a_pause_of_its_own_stops_a_body_in_time() {
+    let runs = std::env::var("FEAGI_FREEZE_RUNS").ok().and_then(|runs| runs.parse().ok()).unwrap_or(1_u32);
+    let mut late = Vec::new();
+    for rate in [6.0, 10.0, 30.0, 100.0] {
+        let period = Duration::from_secs_f64(1.0 / rate);
+        let pause = Duration::from_millis(220);
+        let mut longest = Duration::ZERO;
+        for run_number in 0..runs {
+            let wait = Duration::from_millis(600) + period.mul_f64(f64::from(run_number) / f64::from(runs));
+            let mut stand = Stand::start(4);
+            let (address, cut_to_brain, _cut_from_brain) = cable(stand.address);
+            let (pauses, told) = mpsc::channel();
+            let body = thread::spawn(move || {
+                let mut agent = body_agent(address);
+                move_steadily(&mut agent, wait);
+                // Without a cut the body moves on through the pause
+                pauses.send(pause).expect("a burst loop");
+                assert_eq!(run(&mut agent, STEADY), None, "stopped in a pause at {rate} Hz");
+                let after = stops_after(&mut agent, wait, || {
+                    cut_to_brain.send(()).expect("a cable");
+                    pauses.send(pause).expect("a burst loop");
+                });
+                agent.disconnect();
+                after
+            });
+            // The agent's thread makes the network connection that the question comes from
+            answer_registration(&stand, rate);
+            burst_until_done(&mut stand, period, &told, || body.is_finished());
+            longest = longest.max(body.join().expect("the body"));
+            stand.stop();
+        }
+        println!("cut before a pause at {rate} Hz: longest of {runs}: {} ms", longest.as_millis());
+        if longest > Duration::from_millis(500) {
+            late.push((rate, longest));
+        }
+    }
+    assert!(late.is_empty(), "{late:?}");
 }

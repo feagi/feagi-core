@@ -2,7 +2,7 @@
 //! Silence after a burst with no new frame replaces no answer; the sample counts as interrupted.
 
 use feagi_agent_loop::frames::is_newer;
-use feagi_agent_loop::frames::{BrainHeader, BrainState, FrameError};
+use feagi_agent_loop::frames::{BrainHeader, SensorNote, BrainState, FrameError};
 
 use crate::binding::voxel_frame::VoxelFrame;
 use crate::error::TrainerError;
@@ -75,12 +75,18 @@ impl MotorWatch {
     }
 
     fn note_input(&mut self, header: &BrainHeader) {
-        if self.newest_used != header.newest_sensor_frame {
+        // Frames that only say what arrived, during the brain's own pause, say nothing of what was used
+        let used = match header.sensor_note {
+            SensorNote::Used(used) => Some(used),
+            SensorNote::Nothing => None,
+            SensorNote::Received(_) => self.newest_used,
+        };
+        if self.newest_used != used {
             let is_same_sample = self.counts_from.is_some_and(|first| self.has_used(first));
             if is_same_sample && header.burst.wrapping_sub(self.newest_used_since) > BURSTS_OF_A_FRAME {
                 self.was_interrupted = true;
             }
-            self.newest_used = header.newest_sensor_frame;
+            self.newest_used = used;
             // If brain frames got lost, one of those bursts may have been the first to use it
             self.newest_used_since = self.newest_burst.wrapping_add(1);
         }
@@ -147,7 +153,7 @@ mod tests {
             state: BrainState::Running,
             session: 1,
             burst,
-            newest_sensor_frame,
+            sensor_note: newest_sensor_frame.map_or(SensorNote::Nothing, SensorNote::Used),
             refused: None,
             microseconds_between_bursts: 1_000,
             has_motor_values: true,

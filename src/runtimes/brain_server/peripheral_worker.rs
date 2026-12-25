@@ -970,12 +970,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             let has_motor_values = self.stale_bursts == 0 && state != BrainState::Busy;
             self.stale_bursts = self.stale_bursts.saturating_sub(1);
             for agent in self.agents.agents_mut() {
+                if state == BrainState::Busy {
+                    agent.paused_by_itself();
+                }
                 // Only bursts are skipped. That the brain paused is always said
                 if state == BrainState::Running {
                     let gate = self.motor_gates.iter_mut().find(|gate| gate.session == agent.session());
                     if gate.is_some_and(|gate| !gate.is_due(output.time_between_bursts)) {
                         // The agent still hears that a burst ran
                         send_short_frame(&self.sender, self.node_id, agent, state, output.burst, output.time_between_bursts, now_ms);
+                        agent.burst_ran();
                         continue;
                     }
                 }
@@ -983,7 +987,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     state,
                     session: agent.session().get(),
                     burst: output.burst,
-                    newest_sensor_frame: agent.newest_used(),
+                    sensor_note: agent.sensor_note(),
                     refused: agent.take_refused(now_ms),
                     microseconds_between_bursts: output.time_between_bursts.as_micros().try_into().unwrap_or(u32::MAX),
                     has_motor_values,
@@ -993,6 +997,9 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output);
                 // Only fails once the network worker stopped
                 let _ = self.sender.send(&motor_key(self.node_id, agent.node_id()), frame.to_vec());
+                if state == BrainState::Running {
+                    agent.burst_ran();
+                }
             }
         }
         busy
@@ -1016,7 +1023,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             state,
             session: agent.session().get(),
             burst: 0,
-            newest_sensor_frame: agent.newest_used(),
+            sensor_note: agent.sensor_note(),
             refused: None,
             microseconds_between_bursts: 0,
             has_motor_values: false,
@@ -1042,7 +1049,7 @@ fn send_short_frame<Link>(
         state,
         session: agent.session().get(),
         burst,
-        newest_sensor_frame: agent.newest_used(),
+        sensor_note: agent.sensor_note(),
         refused: agent.report_too_old(now_ms),
         microseconds_between_bursts: time_between_bursts.as_micros().try_into().unwrap_or(u32::MAX),
         has_motor_values: false,

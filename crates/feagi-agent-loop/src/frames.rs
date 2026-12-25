@@ -63,6 +63,8 @@ pub fn is_newer(number: u32, than: u32) -> bool {
 const FLAG_MOTOR_VALUES: u8 = 1;
 const FLAG_USED: u8 = 2;
 const FLAG_REFUSED: u8 = 4;
+/// The sensor frame field holds what arrived, not what was used
+const FLAG_RECEIVED: u8 = 8;
 
 const KIND_SENSOR: u8 = 0xA1;
 const KIND_BRAIN: u8 = 0xB1;
@@ -182,14 +184,32 @@ pub struct SensorHeader {
     pub echo_ms: u32,
 }
 
+/// What a brain frame says of the agent's sensor frames
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensorNote {
+    Nothing,
+    /// The newest one that was used in this burst or before
+    Used(u32),
+    /// The newest one that arrived. Only during the brain's own pause and just after it, when nothing is used
+    Received(u32),
+}
+
+impl SensorNote {
+    pub const fn used(self) -> Option<u32> {
+        match self {
+            Self::Used(sequence) => Some(sequence),
+            Self::Nothing | Self::Received(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrainHeader {
     pub state: BrainState,
     pub session: u32,
     /// Only tells bursts apart. Wraps around
     pub burst: u32,
-    /// The newest sensor frame that was used in this burst or before, if any was
-    pub newest_sensor_frame: Option<u32>,
+    pub sensor_note: SensorNote,
     /// The last sensor frame that was refused since the last brain frame
     pub refused: Option<(u32, FrameError)>,
     pub microseconds_between_bursts: u32,
@@ -252,9 +272,12 @@ impl<'a> FrameWriter<'a> {
 
     pub fn new_brain(buffer: &'a mut [u8], header: BrainHeader) -> Result<Self, BufferFull> {
         let mut flags = if header.has_motor_values { FLAG_MOTOR_VALUES } else { 0 };
-        if header.newest_sensor_frame.is_some() {
-            flags |= FLAG_USED;
-        }
+        let (note_flag, noted) = match header.sensor_note {
+            SensorNote::Nothing => (0, 0),
+            SensorNote::Used(sequence) => (FLAG_USED, sequence),
+            SensorNote::Received(sequence) => (FLAG_RECEIVED, sequence),
+        };
+        flags |= note_flag;
         if header.refused.is_some() {
             flags |= FLAG_REFUSED;
         }
@@ -265,7 +288,7 @@ impl<'a> FrameWriter<'a> {
         for number in [
             header.session,
             header.burst,
-            header.newest_sensor_frame.unwrap_or_default(),
+            noted,
             refused_sequence,
             header.microseconds_between_bursts,
         ] {
@@ -434,7 +457,12 @@ pub fn read_brain_frame(bytes: &[u8]) -> Result<(BrainHeader, FrameAreas<'_>), F
         state: BrainState::from_byte(header[2]),
         session: u32_at(header, 4),
         burst: u32_at(header, 8),
-        newest_sensor_frame: (header[26] & FLAG_USED != 0).then(|| u32_at(header, 12)),
+        sensor_note: match header[26] & (FLAG_USED | FLAG_RECEIVED) {
+            0 => SensorNote::Nothing,
+            FLAG_USED => SensorNote::Used(u32_at(header, 12)),
+            FLAG_RECEIVED => SensorNote::Received(u32_at(header, 12)),
+            _ => return Err(FrameError::WrongKind),
+        },
         refused: (header[26] & FLAG_REFUSED != 0).then(|| (u32_at(header, 16), FrameError::from_code(header[3]))),
         microseconds_between_bursts: u32_at(header, 20),
         has_motor_values: header[26] & FLAG_MOTOR_VALUES != 0,
