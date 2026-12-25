@@ -9,9 +9,9 @@ impl LegacyImport {
     pub(in super::super) fn take_known_sizes(&mut self, known: &[AgentUnit]) {
         let coding = |unit: &CorticalUnitSpawnRequest| (unit.unit(), unit.group(), unit.frames(), unit.placement());
         for read in &mut self.units {
-            let before = known.iter().find(|known| coding(&known.request) == coding(&read.request));
-            if let Some(sized) = before.and_then(|before| sized_as_before(read.request, before.request, &read.default_sides)) {
-                read.request = sized;
+            let before = known.iter().find(|known| coding(&known.request) == coding(&read.unit.request));
+            if let Some(sized) = before.and_then(|before| sized_as_before(read.unit.request, before.request, &read.default_sides)) {
+                read.unit.request = sized;
             }
         }
     }
