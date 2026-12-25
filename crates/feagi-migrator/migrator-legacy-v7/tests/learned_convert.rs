@@ -10,6 +10,7 @@ use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use migrator_legacy_v7::constants::*;
 use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
 use migrator_legacy_v7::report::ChainSummary;
+use migrator_legacy_v7::skip_reason::SkipReason;
 use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
@@ -124,8 +125,8 @@ fn convert(to: u8, connections: Vec<Value>) -> Migrated {
     ))
 }
 
-fn reasons(migrated: &Migrated) -> Vec<Option<&str>> {
-    migrated.report.connections.iter().map(|entry| entry.skip_reason.as_deref()).collect()
+fn reasons(migrated: &Migrated) -> Vec<Option<SkipReason>> {
+    migrated.report.connections.iter().map(|entry| entry.skip_reason).collect()
 }
 
 fn lite(migrated: &Migrated) -> &feagi_genome::data::genomes::storage::GenomeStorageLite<Fiq> {
@@ -223,63 +224,63 @@ fn a_learned_connection_between_two_memory_areas_and_from_a_memory_area_onto_its
 
 #[test]
 fn every_skip_has_its_own_reason() {
-    let cases: Vec<(&str, Value, &str)> = vec![
+    let cases: Vec<(&str, Value, SkipReason)> = vec![
         (
             "no window",
             with(learned(), &[("plasticity_window", Value::Null)]),
-            SKIP_CONNECTION_LEARNED_NO_WINDOW,
+            SkipReason::ConnectionLearnedNoWindow,
         ),
         (
             "a window of 0",
             with(learned(), &[("plasticity_window", json!(0))]),
-            SKIP_CONNECTION_LEARNED_NO_WINDOW,
+            SkipReason::ConnectionLearnedNoWindow,
         ),
         (
             "no constant",
             with(learned(), &[("plasticity_constant", Value::Null)]),
-            SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
+            SkipReason::ConnectionLearnedNumbersRefused,
         ),
         (
             "an unknown mode",
             with(learned(), &[("plasticity_mode", json!("hebb"))]),
-            SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
+            SkipReason::ConnectionLearnedNumbersRefused,
         ),
         (
             "a multiplier past 127",
             with(learned(), &[("ltp_multiplier", json!(200))]),
-            SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
+            SkipReason::ConnectionLearnedNumbersRefused,
         ),
         (
             "an eta of 0",
             with(learned(), &[("plasticity_eta", json!(0.0))]),
-            SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
+            SkipReason::ConnectionLearnedNumbersRefused,
         ),
         (
             "a window the rule can't hold",
             with(learned(), &[("plasticity_window", json!(40_000))]),
-            SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
+            SkipReason::ConnectionLearnedNumbersRefused,
         ),
         (
             "a decay without rstdp",
             with(learned(), &[("eligibility_decay_bursts", json!(5))]),
-            SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
+            SkipReason::ConnectionLearnedNumbersRefused,
         ),
         (
             "a reward source",
             with(learned(), &[("reward_source_area", json!("x"))]),
-            SKIP_CONNECTION_PLASTIC_SOURCE_AREA,
+            SkipReason::ConnectionPlasticSourceArea,
         ),
         (
             "a classifier reward",
             with(learned(), &[("classifier_instance_reward", json!("x"))]),
-            SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD,
+            SkipReason::ConnectionPlasticClassifierReward,
         ),
         (
             "a delay of 0",
             with(learned(), &[("synaptic_delay_bursts", json!(0))]),
-            SKIP_CONNECTION_DELAY_ZERO,
+            SkipReason::ConnectionDelayZero,
         ),
-        ("the list form", json!(["associative_memory", 1, 2]), SKIP_CONNECTION_LEGACY_FORM),
+        ("the list form", json!(["associative_memory", 1, 2]), SkipReason::ConnectionLegacyForm),
     ];
     for (what, connection, reason) in &cases {
         let migrated = convert(ORDINARY, vec![connection.clone()]);
@@ -288,7 +289,7 @@ fn every_skip_has_its_own_reason() {
         assert!(lite(&migrated).get_learned_mappings().is_empty(), "{what}");
     }
     // Every reason of these is a different one
-    let mut distinct: Vec<&str> = cases.iter().map(|(_, _, reason)| *reason).collect();
+    let mut distinct: Vec<SkipReason> = cases.iter().map(|(_, _, reason)| *reason).collect();
     distinct.sort();
     distinct.dedup();
     assert_eq!(distinct.len(), 6);
@@ -304,15 +305,15 @@ fn a_source_that_is_not_a_working_memory_area_and_a_skipped_area_at_either_end_a
     assert_eq!(
         reasons(&migrated),
         [
-            Some(SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY),
-            Some(SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY)
+            Some(SkipReason::ConnectionLearnedSourceNotMemory),
+            Some(SkipReason::ConnectionLearnedSourceNotMemory)
         ]
     );
     // A memory id without its switch is an ordinary area for the old core
     let mut unflagged = area("M");
     unflagged["cortical_mapping_dst"][id_of(ORDINARY)] = json!([learned()]);
     let migrated = convert_genome(&genome_of(Vec::new(), vec![(MEMORY, unflagged)]));
-    assert_eq!(reasons(&migrated), [Some(SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY)]);
+    assert_eq!(reasons(&migrated), [Some(SkipReason::ConnectionLearnedSourceNotMemory)]);
     // A memory area the new core can't hold, at the source and at the destination
     let mut skipped = memory_area("M");
     skipped["mp_change_mode"] = json!("differential");
@@ -320,9 +321,9 @@ fn a_source_that_is_not_a_working_memory_area_and_a_skipped_area_at_either_end_a
         vec![(MEMORY, ORDINARY, learned())],
         vec![(MEMORY, with(skipped.clone(), &[]))],
     ));
-    assert_eq!(reasons(&migrated), [Some(SKIP_CONNECTION_SOURCE)]);
+    assert_eq!(reasons(&migrated), [Some(SkipReason::ConnectionSource)]);
     let migrated = convert_genome(&genome_of(vec![(OTHER_MEMORY, MEMORY, learned())], vec![(MEMORY, skipped)]));
-    assert_eq!(reasons(&migrated), [Some(SKIP_CONNECTION_DESTINATION)]);
+    assert_eq!(reasons(&migrated), [Some(SkipReason::ConnectionDestination)]);
     assert_eq!(migrated.report.counts.learned_mappings, 0);
 }
 
@@ -340,14 +341,20 @@ fn two_rules_for_a_pair_make_one_mapping_if_their_settings_are_the_same_and_none
     let migrated = convert(ORDINARY, vec![learned(), with(learned(), &[("ltp_multiplier", json!(4))])]);
     assert_eq!(
         reasons(&migrated),
-        [Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS), Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS)]
+        [
+            Some(SkipReason::ConnectionLearnedPairDiffers),
+            Some(SkipReason::ConnectionLearnedPairDiffers)
+        ]
     );
     assert_eq!(migrated.report.counts.learned_mappings, 0);
     // Another delay is another setting
     let migrated = convert(ORDINARY, vec![learned(), with(learned(), &[("synaptic_delay_bursts", json!(2))])]);
     assert_eq!(
         reasons(&migrated),
-        [Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS), Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS)]
+        [
+            Some(SkipReason::ConnectionLearnedPairDiffers),
+            Some(SkipReason::ConnectionLearnedPairDiffers)
+        ]
     );
 
     // A rule that is skipped for itself leaves the settings of the pair open: the readable ones of the pair are skipped too,
@@ -357,16 +364,19 @@ fn two_rules_for_a_pair_make_one_mapping_if_their_settings_are_the_same_and_none
     assert_eq!(
         reasons(&migrated),
         [
-            Some(SKIP_CONNECTION_LEARNED_NO_WINDOW),
-            Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS),
-            Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS)
+            Some(SkipReason::ConnectionLearnedNoWindow),
+            Some(SkipReason::ConnectionLearnedPairDiffers),
+            Some(SkipReason::ConnectionLearnedPairDiffers)
         ]
     );
     assert_eq!(migrated.report.counts.learned_mappings, 0);
     let migrated = convert(ORDINARY, vec![learned(), refused()]);
     assert_eq!(
         reasons(&migrated),
-        [Some(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS), Some(SKIP_CONNECTION_LEARNED_NO_WINDOW)]
+        [
+            Some(SkipReason::ConnectionLearnedPairDiffers),
+            Some(SkipReason::ConnectionLearnedNoWindow)
+        ]
     );
     assert_eq!(migrated.report.counts.learned_mappings, 0);
     // Another pair is judged by itself

@@ -26,6 +26,7 @@ mod ports;
 pub mod regions;
 pub mod report;
 pub mod rules;
+pub mod skip_reason;
 
 use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify, is_unflagged_memory_id, old_id_bytes};
 use crate::io_layout::{FoundLayout, find_layout};
@@ -38,12 +39,13 @@ use crate::input::{AreaV7, ConnectionV7, GenomeV7, Lenient, ModulatorsV7, Morpho
 use crate::modulators::{DriverArea, ModulatorPlan, PlannedDriver, PlannedModulator, plan_modulators};
 use crate::keys::KeyLedger;
 use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
-use crate::report::{AreaEntry, ChainSummary, ConnectionEntry, Counts, IdList, MigrationReport, ModulatorEntry};
+use crate::report::{AreaEntry, ChainSummary, ClassifierEntry, ConnectionEntry, Counts, IdList, MigrationReport, ModulatorEntry};
 use crate::built::built_connections;
 use crate::learned::{LearnedSettings, LearnedVerdict, judge_learned_pair};
 use crate::ports::convert_ports;
 use crate::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, properties_of};
-use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
+use crate::skip_reason::SkipReason;
+use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, read_delay, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
@@ -116,7 +118,7 @@ struct AreaRow<'a> {
     old_id: &'a str,
     raw: &'a AreaV7,
     kind: AreaKind,
-    built: Result<BuiltArea, &'static str>,
+    built: Result<BuiltArea, SkipReason>,
     new_id: Option<CorticalIdentifier>,
 }
 
@@ -151,7 +153,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     // Rows for every old area, in the order of the old ids
     let old_ids: Vec<&str> = genome.blueprint.keys().map(String::as_str).collect();
     let new_bytes = ids::assign_area_ids(&old_ids, ID_LABEL_AREA, &[NEW_POWER_ID_BYTES]);
-    let mut built_areas: BTreeMap<&str, Result<BuiltArea, &'static str>> = genome
+    let mut built_areas: BTreeMap<&str, Result<BuiltArea, SkipReason>> = genome
         .blueprint
         .iter()
         .map(|(old_id, raw)| (old_id.as_str(), build_area(old_id, raw, classify(old_id, raw), io_layout)))
@@ -166,7 +168,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         let Some(mut built) = built_areas.remove(old_id.as_str()) else { continue };
         // The driver a modulator made for itself is there only with its modulator
         if built.as_ref().is_ok_and(|area| area.own_driver.is_some()) && !modulator_plan.by_own_driver.contains_key(old_id) {
-            built = Err(SKIP_AREA_MODULATOR_UNUSED);
+            built = Err(SkipReason::AreaModulatorUnused);
         }
         let new_id = match (&built, new_bytes.get(old_id.as_str())) {
             (Ok(area), Some(_)) if area.is_power => Some(CorticalIdentifier::try_new_id_from_bytes::<CSTFoundationPower>(NEW_POWER_ID_BYTES)?),
@@ -255,7 +257,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     // The areas
     let mut converted_areas = Vec::new();
     let mut area_entries = Vec::new();
-    let mut skipped_by_reason: BTreeMap<String, u64> = BTreeMap::new();
+    let mut skipped_by_reason: BTreeMap<SkipReason, u64> = BTreeMap::new();
     let mut counts = Counts::default();
     let mut extra_ids: BTreeMap<String, String> = BTreeMap::new();
     // The list of each area, set once every modulator is there
@@ -366,13 +368,13 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                 });
             }
             Err(reason) => {
-                *skipped_by_reason.entry((*reason).to_string()).or_insert(0) += 1;
+                *skipped_by_reason.entry(*reason).or_insert(0) += 1;
                 area_entries.push(AreaEntry {
                     old_id: row.old_id.to_string(),
                     name,
                     kind: row.kind.label().to_string(),
                     converted: false,
-                    skip_reason: Some((*reason).to_string()),
+                    skip_reason: Some(*reason),
                     new_id: None,
                     notes: entry_notes,
                 });
@@ -512,16 +514,15 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                     pairs: None,
                     notes: Vec::new(),
                 };
-                let is_learning = matches!(connection, ConnectionV7::Rule(rule) if rule.plasticity_flag == Some(true)) || connection.rule_name() == Some(ASSOCIATIVE_RULE);
-                let memory_attempt = if is_learning && reward_drivers.contains(destination_old.as_str()) {
-                    Some(Attempt::Skipped(SKIP_CONNECTION_LEARNING_INTO_REWARD))
+                let memory_attempt = if is_learning(connection) && reward_drivers.contains(destination_old.as_str()) {
+                    Some(Attempt::Skipped(SkipReason::ConnectionLearningIntoReward))
                 } else if connection.rule_name() == Some(ASSOCIATIVE_RULE) {
                     if let ConnectionV7::Rule(rule) = connection {
                         entry.notes.extend(modulator_plan.list(rule.modulators.as_ref(), Some(ModulatorTarget::Mapping)).notes);
                     }
                     Some(learned_connection(&mut builder, &mut ledger, &by_old_id, source, destination_old, connection, learned_verdicts.get(&position), &mut entry)?)
                 } else {
-                    memory_connection(&memory_plan, &inputs, &mut seen_pairs, &mut ledger, &by_old_id, source, destination_old, connection, &mut entry)
+                    memory_connection(&effective.morphologies, &memory_plan, &inputs, &mut seen_pairs, &mut ledger, &by_old_id, source, destination_old, connection, &mut entry)
                 };
                 let attempt = match memory_attempt {
                     Some(attempt) => attempt,
@@ -551,8 +552,8 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                         counts.connections_converted += 1;
                     }
                     Attempt::Skipped(reason) => {
-                        *skipped_by_reason.entry(reason.to_string()).or_insert(0) += 1;
-                        entry.skip_reason = Some(reason.to_string());
+                        *skipped_by_reason.entry(reason).or_insert(0) += 1;
+                        entry.skip_reason = Some(reason);
                     }
                 }
                 connection_entries.push(entry);
@@ -610,8 +611,10 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
     let modulator_entries = modulator_entries(genome, &modulator_plan, &built_genome);
     counts.modulators_total = modulator_entries.len() as u32;
     counts.modulators_converted = (modulator_entries.iter().filter(|entry| entry.converted).count()) as u32;
-    for reason in modulator_entries.iter().filter_map(|entry| entry.skip_reason.as_ref()) {
-        *skipped_by_reason.entry(reason.clone()).or_insert(0) += 1;
+    let classifier_entries = classifier_entries(genome);
+    let reasons = modulator_entries.iter().filter_map(|entry| entry.skip_reason);
+    for reason in reasons.chain(classifier_entries.iter().map(|entry| entry.skip_reason)) {
+        *skipped_by_reason.entry(reason).or_insert(0) += 1;
     }
     let digest = digest_of(&converted_areas, &converted_connections, &memory_inputs, &built_genome, &plan, needs_added_region)?;
     let (ignored_keys, unaccounted_keys) = ledger.finish();
@@ -626,6 +629,7 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
         areas: area_entries,
         connections: connection_entries,
         modulators: modulator_entries,
+        classifiers: classifier_entries,
         regions: region_entries,
         dropped_ports,
         rules,
@@ -653,7 +657,7 @@ enum Attempt {
     Converted(ConvertedConnection),
     /// A connection that became (part of) a memory input or the link to a twin: no mapping entry
     ConvertedMemory,
-    Skipped(&'static str),
+    Skipped(SkipReason),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -677,26 +681,26 @@ fn convert_connection(
         entry.morphology_id = rule.morphology_id.clone();
     }
     let (Ok(source_area), Some(source_id)) = (&source.built, source.new_id) else {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_SOURCE));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionSource));
     };
     let destination = by_old_id.get(destination_old);
     let (Some(Ok(destination_area)), Some(destination_id)) = (
         destination.map(|row| &row.built).map(|built| built.as_ref()),
         destination.and_then(|row| row.new_id),
     ) else {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_DESTINATION));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionDestination));
     };
     if destination_area.neurons_per_voxel > 1 {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_DENSITY));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionDensity));
     }
     let ConnectionV7::Rule(rule) = connection else {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_LEGACY_FORM));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionLegacyForm));
     };
     let Some(morphology_id) = rule.morphology_id.as_deref() else {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_NO_MORPHOLOGY));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionNoMorphology));
     };
     let Some(morphology) = morphologies.get(morphology_id) else {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_UNKNOWN_MORPHOLOGY));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionUnknownMorphology));
     };
     let settings = match check_connection(rule) {
         Ok(settings) => settings,
@@ -705,7 +709,7 @@ fn convert_connection(
     let listed = modulator_plan.list(rule.modulators.as_ref(), Some(ModulatorTarget::Mapping));
     if listed.misses_one {
         entry.notes = listed.notes;
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_MODULATORS));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionModulators));
     }
     // What a connection that learns becomes is worked out before anything is made for it, so that a skip leaves nothing behind
     let learning = if settings.is_plastic {
@@ -814,6 +818,7 @@ struct InputOutcome {
 /// A connection the old core reads as a memory rule or that touches a memory area, else None.
 #[allow(clippy::too_many_arguments)]
 fn memory_connection(
+    morphologies: &BTreeMap<String, MorphologyV7>,
     plan: &MemoryPlan,
     inputs: &BTreeMap<(String, String), InputOutcome>,
     seen_pairs: &mut BTreeSet<(String, String)>,
@@ -835,27 +840,30 @@ fn memory_connection(
         ledger.note_all(SCOPE_CONNECTION, &rule.other);
         entry.morphology_id = rule.morphology_id.clone();
     }
-    if !destination_is_memory && feeding && !source_is_memory {
-        return Some(Attempt::Skipped(SKIP_CONNECTION_FEEDING_ORDINARY));
-    }
-    let destination = destination?;
     if source.built.is_err() {
-        return Some(Attempt::Skipped(SKIP_CONNECTION_SOURCE));
+        return Some(Attempt::Skipped(SkipReason::ConnectionSource));
     }
-    if destination.built.is_err() {
-        return Some(Attempt::Skipped(SKIP_CONNECTION_DESTINATION));
+    let Some(destination) = destination.filter(|row| row.built.is_ok()) else {
+        return Some(Attempt::Skipped(SkipReason::ConnectionDestination));
+    };
+    if !destination_is_memory && !source_is_memory {
+        return Some(Attempt::Skipped(if is_feeding_without_effect(morphologies, source, destination, connection) {
+            SkipReason::ConnectionFeedingWithoutEffect
+        } else {
+            SkipReason::ConnectionFeedingOrdinary
+        }));
     }
-    let other = SKIP_CONNECTION_MEMORY_OTHER;
+    let other = SkipReason::ConnectionMemoryOther;
     let pair = (source.old_id.to_string(), destination_old.to_string());
     if destination_is_memory {
         if !feeding {
             return Some(Attempt::Skipped(other));
         }
         if source.built.as_ref().is_ok_and(|area| area.is_power) {
-            return Some(Attempt::Skipped(SKIP_CONNECTION_MEMORY_SOURCE_POWER));
+            return Some(Attempt::Skipped(SkipReason::ConnectionMemorySourcePower));
         }
         let Some(outcome) = inputs.get(&pair).filter(|outcome| outcome.accepted) else {
-            return Some(Attempt::Skipped(SKIP_CONNECTION_INPUT_REFUSED));
+            return Some(Attempt::Skipped(SkipReason::ConnectionInputRefused));
         };
         if connection.rule_name().is_some() && matches!(connection, ConnectionV7::List(_)) {
             entry.notes.push(NOTE_FEEDING_LIST_FORM.to_string());
@@ -881,23 +889,23 @@ fn memory_connection(
     }
     // From a memory area to an ordinary one: only the link to a twin of one of its inputs
     if !source_is_memory || !is_rule_of(connection, &REPLAY_RULES) {
-        return Some(Attempt::Skipped(if feeding { SKIP_CONNECTION_FEEDING_ORDINARY } else { other }));
+        return Some(Attempt::Skipped(if feeding { SkipReason::ConnectionFeedingFromMemory } else { other }));
     }
     let Some(twin_source) = plan.twin_links.get(&(source.old_id.to_string(), destination_old.to_string())) else {
-        // Not a twin of any input. A feeding rule into an ordinary area does nothing in the old core
+        // Not a twin of any input
         return Some(Attempt::Skipped(if plan.classifier_memories.contains(source.old_id) {
-            SKIP_CONNECTION_REPLAY_CLASSIFIER
+            SkipReason::ConnectionReplayClassifier
         } else if feeding {
-            SKIP_CONNECTION_FEEDING_ORDINARY
+            SkipReason::ConnectionFeedingFromMemory
         } else {
-            SKIP_CONNECTION_NOT_A_TWIN
+            SkipReason::ConnectionNotATwin
         }));
     };
     let linked = inputs
         .get(&(twin_source.clone(), source.old_id.to_string()))
         .is_some_and(|outcome| outcome.twin.as_deref() == Some(destination_old));
     if !linked {
-        return Some(Attempt::Skipped(SKIP_CONNECTION_TWIN_REFUSED));
+        return Some(Attempt::Skipped(SkipReason::ConnectionTwinRefused));
     }
     entry.notes.push(NOTE_TWIN_OF_INPUT.to_string());
     entry.converted = true;
@@ -922,17 +930,17 @@ fn learned_connection(
         entry.morphology_id = rule.morphology_id.clone();
     }
     let (Ok(_), Some(source_id)) = (&source.built, source.new_id) else {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_SOURCE));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionSource));
     };
     let destination = by_old_id.get(destination_old);
     let (Some(Ok(_)), Some(destination_id)) = (destination.map(|row| &row.built).map(|built| built.as_ref()), destination.and_then(|row| row.new_id)) else {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_DESTINATION));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionDestination));
     };
     if source.kind != AreaKind::Memory {
-        return Ok(Attempt::Skipped(SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY));
+        return Ok(Attempt::Skipped(SkipReason::ConnectionLearnedSourceNotMemory));
     }
     match verdict {
-        Some(LearnedVerdict::Skip(reason)) => Ok(Attempt::Skipped(reason)),
+        Some(LearnedVerdict::Skip(reason)) => Ok(Attempt::Skipped(*reason)),
         Some(LearnedVerdict::SameAsEarlier) => {
             entry.notes.push(NOTE_SECOND_LEARNED_RULE.to_string());
             entry.converted = true;
@@ -1201,6 +1209,41 @@ fn users_of_modulators(genome: &GenomeStorageLite<Fiq>) -> impl Iterator<Item = 
     areas.chain(mappings).chain(learned).filter(|(_, list)| !list.is_empty())
 }
 
+/// If the old core did nothing at all with a feeding rule whose ends aren't of the memory kind. In doubt it says no
+fn is_feeding_without_effect(
+    morphologies: &BTreeMap<String, MorphologyV7>,
+    source: &AreaRow<'_>,
+    destination: &AreaRow<'_>,
+    connection: &ConnectionV7,
+) -> bool {
+    let ConnectionV7::Rule(rule) = connection else { return false };
+    // A genome may define the rule as another type, which then makes synapses
+    let definition = rule.morphology_id.as_ref().and_then(|name| morphologies.get(name));
+    let makes_no_synapses = definition.is_none_or(|definition| definition.kind_and_inferred().is_some_and(|(kind, _)| kind == OLD_TYPE_FUNCTIONS));
+    // The old core gives any area memory by its switch, whatever its id says, and makes a twin for a destination by its id
+    let is_switched_on = |area: &AreaRow<'_>| area.raw.is_mem_type == Some(true);
+    let is_memory = is_switched_on(source) || is_switched_on(destination) || is_unflagged_memory_id(destination.old_id, destination.raw);
+    // A delay of 0 is an error there, and the rules after it in the same connection are then left out
+    makes_no_synapses && !is_memory && !is_learning(connection) && read_delay(rule).is_ok()
+}
+
+/// Whether the old core sets up learning for the connection
+fn is_learning(connection: &ConnectionV7) -> bool {
+    matches!(connection, ConnectionV7::Rule(rule) if rule.plasticity_flag == Some(true)) || connection.rule_name() == Some(ASSOCIATIVE_RULE)
+}
+
+/// Every classifier of the old genome
+fn classifier_entries(genome: &GenomeV7) -> Vec<ClassifierEntry> {
+    let classifiers = genome.classifiers.as_ref().and_then(Lenient::get).into_iter().flatten();
+    classifiers
+        .map(|(old_id, classifier)| ClassifierEntry {
+            old_id: old_id.clone(),
+            name: read_text(&classifier.name).map(str::to_string),
+            skip_reason: SkipReason::Classifier,
+        })
+        .collect()
+}
+
 /// What became of each modulator, by name
 fn modulator_entries(genome: &GenomeV7, plan: &ModulatorPlan, built: &GenomeStorageLite<Fiq>) -> Vec<ModulatorEntry> {
     let raw = genome.modulators.as_ref().and_then(Lenient::get);
@@ -1220,7 +1263,7 @@ fn modulator_entries(genome: &GenomeV7, plan: &ModulatorPlan, built: &GenomeStor
             notes: Vec::new(),
         };
         match planned {
-            PlannedModulator::LeftOut { reason, .. } => entry.skip_reason = Some(reason.to_string()),
+            PlannedModulator::LeftOut { reason, .. } => entry.skip_reason = Some(*reason),
             PlannedModulator::Carried(carried) => {
                 entry.converted = true;
                 entry.new_id = Some(carried.id.to_string());

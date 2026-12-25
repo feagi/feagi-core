@@ -276,20 +276,6 @@ pub const OLD_MAX_SEED: u64 = (1 << 53) - 1;
 
 //region Skip reasons (areas)
 
-pub const SKIP_AREA_IO_UNIT: &str = "the id names no sensor or motor unit of the new core";
-pub const SKIP_AREA_IO_CODING: &str = "the id has a coding the new core does not know";
-pub const SKIP_AREA_IO_AREA_NUMBER: &str = "the id names an area that its unit does not have";
-pub const SKIP_AREA_MODULATOR_UNUSED: &str = "the driver area of a modulator, and no modulator that is carried names it";
-pub const SKIP_AREA_MODULATOR_SIZE: &str = "the driver area of a modulator is not 1x1x1 with one neuron";
-pub const SKIP_AREA_CORE: &str = "the id is of a core area that neither core knows";
-pub const SKIP_AREA_UNKNOWN_KIND: &str = "the id does not start with a known area kind";
-pub const SKIP_AREA_BAD_ID: &str = "the id is not 8 bytes of base64";
-pub const SKIP_AREA_NO_SIZE: &str = "block_boundaries is missing or not 3 positive whole numbers";
-pub const SKIP_AREA_TOO_BIG: &str = "the size does not fit the index size of the new core";
-pub const SKIP_AREA_DENSITY: &str = "per_voxel_neuron_cnt is not a positive whole number";
-pub const SKIP_AREA_SETTING: &str = "a setting is not a finite number in range";
-pub const SKIP_POWER_SIZE: &str = "Power is not 1x1x1 with one neuron";
-pub const SKIP_SIGNAL_SIZE: &str = "a core area (Death, Fatigue, Pain, Pleasure, Fear, Hope) is not 1x1x1 with one neuron";
 
 //endregion
 
@@ -335,24 +321,6 @@ pub const KIND_MEMORY_TWIN: &str = "memory twin";
 /// Label of the hash of the old id the converter gives a twin it makes
 pub const TWIN_OLD_ID_SUFFIX: &str = "memory_twin";
 
-pub const SKIP_AREA_MEMORY_CHANGE_MODE: &str = "the memory area encodes changes of potential (mp_change_mode), which the new core does not do";
-pub const SKIP_AREA_MEMORY_MP_LEARNING: &str = "the memory area stores potentials with its replay (mp_learning_enabled), which the new core does not do";
-pub const SKIP_AREA_MEMORY_REPLAY_TRIGGER: &str = "the memory area replays on other fires than any fire (replay_trigger), which the new core does not do";
-pub const SKIP_AREA_MEMORY_DRIVEN_PSP: &str = "the memory area sends the potential of its neurons (mp_driven_psp), which the replay would need and the new core does not keep";
-pub const SKIP_AREA_MEMORY_WINDOW_ACTIVITY: &str = "the memory area wants more than 1 fired voxel in a window (min_window_activity), which the new core does not check";
-pub const SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY: &str = "a learned connection (associative_memory) leaves a memory area in the old core, and this source is not a memory area that is switched on";
-pub const SKIP_CONNECTION_LEARNED_NO_WINDOW: &str = "the learned connection names no plasticity window, or one of 0 bursts, so the old core leaves it out";
-pub const SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED: &str =
-    "a number of the learned connection is one the old core or the new learning rule refuses (a missing constant or multiplier, an unknown mode, a multiplier outside -128 to 127, an eta or maximum weight that is not above 0, an option that does not fit the mode, a window above 32767 bursts)";
-pub const SKIP_CONNECTION_LEARNED_PAIR_DIFFERS: &str =
-    "the learned connections between these two areas have different settings, and the old core uses the last one's for the pair";
-pub const SKIP_CONNECTION_MEMORY_OTHER: &str = "the old core connects a memory area only by feeding rules, replay to its twins and learned connections; this connection does nothing there either";
-pub const SKIP_CONNECTION_FEEDING_ORDINARY: &str = "a feeding rule into an area that is not a memory area makes no synapses and no input in the old core either";
-pub const SKIP_CONNECTION_MEMORY_SOURCE_POWER: &str = "the old core makes a twin of Power, which the new core cannot (a twin must be an ordinary area)";
-pub const SKIP_CONNECTION_INPUT_REFUSED: &str = "the genome refuses this memory input";
-pub const SKIP_CONNECTION_TWIN_REFUSED: &str = "the genome refuses this twin, so the input has none";
-pub const SKIP_CONNECTION_NOT_A_TWIN: &str = "the area is not the twin of an input of this memory area";
-pub const SKIP_CONNECTION_REPLAY_CLASSIFIER: &str = "the memory area belongs to a classifier that does not name this area as its twin";
 
 pub const NOTE_MEMORY_NOT_FLAGGED: &str = "the id says memory but the area is not switched on as memory (is_mem_type), and the old core runs it as an ordinary area";
 pub const NOTE_MEMORY_CAPTURE: &str = "capture_max_bursts only limits recordings of the old core, and is not carried";
@@ -371,60 +339,11 @@ pub const NOTE_TWIN_OLD_ID: &str = "the old id of a twin made here is made up: <
 
 //region Skip reasons (connections)
 
-pub const SKIP_CONNECTION_SOURCE: &str = "the source area is not converted";
-pub const SKIP_CONNECTION_DESTINATION: &str = "the destination area is not converted";
-pub const SKIP_CONNECTION_DENSITY: &str = "the destination has several neurons per voxel, which the new core wires differently";
-pub const SKIP_CONNECTION_DELAY_ZERO: &str = "a delay of 0 bursts is refused by the old core, so it wires no synapse";
-pub const SKIP_CONNECTION_MODULATORS: &str = "the connection lists a modulator that is not carried, so it would work differently";
-pub const SKIP_CONNECTION_LEARNING_INTO_REWARD: &str =
-    "the connection learns and ends at the area that gives the reward of a connection that learns, which the old core refuses";
-pub const SKIP_CONNECTION_ATTRACTIVITY: &str = "attractivity below 100 wires a random part, which the new core does not do";
-pub const SKIP_CONNECTION_ATTRACTIVITY_WRAPS: &str = "attractivity above 255 does not fit the old core's one byte, so it wires a random part or none";
-pub const SKIP_CONNECTION_LEGACY_FORM: &str = "the connection is in the old list form";
-pub const SKIP_CONNECTION_NO_MORPHOLOGY: &str = "the connection names no morphology";
-pub const SKIP_CONNECTION_UNKNOWN_MORPHOLOGY: &str = "the morphology is not in the genome";
-pub const SKIP_CONNECTION_MULTIPLIER: &str = "the multiplier is not a finite number";
-pub const SKIP_CONNECTION_FUNCTION: &str = "this function morphology has no equal in the new core yet";
-pub const SKIP_CONNECTION_TILE_AS_FUNCTION: &str = "the old core wires tile only as a composite; as a function it makes no synapses";
-pub const SKIP_CONNECTION_COMPOSITE: &str = "the old core wires no composite other than tile";
-pub const SKIP_CONNECTION_PATTERN: &str = "the pattern has no pairs";
-pub const SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO: &str =
-    "a relative range ends below 0, which the old core turns into a range of billions and the new rule into none";
-pub const SKIP_CONNECTION_PATTERN_TOO_LARGE: &str = "a pattern number is too large for the new core, or the old core's own arithmetic overflows on it";
-pub const SKIP_CONNECTION_PATTERN_UNREADABLE: &str = "the pattern has a part the old core does not read either";
-pub const SKIP_CONNECTION_PATTERN_NEGATIVE: &str = "the pattern has a negative position";
-pub const SKIP_CONNECTION_VECTOR_EMPTY: &str = "the morphology has no vectors";
-pub const SKIP_CONNECTION_VECTOR_BAD: &str = "a vector is too long for the new core";
-pub const SKIP_CONNECTION_TYPE: &str = "the morphology type is not known";
-pub const SKIP_CONNECTION_LIST_TOO_LONG: &str = "the old core rounds differently for these sizes, and there are too many pairs to list them";
-pub const SKIP_CONNECTION_TOO_MANY_SYNAPSES: &str = "the connection has more synapses than the index size allows";
-pub const SKIP_CONNECTION_PLASTIC_NO_WINDOW: &str = "the connection learns but names no plasticity window, or one of 0 bursts, so the old core leaves it out";
-pub const SKIP_CONNECTION_PLASTIC_SOURCE_AREA: &str =
-    "the connection still names a reward or punishment source area, which the old core turns into modulators when it upgrades a file";
-pub const SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD: &str = "the connection takes the reward of a classifier instance, and classifiers are not in the new core yet";
-pub const SKIP_CONNECTION_PLASTIC_NUMBER_MISSING: &str = "the connection learns but a number the old core needs (constant, LTP or LTD multiplier) is missing or not a number, so the old core refuses it";
-pub const SKIP_CONNECTION_PLASTIC_MODE_UNKNOWN: &str = "the plasticity mode is not off, stdp or rstdp, so the old core refuses it";
-pub const SKIP_CONNECTION_PLASTIC_VALUE_REFUSED: &str =
-    "a plasticity value is one the old core refuses (a multiplier outside -128 to 127, an eta or maximum weight that is not above 0, an option that is not decrement or ignore)";
-pub const SKIP_CONNECTION_PLASTIC_DECAY_TOO_LONG: &str = "eligibility_decay_bursts is more than 32 bits hold";
-pub const SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE: &str =
-    "an eligibility decay is set without rstdp, or a maximum weight or eta is set with the mode off, which the old core refuses";
-pub const SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES: &str =
-    "the new core's learning rule does not take these numbers (a window above 32767 bursts, or a limit or rate its weights cannot hold)";
-pub const SKIP_CONNECTION_PLASTIC_PAIR_MIXED: &str =
-    "another connection between the same two areas learns and this pair also holds one that does not, and the old core makes all of the pair learn";
-pub const SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS: &str =
-    "the connections between these two areas learn with different settings, and the old core uses the last one's for all of them";
 
 //endregion
 
 //region Skip reasons (modulators)
 
-pub const SKIP_MODULATOR_KIND: &str = "the kind is not one the old core knows";
-pub const SKIP_MODULATOR_WAITS: &str = "memory capture and memory forget are not in the new core yet";
-pub const SKIP_MODULATOR_SETTINGS: &str = "a setting is missing or one the old core refuses";
-pub const SKIP_MODULATOR_DRIVER_LIMIT: &str = "its driver area has a fire limit but no spike train, so the limit is no duration";
-pub const SKIP_MODULATOR_DRIVER_TAKEN: &str = "another modulator has the same driver area, which only one can have made";
 
 //endregion
 

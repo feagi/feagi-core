@@ -1,6 +1,7 @@
 //! Turns each old connection's morphology into one exactly equal new rule and mapping entry, or skips it with a reason.
 
 use crate::constants::*;
+use crate::skip_reason::SkipReason;
 use crate::error::MigrateError;
 use crate::ids::unique_id;
 use crate::input::{MorphologyV7, OldCoreNumber, RuleV7};
@@ -66,9 +67,9 @@ pub struct ConnectionSettings {
 
 /// The delay of a connection. The old core reads it as an unsigned whole number, and anything else, or a missing
 /// value, as the default. A delay above 255 does not fit its byte and is read as 1 as well
-pub fn read_delay(rule: &RuleV7) -> Result<SynapticDelay, &'static str> {
+pub fn read_delay(rule: &RuleV7) -> Result<SynapticDelay, SkipReason> {
     match rule.synaptic_delay_bursts.and_then(OldCoreNumber::whole) {
-        Some(0) => Err(SKIP_CONNECTION_DELAY_ZERO),
+        Some(0) => Err(SkipReason::ConnectionDelayZero),
         Some(delay) => Ok(u8::try_from(delay).ok().and_then(|delay| SynapticDelay::new(delay).ok()).unwrap_or_default()),
         None => Ok(SynapticDelay::SHORTEST),
     }
@@ -76,16 +77,16 @@ pub fn read_delay(rule: &RuleV7) -> Result<SynapticDelay, &'static str> {
 
 /// The checks that do not depend on the morphology: a connection that the new core would wire
 /// differently is skipped
-pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, &'static str> {
+pub fn check_connection(rule: &RuleV7) -> Result<ConnectionSettings, SkipReason> {
     let delay = read_delay(rule)?;
     // The old core keeps the whole number in one byte, cutting off the rest, and a synapse is wired
     // if a random number from 0 to 99 is below it
     if let Some(attractivity) = rule.synapse_attractivity.and_then(OldCoreNumber::whole).filter(|&value| (value as u8) < FULL_ATTRACTIVITY) {
-        return Err(if attractivity > u64::from(u8::MAX) { SKIP_CONNECTION_ATTRACTIVITY_WRAPS } else { SKIP_CONNECTION_ATTRACTIVITY });
+        return Err(if attractivity > u64::from(u8::MAX) { SkipReason::ConnectionAttractivityWraps } else { SkipReason::ConnectionAttractivity });
     }
     let multiplier = rule.post_synaptic_current_multiplier.unwrap_or(DEFAULT_MULTIPLIER) as f32;
     if !multiplier.is_finite() {
-        return Err(SKIP_CONNECTION_MULTIPLIER);
+        return Err(SkipReason::ConnectionMultiplier);
     }
     Ok(ConnectionSettings {
         multiplier,
@@ -242,14 +243,14 @@ pub struct Translation {
 }
 
 /// The exact equal of a morphology between two areas, or why none: dispatched by type, and by name for functions and composites.
-pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>, seed: Seed) -> Result<Translation, &'static str> {
-    let (kind, inferred) = morphology.kind_and_inferred().ok_or(SKIP_CONNECTION_TYPE)?;
+pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>, seed: Seed) -> Result<Translation, SkipReason> {
+    let (kind, inferred) = morphology.kind_and_inferred().ok_or(SkipReason::ConnectionType)?;
     let mut translation = match kind {
         OLD_TYPE_VECTORS => translate_vectors(morphology),
         OLD_TYPE_PATTERNS => translate_patterns(morphology, ends),
         OLD_TYPE_FUNCTIONS => translate_function(morphology_id, ends, seed),
         OLD_TYPE_COMPOSITE => translate_composite(morphology_id),
-        _ => Err(SKIP_CONNECTION_TYPE),
+        _ => Err(SkipReason::ConnectionType),
     }?;
     if inferred {
         translation.notes.push(NOTE_TYPE_INFERRED.to_string());
@@ -259,7 +260,7 @@ pub fn translate(morphology_id: &str, morphology: &MorphologyV7, ends: &Ends<'_>
 
 /// The functions with an equal in the new core. Any other name makes other wiring in the old core, or
 /// none. `tile` as a function is one of those: the old core wires it only as a composite
-fn translate_function(morphology_id: &str, ends: &Ends<'_>, seed: Seed) -> Result<Translation, &'static str> {
+fn translate_function(morphology_id: &str, ends: &Ends<'_>, seed: Seed) -> Result<Translation, SkipReason> {
     let form = match morphology_id {
         OLD_PROJECTOR => return translate_projector(BuiltInRule::Projector, [0, 1, 2], ends),
         OLD_TRANSPOSE_XY => return translate_projector(BuiltInRule::TransposeXY, [1, 0, 2], ends),
@@ -270,15 +271,15 @@ fn translate_function(morphology_id: &str, ends: &Ends<'_>, seed: Seed) -> Resul
         OLD_FIRST_TO_LAST => Form::BuiltIn(BuiltInRule::FirstToLast),
         OLD_SWEEPER => Form::BuiltIn(BuiltInRule::Sweeper),
         OLD_ROTATOR_Z => Form::BuiltIn(BuiltInRule::RotatorZ),
-        OLD_TILE => return Err(SKIP_CONNECTION_TILE_AS_FUNCTION),
-        _ => return Err(SKIP_CONNECTION_FUNCTION),
+        OLD_TILE => return Err(SkipReason::ConnectionTileAsFunction),
+        _ => return Err(SkipReason::ConnectionFunction),
     };
     Ok(Translation { form, notes: Vec::new() })
 }
 
 /// The built in projector or transpose, or the list of pairs for sizes where the old core connects others.
 /// `from_axis` is the source axis that each destination axis is scaled from
-fn translate_projector(rule: BuiltInRule, from_axis: [usize; 3], ends: &Ends<'_>) -> Result<Translation, &'static str> {
+fn translate_projector(rule: BuiltInRule, from_axis: [usize; 3], ends: &Ends<'_>) -> Result<Translation, SkipReason> {
     Ok(match old_projector::pairs_if_different(ends, from_axis)? {
         None => Translation {
             form: Form::BuiltIn(rule),
@@ -305,9 +306,9 @@ fn translate_randomizer(seed: Seed) -> Translation {
 }
 
 /// The old core wires one composite, `tile`, and ignores the stored seed, pattern and mapper of it
-fn translate_composite(morphology_id: &str) -> Result<Translation, &'static str> {
+fn translate_composite(morphology_id: &str) -> Result<Translation, SkipReason> {
     if morphology_id != OLD_TILE {
-        return Err(SKIP_CONNECTION_COMPOSITE);
+        return Err(SkipReason::ConnectionComposite);
     }
     Ok(Translation {
         form: Form::BuiltIn(BuiltInRule::Tile),
@@ -315,14 +316,14 @@ fn translate_composite(morphology_id: &str) -> Result<Translation, &'static str>
     })
 }
 
-fn translate_vectors(morphology: &MorphologyV7) -> Result<Translation, &'static str> {
+fn translate_vectors(morphology: &MorphologyV7) -> Result<Translation, SkipReason> {
     let listed = morphology.parameters.as_ref().and_then(|parameters| parameters.vectors.as_ref());
-    let listed = listed.filter(|vectors| !vectors.is_empty()).ok_or(SKIP_CONNECTION_VECTOR_EMPTY)?;
+    let listed = listed.filter(|vectors| !vectors.is_empty()).ok_or(SkipReason::ConnectionVectorEmpty)?;
     let mut distinct: Vec<[i64; 3]> = Vec::new();
     for vector in listed {
-        let vector = <[i64; 3]>::try_from(vector.as_slice()).map_err(|_| SKIP_CONNECTION_VECTOR_BAD)?;
+        let vector = <[i64; 3]>::try_from(vector.as_slice()).map_err(|_| SkipReason::ConnectionVectorBad)?;
         if vector.iter().any(|axis| axis.unsigned_abs() > u64::from(u32::MAX)) {
-            return Err(SKIP_CONNECTION_VECTOR_BAD);
+            return Err(SkipReason::ConnectionVectorBad);
         }
         // The old core keeps one synapse when several vectors give the same target
         if !distinct.contains(&vector) {
@@ -378,16 +379,16 @@ fn destination_axis(element: &PatternElementValue) -> DestinationAxis {
     }
 }
 
-fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Translation, &'static str> {
+fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Translation, SkipReason> {
     let written = morphology.parameters.as_ref().and_then(|parameters| parameters.patterns.as_ref());
-    let written = written.filter(|pairs| !pairs.is_empty()).ok_or(SKIP_CONNECTION_PATTERN)?;
+    let written = written.filter(|pairs| !pairs.is_empty()).ok_or(SkipReason::ConnectionPattern)?;
     // Every axis is read, so that the reason named is the same whatever the order of the pairs
     let mut errors: Vec<PatternTextElementError> = Vec::new();
     let mut pairs: Vec<ConnectivityRulePatternPair> = Vec::new();
     for (source, destination) in written {
         let (Ok(source), Ok(destination)) = (<&[PatternTextElement; 3]>::try_from(source.as_slice()), <&[PatternTextElement; 3]>::try_from(destination.as_slice()))
         else {
-            return Err(SKIP_CONNECTION_PATTERN_UNREADABLE);
+            return Err(SkipReason::ConnectionPatternUnreadable);
         };
         let mut read = |axes: &[PatternTextElement; 3]| {
             let mut out = [PatternElementValue::Wildcard; 3];
@@ -404,9 +405,9 @@ fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Tran
     }
     // The old core refuses a negative position, and with it the whole connection
     for (error, reason) in [
-        (PatternTextElementError::Unreadable, SKIP_CONNECTION_PATTERN_UNREADABLE),
-        (PatternTextElementError::Negative, SKIP_CONNECTION_PATTERN_NEGATIVE),
-        (PatternTextElementError::TooLarge, SKIP_CONNECTION_PATTERN_TOO_LARGE),
+        (PatternTextElementError::Unreadable, SkipReason::ConnectionPatternUnreadable),
+        (PatternTextElementError::Negative, SkipReason::ConnectionPatternNegative),
+        (PatternTextElementError::TooLarge, SkipReason::ConnectionPatternTooLarge),
     ] {
         if errors.contains(&error) {
             return Err(reason);
@@ -427,7 +428,7 @@ fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Tran
 }
 
 /// Skips pattern pairs where the old matcher differs (`07-pattern-rule-design.md` 8): negative range ends, largest ranges, `i32` overflow.
-fn check_same_as_old_core(pairs: &[ConnectivityRulePatternPair], ends: &Ends<'_>) -> Result<(), &'static str> {
+fn check_same_as_old_core(pairs: &[ConnectivityRulePatternPair], ends: &Ends<'_>) -> Result<(), SkipReason> {
     for pair in pairs {
         for (axis, element) in pair.destination.iter().enumerate() {
             // The old sum is the source position plus the offset, plus one for the end of a range
@@ -440,7 +441,7 @@ fn check_same_as_old_core(pairs: &[ConnectivityRulePatternPair], ends: &Ends<'_>
                 _ => false,
             };
             if too_large {
-                return Err(SKIP_CONNECTION_PATTERN_TOO_LARGE);
+                return Err(SkipReason::ConnectionPatternTooLarge);
             }
         }
         // Only source positions that take part can reach the end below 0, and the lowest one reaches it first
@@ -459,7 +460,7 @@ fn check_same_as_old_core(pairs: &[ConnectivityRulePatternPair], ends: &Ends<'_>
             if let PatternElementValue::SourceOffsetRange(_, last) = *element
                 && lowest[axis] + i64::from(last) + 1 < 0
             {
-                return Err(SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO);
+                return Err(SkipReason::ConnectionPatternRangeBelowZero);
             }
         }
     }
@@ -480,7 +481,7 @@ fn lowest_source_position(element: &PatternElementValue, size: u32) -> Option<i6
 }
 
 /// The simple rule one pair of patterns is the exact equal of (the table of the design)
-fn simple_form(source: &[PatternElementValue; 3], destination: &[PatternElementValue; 3]) -> Result<Option<Form>, &'static str> {
+fn simple_form(source: &[PatternElementValue; 3], destination: &[PatternElementValue; 3]) -> Result<Option<Form>, SkipReason> {
     let source_axes = source.each_ref().map(source_axis);
     let destination_axes = destination.each_ref().map(destination_axis);
     let source_any = source_axes.iter().all(|axis| *axis == SourceAxis::Any);
@@ -540,10 +541,10 @@ fn all_axes_indexed<A, T: Copy>(axes: &[A; 3], value: impl Fn(usize, &A) -> Opti
 }
 
 /// A voxel from three numbers that are not negative and fit the index size
-fn voxel_of(numbers: &[i64]) -> Result<[u32; 3], &'static str> {
+fn voxel_of(numbers: &[i64]) -> Result<[u32; 3], SkipReason> {
     let mut out = [0u32; 3];
     for (slot, number) in out.iter_mut().zip(numbers) {
-        *slot = u32::try_from(*number).map_err(|_| SKIP_CONNECTION_PATTERN_NEGATIVE)?;
+        *slot = u32::try_from(*number).map_err(|_| SkipReason::ConnectionPatternNegative)?;
     }
     Ok(out)
 }
@@ -617,11 +618,11 @@ pub fn spawn_mapper(
     spec: &RuleSpec,
     source: &NeuronLayoutVoxel<Fiq>,
     destination: &NeuronLayoutVoxel<Fiq>,
-) -> Result<ConnectivityRuleMapperEnum<Fiq>, &'static str> {
+) -> Result<ConnectivityRuleMapperEnum<Fiq>, SkipReason> {
     let (source, destination) = (source.clone(), destination.clone());
     let refused = |error: ConnectivityRuleMapperInitError| match error {
-        ConnectivityRuleMapperInitError::TooManySynapses | ConnectivityRuleMapperInitError::LengthAboveHash => SKIP_CONNECTION_TOO_MANY_SYNAPSES,
-        ConnectivityRuleMapperInitError::NegativePosition => SKIP_CONNECTION_PATTERN_NEGATIVE,
+        ConnectivityRuleMapperInitError::TooManySynapses | ConnectivityRuleMapperInitError::LengthAboveHash => SkipReason::ConnectionTooManySynapses,
+        ConnectivityRuleMapperInitError::NegativePosition => SkipReason::ConnectionPatternNegative,
     };
     Ok(match spec {
         RuleSpec::BuiltIn(rule) => rule.container().spawn_mapper(source, destination).map_err(refused)?,

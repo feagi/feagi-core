@@ -5,6 +5,7 @@ use crate::input::{ConnectionV7, RuleV7};
 use crate::modulators::ModulatorPlan;
 use crate::plastic::properties_of;
 use crate::rules::read_delay;
+use crate::skip_reason::SkipReason;
 use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
@@ -29,28 +30,28 @@ pub enum LearnedVerdict {
     Make(LearnedSettings),
     /// An earlier connection of the pair makes the mapping, with the same settings
     SameAsEarlier,
-    Skip(&'static str),
+    Skip(SkipReason),
 }
 
 /// The settings of one learned connection, as far as the connection alone says them
-fn settings_of(rule: &RuleV7, modulators: &ModulatorPlan) -> Result<LearnedSettings, &'static str> {
+fn settings_of(rule: &RuleV7, modulators: &ModulatorPlan) -> Result<LearnedSettings, SkipReason> {
     let delay = read_delay(rule)?;
     let listed = modulators.list(rule.modulators.as_ref(), Some(ModulatorTarget::Mapping));
     if listed.misses_one {
-        return Err(SKIP_CONNECTION_MODULATORS);
+        return Err(SkipReason::ConnectionModulators);
     }
     let multiplier = rule.post_synaptic_current_multiplier.unwrap_or(DEFAULT_MULTIPLIER) as f32;
     if !multiplier.is_finite() {
-        return Err(SKIP_CONNECTION_MULTIPLIER);
+        return Err(SkipReason::ConnectionMultiplier);
     }
     let mut properties = properties_of(rule, multiplier).map_err(|reason| match reason {
-        SKIP_CONNECTION_PLASTIC_NO_WINDOW => SKIP_CONNECTION_LEARNED_NO_WINDOW,
-        SKIP_CONNECTION_PLASTIC_SOURCE_AREA | SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD => reason,
-        _ => SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED,
+        SkipReason::ConnectionPlasticNoWindow => SkipReason::ConnectionLearnedNoWindow,
+        SkipReason::ConnectionPlasticSourceArea | SkipReason::ConnectionPlasticClassifierReward => reason,
+        _ => SkipReason::ConnectionLearnedNumbersRefused,
     })?;
     // The old connection it comes from was a memory connection
     properties.rule.is_associative = true;
-    plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(|_| SKIP_CONNECTION_LEARNED_NUMBERS_REFUSED)?;
+    plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(|_| SkipReason::ConnectionLearnedNumbersRefused)?;
     Ok(LearnedSettings {
         properties,
         delay,
@@ -69,7 +70,7 @@ pub fn judge_learned_pair(connections: &[ConnectionV7], modulators: &ModulatorPl
             continue;
         }
         let ConnectionV7::Rule(rule) = connection else {
-            verdicts.insert(position, LearnedVerdict::Skip(SKIP_CONNECTION_LEGACY_FORM));
+            verdicts.insert(position, LearnedVerdict::Skip(SkipReason::ConnectionLegacyForm));
             continue;
         };
         match settings_of(rule, modulators) {
@@ -85,7 +86,7 @@ pub fn judge_learned_pair(connections: &[ConnectionV7], modulators: &ModulatorPl
         let verdict = match (all_same, number) {
             (true, 0) => LearnedVerdict::Make(settings),
             (true, _) => LearnedVerdict::SameAsEarlier,
-            (false, _) => LearnedVerdict::Skip(SKIP_CONNECTION_LEARNED_PAIR_DIFFERS),
+            (false, _) => LearnedVerdict::Skip(SkipReason::ConnectionLearnedPairDiffers),
         };
         verdicts.insert(position, verdict);
     }

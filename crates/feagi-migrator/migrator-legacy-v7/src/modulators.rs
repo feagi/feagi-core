@@ -4,6 +4,7 @@ use crate::areas::OwnDriverTiming;
 use crate::constants::*;
 use crate::ids;
 use crate::input::{GenomeV7, Lenient, ListEntryV7, ModulatorV7, ModulatorsV7, read, read_text};
+use crate::skip_reason::SkipReason;
 use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTarget, ModulatorTiming};
 use feagi_genome::basis::modulator::ModulatorID;
@@ -40,7 +41,7 @@ pub struct CarriedModulator {
 pub enum PlannedModulator {
     Carried(CarriedModulator),
     LeftOut {
-        reason: &'static str,
+        reason: SkipReason,
         /// What its kind acts on, if the kind is known
         target: Option<ModulatorTarget>,
     },
@@ -64,7 +65,7 @@ pub struct ConvertedList {
 }
 
 /// The kinds by the names of the old core (`modulator.rs` of `feagi-structures`). None for the two that wait for memory features
-fn kind_of(name: &str) -> Result<Option<ModulatorKind>, &'static str> {
+fn kind_of(name: &str) -> Result<Option<ModulatorKind>, SkipReason> {
     Ok(Some(match name {
         "neuro.firing_threshold" => ModulatorKind::FiringThreshold,
         "neuro.leak" => ModulatorKind::Leak,
@@ -77,12 +78,12 @@ fn kind_of(name: &str) -> Result<Option<ModulatorKind>, &'static str> {
         "memory.formation" => ModulatorKind::MemoryFormation,
         "memory.freeze" => ModulatorKind::MemoryFreeze,
         "memory.capture" | "memory.forget" => return Ok(None),
-        _ => return Err(SKIP_MODULATOR_KIND),
+        _ => return Err(SkipReason::ModulatorKind),
     }))
 }
 
 /// How long the effect lasts and the pause after it, from the area the modulator made for itself
-fn timing_of(driver: OwnDriverTiming) -> Result<ModulatorTiming, &'static str> {
+fn timing_of(driver: OwnDriverTiming) -> Result<ModulatorTiming, SkipReason> {
     if !driver.has_spike_train {
         // It fires as it is stimulated, like an existing area, and rests after each fire. A limit would make it pause after a run of fires, which is no duration
         return match driver.fire_limit {
@@ -90,13 +91,13 @@ fn timing_of(driver: OwnDriverTiming) -> Result<ModulatorTiming, &'static str> {
                 duration_bursts: 1,
                 pause_bursts: driver.rest_bursts,
             }),
-            _ => Err(SKIP_MODULATOR_DRIVER_LIMIT),
+            _ => Err(SkipReason::ModulatorDriverLimit),
         };
     }
     let duration_bursts = u16::try_from(driver.fire_limit)
         .ok()
         .filter(|limit| *limit > 0)
-        .ok_or(SKIP_MODULATOR_SETTINGS)?;
+        .ok_or(SkipReason::ModulatorSettings)?;
     // After the last fire of a train the old driver was silent for at least one burst
     Ok(ModulatorTiming {
         duration_bursts,
@@ -104,15 +105,15 @@ fn timing_of(driver: OwnDriverTiming) -> Result<ModulatorTiming, &'static str> {
     })
 }
 
-fn settings_of(raw: &ModulatorV7, kind: ModulatorKind, timing: ModulatorTiming) -> Result<ModulatorSettings, &'static str> {
-    let percent = read(&raw.magnitude_percent).ok_or(SKIP_MODULATOR_SETTINGS)? as f32;
+fn settings_of(raw: &ModulatorV7, kind: ModulatorKind, timing: ModulatorTiming) -> Result<ModulatorSettings, SkipReason> {
+    let percent = read(&raw.magnitude_percent).ok_or(SkipReason::ModulatorSettings)? as f32;
     let strength = match read(&raw.graded) {
         Some(true) => ModulatorStrength::Graded {
-            full_scale: read(&raw.full_scale_potential).ok_or(SKIP_MODULATOR_SETTINGS)? as f32,
+            full_scale: read(&raw.full_scale_potential).ok_or(SkipReason::ModulatorSettings)? as f32,
         },
         _ => ModulatorStrength::Fixed,
     };
-    ModulatorSettings::new(kind, percent, strength, timing).map_err(|_| SKIP_MODULATOR_SETTINGS)
+    ModulatorSettings::new(kind, percent, strength, timing).map_err(|_| SkipReason::ModulatorSettings)
 }
 
 /// The modulators that a classifier takes its reward from
@@ -135,7 +136,7 @@ pub fn plan_modulators(genome: &GenomeV7, driver_area: impl Fn(&str) -> DriverAr
     let mut taken: BTreeSet<[u8; 8]> = BTreeSet::new();
     for (name, raw) in modulators {
         let id = ModulatorID::from_id_bytes(ids::unique_id::<8>(ID_LABEL_MODULATOR, &[name.as_bytes()], &mut taken));
-        let kind = match read_text(&raw.kind).ok_or(SKIP_MODULATOR_KIND).and_then(kind_of) {
+        let kind = match read_text(&raw.kind).ok_or(SkipReason::ModulatorKind).and_then(kind_of) {
             Ok(kind) => kind,
             Err(reason) => {
                 plan.modulators.insert(name.clone(), PlannedModulator::LeftOut { reason, target: None });
@@ -143,7 +144,7 @@ pub fn plan_modulators(genome: &GenomeV7, driver_area: impl Fn(&str) -> DriverAr
             }
         };
         let planned = match kind {
-            None => Err(SKIP_MODULATOR_WAITS),
+            None => Err(SkipReason::ModulatorWaits),
             Some(kind) => carry(raw, id, kind, &driver_area, &plan.by_own_driver),
         };
         let planned = match planned {
@@ -172,7 +173,7 @@ fn carry(
     kind: ModulatorKind,
     driver_area: &impl Fn(&str) -> DriverArea,
     taken_drivers: &BTreeMap<String, String>,
-) -> Result<CarriedModulator, &'static str> {
+) -> Result<CarriedModulator, SkipReason> {
     let said = [&raw.effect_duration_bursts, &raw.rest_bursts].map(read);
     let named = read_text(&raw.driver_cortical_id);
     let mut notes = Vec::new();
@@ -189,7 +190,7 @@ fn carry(
         }
         Some((old_id, DriverArea::Own(timing))) => {
             if taken_drivers.contains_key(old_id) {
-                return Err(SKIP_MODULATOR_DRIVER_TAKEN);
+                return Err(SkipReason::ModulatorDriverTaken);
             }
             let runs = timing_of(timing)?;
             if let Some(duration) = said[0].filter(|duration| *duration != u64::from(runs.duration_bursts)) {
