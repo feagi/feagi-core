@@ -39,6 +39,10 @@ impl UnitState {
                 motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
                 changed.fill(false);
             }
+            Self::Pictures { bytes, changed, .. } => {
+                bytes.fill(0);
+                changed.fill(false);
+            }
             Self::Servo {
                 states, fired, changed, ..
             } => {
@@ -98,6 +102,22 @@ impl UnitState {
                         .decode(area.voxels.iter(), &mut motor.values, changed)
                         .expect("the buffers were made for this layout");
                 }
+                for (flag, was) in changed.iter_mut().zip(before.into_iter().flatten()) {
+                    *flag |= was;
+                }
+            }
+            Self::Pictures {
+                areas,
+                layout,
+                bytes,
+                changed,
+            } => {
+                read_voxels(areas);
+                // A picture is only cleared before its new pixels while its flag is not set
+                let before = (!is_first).then(|| changed.clone());
+                changed.fill(false);
+                let voxels = areas.first().map_or(&[][..], |area| &area.voxels).iter();
+                layout.decode(voxels, bytes, changed).expect("the buffers were made for this layout");
                 for (flag, was) in changed.iter_mut().zip(before.into_iter().flatten()) {
                     *flag |= was;
                 }
@@ -162,6 +182,7 @@ impl FeagiAgent {
         match self.state.units.get(unit)? {
             UnitState::Percentages { motors, .. } => Some(ValueShape::of(&motors.get(area)?.layout)),
             UnitState::Grids { motors, .. } => Some(ValueShape::of_grid(&motors.get(area)?.layout)),
+            UnitState::Pictures { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::of_picture(layout)),
             UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
                 channels: layout.channels().get(),
             }),
@@ -178,6 +199,7 @@ impl FeagiAgent {
             UnitState::Sensor { areas, .. } => areas.len(),
             UnitState::Percentages { areas, .. }
             | UnitState::Grids { areas, .. }
+            | UnitState::Pictures { areas, .. }
             | UnitState::Servo { areas, .. }
             | UnitState::Pointer { areas, .. } => areas.len(),
         })
@@ -196,6 +218,15 @@ impl FeagiAgent {
         match self.open_unit(unit)? {
             UnitState::Percentages { motors, in_steps: false, .. } => Some(&motors.get(area)?.values),
             UnitState::Grids { motors, .. } => Some(&motors.get(area)?.values),
+            _ => None,
+        }
+    }
+
+    /// The pictures of all channels of a picture motor: one byte per colour, rows from the top, then columns, then
+    /// colours, one channel after the other. A channel keeps its picture until the brain gives it a new one
+    pub fn motor_picture(&self, unit: usize, area: usize) -> Option<&[u8]> {
+        match self.open_unit(unit)? {
+            UnitState::Pictures { areas, bytes, .. } if area < areas.len() => Some(bytes),
             _ => None,
         }
     }
@@ -274,6 +305,7 @@ impl FeagiAgent {
         match self.open_unit(unit)? {
             UnitState::Percentages { changed, .. }
             | UnitState::Grids { changed, .. }
+            | UnitState::Pictures { changed, .. }
             | UnitState::Servo { changed, .. }
             | UnitState::Pointer { changed, .. } => Some(changed),
             UnitState::Sensor { .. } => None,
@@ -356,7 +388,7 @@ impl AgentState {
                         }
                     }
                 }
-                UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => {}
+                UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Pictures { .. } => {}
             }
         }
     }
@@ -375,7 +407,10 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
         starts.push(match unit {
             UnitState::Servo { states, .. } => vec![add(states.len())],
             UnitState::Pointer { states, .. } => vec![add(states.len() * 3)],
-            UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => Vec::new(),
+            UnitState::Sensor { .. }
+            | UnitState::Percentages { .. }
+            | UnitState::Grids { .. }
+            | UnitState::Pictures { .. } => Vec::new(),
         });
     }
     (slots, starts)

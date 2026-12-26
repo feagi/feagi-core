@@ -649,6 +649,30 @@ mod tests {
         assert!((pushed(&mut agent, None, true) - 0.002).abs() < 1e-5);
     }
 
+    #[test]
+    fn a_picture_motor_gives_its_pixels_without_the_permission_and_keeps_them_while_silent() {
+        let picture = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SimpleVisionOutput))
+            .with_channel_size(0, [2, 1, 1])
+            .expect("an area");
+        let mut agent = Moving::with(&[picture], 100);
+        let time = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, time, &mut agent.state.motion);
+        agent.tick(&[(0, 1, 0)]);
+        agent.tick(&[]);
+        as_program(&mut agent, |program| {
+            assert!(!program.may_move());
+            assert_eq!(program.motor_picture(0, 0), Some(&[0, 1][..]));
+            assert_eq!(program.motor_picture(0, 1), None);
+            assert_eq!(program.changed_channels(0), Some(&[false][..]));
+        });
+    }
+
+    #[test]
+    fn a_picture_of_changes_is_not_taken() {
+        let changes = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SimpleVisionOutput)).with_frames(Frames::Incremental);
+        assert!(UnitState::new(0, &changes).is_err());
+    }
+
     /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
     #[test]
     fn a_servo_gives_nothing_without_a_command_since_motion_was_allowed() {

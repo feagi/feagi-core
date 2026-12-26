@@ -47,7 +47,7 @@ impl ValueShape {
         }
     }
 
-    fn of_picture(layout: &PictureLayout) -> Self {
+    pub(super) fn of_picture(layout: &PictureLayout) -> Self {
         let shape = layout.shape();
         Self::Picture {
             channels: layout.channels().get(),

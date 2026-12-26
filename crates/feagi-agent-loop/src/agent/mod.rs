@@ -24,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PointerLayout, PointerState, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PictureLayout, PointerLayout, PointerState, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -204,6 +204,13 @@ enum UnitState {
         changed: Vec<bool>,
         is_movable: bool,
     },
+    Pictures {
+        areas: Vec<MotorArea>,
+        layout: PictureLayout,
+        /// One byte per colour, channel after channel
+        bytes: Vec<u8>,
+        changed: Vec<bool>,
+    },
     Servo {
         areas: Vec<MotorArea>,
         layout: ServoLayout,
@@ -296,6 +303,19 @@ impl UnitState {
                     changed: vec![false; channels],
                 })
             }
+            // A picture of steps says how much to change pixels, which an agent can't read yet
+            (Unit::Motor(_), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Picture(_))) => {
+                let Some(AreaCoder::Picture(layout)) = coders.get(0).copied() else { return Err(not_supported) };
+                if checked.areas(0).any(|area| is_in_steps(area.unit_area().coding())) {
+                    return Err(not_supported);
+                }
+                Ok(Self::Pictures {
+                    areas: motor_areas(),
+                    layout,
+                    bytes: vec![0; layout.bytes_total().map_err(|_| not_supported)?],
+                    changed: vec![false; channels],
+                })
+            }
             (Unit::Motor(motor), UnitCoder::Areas(coders)) => {
                 let motors = coders
                     .iter()
@@ -342,7 +362,7 @@ impl UnitState {
     /// If it can move something, so that it needs the permission. Servos and pointers always do
     fn is_movable(&self) -> bool {
         match self {
-            Self::Sensor { .. } => false,
+            Self::Sensor { .. } | Self::Pictures { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
             Self::Servo { .. } | Self::Pointer { .. } => true,
         }
@@ -354,6 +374,7 @@ impl UnitState {
             Self::Sensor { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
             Self::Percentages { areas, .. }
             | Self::Grids { areas, .. }
+            | Self::Pictures { areas, .. }
             | Self::Servo { areas, .. }
             | Self::Pointer { areas, .. } => {
                 areas.get_mut(area).map(|area| &mut area.number)
