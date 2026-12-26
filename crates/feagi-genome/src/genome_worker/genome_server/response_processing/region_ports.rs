@@ -57,7 +57,7 @@ pub(super) fn ports_edit(
 }
 
 /// The ports of one region as a reply writes them, by area ID
-pub(super) fn encoding_entries(view: &RegionPortView) -> BTreeMap<String, PortEncodingEntry> {
+pub(crate) fn encoding_entries(view: &RegionPortView) -> BTreeMap<String, PortEncodingEntry> {
     view.signals
         .iter()
         .map(|(area, signal)| {

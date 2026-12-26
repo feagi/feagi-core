@@ -156,7 +156,7 @@ fn find_modulator<'a, FIQ: FeagiIndexQuantization>(graph: &'a GenomeDesigner<FIQ
         .map(|(id, modulator)| (*id, modulator))
 }
 
-fn modulator_info(modulator: &ModulatorContainer) -> ModulatorInfo {
+pub(crate) fn modulator_info(modulator: &ModulatorContainer) -> ModulatorInfo {
     let settings = modulator.get_settings();
     let full_scale_potential = match settings.strength() {
         ModulatorStrength::Fixed => None,

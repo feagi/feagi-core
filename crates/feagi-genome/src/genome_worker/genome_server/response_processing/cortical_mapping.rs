@@ -509,7 +509,7 @@ pub(super) fn shortest_decimal(number: f32) -> f64 {
 }
 
 /// A rule that learns nothing
-pub(super) fn fixed_rule(morphology_id: String, multiplier: f32, delay: SynapticDelay) -> MappingRule {
+pub(crate) fn fixed_rule(morphology_id: String, multiplier: f32, delay: SynapticDelay) -> MappingRule {
     MappingRule {
         morphology_id,
         morphology_scalar: [1, 1, 1],
@@ -533,7 +533,7 @@ pub(super) fn fixed_rule(morphology_id: String, multiplier: f32, delay: Synaptic
 }
 
 /// A rule that learns, or has learning switched off
-pub(super) fn plastic_rule(morphology_id: String, properties: &SMV2VPlasticDataAxonBundleProperties, delay: SynapticDelay) -> MappingRule {
+pub(crate) fn plastic_rule(morphology_id: String, properties: &SMV2VPlasticDataAxonBundleProperties, delay: SynapticDelay) -> MappingRule {
     let rule = &properties.rule;
     MappingRule {
         plasticity_flag: properties.mode != PlasticityMode::Off,
@@ -583,6 +583,6 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
 }
 
 /// The rule with the names of its modulators. Without any it says nothing about them
-pub(super) fn with_modulators(rule: MappingRule, modulators: Vec<String>) -> MappingRule {
+pub(crate) fn with_modulators(rule: MappingRule, modulators: Vec<String>) -> MappingRule {
     MappingRule { modulators: (!modulators.is_empty()).then_some(modulators), ..rule }
 }

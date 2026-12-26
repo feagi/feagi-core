@@ -420,7 +420,7 @@ fn built_in_rules() -> Vec<(ConnectivityRuleIdentifier, ConnectivityRuleMappingC
 }
 
 /// A genome with fixed IDs holding every area type, neuron model and rule the builder supports (not Death, memory neuron or linear areas).
-fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
+pub(super) fn made_up_genome() -> GenomeStorageLiteOrFull<Fiq> {
     let root = region_id(1);
     let mut builder = GenomeBuilder::<Fiq>::init_void(
         metadata("Made up root"),
