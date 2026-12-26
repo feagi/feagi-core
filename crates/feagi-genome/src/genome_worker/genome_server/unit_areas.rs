@@ -657,11 +657,12 @@ fn size_and_layout<FIQ: FeagiIndexQuantization>(
     }
 }
 
-/// Not connected yet: pictures and grids that say what changed since the last frame, which has to be added up, and units with
-/// rules of their own for how their values are written (on and off, text, sound, notes, and the joints of a pose)
+/// Not connected yet: pictures and grids that say what changed since the last frame, and units with rules of their own for
+/// how their values are written (on and off, text, sound, notes, and the joints of a pose). A sensor's percentages may be
+/// changes: the newest frame replaces the one before, and nothing is added up
 fn is_supported(unit_area: &UnitArea) -> bool {
     match (unit_area.unit(), unit_area.coding()) {
-        (Unit::Sensor(_), AreaCoding::Percentage { frames, .. }) => frames == Frames::Absolute,
+        (Unit::Sensor(_), AreaCoding::Percentage { .. }) => true,
         (Unit::Sensor(sensor), AreaCoding::Picture { frames } | AreaCoding::Grid { frames }) => {
             frames == Frames::Absolute && matches!(sensor.definition().coder, CoderRule::Picture | CoderRule::Grid)
         }

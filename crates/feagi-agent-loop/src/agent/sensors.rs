@@ -104,6 +104,8 @@ pub(super) struct SensorArea {
     /// Of a sensor of pictures: the byte of every voxel of the area, filled for each data frame
     pub(super) bytes: Vec<u8>,
     pub(super) number: Option<u16>,
+    /// The values say what changed, so each goes in one data frame only
+    pub(super) is_changes: bool,
 }
 
 impl SensorArea {
@@ -359,6 +361,10 @@ impl FeagiAgent {
                 *has_new = false;
                 for area in areas {
                     area.is_new.fill(false);
+                    if area.is_changes {
+                        area.channels.iter_mut().for_each(Vec::clear);
+                        area.dates.fill(None);
+                    }
                 }
             }
         }

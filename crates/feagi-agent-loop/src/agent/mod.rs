@@ -24,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PointerLayout, PointerState, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{Frames, AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PointerLayout, PointerState, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -268,6 +268,7 @@ impl UnitState {
                             spare: Vec::new(),
                             bytes: Vec::new(),
                             number: None,
+                            is_changes: request.frames() == Frames::Incremental,
                         })
                     })
                     .collect::<Result<_, _>>()?;
