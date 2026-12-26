@@ -1,14 +1,20 @@
 //! The status and body of every refusal the REST server can give, for every variant of every error type of the brain server's
 //! messages, compared byte for byte with `refusals_over_rest/recorded.txt`. The errors are made here and answered by a
 //! responder, so no brain runs
+
+#![cfg(feature = "old-formats")]
 #![cfg(feature = "runtime_feagi_design_server")]
 // Building the list is one call per variant
 #![allow(clippy::vec_init_then_push)]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
@@ -24,7 +30,7 @@ use feagi_genome::basis::cortical_mapping::MappingEnd;
 use feagi_genome::basis::error_words::{error_words, ErrorWords};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{MemoryAreaToForget, ModulatorUserInfo};
 use feagi_genome::genome_worker::genome_server::requests::categories::region::{RequiredRegionField, UnsupportedRegionField};
-use feagi_genome::genome_worker::genome_server::requests::categories::{
+use feagi_genome::genome_worker::genome_server::requests::categories::{genome_file, 
     burst_engine, connectome, cortical_area, genome, prelude, region, stub_errors,
 };
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
@@ -72,8 +78,7 @@ define_request_message_category! {
         "T31": { path: "t31", description: "Refused", response: { ok: bool, }, error: prelude::EditPlasticityFrozenFeagiRequestMessageError, },
         "T32": { path: "t32", description: "Refused", response: { ok: bool, }, error: prelude::DeleteMappingFeagiRequestMessageError, },
         "T33": { path: "t33", description: "Refused", response: { ok: bool, }, error: genome::CreateAmalgamationDestinationFeagiRequestMessageError, },
-        "T34": { path: "t34", description: "Refused", response: { ok: bool, }, error: genome::CreateResetFeagiRequestMessageError, },
-        "T35": { path: "t35", description: "Refused", response: { ok: bool, }, error: genome::CreateAmalgamationByFilenameFeagiRequestMessageError, },
+        "T34": { path: "t34", description: "Refused", response: { ok: bool, }, error: genome_file::CreateResetFeagiRequestMessageError, },
         "T36": { path: "t36", description: "Refused", response: { ok: bool, }, error: prelude::WriteModulatorError, },
         "T37": { path: "t37", description: "Refused", response: { ok: bool, }, error: prelude::DeleteModulatorError, },
         "T38": { path: "t38", description: "Refused", response: { ok: bool, }, error: prelude::ReadModulatorFeagiRequestMessageError, },
@@ -90,6 +95,7 @@ define_request_message_category! {
         "T49": { path: "t49", description: "Refused", response: { ok: bool, }, error: region::CreateCloneFeagiRequestMessageError, },
         "T50": { path: "t50", description: "Refused", response: { ok: bool, }, error: stub_errors::LegacyStubError, },
         "T51": { path: "t51", description: "Refused", response: { ok: bool, }, error: FeagiUnexpectedError, },
+        "T52": { path: "t52", description: "Refused", response: { ok: bool, }, error: genome::ApplyChangeError, },
     },
 }
 
@@ -188,6 +194,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::SizesDisagree", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::SizesDisagree)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::UnsupportedNeuronModel", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::UnsupportedNeuronModel)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)));
+    add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeTakenBack", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeTakenBack)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::CoreAreaNotResizable", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::CoreAreaNotResizable)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeAreaFeedsMemory", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeAreaFeedsMemory)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::UnitAreaNotResizable", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::UnitAreaNotResizable)));
@@ -300,6 +307,8 @@ fn every_refusal() -> Vec<Refused> {
     add("t21", "cortical_area::CreateVoxelNeuronsFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT21(Err(cortical_area::CreateVoxelNeuronsFeagiRequestMessageError::NotImplemented)));
     add("t22", "cortical_area::EditResetFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::CorticalAreaNotFound)));
     add("t22", "cortical_area::EditResetFeagiRequestMessageError::EmptyAreaList", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::EmptyAreaList)));
+    add("t22", "cortical_area::EditResetFeagiRequestMessageError::ConnectomeEditFailed", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::ConnectomeEditFailed)));
+    add("t22", "cortical_area::EditResetFeagiRequestMessageError::EngineDamaged", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::EngineDamaged)));
     add("t22", "cortical_area::EditResetFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT22(Err(cortical_area::EditResetFeagiRequestMessageError::NotImplemented)));
     add("t23", "cortical_area::EditLearningFrozenFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT23(Err(cortical_area::EditLearningFrozenFeagiRequestMessageError::CorticalAreaNotFound)));
     add("t23", "cortical_area::EditLearningFrozenFeagiRequestMessageError::NotAMemoryArea", RefusalsResponses::ReadT23(Err(cortical_area::EditLearningFrozenFeagiRequestMessageError::NotAMemoryArea)));
@@ -363,12 +372,13 @@ fn every_refusal() -> Vec<Refused> {
     add("t32", "prelude::DeleteMappingFeagiRequestMessageError::MappingConflict", RefusalsResponses::ReadT32(Err(prelude::DeleteMappingFeagiRequestMessageError::MappingConflict)));
     add("t32", "prelude::DeleteMappingFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT32(Err(prelude::DeleteMappingFeagiRequestMessageError::NotImplemented)));
     add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::NoAmalgamationPending)));
-    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch)));
+    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::AmalgamationIdMismatch(error_words("Pending amalgamation_id mismatch: expected a, got b")))));
+    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::Refused", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::Refused(error_words("words")))));
+    add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::Failed", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::Failed(error_words("words")))));
     add("t33", "genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT33(Err(genome::CreateAmalgamationDestinationFeagiRequestMessageError::NotImplemented)));
-    add("t34", "genome::CreateResetFeagiRequestMessageError::TransitionInProgress", RefusalsResponses::ReadT34(Err(genome::CreateResetFeagiRequestMessageError::TransitionInProgress)));
-    add("t34", "genome::CreateResetFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT34(Err(genome::CreateResetFeagiRequestMessageError::NotImplemented)));
-    add("t35", "genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName", RefusalsResponses::ReadT35(Err(genome::CreateAmalgamationByFilenameFeagiRequestMessageError::UnsupportedFileName)));
-    add("t35", "genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT35(Err(genome::CreateAmalgamationByFilenameFeagiRequestMessageError::NotImplemented)));
+    add("t34", "genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::TransitionInProgress)));
+    add("t34", "genome_file::CreateResetFeagiRequestMessageError::EngineGone", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::EngineGone)));
+    add("t34", "genome_file::CreateResetFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT34(Err(genome_file::CreateResetFeagiRequestMessageError::NotImplemented)));
     add("t36", "prelude::WriteModulatorError::ModulatorNotFound", RefusalsResponses::ReadT36(Err(prelude::WriteModulatorError::ModulatorNotFound)));
     add("t36", "prelude::WriteModulatorError::BlankName", RefusalsResponses::ReadT36(Err(prelude::WriteModulatorError::BlankName)));
     add("t36", "prelude::WriteModulatorError::ModulatorNameTaken", RefusalsResponses::ReadT36(Err(prelude::WriteModulatorError::ModulatorNameTaken)));
@@ -468,14 +478,18 @@ fn every_refusal() -> Vec<Refused> {
     add("t49", "region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::RootRegionNotCloneable)));
     add("t49", "region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::AmalgamationAlreadyPending)));
     add("t49", "region::CreateCloneFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT49(Err(region::CreateCloneFeagiRequestMessageError::NotImplemented)));
-    add("t50", "stub_errors::LegacyStubError::MissingShock", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::MissingShock)));
-    add("t50", "stub_errors::LegacyStubError::MissingConfig", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::MissingConfig)));
-    add("t50", "stub_errors::LegacyStubError::RewardStrengthRetired", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::RewardStrengthRetired)));
-    add("t50", "stub_errors::LegacyStubError::PunishmentStrengthRetired", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::PunishmentStrengthRetired)));
     add("t50", "stub_errors::LegacyStubError::NotYetImplemented", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::NotYetImplemented)));
     add("t50", "stub_errors::LegacyStubError::NotImplemented", RefusalsResponses::ReadT50(Err(stub_errors::LegacyStubError::NotImplemented)));
     add("t51", "FeagiUnexpectedError::UnexpectedError", RefusalsResponses::ReadT51(Err(FeagiUnexpectedError::UnexpectedError)));
     add("t51", "FeagiUnexpectedError::NotImplemented", RefusalsResponses::ReadT51(Err(FeagiUnexpectedError::NotImplemented)));
+    add("t52", "genome::ApplyChangeError::NotImplemented", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NotImplemented)));
+    add("t52", "genome::ApplyChangeError::NotFound", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NotFound)));
+    add("t52", "genome::ApplyChangeError::Taken", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::Taken)));
+    add("t52", "genome::ApplyChangeError::Refused", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::Refused)));
+    add("t52", "genome::ApplyChangeError::FieldsNotSupported", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::FieldsNotSupported(names()))));
+    add("t52", "genome::ApplyChangeError::NothingToChange", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NothingToChange)));
+    add("t52", "genome::ApplyChangeError::PartlyMade", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::PartlyMade)));
+    add("t52", "genome::ApplyChangeError::EngineFailed", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::EngineFailed)));
     refusals
 }
 
@@ -511,9 +525,7 @@ fn every_refusal_is_answered_as_recorded() {
             {}
         })
     });
-    let address = TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port");
+    let address = free_address();
     let configurables = RefusalsRequestCategory::EMPTY_CONFIGURABLES.expect("no configurables");
     // Nothing is asked about agents here
     let ((agents, _), _) = create_agent_question_channels();

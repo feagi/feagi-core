@@ -3,22 +3,23 @@
 
 #![cfg(feature = "allow-reshape-edits")]
 
-use crate::connectome_editing::{AxonBundleRemovalRefusal, CorticalAreaRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
-use connectome_basis::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
+use crate::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings};
 use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseCount};
+use feagi_basis::neurons::CorticalAreaNeuronCount;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
-    SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
+    SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
 };
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
+use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
 macro_rules! create_step_and_result_enums {
@@ -113,14 +114,16 @@ pub trait ConnectomeReshapeStepHandler<FIQ: FeagiIndexQuantization, Reshape: Con
 //endregion
 
 create_step_and_result_enums! {
+    CheckRoom: ConnectomeReshapeStepCheckRoom<FIQ> => ConnectomeReshapeResultantCheckRoom,
     CorticalAreaAdd: ConnectomeReshapeStepCorticalAreaAdd<FIQ> => ConnectomeReshapeResultantCorticalAreaAdd<FIQ>,
     VoxelToVoxelMappingEntryAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ>,
+    VoxelToVoxelMappingEntriesAdd: ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd<FIQ> => ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd<FIQ>,
     MemoryInputAdd: ConnectomeReshapeStepMemoryInputAdd<FIQ> => ConnectomeReshapeResultantMemoryInputAdd,
+    Clear: ConnectomeReshapeStepClear => ConnectomeReshapeResultantClear,
     MemoryReplayAdd: ConnectomeReshapeStepMemoryReplayAdd<FIQ> => ConnectomeReshapeResultantMemoryReplayAdd,
     MemoryInputRemove: ConnectomeReshapeStepMemoryInputRemove<FIQ> => ConnectomeReshapeResultantMemoryInputRemove,
-    MemoryTemporalDepthSet: ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ> => ConnectomeReshapeResultantMemoryTemporalDepthSet<FIQ>,
+    MemoryTemporalDepthSet: ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ> => ConnectomeReshapeResultantMemoryTemporalDepthSet,
     ModulationReplace: ConnectomeReshapeStepModulationReplace<FIQ> => ConnectomeReshapeResultantModulationReplace,
-    LeakRegulationSet: ConnectomeReshapeStepLeakRegulationSet<FIQ> => ConnectomeReshapeResultantLeakRegulationSet,
     CorticalAreaRemove: ConnectomeReshapeStepCorticalAreaRemove<FIQ> => ConnectomeReshapeResultantVisualizationMoved<FIQ>,
     CorticalAreaResize: ConnectomeReshapeStepCorticalAreaResize<FIQ> => ConnectomeReshapeResultantCorticalAreaResize<FIQ>,
     AxonBundleRemove: ConnectomeReshapeStepAxonBundleRemove<FIQ> => ConnectomeReshapeResultantAxonBundleRemove,
@@ -128,9 +131,40 @@ create_step_and_result_enums! {
     LearnedMappingAdd: ConnectomeReshapeStepLearnedMappingAdd<FIQ> => ConnectomeReshapeResultantLearnedMappingAdd,
     LearnedMappingRemove: ConnectomeReshapeStepLearnedMappingRemove<FIQ> => ConnectomeReshapeResultantLearnedMappingRemove,
     LearnedMappingSettingsReplace: ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ> => ConnectomeReshapeResultantLearnedMappingSettingsReplace,
+    MemoriesForget: ConnectomeReshapeStepMemoriesForget<FIQ> => ConnectomeReshapeResultantMemoriesForget,
 }
 
 //region Steps
+
+//region Check Room
+
+/// Asks if there is room to add again what an edit takes out. Changes nothing, so bursting does not pause for it.
+/// Refused with the error an add would give: `WouldExceedMemory` or `TooManySynapses`
+#[derive(Debug, Clone)]
+pub struct ConnectomeReshapeStepCheckRoom<FIQ: FeagiIndexQuantization> {
+    /// Every area that gets new neurons or has inputs added again, each once
+    pub areas: Vec<AreaRoom<FIQ>>,
+    /// Of all mappings added again, at their new sizes
+    pub new_synapses: SynapseCount<FIQ::SynapseIndexCountQuant>,
+    /// The longest of all mappings added again
+    pub longest_delay: SynapticDelay,
+}
+
+/// What one area has once the edit is done
+#[derive(Debug, Clone, Copy)]
+pub struct AreaRoom<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// 0 if it keeps its neurons
+    pub new_neurons: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>,
+    /// All of them, not only the added ones: one per synapse entering it, and per neuron one per learned mapping into it
+    pub input_slots: SynapseCount<FIQ::SynapseIndexCountQuant>,
+}
+
+/// There is room
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeReshapeResultantCheckRoom;
+
+//endregion
 
 //region Add Cortical Area
 
@@ -150,8 +184,8 @@ pub struct ConnectomeReshapeResultantCorticalAreaAdd<FIQ: FeagiIndexQuantization
 
 //region Remove Cortical Area
 
-/// Removes an area with its neurons, every axon bundle that enters or leaves it, its history, and its part in memory areas. Everything
-/// behind it moves up, so nothing is left for a burst to skip. Every check comes before the first change, so an error changes nothing
+/// Removes an area with its neurons, history and memories; everything behind it moves up. Refused while anything is attached to it.
+/// Every check comes before the first change, so an error changes nothing
 pub struct ConnectomeReshapeStepCorticalAreaRemove<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
 }
@@ -171,13 +205,14 @@ pub struct ConnectomeReshapeResultantVisualizationMoved<FIQ: FeagiIndexQuantizat
 
 //region Remove Axon Bundle
 
-/// Removes one axon bundle, its synapses and slots. Neurons, areas and other bundles keep their indexes.
+/// Removes axon bundles, their synapses and slots, in one cut. Neurons, areas and other bundles keep their indexes.
 /// All checks come before the first change, so an error changes nothing.
 pub struct ConnectomeReshapeStepAxonBundleRemove<FIQ: FeagiIndexQuantization> {
-    pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
+    /// Each one once. None changes nothing
+    pub bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
 }
 
-/// Nothing to tell: the axon bundle is gone
+/// Nothing to tell: the axon bundles are gone
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantAxonBundleRemove;
 
@@ -202,73 +237,55 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //region Resize Cortical Area
 
-/// The most areas one resize can give new neurons, and the most memory areas a resize or a new temporal depth can have forget. The results
-/// have room for this many
-pub const MOST_AREAS_PER_RESIZE: usize = 32;
-
-/// Gives areas new neurons and their bundles new synapses with fresh state. Areas and bundles keep their indexes and list places.
+/// Gives an area new neurons with fresh state. The area keeps its index and settings, and nothing may be attached to it.
 /// An error changes nothing.
 pub struct ConnectomeReshapeStepCorticalAreaResize<FIQ: FeagiIndexQuantization> {
-    /// Each area once, with its new neurons, which must be of the neuron model it has. A source of a memory area comes with every twin it
-    /// has, at the same size
-    pub areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>)>,
-    /// Each axon bundle of the areas exactly once, with its synapses for the new sizes
-    pub mappings: Vec<ResizeMapping<FIQ>>,
-    pub memories: ResizeMemories,
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// Of the neuron model the area has, which also fixes the type of its layout
+    pub cortical_area_neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
 }
 
-/// What a step does with memories that can't stay. For a resize, those of the memory areas that watch an area it resizes, as they name its
-/// neurons by place. For a new temporal depth, those of the memory area itself, as none would be recognised again
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResizeMemories {
-    /// Refuse the step
-    Refuse,
-    /// Forget every memory of those areas, and of the memory areas that watch them in turn, with everything learned at either end of them
-    Forget,
-}
-
-/// An axon bundle of a resized area, with its synapses at the new size and the delay it has from now on, which may be another one
-pub type ResizeMapping<FIQ> = (
-    EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>,
-    SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
-    SynapticDelay,
-);
-
-/// What a resize did
+/// Where the area's old neurons were in the visualization, and where its new ones start
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantCorticalAreaResize<FIQ: FeagiIndexQuantization> {
-    /// Of each area in the order of the step: what its old neurons freed in the visualization, one after the other, and where it starts
-    /// once the step is done
-    pub moved: heapless::Vec<ConnectomeReshapeResultantVisualizationMoved<FIQ>, MOST_AREAS_PER_RESIZE>,
-    /// The memory areas that forgot
-    pub forgotten: heapless::Vec<ForgottenMemories<FIQ>, MOST_AREAS_PER_RESIZE>,
-}
-
-/// A memory area that holds no memories any more
-#[derive(Clone, Copy, Debug)]
-pub struct ForgottenMemories<FIQ: FeagiIndexQuantization> {
-    pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    /// How many it held
-    pub memories: u32,
+    pub moved: ConnectomeReshapeResultantVisualizationMoved<FIQ>,
 }
 
 //endregion
 
 //region Set Temporal Depth
 
-/// Gives a memory area new temporal depth properties. If it holds memories they are forgotten, as are those of areas watching it, in turn,
-/// with what was learned at their ends. An error changes nothing.
+/// Gives a memory area new temporal depth properties. If it may forget, it loses its memories, with what was learned at its ends, and the
+/// bursts it has seen lately, as no memory would be recognised at another depth. Memory areas that watch it are not looked at. Sent with
+/// the depth the area has, it only makes the area forget. An error changes nothing.
 pub struct ConnectomeReshapeStepMemoryTemporalDepthSet<FIQ: FeagiIndexQuantization> {
     pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// All of them, with the new depth. Must be of the neuron model the area has
     pub new_properties: NMEnum<NMCorticalPropertiesTag>,
-    pub memories: ResizeMemories,
+    /// If it may forget. If not, the step is refused for an area that holds memories
+    pub may_forget: bool,
 }
 
 #[derive(Debug)]
-pub struct ConnectomeReshapeResultantMemoryTemporalDepthSet<FIQ: FeagiIndexQuantization> {
-    /// The memory areas that forgot, the area itself first
-    pub forgotten: heapless::Vec<ForgottenMemories<FIQ>, MOST_AREAS_PER_RESIZE>,
+pub struct ConnectomeReshapeResultantMemoryTemporalDepthSet {
+    /// How many memories the area held, which are gone now
+    pub memories: u32,
+}
+
+//endregion
+
+//region Forget Memories
+
+/// Has a memory area forget every memory, with what was learned at its ends and the bursts it has seen lately. Settings, inputs and twins
+/// stay. Memory areas that watch it are not looked at. An error changes nothing.
+pub struct ConnectomeReshapeStepMemoriesForget<FIQ: FeagiIndexQuantization> {
+    pub memory_area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantMemoriesForget {
+    /// How many memories the area held, which are gone now
+    pub memories: u32,
 }
 
 //endregion
@@ -286,6 +303,23 @@ pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuant
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd<FIQ: FeagiIndexQuantization> {
     pub mapping_axon_index: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>
+}
+
+//endregion
+
+//region Add several voxel-to-voxel Cortical Mapping Entries
+
+/// Adds several axon bundles, laying out the inputs of each destination once. All checks come before the first change, so an error
+/// changes nothing
+pub struct ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd<FIQ: FeagiIndexQuantization> {
+    /// Get their indexes in this order. None changes nothing
+    pub mappings: Vec<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd<FIQ: FeagiIndexQuantization> {
+    /// In the order of the step's mappings
+    pub mapping_axon_indexes: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
 }
 
 //endregion
@@ -335,6 +369,17 @@ pub struct ConnectomeReshapeResultantMemoryInputRemove;
 
 //endregion
 
+//region Clear
+
+/// Drops the whole connectome, so another brain loads as into a new engine. The seed of chance and the limits stay, and the
+/// visualization structure number rises by one
+pub struct ConnectomeReshapeStepClear;
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantClear;
+
+//endregion
+
 //region Replace Modulators
 
 /// Replaces all modulators of the connectome, and who lists them. Everything is checked first, so an error means
@@ -373,20 +418,6 @@ pub struct ConnectomeReshapeResultantModulationReplace;
 
 //endregion
 
-//region Set Leak Regulation
-
-/// Sets the constant leak and the self-tuning leak of one area, or takes them away (`None`). Only for areas of the legacy
-/// neuron model. Everything is checked first, so an error means nothing was changed
-pub struct ConnectomeReshapeStepLeakRegulationSet<FIQ: FeagiIndexQuantization> {
-    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    pub settings: Option<LeakRegulationSettings>,
-}
-
-#[derive(Debug)]
-pub struct ConnectomeReshapeResultantLeakRegulationSet;
-
-//endregion
-
 //region Add Learned Mapping
 
 /// Adds a learned mapping from a memory area; links form as both fire. Takes one input slot per destination neuron, one per pair of areas at most.
@@ -397,11 +428,15 @@ pub struct ConnectomeReshapeStepLearnedMappingAdd<FIQ: FeagiIndexQuantization> {
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// The settings of a plastic axon bundle. `is_associative` must be on, and `start_weight` does nothing here: a new link starts with the
     /// size of one learning step
-    pub properties: SMV2VPlasticDataAxonBundleProperties,
+    pub properties: SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
     /// When what its links pass on arrives
     pub delay: SynapticDelay,
     /// The most links it holds. None: the default, which is in `learned_links.rs`
     pub most_links: Option<NonZeroU32>,
+    /// What a mapping removed and added again had counted: the new links it had no room for
+    pub links_refused: u32,
+    /// And if it was ever full. False and 0 for a new mapping
+    pub was_ever_full: bool,
 }
 
 /// Nothing to tell: the mapping is there
@@ -433,7 +468,7 @@ pub struct ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ: FeagiIndexQua
     pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// As in [`ConnectomeReshapeStepLearnedMappingAdd`]
-    pub properties: SMV2VPlasticDataAxonBundleProperties,
+    pub properties: SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
     pub delay: SynapticDelay,
 }
 
@@ -457,6 +492,8 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     UnknownFailure,
     #[error("Cortical area index {0} is invalid and cannot be selected for this operation")]
     InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area index {0} is not a memory area, so it holds no memories to forget")]
+    MemoriesForgetAreaNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("A computation exceeding possible quantized indexing limits was attempted!")]
     ExceedsIndexQuantization,
     #[error("The stored synapse data does not match its connectivity rule. Nothing was changed")]
@@ -479,10 +516,6 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     ModulationTargetListDoesNotFit,
     #[error("The modulator plan gives one target two lists. Nothing was changed")]
     ModulationTargetNamedTwice,
-    #[error("The leak settings are refused: {0}. Nothing was changed")]
-    LeakRegulationRefused(LeakRegulationError),
-    #[error("Area {0} has a neuron model that has no regulated leak. Nothing was changed")]
-    LeakRegulationNeuronModelHasNone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The mapping needs more synapses or axon bundles than can be indexed. Nothing was changed")]
     TooManySynapses,
     #[error("Cortical area {0} is not a memory area, so it can't take a memory input. Nothing was changed")]
@@ -509,62 +542,28 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     MemoryReplayTwinTaken(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("The memory area has as many replay twins as it can hold. Nothing was changed")]
     MemoryReplayTooManyTwins,
-    #[error("Cortical area {0} can't be removed, as it does not exist. Nothing was changed")]
-    RemoveAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as it is the twin of a memory area. Nothing was changed")]
-    RemoveAreaIsTwin(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as it drives a modulator. Nothing was changed")]
-    RemoveAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as it has a list of modulators. Nothing was changed")]
-    RemoveAreaHasModulatorList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be removed, as an axon bundle of it has a list of modulators. Nothing was changed")]
-    RemoveBundleHasMappingList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("Cortical area {0} still has a mapping, memory input or modulator attached to it. Nothing was changed")]
+    CorticalAreaStillConnected(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Axon bundle {0} can't be removed, as it does not exist. Nothing was changed")]
     RemoveAxonBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("Axon bundle {0} can't be removed, as it has a list of modulators. Nothing was changed")]
     RemoveAxonBundleHasMappingList(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("Axon bundle {0} is named twice in the removal. Nothing was changed")]
+    RemoveAxonBundleNamedTwice(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The plasticity of axon bundle {0} can't be replaced, as it does not exist. Nothing was changed")]
     PlasticityReplaceBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The plasticity of axon bundle {0} can't be replaced, as it is not plastic. Nothing was changed")]
     PlasticityReplaceBundleNotPlastic(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("Axon bundle {0} can't learn with these settings: {1}. Nothing was changed")]
     PlasticityReplaceInvalidSettings(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, SMV2VPlasticPropertiesError),
-    #[error("Cortical area {0} can't be resized, as it does not exist. Nothing was changed")]
-    ResizeAreaMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} can't be resized to another neuron model. Nothing was changed")]
     ResizeOtherNeuronModel(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a memory area, which has no size, or it is a source or a twin of one, whose memories may not be forgotten. Nothing was changed")]
-    ResizeAreaFeedsMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is named twice in the resize. Nothing was changed")]
-    ResizeAreaNamedTwice(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a twin of an area to resize, and has to be resized with it. Nothing was changed")]
-    ResizeTwinMissing(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a twin, and can only be resized with its source. Nothing was changed")]
-    ResizeTwinAlone(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} is a twin, and would have another size than its source. Nothing was changed")]
-    ResizeTwinDiffers(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("A resize takes one to {MOST_AREAS_PER_RESIZE} areas, and has as many memory areas forget at the most. Nothing was changed")]
-    ResizeNumberOfAreas,
+    #[error("Cortical area {0} is a memory area, which has no size. Nothing was changed")]
+    ResizeMemoryArea(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area {0} is not a memory area with these properties, so it can't get a temporal depth. Nothing was changed")]
     TemporalDepthAreaNotMemory(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Memory area {0} can't get another temporal depth, as it holds memories, and they may not be forgotten. Nothing was changed")]
     TemporalDepthForgetsMemories(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("More than {MOST_AREAS_PER_RESIZE} memory areas would forget with memory area {0}. Nothing was changed")]
-    TemporalDepthTooManyAreas(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be resized, as it drives a modulator. Nothing was changed")]
-    ResizeAreaDrivesModulator(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be resized, as it has a list of modulators. Nothing was changed")]
-    ResizeAreaHasModulatorList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Cortical area {0} can't be resized, as an axon bundle of it has a list of modulators. Nothing was changed")]
-    ResizeBundleHasMappingList(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
-    #[error("Axon bundle {0} is not one of the area to resize. Nothing was changed")]
-    ResizeBundleNotOfArea(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
-    #[error("Axon bundle {0} is named twice in the resize. Nothing was changed")]
-    ResizeBundleNamedTwice(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
-    #[error("Axon bundle {0} of the area to resize is not named. Nothing was changed")]
-    ResizeBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
-    #[error("The connectivity rule of axon bundle {0} does not have the layouts of the two areas at their new size. Nothing was changed")]
-    ResizeMapperLayoutDiffers(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The neurogenesis of area {0} does not match its layout. Nothing was changed")]
     ResizeInvalidNeurogenesis(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Area {0} would have more neurons than can be indexed. Nothing was changed")]
@@ -588,17 +587,6 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {
-    /// What a refusal to remove `area` is as an error
-    pub fn from_removal_refusal(area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, refusal: CorticalAreaRemovalRefusal) -> Self {
-        match refusal {
-            CorticalAreaRemovalRefusal::AreaMissing => Self::RemoveAreaMissing(area),
-            CorticalAreaRemovalRefusal::AreaIsTwin => Self::RemoveAreaIsTwin(area),
-            CorticalAreaRemovalRefusal::AreaDrivesModulator => Self::RemoveAreaDrivesModulator(area),
-            CorticalAreaRemovalRefusal::AreaHasModulatorList => Self::RemoveAreaHasModulatorList(area),
-            CorticalAreaRemovalRefusal::BundleHasMappingList => Self::RemoveBundleHasMappingList(area),
-        }
-    }
-
     /// What a refusal to remove `bundle` is as an error
     pub fn from_bundle_removal_refusal(bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, refusal: AxonBundleRemovalRefusal) -> Self {
         match refusal {

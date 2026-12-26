@@ -8,6 +8,13 @@ use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
 use feagi_basis::BurstIndex;
 
+/// A synapse model with what the CPU engine keeps of an axon bundle of it
+pub trait SynapseCPUBundleState: SynapseV2VModelDefinition {
+    /// What the CPU engine works out for an axon bundle of this model. Never saved. Starts from its default, and starts again when the
+    /// bundle gets other settings. `()` for a model that keeps nothing
+    type BundleState: Clone + Default + core::fmt::Debug + PartialEq + Send + Sync;
+}
+
 // TODO should we also have BurstDelta in here?
 
 /// Marker type the CPU parallel burst engine implements per synapse model dynamics on. `Kind` is
@@ -19,7 +26,7 @@ pub struct CPUParallelSynapseDynamics<FIQ: FeagiIndexQuantization, Kind>(core::m
 pub trait SynapseCPUParallelDynamics<FIQ, SM> // TODO : SynapseBurstEngineDynamics<FIQ, SM>
 where
     FIQ: FeagiIndexQuantization,
-    SM: SynapseV2VModelDefinition,
+    SM: SynapseCPUBundleState,
 {
     /// Called per axon bundle, before any of its synapses are processed
     fn process_model_axon_bundle_dynamics(
@@ -27,6 +34,7 @@ where
         axon_bundle_properties: &SM::AxonBundleDataProperties,
         axon_bundle_internal: &mut SM::AxonBundleDataInternal,
         axon_bundle_scratch: &mut SM::AxonBundleDataScratch,
+        bundle_state: &mut SM::BundleState,
     ); // no return type
 
     /// Called per synapse whose source neuron fired. Adds the contribution of the synapse to
@@ -44,6 +52,7 @@ where
         axon_bundle_properties: &SM::AxonBundleDataProperties,
         axon_bundle_internal: &SM::AxonBundleDataInternal,
         axon_bundle_scratch: &SM::AxonBundleDataScratch,
+        bundle_state: &SM::BundleState,
         synapse_internal: &mut SM::SynapseDataInternal,
         synapse_scratch: &mut SM::SynapseDataScratch,
         synapse_variance: &SM::SynapseDataVariance,

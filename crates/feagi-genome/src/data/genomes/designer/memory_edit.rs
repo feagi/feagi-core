@@ -8,9 +8,7 @@ use crate::basis::cortical_area::processing::interconnect::CSTProcessingIntercon
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-    ConnectomeEditCheckRemovals, ConnectomeEditQueryMemoryArea, CorticalAreaRemovalRefusal, MemoryAreaReport,
-};
+use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMemoryArea, MemoryAreaReport};
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepMemoryInputRemove;
 
 /// Why a memory input could not be made. After each except `Connectome` the genome is as it was
@@ -67,8 +65,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &mut self,
         source: CorticalIdentifier,
         memory: CorticalIdentifier,
+        twin_id: Option<CorticalIdentifier>,
     ) -> Result<bool, CreateMemoryInputError<FIQ>> {
-        let result = self.create_memory_input_edit(source, memory).await;
+        let result = self.create_memory_input_edit(source, memory, twin_id).await;
         self.refresh_ports();
         result
     }
@@ -77,6 +76,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         &mut self,
         source: CorticalIdentifier,
         memory: CorticalIdentifier,
+        twin_id: Option<CorticalIdentifier>,
     ) -> Result<bool, CreateMemoryInputError<FIQ>> {
         use CreateMemoryInputError as Error;
         if self.is_engine_damaged {
@@ -110,7 +110,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let area = source_area
                     .new_replay_twin(self.root_brain_region.0.hierarchy.root_id, memory_area.parent_region)
                     .ok_or(Error::NoTwinPossible(source))?;
-                let id = CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?;
+                let id = match twin_id {
+                    Some(id) => id,
+                    None => CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
+                };
                 if self.contains_cortical_area_id(&id) {
                     return Err(Error::CollidingCorticalID(id));
                 }
@@ -152,27 +155,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Err(Error::InputRefused(refused))
     }
 
-    /// Removes a memory input, its twin and everything connected to the twin; memories stay. A refusal changes nothing.
+    /// Removes a memory input, its twin and everything connected to the twin; memories stay.
     /// A modulator watching the twin stays without a driver.
     pub(super) async fn remove_memory_input(&mut self, input_id: CorticalMappingMemoryInputIdentifier) -> Result<(), DeleteMappingError<FIQ>> {
         let twin = self.memory_inputs[&input_id].twin;
         if let Some(twin) = twin {
             if self.is_used_by_agent(&twin) {
                 return Err(DeleteMappingError::TwinUsedByAgent(twin));
-            }
-            // Asked of the connectome without pausing it. The twin is free once the input is gone
-            let area = self.cortical_areas[&twin].1.cortical_area_index;
-            let ConnectomeEditResultantEnum::CheckRemovals(answer) = self.request_edit(ConnectomeEditCheckRemovals { area }.into()).await? else {
-                return Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse).into());
-            };
-            match answer.0 {
-                None | Some(CorticalAreaRemovalRefusal::AreaIsTwin) => {}
-                Some(
-                    CorticalAreaRemovalRefusal::AreaDrivesModulator
-                    | CorticalAreaRemovalRefusal::AreaHasModulatorList
-                    | CorticalAreaRemovalRefusal::BundleHasMappingList,
-                ) if self.has_modulators(LeftOut::Areas(&[twin])) => {}
-                Some(_) => return Err(DeleteMappingError::TwinRefusedRemoval(twin)),
             }
         }
 
@@ -196,6 +185,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
             if let Some(twin) = twin {
                 result = self.delete_one_cortical_area(&twin).await;
+                // The input is gone, and nothing puts it back
+                self.is_engine_damaged |= result.is_err();
             }
         }
         if result.is_err() {

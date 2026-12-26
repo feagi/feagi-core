@@ -59,6 +59,9 @@ impl ChangeHashes {
             area.incoming_synapse_count = 0;
             area.outgoing_synapse_count = 0;
             area.parent_region_id = None;
+            // Learned counts change by themselves, and maps have no order. The twins are hashed with the memory inputs
+            area.properties.memory_twin_areas = None;
+            area.properties.associative_mappings = None;
             cortical_areas.add(&area);
         }
         for memory_input in &genome.memory_inputs {

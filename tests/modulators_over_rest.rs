@@ -1,6 +1,10 @@
 //! The eight calls about modulators over HTTP, in the form Brain Visualizer and feagi-mcp send them, while the bursts of a real brain run
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use core::time::Duration;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -14,14 +18,8 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::time::Instant;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 struct Brain(SocketAddr);
 
@@ -108,8 +106,10 @@ fn modulators_are_made_changed_renamed_used_and_deleted_over_http_while_bursts_r
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome.export_as_storage_genome_lite()),
         run_seed: 0,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let (mut server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts");
     let brain = Brain(address);

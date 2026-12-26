@@ -52,6 +52,8 @@ fn engine_with_areas() -> (Engine, NeurogenesisGeneratorUniformDefault<FIQ, NMFe
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: true,
+            constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+            homeostat: None,
         },
         cortical_internal: Default::default(),
         cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -59,7 +61,7 @@ fn engine_with_areas() -> (Engine, NeurogenesisGeneratorUniformDefault<FIQ, NMFe
             firing_threshold_increment_y: zero,
             firing_threshold_increment_z: zero,
         },
-        neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+        neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
     };
 
     let mut engine: Engine = block_on_thread(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), BurstEngineIndex(0), ())).unwrap();

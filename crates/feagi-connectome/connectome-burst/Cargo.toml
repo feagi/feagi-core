@@ -1,5 +1,6 @@
 [package]
 name = "connectome-burst"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -30,6 +31,7 @@ allow-reshape-edits = [
     "alloc",
     "burst-basis/allow-reshape-edits",
     "burst-cpu?/allow-reshape-edits",
+    "burst-esp32?/allow-reshape-edits",
 ]
 
 # Multithreaded CPU engine (rayon)

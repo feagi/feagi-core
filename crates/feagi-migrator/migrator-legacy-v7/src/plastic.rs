@@ -1,8 +1,10 @@
 //! Reads learning connections as the old core does into plastic mapping properties; refused or classifier ones are skipped with a reason.
 
 use crate::constants::*;
+use crate::skip_reason::SkipReason;
 use crate::input::{read_text, ConnectionV7, Lenient, RuleV7};
 use crate::memory::is_rule_of;
+use crate::plastic_numbers::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers};
 use feagi_connectome::connectome_basis::synapse_models::plasticity::OneSidedFiring;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
@@ -13,7 +15,6 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_genome::data::genomes::legacy_plastic_bridge::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers};
 
 /// The mode text of a rule, as the old core reads it (`connectome_manager.rs`, where `plasticity_mode` is matched
 /// without regard to case; a missing or not-text value means stdp)
@@ -46,17 +47,17 @@ fn option_text(field: &Option<Lenient<String>>) -> Option<Option<&str>> {
 
 /// Whether the connection takes reward from a source area or a classifier instance. The old core turns the first two
 /// into modulators when it loads a file (`v3_to_v4.rs`), and reads the third as a modulator too
-fn names_reward_source(rule: &RuleV7) -> Option<&'static str> {
+fn names_reward_source(rule: &RuleV7) -> Option<SkipReason> {
     let named = |field: &Option<Lenient<String>>| read_text(field).is_some();
     if named(&rule.reward_source_area) || named(&rule.punishment_source_area) {
-        return Some(SKIP_CONNECTION_PLASTIC_SOURCE_AREA);
+        return Some(SkipReason::ConnectionPlasticSourceArea);
     }
-    named(&rule.classifier_instance_reward).then_some(SKIP_CONNECTION_PLASTIC_CLASSIFIER_REWARD)
+    named(&rule.classifier_instance_reward).then_some(SkipReason::ConnectionPlasticClassifierReward)
 }
 
 /// The properties of the plastic mapping an old connection that learns becomes. `multiplier` is the signed one
 /// of the connection, already checked
-pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataAxonBundleProperties, &'static str> {
+pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataAxonBundleProperties, SkipReason> {
     if let Some(reason) = names_reward_source(rule) {
         return Err(reason);
     }
@@ -64,22 +65,22 @@ pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataA
     // (`json_number_as_usize_for_stdp`); a window of 0 comes out of a request that left it out
     let window = number(&rule.plasticity_window).map_or(0, |window| window as u64);
     if window == 0 {
-        return Err(SKIP_CONNECTION_PLASTIC_NO_WINDOW);
+        return Err(SkipReason::ConnectionPlasticNoWindow);
     }
     let [Some(constant), Some(ltp), Some(ltd)] =
         [&rule.plasticity_constant, &rule.ltp_multiplier, &rule.ltd_multiplier].map(|field| number(field).map(|value| value as i64))
     else {
-        return Err(SKIP_CONNECTION_PLASTIC_NUMBER_MISSING);
+        return Err(SkipReason::ConnectionPlasticNumberMissing);
     };
     let (Ok(ltp_multiplier), Ok(ltd_multiplier)) = (i8::try_from(ltp), i8::try_from(ltd)) else {
-        return Err(SKIP_CONNECTION_PLASTIC_VALUE_REFUSED);
+        return Err(SkipReason::ConnectionPlasticValueRefused);
     };
     let mode_text = mode_text(rule);
     let mode = match mode_text {
         ModeText::Off => PlasticityMode::Off,
         ModeText::Stdp => PlasticityMode::CoFiring,
         ModeText::Rstdp => PlasticityMode::RewardGated,
-        ModeText::Unknown => return Err(SKIP_CONNECTION_PLASTIC_MODE_UNKNOWN),
+        ModeText::Unknown => return Err(SkipReason::ConnectionPlasticModeUnknown),
     };
     // `as_u64`: a fraction, a negative number or a text is 0. A number past 32 bits is refused
     let eligibility_decay_bursts = rule
@@ -88,22 +89,22 @@ pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataA
         .and_then(Lenient::get)
         .and_then(|decay| decay.whole())
         .map_or(Ok(0), u32::try_from)
-        .map_err(|_| SKIP_CONNECTION_PLASTIC_DECAY_TOO_LONG)?;
+        .map_err(|_| SkipReason::ConnectionPlasticDecayTooLong)?;
     if mode_text != ModeText::Rstdp && eligibility_decay_bursts != 0 {
-        return Err(SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE);
+        return Err(SkipReason::ConnectionPlasticOptionNotForMode);
     }
     let max_weight = match rule.max_weight.as_ref() {
         None => None,
         Some(given) => {
             if mode_text == ModeText::Off {
-                return Err(SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE);
+                return Err(SkipReason::ConnectionPlasticOptionNotForMode);
             }
             match given.get() {
                 Some(&limit) if limit > 0.0 => {
                     // As the old core, which takes a limit past what 32 bits hold as no limit
                     Some(limit as f32).filter(|limit| limit.is_finite())
                 }
-                _ => return Err(SKIP_CONNECTION_PLASTIC_VALUE_REFUSED),
+                _ => return Err(SkipReason::ConnectionPlasticValueRefused),
             }
         }
     };
@@ -111,11 +112,11 @@ pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataA
         None => 1.0,
         Some(given) => {
             if mode_text == ModeText::Off {
-                return Err(SKIP_CONNECTION_PLASTIC_OPTION_NOT_FOR_MODE);
+                return Err(SkipReason::ConnectionPlasticOptionNotForMode);
             }
             match given.get() {
                 Some(&eta) if eta > 0.0 && eta <= f64::from(f32::MAX) => eta as f32,
-                _ => return Err(SKIP_CONNECTION_PLASTIC_VALUE_REFUSED),
+                _ => return Err(SkipReason::ConnectionPlasticValueRefused),
             }
         }
     };
@@ -123,7 +124,7 @@ pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataA
         None => OneSidedFiring::Weakens,
         Some(Some(text)) if text.eq_ignore_ascii_case("decrement") => OneSidedFiring::Weakens,
         Some(Some(text)) if text.eq_ignore_ascii_case("ignore") => OneSidedFiring::IsIgnored,
-        Some(_) => return Err(SKIP_CONNECTION_PLASTIC_VALUE_REFUSED),
+        Some(_) => return Err(SkipReason::ConnectionPlasticValueRefused),
     };
     plastic_properties_from_legacy_numbers(&LegacyPlasticNumbers {
         mode,
@@ -137,16 +138,16 @@ pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataA
         max_weight,
         one_sided_firing,
     })
-    .map_err(|_| SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES)
+    .map_err(|_| SkipReason::ConnectionPlasticNewRuleRefuses)
 }
 
 /// The synapse data of an entry that learns: the mapper and the properties, as a generator
 pub fn plastic_synaptogenesis_of(
     mapper: ConnectivityRuleMapperEnum<crate::constants::Fiq>,
     properties: SMV2VPlasticDataAxonBundleProperties,
-) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<crate::constants::Fiq>>, &'static str> {
+) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<crate::constants::Fiq>>, SkipReason> {
     let parameters =
-        plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).map_err(|_| SKIP_CONNECTION_PLASTIC_NEW_RULE_REFUSES)?;
+        plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).map_err(|_| SkipReason::ConnectionPlasticNewRuleRefuses)?;
     let generator = VoxelToVoxelSynaptogenesisGenerator::<crate::constants::Fiq, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
     Ok(SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into())
 }
@@ -167,11 +168,11 @@ pub enum PairLearning {
 
 impl PairLearning {
     /// Why every connection of the pair is skipped, if it is
-    pub fn skip_reason(self) -> Option<&'static str> {
+    pub fn skip_reason(self) -> Option<SkipReason> {
         match self {
             PairLearning::Consistent => None,
-            PairLearning::Mixed => Some(SKIP_CONNECTION_PLASTIC_PAIR_MIXED),
-            PairLearning::SettingsDiffer => Some(SKIP_CONNECTION_PLASTIC_PAIR_DIFFERS),
+            PairLearning::Mixed => Some(SkipReason::ConnectionPlasticPairMixed),
+            PairLearning::SettingsDiffer => Some(SkipReason::ConnectionPlasticPairDiffers),
         }
     }
 }

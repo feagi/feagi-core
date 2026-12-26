@@ -12,15 +12,14 @@ use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTy
 use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole};
 use crate::data::genomes::designer::{
     free_position, voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, CreateMemoryInputError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
-    ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade,
+    ResizeMemories, ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade, MOST_AREAS_PER_RESIZE,
 };
-use super::old_leak::changed_homeostat;
-use crate::genome_worker::genome_server::requests::unread::Unread;
+use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 use crate::genome_worker::genome_server::requests::unit_codes;
-use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostat, LeakRegulation, LeakRegulationSettings};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings};
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 // Regions can be cloned too, so these names are in the prelude twice
@@ -48,14 +47,19 @@ use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, Cort
 use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use super::area_parameters::{area_parameters, narrow_to_memory_area, values_out_of_range, AREA_PARAMETER_CATEGORIES};
 use super::learning::{memory_detail, reset_incoming_weights, set_area_frozen};
+use crate::data::genomes::designer::AreaResetError;
 use super::cortical_mapping::{find_cortical_id, rules_between, rules_of_mapping};
 use super::learned_rule::learned_pairs;
 use super::memory_rule::memory_input_pairs;
+use super::recording::{area_ids, mapping_pairs, move_and_record, new_areas, record_created_areas, record_mapping, AreasToDelete};
+use crate::genome_worker::genome_server::change_log::{AreaOrigin, ChangeLog, ChangeSnapshot, GenomeChangeID, GenomeChangeOperation};
 use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
 pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph:  &mut GenomeDesigner<FIQ> ) -> bool {
+    graph:  &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+) -> bool {
     
     responder.try_process_next(
         async | request: CorticalAreaRequests | {
@@ -63,19 +67,6 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                 CorticalAreaRequests::Nothing => {
                     CorticalAreaResponses::Nothing
                 }
-                // Answered as the old interface did, which did nothing for them
-                CorticalAreaRequests::ReadVisualization(_) => {
-                    CorticalAreaResponses::ReadVisualization(Ok(ReadVisualizationFeagiRequestMessageResponse { enabled: true }))
-                }
-                CorticalAreaRequests::ReadMappingRestrictions(_) => {
-                    CorticalAreaResponses::ReadMappingRestrictions(Ok(ReadMappingRestrictionsFeagiRequestMessageResponse { restrictions: HashMap::new() }))
-                }
-                CorticalAreaRequests::CreateMappingRestrictions(_) => {
-                    CorticalAreaResponses::CreateMappingRestrictions(Ok(CreateMappingRestrictionsFeagiRequestMessageResponse { restrictions: HashMap::new() }))
-                }
-                CorticalAreaRequests::CreateMappingRestrictionsBetweenAreas(_) => CorticalAreaResponses::CreateMappingRestrictionsBetweenAreas(Ok(
-                    CreateMappingRestrictionsBetweenAreasFeagiRequestMessageResponse { restrictions: HashMap::new() },
-                )),
                 CorticalAreaRequests::ReadIpu(_) => {
                     let cortical_ids = graph.cortical_areas.keys().filter(|id| matches!(id, CorticalIdentifier::Sensor(_))).map(|id| id.to_base_64()).collect();
                     CorticalAreaResponses::ReadIpu(Ok(ReadIpuFeagiRequestMessageResponse { cortical_ids }))
@@ -272,6 +263,10 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     }))
                 }
                 CorticalAreaRequests::CreateCorticalAreaProperties(m) => {
+                    let learns = find_cortical_id(graph, &m.area.cortical_id).is_some_and(|id| graph.has_learned_synapses(id));
+                    if learns {
+                        graph.refresh_learned_synapse_counts().await;
+                    }
                     CorticalAreaResponses::CreateCorticalAreaProperties(
                         find_cortical_id(graph, &m.area.cortical_id)
                             .and_then(|id| cortical_area_info(graph, &id))
@@ -280,6 +275,10 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     )
                 }
                 CorticalAreaRequests::CreateMultiCorticalAreaProperties(m) => {
+                    let learns = m.selection.cortical_id_list.iter().any(|id| find_cortical_id(graph, id).is_some_and(|id| graph.has_learned_synapses(id)));
+                    if learns {
+                        graph.refresh_learned_synapse_counts().await;
+                    }
                     // Unknown IDs are skipped
                     let areas = m
                         .selection
@@ -290,42 +289,46 @@ pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
                     CorticalAreaResponses::CreateMultiCorticalAreaProperties(Ok(CreateMultiCorticalAreaPropertiesFeagiRequestMessageResponse { areas }))
                 }
                 CorticalAreaRequests::CreateCorticalArea(m) => {
-                    CorticalAreaResponses::CreateCorticalArea(create_unit_areas(graph, m).await)
+                    CorticalAreaResponses::CreateCorticalArea(match named_unit(m) {
+                        Ok(unit) => create_unit_areas(graph, changes, unit, &UnitWanted::from(m), None).await,
+                        Err(error) => Err(error),
+                    })
                 }
                 CorticalAreaRequests::CreateCustomCorticalArea(m) => {
-                    CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, m).await)
+                    CorticalAreaResponses::CreateCustomCorticalArea(create_custom_cortical_area(graph, changes, m, None).await)
                 }
                 CorticalAreaRequests::CreateClone(m) => {
-                    CorticalAreaResponses::CreateClone(clone_cortical_area(graph, m).await)
+                    CorticalAreaResponses::CreateClone(clone_and_record(graph, changes, m, None).await)
                 }
                 CorticalAreaRequests::CreateMoveGroups(m) => {
-                    CorticalAreaResponses::CreateMoveGroups(move_groups(graph, m))
+                    CorticalAreaResponses::CreateMoveGroups(move_groups(graph, changes, m))
                 }
                 CorticalAreaRequests::CreateVoxelNeurons(m) => {
                     CorticalAreaRequestCategory::not_implemented_response(&request)
                 }
                 CorticalAreaRequests::EditCorticalArea(m) => {
                     CorticalAreaResponses::EditCorticalArea(
-                        edit_cortical_area(graph, &m.edit).await.map(|result| EditCorticalAreaFeagiRequestMessageResponse { result }),
+                        edit_cortical_area(graph, changes, &m.edit).await.map(|result| EditCorticalAreaFeagiRequestMessageResponse { result }),
                     )
                 }
                 CorticalAreaRequests::EditMultiCorticalArea(m) => {
                     CorticalAreaResponses::EditMultiCorticalArea(
-                        edit_multiple_cortical_areas(graph, &m.edit).await.map(|result| EditMultiCorticalAreaFeagiRequestMessageResponse { result }),
+                        edit_multiple_cortical_areas(graph, changes, &m.edit).await.map(|result| EditMultiCorticalAreaFeagiRequestMessageResponse { result }),
                     )
                 }
-                CorticalAreaRequests::EditReset(m) => {
-                    CorticalAreaRequestCategory::not_implemented_response(&request)
-                }
+                CorticalAreaRequests::EditReset(m) => CorticalAreaResponses::EditReset(reset_areas(graph, m).await),
                 CorticalAreaRequests::EditResetWeights(m) => CorticalAreaResponses::EditResetWeights(reset_incoming_weights(graph, m).await),
                 CorticalAreaRequests::EditLearningFrozen(m) => CorticalAreaResponses::EditLearningFrozen(set_area_frozen(graph, m).await),
                 CorticalAreaRequests::EditCoord2d(_) => CorticalAreaResponses::EditCoord2d(Err(LegacyStubError::NotYetImplemented)),
                 CorticalAreaRequests::EditSuppressCorticalVisibility(_) => CorticalAreaResponses::EditSuppressCorticalVisibility(Err(LegacyStubError::NotYetImplemented)),
                 CorticalAreaRequests::DeleteCorticalArea(m) => {
-                    CorticalAreaResponses::DeleteCorticalArea(delete_one_cortical_area(graph, &m.cortical_id).await)
+                    CorticalAreaResponses::DeleteCorticalArea(delete_and_record(graph, changes, &m.cortical_id).await)
                 }
                 CorticalAreaRequests::DeleteMultiCorticalArea(m) => {
-                    CorticalAreaResponses::DeleteMultiCorticalArea(delete_several_cortical_areas(graph, &m.cortical_ids).await)
+                    let areas = AreasToDelete::read(graph, m.cortical_ids.iter().filter_map(|id| find_cortical_id(graph, id)));
+                    let result = delete_several_cortical_areas(graph, &m.cortical_ids).await;
+                    areas.record_gone(graph, changes);
+                    CorticalAreaResponses::DeleteMultiCorticalArea(result)
                 }
             }
         }
@@ -348,10 +351,26 @@ fn interconnect_request<FIQ: FeagiIndexQuantization>(
     CSTProcessingInterconnect::new_spawning_request::<FIQ, NMNeurogenesisGeneratorTag<FIQ>>(neurogenesis, ())
 }
 
+pub(super) async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &CreateCustomCorticalAreaFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
+) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
+    let before = area_ids(graph);
+    let result = make_custom_cortical_area(graph, request, id).await;
+    let areas = new_areas(graph, &before);
+    let is_memory = request.sub_group_id.as_ref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP));
+    let made_as = if is_memory { AreaOrigin::Memory } else { AreaOrigin::Custom };
+    record_created_areas(changes, None, areas.into_iter().map(|info| (info, made_as.clone())).collect());
+    result
+}
+
 /// Creates an Interconnect area of the Feagi Legacy (32 bit) neuron model, or a memory area with the default settings
-async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
+async fn make_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &CreateCustomCorticalAreaFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
 ) -> Result<CreateCustomCorticalAreaFeagiRequestMessageResponse, CreateCustomCorticalAreaFeagiRequestMessageError> {
     use CreateCustomCorticalAreaFeagiRequestMessageError as Error;
 
@@ -367,12 +386,12 @@ async fn create_custom_cortical_area<FIQ: FeagiIndexQuantization>(
     };
     let metadata = GenomeObjectMetadata::new(request.cortical_name.clone(), String::new());
 
-    let created = if request.sub_group_id.as_deref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP)) {
+    let created = if request.sub_group_id.as_ref().is_some_and(|sub_group| sub_group.eq_ignore_ascii_case(MEMORY_SUB_GROUP)) {
         let spawning_request = CSTProcessingMemory::new_default_spawning_request_for::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(());
-        graph.create_cortical_area(metadata, positioning, parent_region, spawning_request).await
+        graph.create_cortical_area(metadata, positioning, parent_region, spawning_request, id).await
     } else {
         let dimensions = voxel_dimensions::<FIQ>(request.cortical_dimensions).ok_or(Error::InvalidInput)?;
-        graph.create_cortical_area(metadata, positioning, parent_region, interconnect_request(dimensions)).await
+        graph.create_cortical_area(metadata, positioning, parent_region, interconnect_request(dimensions), id).await
     };
     let cortical_id = created
         .map_err(|error| match error {
@@ -419,10 +438,40 @@ async fn set_psp_of_new_area<FIQ: FeagiIndexQuantization>(
     Ok(())
 }
 
+pub(super) async fn clone_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &CreateCloneFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
+) -> Result<CreateCloneFeagiRequestMessageResponse, CreateCloneFeagiRequestMessageError> {
+    let before = area_ids(graph);
+    let result = clone_cortical_area(graph, request, id).await;
+    let mut areas = new_areas(graph, &before);
+    if areas.is_empty() {
+        return result;
+    }
+    let group = ChangeLog::new_group();
+    let source_id = request.source_area_id;
+    // A twin comes with the mapping that needs it, whose entry has its ID, as when that mapping is made by itself
+    areas.retain(|info| {
+        let id = CorticalIdentifier::from(info.cortical_id);
+        !graph.memory_inputs.values().any(|input| input.twin == Some(id))
+    });
+    let copies: Vec<CorticalIdentifier> = areas.iter().map(|info| CorticalIdentifier::from(info.cortical_id)).collect();
+    record_created_areas(changes, Some(group), areas.into_iter().map(|info| (info, AreaOrigin::Clone { source_id })).collect());
+    for (source, destination) in mapping_pairs(graph, |_| true) {
+        if copies.contains(&source) || copies.contains(&destination) {
+            record_mapping(graph, changes, Some(group), source, destination, Vec::new());
+        }
+    }
+    result
+}
+
 /// Makes a second area like a custom or memory one, in the same region
 async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &CreateCloneFeagiRequestMessage,
+    id: Option<CorticalIdentifier>,
 ) -> Result<CreateCloneFeagiRequestMessageResponse, CreateCloneFeagiRequestMessageError> {
     use CreateCloneFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.source_area_id).ok_or(Error::CorticalAreaNotFound)?;
@@ -446,7 +495,7 @@ async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
         Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
         None => otherwise,
     };
-    let clone = graph.clone_cortical_area(source, metadata, positioning, request.clone_cortical_mapping).await.map_err(|error| match error {
+    let clone = graph.clone_cortical_area(source, metadata, positioning, request.clone_cortical_mapping, id).await.map_err(|error| match error {
         CloneCorticalAreaError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         CloneCorticalAreaError::NotCustomArea(_) => Error::NotCustomArea,
         CloneCorticalAreaError::MemoryInputNotCloneable(_) => Error::MemoryInputNotCloneable,
@@ -464,22 +513,120 @@ async fn clone_cortical_area<FIQ: FeagiIndexQuantization>(
     Ok(CreateCloneFeagiRequestMessageResponse { message: "Cortical area cloned".to_string(), new_area_id: clone.to_base_64().to_string() })
 }
 
-/// Makes the areas of a sensor or motor unit in the root region
-async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
+/// The dimensions of an area of a unit and its number of channels
+type UnitSize = ([u32; 3], Option<NonZeroU16>);
+
+fn unit_size<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<UnitSize> {
+    let (area, _) = graph.get_cortical_area(cortical_id)?;
+    Some((dimensions_and_density(area).0.as_arr(), area.get_unit_area()?.channels()))
+}
+
+/// What is asked of a unit beside which unit it is, by a program or by a repeated change. The fields are as in the request for a unit
+pub(super) struct UnitWanted<'a> {
+    pub device_count: u32,
+    pub coordinates_3d: [i32; 3],
+    pub coordinates_2d: Option<[Option<i32>; 2]>,
+    pub name: Option<&'a str>,
+    pub data_type_configs_by_subunit: &'a HashMap<u8, WrittenNumber>,
+    pub group: u16,
+    pub neurons_per_voxel: Option<u32>,
+    pub per_device_dimensions: Option<[u32; 3]>,
+    pub per_device_dimensions_by_subunit: Option<&'a HashMap<u8, [u32; 3]>>,
+    pub forget_memories: Option<bool>,
+    pub psp_uniform_distribution: Option<bool>,
+}
+
+impl<'a> From<&'a CreateCorticalAreaFeagiRequestMessage> for UnitWanted<'a> {
+    fn from(request: &'a CreateCorticalAreaFeagiRequestMessage) -> Self {
+        Self {
+            device_count: request.device_count.0,
+            coordinates_3d: request.coordinates_3d,
+            coordinates_2d: request.coordinates_2d,
+            name: request.cortical_name.as_deref(),
+            data_type_configs_by_subunit: &request.data_type_configs_by_subunit,
+            group: request.unit_id.or(request.group_id).unwrap_or(0),
+            neurons_per_voxel: request.neurons_per_voxel,
+            per_device_dimensions: request.per_device_dimensions,
+            per_device_dimensions_by_subunit: request.per_device_dimensions_by_subunit.as_ref(),
+            forget_memories: request.forget_memories,
+            psp_uniform_distribution: request.psp_uniform_distribution.or(request.neuron_psp_uniform_distribution),
+        }
+    }
+}
+
+// The error is that of the call, as of the function it wraps
+#[allow(clippy::result_large_err)]
+pub(super) async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
-    request: &CreateCorticalAreaFeagiRequestMessage,
+    changes: &mut ChangeLog,
+    unit: Unit,
+    wanted: &UnitWanted<'_>,
+    ids: Option<&[(u8, CorticalIdentifier)]>,
+) -> Result<CreateCorticalAreaFeagiRequestMessageResponse, CreateCorticalAreaFeagiRequestMessageError> {
+    let before = area_ids(graph);
+    // A create of a unit may resize the areas of the unit
+    let mut sizes: Vec<(CorticalIdentifier, UnitSize, CorticalAreaInfo)> =
+        before.iter().filter_map(|id| Some((*id, unit_size(graph, id)?, cortical_area_info(graph, id)?))).collect();
+    sizes.sort_by_cached_key(|(id, _, _)| id.to_base_64().as_str().to_string());
+    let result = make_unit_areas(graph, unit, wanted, ids).await;
+    let areas = new_areas(graph, &before);
+    // Those that got another size, also if the call failed after that
+    sizes.retain(|(id, size, _)| unit_size(graph, id).is_some_and(|now| now != *size));
+    let group = (sizes.len() + usize::from(!areas.is_empty()) > 1).then(ChangeLog::new_group);
+    // A resize is recorded as the edit that makes it, which is how it is replayed
+    for (cortical_id, _, was) in sizes {
+        let Some((dimensions, channels)) = unit_size(graph, &cortical_id) else { continue };
+        let resize = CorticalAreaChanges {
+            cortical_dimensions: Some(CorticalDimensions::Array(dimensions)),
+            dev_count: channels.map(|channels| u32::from(channels.get())),
+            forget_memories: wanted.forget_memories,
+            ..CorticalAreaChanges::default()
+        };
+        let operation = GenomeChangeOperation::UpdateCorticalArea { cortical_id: cortical_id.to_base_64(), changes: resize.into() };
+        let after = cortical_area_info(graph, &cortical_id).map(ChangeSnapshot::Area);
+        changes.record_in(group, operation, Some(ChangeSnapshot::Area(was)), after);
+    }
+    // The group, subunit and coding of an area are read from its unit area, which every area made here has
+    let made: Vec<(CorticalAreaInfo, AreaOrigin)> = areas
+        .into_iter()
+        .filter_map(|info| {
+            let (area, _) = graph.get_cortical_area(&CorticalIdentifier::from(info.cortical_id))?;
+            let unit_area = area.get_unit_area()?;
+            let origin = AreaOrigin::Unit {
+                unit_key: unit_codes::unit_key(unit).into(),
+                group_id: unit_area.group(),
+                subunit: unit_area.area(),
+                device_count: wanted.device_count,
+                per_device_dimensions: dimensions_per_channel(area),
+                data_type_config: unit_codes::coding_number(unit_area.coding()),
+                unit_position: wanted.coordinates_3d,
+                unit_name: wanted.name.map(str::to_string),
+            };
+            Some((info, origin))
+        })
+        .collect();
+    record_created_areas(changes, group, made);
+    result
+}
+
+/// Makes the areas of a sensor or motor unit in the root region
+async fn make_unit_areas<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    unit: Unit,
+    wanted: &UnitWanted<'_>,
+    ids: Option<&[(u8, CorticalIdentifier)]>,
 ) -> Result<CreateCorticalAreaFeagiRequestMessageResponse, CreateCorticalAreaFeagiRequestMessageError> {
     use CreateCorticalAreaFeagiRequestMessageError as Error;
 
-    let spawn_request = unit_request(request)?;
+    let spawn_request = unit_request(unit, wanted)?;
     let place = NewUnitPlace {
         parent_region: *graph.root_brain_region.0.get_root_id(),
-        anchor: GenomeObjectCoordinate3D::new_from_array(request.coordinates_3d.map(i64::from)),
-        position_2d: position_2d_if_defined(request.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
+        anchor: GenomeObjectCoordinate3D::new_from_array(wanted.coordinates_3d.map(i64::from)),
+        position_2d: position_2d_if_defined(wanted.coordinates_2d).unwrap_or(GenomeObjectCoordinate2D::new_zero()),
     };
-    let name = request.cortical_name.as_deref().map(str::trim).filter(|name| !name.is_empty());
-    let memories = resize_memories(request.forget_memories);
-    let made = match graph.create_cortical_unit(spawn_request, place, name, memories).await {
+    let name = wanted.name.map(str::trim).filter(|name| !name.is_empty());
+    let memories = resize_memories(wanted.forget_memories);
+    let made = match graph.create_cortical_unit(spawn_request, place, name, memories, ids).await {
         Ok(made) => made,
         Err(CreateCorticalUnitError::Resize { id, error }) => return Err(Error::ResizeRefused { cortical_id: id.to_base_64(), reason: resize_error(error) }),
         Err(CreateCorticalUnitError::ForgetsMemories { id, forgetting }) => {
@@ -494,13 +641,12 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
                 None => Error::CreationFailed,
             })
         }
-        Err(CreateCorticalUnitError::Create(_)) => return Err(Error::CreationFailed),
+        Err(CreateCorticalUnitError::Create(_) | CreateCorticalUnitError::IdsDontFit) => return Err(Error::CreationFailed),
     };
     let UnitAreasMade { created, resized, for_memories } = made;
     let (forgotten_memories, resized_twins) = forgotten_and_twins(&for_memories);
-    let is_uniform = request.psp_uniform_distribution.or(request.neuron_psp_uniform_distribution);
     for id in &created {
-        set_psp_of_new_area(graph, id, is_uniform).await.map_err(|error| match error {
+        set_psp_of_new_area(graph, id, wanted.psp_uniform_distribution).await.map_err(|error| match error {
             EditCorticalAreaFeagiRequestMessageError::EngineDamaged => Error::EngineDamaged,
             _ => Error::CreationFailed,
         })?;
@@ -522,8 +668,8 @@ async fn create_unit_areas<FIQ: FeagiIndexQuantization>(
     })
 }
 
-/// What a request for a unit asks for. The sizes and frames are checked later, by the table of units
-fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<CorticalUnitSpawnRequest, CreateCorticalAreaFeagiRequestMessageError> {
+/// The unit a request names by its type and key
+fn named_unit(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Unit, CreateCorticalAreaFeagiRequestMessageError> {
     use CreateCorticalAreaFeagiRequestMessageError as Error;
 
     let unit = match request.cortical_type.as_str() {
@@ -532,24 +678,31 @@ fn unit_request(request: &CreateCorticalAreaFeagiRequestMessage) -> Result<Corti
         _ => return Err(Error::InvalidCorticalType),
     }
     .ok_or(Error::UnknownUnit)?;
-    let channels = channel_count(request.device_count.0).ok_or(Error::InvalidDeviceCount)?;
-    if request.neurons_per_voxel.is_some_and(|density| density != 1) {
+    Ok(unit)
+}
+
+/// What a request for a unit asks for. The sizes and frames are checked later, by the table of units
+fn unit_request(unit: Unit, wanted: &UnitWanted<'_>) -> Result<CorticalUnitSpawnRequest, CreateCorticalAreaFeagiRequestMessageError> {
+    use CreateCorticalAreaFeagiRequestMessageError as Error;
+
+    let channels = channel_count(wanted.device_count).ok_or(Error::InvalidDeviceCount)?;
+    if wanted.neurons_per_voxel.is_some_and(|density| density != 1) {
         return Err(Error::DensityNotSupported);
     }
 
-    let (frames, placement) = requested_coding(unit, &request.data_type_configs_by_subunit)?;
+    let (frames, placement) = requested_coding(unit, wanted.data_type_configs_by_subunit)?;
     let mut spawn_request = CorticalUnitSpawnRequest::new(unit)
-        .with_group(request.unit_id.or(request.group_id).unwrap_or(0))
+        .with_group(wanted.group)
         .with_channels(channels)
         .with_frames(frames)
         .with_placement(placement);
     let areas_of_unit = unit.definition().areas.len();
-    let sizes_by_subunit = request.per_device_dimensions_by_subunit.as_ref();
+    let sizes_by_subunit = wanted.per_device_dimensions_by_subunit;
     if let Some(&subunit) = sizes_by_subunit.and_then(|sizes| sizes.keys().find(|&&subunit| usize::from(subunit) >= areas_of_unit)) {
         return Err(Error::NoSuchSubunit { subunit });
     }
     for area in 0..areas_of_unit as u8 {
-        if let Some(size) = sizes_by_subunit.and_then(|sizes| sizes.get(&area).copied()).or(request.per_device_dimensions) {
+        if let Some(size) = sizes_by_subunit.and_then(|sizes| sizes.get(&area).copied()).or(wanted.per_device_dimensions) {
             spawn_request = spawn_request.with_channel_size(area, size).map_err(Error::UnitRefused)?;
         }
     }
@@ -622,6 +775,17 @@ fn unit_type_metadata(unit: Unit) -> CorticalTypeMetadata {
     }
 }
 
+pub(super) async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    cortical_id: &CorticalIdentifierBase64,
+) -> Result<DeleteCorticalAreaFeagiRequestMessageResponse, DeleteCorticalAreaFeagiRequestMessageError> {
+    let areas = AreasToDelete::read(graph, find_cortical_id(graph, cortical_id));
+    let result = delete_one_cortical_area(graph, cortical_id).await;
+    areas.record_gone(graph, changes);
+    result
+}
+
 /// Deletes one area, with its connections and the twins that go with it
 async fn delete_one_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
@@ -635,7 +799,6 @@ async fn delete_one_cortical_area<FIQ: FeagiIndexQuantization>(
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
         DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
-        DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
         DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
     })?;
@@ -698,7 +861,6 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
         DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
-        DeleteCorticalAreasError::EngineRefusedRemoval(_) => Error::EngineRefusedRemoval,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
         DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
     })?;
@@ -709,8 +871,9 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
     })
 }
 
-fn move_groups<FIQ: FeagiIndexQuantization>(
+pub(super) fn move_groups<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
     request: &CreateMoveGroupsFeagiRequestMessage,
 ) -> Result<CreateMoveGroupsFeagiRequestMessageResponse, CreateMoveGroupsFeagiRequestMessageError> {
     use CreateMoveGroupsFeagiRequestMessageError as Error;
@@ -722,7 +885,7 @@ fn move_groups<FIQ: FeagiIndexQuantization>(
         .iter()
         .map(|area| Ok((find_cortical_id(graph, &area.cortical_id).ok_or(Error::CorticalAreaNotFound)?, area.group_id)))
         .collect::<Result<Vec<(CorticalIdentifier, u16)>, Error>>()?;
-    let changed = graph.move_unit_areas_to_groups(&moves).map_err(|error| match error {
+    let changed = move_and_record(graph, changes, None, &moves).map_err(|error| match error {
         MoveGroupsError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         MoveGroupsError::NotOfAUnit(_) => Error::NotOfAUnit,
         MoveGroupsError::ListedTwice(_) => Error::ListedTwice,
@@ -737,10 +900,12 @@ fn move_groups<FIQ: FeagiIndexQuantization>(
 /// Moves the areas an edit gives another group, all or none
 fn move_edited_groups<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    group_id: Option<GenomeChangeID>,
     moves: &[(CorticalIdentifier, u16)],
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
-    graph.move_unit_areas_to_groups(moves).map(drop).map_err(|error| match error {
+    move_and_record(graph, changes, group_id, moves).map(drop).map_err(|error| match error {
         MoveGroupsError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         MoveGroupsError::NotOfAUnit(_) => Error::NotOfAUnit,
         MoveGroupsError::ListedTwice(_) => Error::ListedTwice,
@@ -782,11 +947,13 @@ fn edited_neural_properties<FIQ: FeagiIndexQuantization>(
     Ok(Some(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties))))
 }
 
-/// Everything that can be known about a change before anything is changed, so a refusal changes nothing
+/// Everything that can be known about a change before anything is changed, so a refusal changes nothing. `earlier` are the changes the
+/// same edit makes to the area before
 async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
+    earlier: Option<&CorticalAreaChanges>,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     if let Some(properties) = edited_neural_properties(graph, cortical_id, changes)? {
         if CSTProcessingModulatorDriver::owns_cortical_identifier(cortical_id) && !has_no_timing_of_its_own(&properties) {
@@ -814,7 +981,7 @@ async fn check_cortical_area_changes<FIQ: FeagiIndexQuantization>(
         return Err(EditCorticalAreaFeagiRequestMessageError::DensityNotSupported);
     }
     check_requested_size(graph, cortical_id, changes).await?;
-    requested_leak(graph, cortical_id, changes)?;
+    requested_leak(graph, cortical_id, changes, earlier)?;
     requested_hold(graph, cortical_id, changes)?;
     if let Some(modulators) = requested_modulators(graph, changes)? {
         graph.check_area_modulators(cortical_id, &modulators).map_err(modulators_error)?;
@@ -999,33 +1166,42 @@ async fn memory_areas_to_forget<FIQ: FeagiIndexQuantization>(
 /// Those of [`MEMORY_AREA_KEYS`] that count bursts of a memory's life
 const LIFESPAN_KEYS: [&str; 3] = ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold"];
 
-/// The keys of [`CorticalAreaChanges`] that only a memory area has
-const MEMORY_AREA_KEYS: [&str; 6] =
-    ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold", "temporal_depth", "memory_neuron_cap", "ltm_eviction"];
+/// Whether `changes` gives a value to `key`, one of the keys that not every kind of area has
+fn gives(changes: &CorticalAreaChanges, key: &str) -> bool {
+    match key {
+        "neuron_init_lifespan" => changes.neuron_init_lifespan.is_some(),
+        "neuron_lifespan_growth_rate" => changes.neuron_lifespan_growth_rate.is_some(),
+        "neuron_longterm_mem_threshold" => changes.neuron_longterm_mem_threshold.is_some(),
+        "temporal_depth" => changes.temporal_depth.is_some(),
+        "memory_neuron_cap" => changes.memory_neuron_cap.is_some(),
+        "ltm_eviction" => changes.ltm_eviction.is_some(),
+        "firing_threshold_increment_x" => changes.firing_threshold_increment_x.is_some(),
+        "firing_threshold_increment_y" => changes.firing_threshold_increment_y.is_some(),
+        "firing_threshold_increment_z" => changes.firing_threshold_increment_z.is_some(),
+        "neuron_constant_leak" => changes.neuron_constant_leak.is_some(),
+        "neuron_leak_homeostat" => matches!(changes.neuron_leak_homeostat, Some(Some(_))),
+        "neuron_fire_threshold_increment" => changes.neuron_fire_threshold_increment.is_some(),
+        "neuron_leak_coefficient" => changes.neuron_leak_coefficient.is_some(),
+        "neuron_leak_variability" => changes.neuron_leak_variability.is_some(),
+        "neuron_mp_charge_accumulation" => changes.neuron_mp_charge_accumulation.is_some(),
+        "neuron_excitability" => changes.neuron_excitability.is_some(),
+        "neuron_post_synaptic_potential_max" => changes.neuron_post_synaptic_potential_max.is_some(),
+        "neuron_degeneracy_coefficient" => changes.neuron_degeneracy_coefficient.is_some(),
+        _ => false,
+    }
+}
 
-/// The neural parameters of [`CorticalAreaChanges`] that a memory area doesn't have
-const KEYS_NOT_OF_MEMORY_AREAS: [&str; 12] = [
-    "firing_threshold_increment_x",
-    "firing_threshold_increment_y",
-    "firing_threshold_increment_z",
-    "neuron_constant_leak",
-    "rate_modulated_leak",
-    "neuron_fire_threshold_increment",
-    "neuron_leak_coefficient",
-    "neuron_leak_variability",
-    "neuron_mp_charge_accumulation",
-    "neuron_excitability",
-    "neuron_post_synaptic_potential_max",
-    "neuron_degeneracy_coefficient",
-];
+/// The keys that are not known and not null
+pub(super) fn given_keys(unknown: &UnknownKeys) -> impl Iterator<Item = &str> {
+    unknown.0.iter().filter(|(_, value)| **value == Unread::Given).map(|(key, _)| key.as_str())
+}
 
-/// Refuses keys that can't be changed, naming them: `others`, and those of `changes` that this kind of area doesn't have. Programs send some
-/// along that ask for nothing: those that are null, and those that repeat what reading the area gives
-fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
+/// Refuses keys that can't be changed, naming them: `unknown`, and those of `changes` that this kind of area doesn't have
+pub(super) fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
-    others: impl Iterator<Item = (&'a String, &'a serde_json::Value)>,
+    unknown: impl Iterator<Item = &'a str>,
 ) -> Result<(), EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
     let foreign: &[&str] = if memory_properties(graph, cortical_id).is_some() { &KEYS_NOT_OF_MEMORY_AREAS } else { &MEMORY_AREA_KEYS };
@@ -1034,45 +1210,16 @@ fn refuse_other_fields<'a, FIQ: FeagiIndexQuantization>(
         .and_then(|(area, _)| area.get_unit_area())
         .is_some_and(|unit_area| matches!(unit_area.role(), UnitAreaRole::Sensor { .. }));
     let not_sensor = changes.sensory_hold_last_frame.is_some() && !is_sensor;
-    let unknown_of_leak: Vec<String> = changes
-        .rate_modulated_leak
-        .iter()
-        .flatten()
-        .flat_map(|block| &block.others.0)
-        .filter(|(_, value)| **value == Unread::Given)
-        .map(|(key, _)| format!("rate_modulated_leak.{key}"))
-        .collect();
-    let changes = serde_json::to_value(changes).map_err(|_| Error::InvalidInput)?;
-    // Which agent asks changes nothing: an area in use doesn't move, whoever asks
-    let mut asked: Vec<(&String, &serde_json::Value)> = others.filter(|(key, _)| key.as_str() != "requester_agent_id").collect();
-    asked.extend(changes.as_object().into_iter().flatten().filter(|(key, _)| foreign.contains(&key.as_str())));
-    asked.retain(|(_, value)| !value.is_null());
-    if asked.is_empty() && !not_sensor && unknown_of_leak.is_empty() {
-        return Ok(());
-    }
-    let area = cortical_area_info(graph, cortical_id).ok_or(Error::CorticalAreaNotFound)?;
-    let area = serde_json::to_value(&area).map_err(|_| Error::InvalidInput)?;
-    asked.retain(|(key, value)| !area.get(key.as_str()).is_some_and(|now| is_same_value(now, value)));
-    let mut names: Vec<&str> = asked.iter().map(|(key, _)| key.as_str()).collect();
+    let mut names: Vec<&str> = unknown.collect();
+    names.extend(foreign.iter().copied().filter(|key| gives(changes, key)));
     if not_sensor {
         names.push("sensory_hold_last_frame");
     }
-    names.extend(unknown_of_leak.iter().map(String::as_str));
     if names.is_empty() {
         return Ok(());
     }
     names.sort_unstable();
     Err(Error::FieldsNotSupported(field_names(&names)))
-}
-
-/// If two JSON values are the same, where 1 is the same as 1.0. The Brain Visualizer writes every number as a fraction
-fn is_same_value(a: &serde_json::Value, b: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match (a, b) {
-        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same_value(a, b)),
-        (a, b) => a == b,
-    }
 }
 
 /// The names separated by commas. Those that don't fit are counted at the end
@@ -1224,6 +1371,10 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::DensityNotSupported => Error::DensityNotSupported,
         ResizeCorticalAreaError::TooManySynapses => Error::TooManySynapses,
         ResizeCorticalAreaError::EngineDamaged => Error::EngineDamaged,
+        // Whatever refused it, as learned weights may be gone, which the caller has to be told. The log says what refused it
+        ResizeCorticalAreaError::TakenBack(_) => Error::ResizeTakenBack,
+        // Also when the limit refused it: the brain was changed and no longer runs, which "too big" does not say
+        ResizeCorticalAreaError::NotTakenBack(_) => Error::ConnectomeEditFailed,
         ResizeCorticalAreaError::Connectome(error) => match too_large(&error) {
             Some((needs_mb, limit_mb)) => Error::BrainTooLarge { needs_mb, limit_mb },
             None if matches!(&error, GenomeConnectomeEditError::Edit(ConnectomeEditError::ConnectomeReshapingError(ConnectomeReshapeError::TooManySynapses))) => Error::TooManySynapses,
@@ -1237,16 +1388,22 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
+    done: &mut StepsDone,
 ) -> Result<ResizedForMemories, EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
 
-    check_cortical_area_changes(graph, cortical_id, changes).await?;
+    check_cortical_area_changes(graph, cortical_id, changes, None).await?;
     let size = check_requested_size(graph, cortical_id, changes).await?;
     let mut properties = edited_neural_properties(graph, cortical_id, changes)?;
+    // The leak besides the share goes with the other properties of the model
+    if let Some(leak) = requested_leak(graph, cortical_id, changes, None)? {
+        properties = Some(with_leak(graph, cortical_id, properties, leak).ok_or(Error::UnsupportedNeuronModel)?);
+    }
     let with_the_size = match &size {
         Some((_, ResizeNeeded::Neurons(_))) => properties.take(),
         Some((_, ResizeNeeded::Nothing | ResizeNeeded::ChannelsOnly(_))) | None => None,
     };
+    let carries_neural = with_the_size.is_some();
     let mut resized = ResizedForMemories::default();
     if let Some(properties) = properties {
         resized.forgotten = match graph.set_editable_cortical_properties(cortical_id, properties, resize_memories(changes.forget_memories)).await {
@@ -1257,6 +1414,7 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
             )))) => return Err(memories_to_forget_for_depth(graph, cortical_id).await),
             Err(error) => return Err(properties_error(error)),
         };
+        done.neural = true;
     }
     // A memory area, which has no size, never gets here with one that asks for something
     if let Some(((dimensions, channels), _)) = size {
@@ -1264,9 +1422,8 @@ async fn change_cortical_area<FIQ: FeagiIndexQuantization>(
             .resize_cortical_area(cortical_id, dimensions, channels, changes.neurons_per_voxel, with_the_size, resize_memories(changes.forget_memories))
             .await
             .map_err(resize_error)?;
-    }
-    if let Some(leak) = requested_leak(graph, cortical_id, changes)? {
-        graph.set_editable_leak(cortical_id, leak).await.map_err(|_| Error::ConnectomeEditFailed)?;
+        done.size = true;
+        done.neural |= carries_neural;
     }
     let hold = requested_hold(graph, cortical_id, changes)?;
     if let Some(modulators) = requested_modulators(graph, changes)? {
@@ -1302,18 +1459,82 @@ fn forgotten_and_twins(resized: &ResizedForMemories) -> (Vec<ForgottenMemories>,
     (forgotten.collect(), resized.twins.iter().map(|twin| twin.to_base_64()).collect())
 }
 
+/// Which steps of [`change_cortical_area`] the connectome has taken, in case a later one fails
+#[derive(Clone, Copy, Default)]
+struct StepsDone {
+    neural: bool,
+    size: bool,
+}
+
+/// What of `changes` was made by the steps taken
+fn made_of(changes: &CorticalAreaChanges, done: StepsDone) -> CorticalAreaChanges {
+    // Neuron properties are every key that no other step takes
+    let mut made = match done.neural {
+        true => CorticalAreaChanges {
+            cortical_name: None,
+            coordinates_3d: None,
+            coordinates_2d: None,
+            modulators: None,
+            visible: None,
+            cortical_sub_group: None,
+            sensory_hold_last_frame: None,
+            ..changes.clone()
+        },
+        false => CorticalAreaChanges::default(),
+    };
+    made.cortical_dimensions = changes.cortical_dimensions.clone().filter(|_| done.size);
+    made.cortical_dimensions_per_device = changes.cortical_dimensions_per_device.clone().filter(|_| done.size);
+    made.dev_count = changes.dev_count.filter(|_| done.size);
+    made.neurons_per_voxel = changes.neurons_per_voxel.filter(|_| done.size);
+    made.neuron_constant_leak = changes.neuron_constant_leak.filter(|_| done.neural);
+    made.neuron_leak_homeostat = changes.neuron_leak_homeostat.filter(|_| done.neural);
+    // Asked along with either step
+    made.forget_memories = changes.forget_memories.filter(|_| done.size || done.neural);
+    made
+}
+
+/// [`change_cortical_area`], recorded. A call that asks for no change makes no entry, and one that failed half way records what was made
+// The error is that of the call, as of the function it wraps
+#[allow(clippy::result_large_err)]
+pub(super) async fn change_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    log: &mut ChangeLog,
+    group_id: Option<GenomeChangeID>,
+    cortical_id: &CorticalIdentifier,
+    changes: &CorticalAreaChanges,
+) -> Result<ResizedForMemories, EditCorticalAreaFeagiRequestMessageError> {
+    let before = cortical_area_info(graph, cortical_id);
+    let mut done = StepsDone::default();
+    let result = change_cortical_area(graph, cortical_id, changes, &mut done).await;
+    let mut made = match &result {
+        Ok(_) => changes.clone(),
+        Err(_) => made_of(changes, done),
+    };
+    // Moves have entries of their own
+    made.group_id = None;
+    if !made.asks_nothing() {
+        let operation = GenomeChangeOperation::UpdateCorticalArea { cortical_id: cortical_id.to_base_64(), changes: made.into() };
+        let after = cortical_area_info(graph, cortical_id);
+        log.record_in(group_id, operation, before.map(ChangeSnapshot::Area), after.map(ChangeSnapshot::Area));
+    }
+    result
+}
+
 async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
+    log: &mut ChangeLog,
     edit: &CorticalAreaEdit,
 ) -> Result<CorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     let cortical_id = find_cortical_id(graph, &edit.cortical_id).ok_or(EditCorticalAreaFeagiRequestMessageError::CorticalAreaNotFound)?;
-    refuse_other_fields(graph, &cortical_id, &edit.changes, edit.others.iter())?;
+    refuse_other_fields(graph, &cortical_id, &edit.changes, given_keys(&edit.others))?;
+    // A move and the other changes of one edit share a group
+    let group_id = edit.changes.group_id.map(|_| ChangeLog::new_group());
     if let Some(group) = edit.changes.group_id {
         // All else is checked first, so that a refusal leaves the area where it is
-        check_cortical_area_changes(graph, &cortical_id, &edit.changes).await?;
-        move_edited_groups(graph, &[(cortical_id, group_number(group)?)])?;
+        check_cortical_area_changes(graph, &cortical_id, &edit.changes, None).await?;
+        move_edited_groups(graph, log, group_id, &[(cortical_id, group_number(group)?)])?;
     }
-    let (forgotten_memories, resized_twins) = forgotten_and_twins(&change_cortical_area(graph, &cortical_id, &edit.changes).await?);
+    let (forgotten_memories, resized_twins) = forgotten_and_twins(&change_and_record(graph, log, group_id, &cortical_id, &edit.changes).await?);
     let removed: u64 = forgotten_memories.iter().map(|memory| u64::from(memory.memories)).sum();
     Ok(CorticalAreaEdited {
         // The old core's text, which programs may compare against
@@ -1327,9 +1548,40 @@ async fn edit_cortical_area<FIQ: FeagiIndexQuantization>(
     })
 }
 
+async fn reset_areas<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    request: &EditResetFeagiRequestMessage,
+) -> Result<EditResetFeagiRequestMessageResponse, EditResetFeagiRequestMessageError> {
+    use EditResetFeagiRequestMessageError as Error;
+    if request.area_list.is_empty() {
+        return Err(Error::EmptyAreaList);
+    }
+    let areas: Vec<CorticalIdentifier> = request
+        .area_list
+        .iter()
+        .map(|id| CorticalIdentifierBase64::try_from_str(id).ok().and_then(|id| find_cortical_id(graph, &id)))
+        .collect::<Option<_>>()
+        .ok_or(Error::CorticalAreaNotFound)?;
+    let counts = graph.reset_areas(&areas).await.map_err(|error| match error {
+        AreaResetError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
+        AreaResetError::EngineDamaged => Error::EngineDamaged,
+        AreaResetError::Connectome(_) => Error::ConnectomeEditFailed,
+    })?;
+    let results = areas
+        .iter()
+        .zip(counts)
+        .filter_map(|(area, neurons_reset)| {
+            let (_, context) = graph.get_cortical_areas().get(area)?;
+            Some(CorticalAreaResetItem { cortical_idx: context.cortical_area_index.quant_to_u32_unchecked(), neurons_reset })
+        })
+        .collect();
+    Ok(EditResetFeagiRequestMessageResponse { message: "ok".to_string(), results })
+}
+
 /// Checks every edit first, so only the connectome failing one can leave just some areas edited
 async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
+    log: &mut ChangeLog,
     edit: &MultiCorticalAreaEdit,
 ) -> Result<MultiCorticalAreaEdited, EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
@@ -1341,33 +1593,42 @@ async fn edit_multiple_cortical_areas<FIQ: FeagiIndexQuantization>(
     let mut moves: Vec<(CorticalIdentifier, u16)> = Vec::new();
     for id in &edit.cortical_id_list {
         let cortical_id = find_cortical_id(graph, id).ok_or(Error::CorticalAreaNotFound)?;
-        let shared_others = edit.per_area_changes.iter().filter(|(key, _)| !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()));
+        let shared_others = edit
+            .per_area_changes
+            .iter()
+            .filter(|(key, entry)| !matches!(entry, PerAreaEntry::Other(Unread::Null)) && !edit.cortical_id_list.iter().any(|id| id.as_str() == key.as_str()))
+            .map(|(key, _)| key.as_str());
         refuse_other_fields(graph, &cortical_id, &edit.shared_changes, shared_others)?;
         let mut group = edit.shared_changes.group_id;
         edits.push((cortical_id, edit.shared_changes.clone()));
         // After the shared changes, so that these override them
-        if let Some(changes) = edit.per_area_changes.get(id.as_str()) {
-            let own: OwnCorticalAreaChanges = serde_json::from_value(changes.clone()).map_err(|_| Error::InvalidInput)?;
-            refuse_other_fields(graph, &cortical_id, &own.changes, own.others.iter())?;
+        if let Some(entry) = edit.per_area_changes.get(id.as_str()) {
+            let PerAreaEntry::Own(own) = entry else {
+                return Err(Error::InvalidInput);
+            };
+            refuse_other_fields(graph, &cortical_id, &own.changes, given_keys(&own.others))?;
             group = own.changes.group_id.or(group);
-            edits.push((cortical_id, own.changes));
+            edits.push((cortical_id, own.changes.clone()));
         }
         if let Some(group) = group {
             moves.push((cortical_id, group_number(group)?));
         }
     }
-    for (cortical_id, changes) in &edits {
-        check_cortical_area_changes(graph, cortical_id, changes).await?;
+    for (at, (cortical_id, changes)) in edits.iter().enumerate() {
+        // An area's own changes stand right after the shared ones
+        let earlier = at.checked_sub(1).map(|before| &edits[before]).filter(|(before, _)| before == cortical_id).map(|(_, changes)| changes);
+        check_cortical_area_changes(graph, cortical_id, changes, earlier).await?;
     }
 
     // All at once, so that two areas can swap
-    move_edited_groups(graph, &moves)?;
+    let group_id = ChangeLog::new_group();
+    move_edited_groups(graph, log, Some(group_id), &moves)?;
 
     // TODO send these to the connectome together. Currently each waits for its own reply, and resumes
     //  the connectome after
     let mut all = ResizedForMemories::default();
     for (cortical_id, changes) in &edits {
-        all.add(change_cortical_area(graph, cortical_id, changes).await?);
+        all.add(change_and_record(graph, log, Some(group_id), cortical_id, changes).await?);
     }
     let (forgotten_memories, resized_twins) = forgotten_and_twins(&all);
 
@@ -1548,35 +1809,54 @@ fn apply_neural_changes(
     Some(())
 }
 
-/// The leak of an area besides its leak share once `changes` are applied. None if they leave it as it is. Checked against the leak
-/// share the area will have
+/// The leak of an area besides its leak share once `earlier` and then `changes` are applied. None if they leave it as it is. Checked
+/// against the leak share the area will have
 fn requested_leak<FIQ: FeagiIndexQuantization>(
     graph: &GenomeDesigner<FIQ>,
     cortical_id: &CorticalIdentifier,
     changes: &CorticalAreaChanges,
-) -> Result<Option<Option<LeakRegulationSettings>>, EditCorticalAreaFeagiRequestMessageError> {
+    earlier: Option<&CorticalAreaChanges>,
+) -> Result<Option<Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>>, EditCorticalAreaFeagiRequestMessageError> {
     use EditCorticalAreaFeagiRequestMessageError as Error;
-    if changes.neuron_constant_leak.is_none() && changes.rate_modulated_leak.is_none() {
+    if changes.neuron_constant_leak.is_none() && changes.neuron_leak_homeostat.is_none() {
         return Ok(None);
     }
     let (area, _) = graph.get_cortical_area(cortical_id).ok_or(Error::CorticalAreaNotFound)?;
     let properties = legacy_properties(graph, cortical_id).ok_or(Error::UnsupportedNeuronModel)?;
-    let leak_share = changes.neuron_leak_coefficient.map_or(properties.cortical_properties.leak_coefficient.quant_to_f64() as f32, |share| share as f32);
     let now = area.get_leak();
-    let constant_leak = changes.neuron_constant_leak.map_or(now.map_or(0.0, |now| now.constant_leak), |leak| leak as f32);
-    let homeostat_now = now.and_then(|now| now.homeostat);
-    let homeostat = match &changes.rate_modulated_leak {
-        None => homeostat_now,
-        Some(None) => None,
-        Some(Some(change)) => changed_homeostat(change, homeostat_now).ok_or(Error::InvalidInput)?,
-    };
-    homeostat
-        .map(|homeostat| LeakHomeostat::new(&homeostat, leak_share))
-        .transpose()
-        .and_then(|homeostat| LeakRegulation::new(leak_share, constant_leak, homeostat))
-        .map_err(|_| Error::InvalidInput)?;
+    let mut leak_share = properties.cortical_properties.leak_coefficient.quant_to_f64() as f32;
+    let mut constant_leak = now.map_or(0.0, |now| now.constant_leak);
+    let mut homeostat: Option<NeuronLeakHomeostat> = now.and_then(|now| now.homeostat).map(Into::into);
+    for changes in earlier.into_iter().chain([changes]) {
+        leak_share = changes.neuron_leak_coefficient.map_or(leak_share, |share| share as f32);
+        constant_leak = changes.neuron_constant_leak.map_or(constant_leak, |leak| leak as f32);
+        homeostat = match changes.neuron_leak_homeostat {
+            None => homeostat,
+            Some(None) => None,
+            Some(Some(change)) => Some(change.applied_to(homeostat).ok_or(Error::InvalidInput)?),
+        };
+    }
+    let homeostat = homeostat.map(LeakHomeostatSettings::try_from).transpose().map_err(|_| Error::InvalidInput)?;
+    LeakRegulationSettings { constant_leak, homeostat }.check(leak_share).map_err(|_| Error::InvalidInput)?;
     let wanted = (homeostat.is_some() || constant_leak != 0.0).then_some(LeakRegulationSettings { constant_leak, homeostat });
     Ok((wanted != now).then_some(wanted))
+}
+
+/// The properties an area of the legacy model gets with this leak, over those already changed. None for another model
+fn with_leak<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    cortical_id: &CorticalIdentifier,
+    changed: Option<NMEnum<NMCorticalPropertiesTag>>,
+    leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
+) -> Option<NMEnum<NMCorticalPropertiesTag>> {
+    let mut properties = match changed {
+        Some(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties))) => properties,
+        Some(_) => return None,
+        None => legacy_properties(graph, cortical_id)?,
+    };
+    properties.cortical_properties.constant_leak = CorticalAreaNeuronPotential::new(leak.map_or(0.0, |leak| leak.constant_leak));
+    properties.cortical_properties.homeostat = leak.and_then(|leak| leak.homeostat);
+    Some(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)))
 }
 
 /// The unit area with the asked hold of the last frame. None if nothing changes
@@ -1725,6 +2005,8 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
             .unwrap_or(0),
         neuron_leak_coefficient: potential(model.map(|p| p.leak_coefficient)),
         neuron_leak_variability: potential(model.map(|p| p.leak_variability)),
+        neuron_constant_leak: model.map(|_| area.get_leak().map_or(0.0, |leak| leak.constant_leak.into())),
+        neuron_leak_homeostat: area.get_leak().and_then(|leak| leak.homeostat).map(Into::into),
         neuron_mp_charge_accumulation: model.is_some_and(|p| p.is_accumulating_charge),
         neuron_excitability: potential(model.map(|p| p.excitability)),
         neuron_burst_engine_active: true,
@@ -1740,6 +2022,8 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         properties: CorticalAreaExtraProperties {
             cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings),
             modulators: Some(graph.modulator_names(area.get_modulators())).filter(|names| !names.is_empty()),
+            memory_twin_areas: memory_model.and_then(|_| memory_twin_areas(graph, *cortical_id)),
+            associative_mappings: memory_model.and_then(|_| associative_mappings(graph, *cortical_id)),
         },
         // Inputs / outputs only
         cortical_subtype: unit_area.map(|unit_area| unit_codes::unit_key(unit_area.unit()).to_string()),
@@ -1747,6 +2031,7 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         encoding_format: placement.clone(),
         unit_id: unit_area.map(|unit_area| unit_area.group()),
         subunit_id: unit_area.map(|unit_area| unit_area.area()),
+        data_type_config: unit_area.map(|unit_area| unit_codes::coding_number(unit_area.coding())),
         group_id: unit_area.map(|unit_area| unit_area.group()),
         coding_signage: unit_area.map(|unit_area| unit_codes::signage_text(unit_area.coding()).to_string()),
         coding_behavior: behavior,
@@ -1761,6 +2046,37 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
             UnitAreaRole::Motor { .. } => None,
         }),
     })
+}
+
+/// The twin of each source of a memory area, by the source. None if no source has one
+fn memory_twin_areas<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    memory: CorticalIdentifier,
+) -> Option<HashMap<CorticalIdentifierBase64, CorticalIdentifierBase64>> {
+    let twins: HashMap<_, _> = graph
+        .memory_inputs
+        .iter()
+        .filter(|(id, _)| id.memory == memory)
+        .filter_map(|(id, input)| Some((id.source.to_base_64(), input.twin?.to_base_64())))
+        .collect();
+    (!twins.is_empty()).then_some(twins)
+}
+
+/// What a memory area has learned, by destination. None if it has no learned mapping
+fn associative_mappings<FIQ: FeagiIndexQuantization>(
+    graph: &GenomeDesigner<FIQ>,
+    memory: CorticalIdentifier,
+) -> Option<HashMap<CorticalIdentifierBase64, AssociativeMapping>> {
+    let learned: HashMap<_, _> = graph
+        .get_learned_mappings()
+        .keys()
+        .filter(|pair| pair.source == memory)
+        .filter_map(|pair| {
+            let (count, limit) = graph.learned_synapse_counts(pair.source, pair.destination)?;
+            Some((pair.destination.to_base_64(), AssociativeMapping { synapse_count: count.quant_to_u64_unchecked(), synapse_limit: limit.quant_to_u64_unchecked() }))
+        })
+        .collect();
+    (!learned.is_empty()).then_some(learned)
 }
 
 /// The texts an area of a unit can have for each part of its coding. Only the sign it has now is given, as a sign can't be chosen

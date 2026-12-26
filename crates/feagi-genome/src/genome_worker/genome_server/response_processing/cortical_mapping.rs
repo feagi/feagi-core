@@ -4,8 +4,7 @@ use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiC
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
-use crate::data::genomes::legacy_plastic_bridge::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers, LegacyPlasticNumbersError};
-use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityWindow};
+use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleProperties;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
@@ -20,9 +19,8 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
 use super::cortical_area::modulators_without_driver;
-use super::legacy_rule_names;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use super::recording::{record_mapping, rules_now};
+use crate::genome_worker::genome_server::change_log::ChangeLog;
 use super::learning::{mapping_frozen, reset_mapping_weights, set_mapping_frozen};
 use super::learned_rule::{edit_learned_mapping, is_learned_edit, learned_pairs, learned_rule, settings_error};
 use super::memory_rule::{create_memory_input, memory_input_pairs, memory_input_rule, MEMORY_INPUT_RULE};
@@ -32,7 +30,8 @@ use crate::data::containers::modulator::ModulatorListError;
 
 pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalMappingRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph: &mut GenomeDesigner<FIQ>
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
 ) -> bool {
 
     responder.try_process_next(
@@ -99,27 +98,56 @@ pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
                         cortical_areas: sorted_base_64(&context.outgoing_mappings),
                     }))
                 }
-                CorticalMappingRequests::CreateBatchUpdate(_) => {
-                    CorticalMappingResponses::CreateBatchUpdate(Ok(CreateBatchUpdateFeagiRequestMessageResponse { message: "Batch update not yet implemented".to_string(), updated_count: 0 }))
-                }
-                CorticalMappingRequests::CreateMapping(_) => {
-                    CorticalMappingResponses::CreateMapping(Ok(CreateMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
-                }
+                CorticalMappingRequests::CreateBatchUpdate(_) => CorticalMappingRequestCategory::not_implemented_response(&request),
+                CorticalMappingRequests::CreateMapping(_) => CorticalMappingRequestCategory::not_implemented_response(&request),
                 CorticalMappingRequests::EditMappingProperties(m) => {
-                    CorticalMappingResponses::EditMappingProperties(edit_mapping_properties(graph, m).await)
+                    CorticalMappingResponses::EditMappingProperties(edit_and_record(graph, changes, m, None).await)
                 }
-                CorticalMappingRequests::EditMapping(_) => {
-                    CorticalMappingResponses::EditMapping(Ok(EditMappingFeagiRequestMessageResponse { message: "Not yet implemented".to_string() }))
-                }
+                CorticalMappingRequests::EditMapping(_) => CorticalMappingRequestCategory::not_implemented_response(&request),
                 CorticalMappingRequests::ReadPlasticityFrozen(m) => CorticalMappingResponses::ReadPlasticityFrozen(mapping_frozen(graph, m).await),
                 CorticalMappingRequests::EditPlasticityFrozen(m) => CorticalMappingResponses::EditPlasticityFrozen(set_mapping_frozen(graph, m).await),
                 CorticalMappingRequests::EditResetMappingWeights(m) => CorticalMappingResponses::EditResetMappingWeights(reset_mapping_weights(graph, m).await),
                 CorticalMappingRequests::DeleteMapping(m) => {
-                    CorticalMappingResponses::DeleteMapping(delete_mapping(graph, m).await)
+                    CorticalMappingResponses::DeleteMapping(delete_and_record(graph, changes, m).await)
                 }
             }
         }
     ).await.is_ok()
+}
+
+pub(super) async fn edit_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &EditMappingPropertiesFeagiRequestMessage,
+    twin: Option<CorticalIdentifier>,
+) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
+    let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
+    let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
+    let result = edit_mapping_properties(graph, request, twin).await;
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
+    }
+    result
+}
+
+pub(super) async fn delete_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &DeleteMappingFeagiRequestMessage,
+) -> Result<DeleteMappingFeagiRequestMessageResponse, DeleteMappingFeagiRequestMessageError> {
+    let pair = find_cortical_id(graph, &request.src_cortical_area).zip(find_cortical_id(graph, &request.dst_cortical_area));
+    let before = pair.map(|(source, destination)| rules_now(graph, source, destination)).unwrap_or_default();
+    let result = delete_mapping(graph, request).await;
+    if let Some((source, destination)) = pair {
+        // A call that fails half way, as when the connectome stops, may have changed the rules
+        if result.is_ok() || rules_now(graph, source, destination) != before {
+            record_mapping(graph, changes, None, source, destination, before);
+        }
+    }
+    result
 }
 
 /// Deletes the mapping from one area to another. A pair with no mapping is answered as a deleted one, as the old core does: it
@@ -137,7 +165,6 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
         DeleteMappingError::CorticalAreaNotFound(_) => Error::CorticalAreaNotFound,
         DeleteMappingError::MemoryInputNotEditable { .. }
         | DeleteMappingError::TwinUsedByAgent(_)
-        | DeleteMappingError::TwinRefusedRemoval(_)
         | DeleteMappingError::EngineRefusedRemoval { .. }
         | DeleteMappingError::EngineDamaged
         | DeleteMappingError::Connectome(_) => Error::MappingConflict,
@@ -156,17 +183,19 @@ async fn delete_mapping<FIQ: FeagiIndexQuantization>(
 async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     request: &EditMappingPropertiesFeagiRequestMessage,
+    twin: Option<CorticalIdentifier>,
 ) -> Result<EditMappingPropertiesFeagiRequestMessageResponse, EditMappingPropertiesFeagiRequestMessageError> {
     use EditMappingPropertiesFeagiRequestMessageError as Error;
     let source = find_cortical_id(graph, &request.src_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     let destination = find_cortical_id(graph, &request.dst_cortical_area).ok_or(Error::CorticalAreaNotFound)?;
     if is_learned_edit(graph, source, destination, &request.mapping_string) {
         let applied = edit_learned_mapping(graph, source, destination, &request.mapping_string).await?;
+        graph.refresh_learned_synapse_counts().await;
         return Ok(edited_mapping(graph, request, source, destination, applied));
     }
     // A memory area takes no other rule here
     if CSTProcessingMemory::owns_cortical_identifier(&destination) && request.mapping_string.iter().any(|rule| rule.morphology_id == MEMORY_INPUT_RULE) {
-        let applied = create_memory_input(graph, source, destination, &request.mapping_string).await?;
+        let applied = create_memory_input(graph, source, destination, &request.mapping_string, twin).await?;
         return Ok(edited_mapping(graph, request, source, destination, applied));
     }
     let rules = request.mapping_string.iter().map(|rule| new_mapping_rule(graph, source, destination, rule)).collect::<Result<Vec<NewMappingRule>, Error>>()?;
@@ -184,7 +213,6 @@ async fn edit_mapping_properties<FIQ: FeagiIndexQuantization>(
         ReplaceMappingError::LearningIntoRewardDriver(_) => Error::LearningIntoRewardDriver,
         ReplaceMappingError::EngineRefusedRemoval { .. }
         | ReplaceMappingError::TwinUsedByAgent(_)
-        | ReplaceMappingError::TwinRefusedRemoval(_)
         | ReplaceMappingError::EngineDamaged
         | ReplaceMappingError::AddRefused(_)
         | ReplaceMappingError::Connectome(_) => Error::MappingConflict,
@@ -262,7 +290,7 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     let modulators = asked_modulators(graph, rule)?;
     // The inverse of what the read does: the name of the rule is the morphology_id
     let named = graph.get_connectivity_rules().iter().find(|(_, (container, _))| container.get_name() == rule.morphology_id).map(|(id, _)| *id);
-    let identifier: ConnectivityRuleIdentifier = named.or_else(|| rule_of_old_name(graph, source, destination, &rule.morphology_id)).ok_or(Error::InvalidMapping)?;
+    let identifier: ConnectivityRuleIdentifier = named.ok_or(Error::InvalidMapping)?;
     if !rule.plasticity_flag {
         // The numbers beside a false flag have no effect and are ignored
         return Ok(NewMappingRule { modulators, ..NewMappingRule::fixed(identifier, rule.post_synaptic_current_multiplier, delay) });
@@ -270,21 +298,6 @@ fn new_mapping_rule<FIQ: FeagiIndexQuantization>(
     let stored = graph.stored_plasticity_of_rule(source, destination, identifier);
     let properties = asked_properties(rule, mode, stored.as_ref())?;
     Ok(NewMappingRule { rule: identifier, kind: NewMappingKind::Learning(properties), delay, modulators })
-}
-
-/// The built in rule the old core had under this name, if it connects these two areas as the old one did
-fn rule_of_old_name<FIQ: FeagiIndexQuantization>(
-    graph: &GenomeDesigner<FIQ>,
-    source: CorticalIdentifier,
-    destination: CorticalIdentifier,
-    old_name: &str,
-) -> Option<ConnectivityRuleIdentifier> {
-    let rule = legacy_rule_names::built_in_of(old_name)?;
-    let size = |area: CorticalIdentifier| match graph.cortical_areas.get(&area)?.0.neurogenesis.get_layout_cortical_context::<FIQ>() {
-        CorticalLayoutContextEnum::Voxel(size) => Some(core::array::from_fn(|axis| size.as_slice()[axis].quant_to_u32_unchecked())),
-        CorticalLayoutContextEnum::Linear(_) => None,
-    };
-    legacy_rule_names::connects_as_before::<FIQ>(rule, size(source)?, size(destination)?).then_some(rule)
 }
 
 /// The modulators a rule names. If it names none, it asks for none
@@ -341,7 +354,12 @@ pub(super) fn asked_properties(
     let (Some(ltp_multiplier), Some(ltd_multiplier)) = (ltp_multiplier, ltd_multiplier) else {
         return Err(Error::InvalidLtpLtdMultiplier);
     };
-    let window = numbers.window.whole().and_then(|whole| u32::try_from(whole).ok()).ok_or(Error::InvalidPlasticityWindow)?;
+    let window = numbers
+        .window
+        .whole()
+        .and_then(|whole| u16::try_from(whole).ok())
+        .and_then(|bursts| PlasticityWindow::new(bursts).ok())
+        .ok_or(Error::InvalidPlasticityWindow)?;
     // The mode of this request is stdp or off, neither of which has an eligibility trace
     if rule.eligibility_decay_bursts.is_some_and(|decay| decay != 0) {
         return Err(Error::InvalidEligibilityDecay);
@@ -352,23 +370,22 @@ pub(super) fn asked_properties(
         Some("ignore") => OneSidedFiring::IsIgnored,
         Some(_) => return Err(Error::InvalidOneSidedFiring),
     };
-    plastic_properties_from_legacy_numbers(&LegacyPlasticNumbers {
+    // The model checks the numbers before anything changes, see [`settings_error`]
+    Ok(SMV2VPlasticDataAxonBundleProperties {
+        start_weight: rule.post_synaptic_current_multiplier.abs(),
+        is_inhibitory: rule.post_synaptic_current_multiplier < 0.0,
         mode,
-        multiplier: rule.post_synaptic_current_multiplier,
-        window,
-        constant,
-        ltp_multiplier,
-        ltd_multiplier,
-        eligibility_decay_bursts: 0,
-        eta: rule.plasticity_eta.map_or(1.0, |eta| eta as f32),
-        max_weight: rule.max_weight.map(|limit| limit as f32),
-        one_sided_firing,
-    })
-    .map_err(|error| match error {
-        LegacyPlasticNumbersError::InvalidMultiplier(_) => Error::InvalidMapping,
-        LegacyPlasticNumbersError::InvalidWindow(_) => Error::InvalidPlasticityWindow,
-        LegacyPlasticNumbersError::InvalidEta(_) => Error::InvalidPlasticityEta,
-        LegacyPlasticNumbersError::InvalidMaxWeight(_) => Error::InvalidMaxWeight,
+        rule: PlasticityRuleSettings {
+            window,
+            constant,
+            ltp_multiplier,
+            ltd_multiplier,
+            learning_rate: rule.plasticity_eta.map_or(1.0, |eta| eta as f32),
+            trace_decay_bursts: 0,
+            max_weight: rule.max_weight.map(|limit| limit as f32),
+            one_sided_firing,
+            is_associative: false,
+        },
     })
 }
 

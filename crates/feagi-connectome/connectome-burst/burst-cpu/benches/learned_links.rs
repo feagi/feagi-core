@@ -43,7 +43,9 @@ use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::Connec
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
+};
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use core::hint::black_box;
@@ -194,6 +196,8 @@ fn legacy_properties(refractory_period: f32) -> NMFeagiLegacyDataCorticalPropert
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
@@ -243,9 +247,7 @@ fn add_sources(engine: &mut Engine, power: CorticalIndex, memory: CorticalIndex,
     for (key, period) in periods.iter().enumerate() {
         // Neuron `n` fires in burst `n + 1` and then every `period` bursts, as its refractory period is `period - 1`. Power reaches it in burst 1
         let countdowns = (0..*period)
-            .map(|neuron| NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::new((neuron + 1) as f32),
-            })
+            .map(|neuron| NMFeagiLegacyDataNeuronInternal::new(Period::new((neuron + 1) as f32)))
             .collect();
         let storage = NeurogenesisByStorage::<FIQ, NMFeagiLegacyQuantStandard32Bit>::new(
             layout([*period, 1, 1, 1]),
@@ -314,9 +316,7 @@ fn brain(kind: BrainKind) -> (Engine, CorticalIndex, CorticalIndex) {
                 cortical_properties: legacy_properties(1.0),
                 cortical_internal: Default::default(),
                 cortical_variance: legacy_variance(),
-                neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                    refractory_countdown: Period::QUANT_ONE,
-                },
+                neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ONE),
             },
         ))),
     );
@@ -377,9 +377,11 @@ fn with_learned_mapping(kind: BrainKind, target: u32, limit: Option<u32>) -> Eng
     let add = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: memory,
         destination_index: destination,
-        properties: settings(),
+        properties: SMV2VPlasticQuantEnum::Float32(settings()),
         delay: SynapticDelay::SHORTEST,
         most_links: limit.and_then(core::num::NonZeroU32::new),
+        links_refused: 0,
+        was_ever_full: false,
     };
     assert!(pollster::block_on(engine.run_connectome_edit(add.into())).is_ok());
     // Every burst with a new memory adds DESTINATION_NEURONS links, until the mapping is full

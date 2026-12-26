@@ -11,7 +11,7 @@ use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxel
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::modulator::ModulatorListError;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
+use crate::data::containers::modulator::acts_on_mappings;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
@@ -49,8 +49,6 @@ pub(crate) enum DeleteMappingError<FIQ: FeagiIndexQuantization> {
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
     TwinUsedByAgent(CorticalIdentifier),
-    #[error("The connectome refuses to remove cortical area {0}, which plays back the memory input")]
-    TwinRefusedRemoval(CorticalIdentifier),
     #[error("The connectome refuses to remove an axon bundle of the mapping from {from} to {to}")]
     EngineRefusedRemoval { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -132,13 +130,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         bundles: &[EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>],
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         self.leave_out_modulators(LeftOut::Mappings(pairs)).await?;
-        for bundle in bundles {
-            if let Err(error) = self.remove_axon_bundle(*bundle).await {
-                let _ = self.restore_modulators().await;
-                return Err(error);
-            }
+        let removed = self.remove_axon_bundles(bundles.to_vec()).await;
+        if removed.is_err() {
+            let _ = self.restore_modulators().await;
         }
-        Ok(())
+        removed
     }
 
     /// Asks the connectome, without pausing it, whether it removes every one of the axon bundles of a mapping, once its lists of modulators are
@@ -171,9 +167,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.memory_inputs.iter().any(|(input_id, input)| input_id.memory == *memory && input.twin == Some(*twin))
     }
 
-    /// Removes one axon bundle from the connectome only
-    async fn remove_axon_bundle(&mut self, bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundle }.into()).await? {
+    /// Removes these axon bundles from the connectome only, all or none
+    pub(super) async fn remove_axon_bundles(&mut self, bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        if bundles.is_empty() {
+            return Ok(());
+        }
+        match self.request_edit(ConnectomeReshapeStepAxonBundleRemove { bundles }.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleRemove(_)) => Ok(()),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
@@ -181,7 +180,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Changes the genome as the connectome removed every axon bundle of the mapping: the mapping, the uses of its connectivity rules,
     /// and the connection noted on both areas if nothing else connects them
-    fn forget_mapping(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier) {
+    pub(super) fn forget_mapping(&mut self, pair: &CorticalMappingVoxelToVoxelIdentifier) {
         let Some((mapping, _)) = self.mappings_voxel_to_voxel.remove(pair) else { return };
         for entry in mapping.get_mappings().values() {
             if let Some((_, rule)) = self.connectivity_rules.get_mut(&entry.connectivity_rule_id()) {
@@ -276,8 +275,6 @@ pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     MemoryInputNotEditable { from: CorticalIdentifier, to: CorticalIdentifier },
     #[error("Cortical area {0} plays back the memory input, and is used by something connected to the brain")]
     TwinUsedByAgent(CorticalIdentifier),
-    #[error("The connectome refuses to remove cortical area {0}, which plays back the memory input")]
-    TwinRefusedRemoval(CorticalIdentifier),
     #[error(transparent)]
     BoardRule(#[from] BoardRuleError),
     #[error("Cortical area {0} has no voxels to connect, as it is a memory area")]
@@ -326,7 +323,6 @@ impl<FIQ: FeagiIndexQuantization> From<DeleteMappingError<FIQ>> for ReplaceMappi
             DeleteMappingError::CorticalAreaNotFound(id) => Self::CorticalAreaNotFound(id),
             DeleteMappingError::MemoryInputNotEditable { from, to } => Self::MemoryInputNotEditable { from, to },
             DeleteMappingError::TwinUsedByAgent(twin) => Self::TwinUsedByAgent(twin),
-            DeleteMappingError::TwinRefusedRemoval(twin) => Self::TwinRefusedRemoval(twin),
             DeleteMappingError::EngineRefusedRemoval { from, to } => Self::EngineRefusedRemoval { from, to },
             DeleteMappingError::EngineDamaged => Self::EngineDamaged,
             DeleteMappingError::Connectome(error) => Self::Connectome(error),
@@ -508,8 +504,26 @@ struct PlasticityChange<FIQ: FeagiIndexQuantization> {
 //endregion
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// How many synapses the mapping from one area to another has. 0 if they have none
+    /// How many synapses the mapping from one area to another has, the learned ones included. 0 if they have none
     pub(crate) fn mapping_synapse_count(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> u64 {
+        let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
+        let learned = self.learned_mappings.contains_key(&learned).then(|| self.learned_counts.get(&learned)).flatten();
+        self.wired_synapse_count(source, destination) + learned.map_or(0, |&(count, _)| count.quant_to_u64_unchecked())
+    }
+
+    /// The synapses of the learned mapping of a pair and its synapse limit. None if the pair has none
+    pub(crate) fn learned_synapse_counts(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<(FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)> {
+        let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
+        self.learned_mappings.contains_key(&learned).then(|| self.learned_counts.get(&learned)).flatten().copied()
+    }
+
+    /// If an area is an end of a learned mapping, so that its counts grow while the brain learns
+    pub(crate) fn has_learned_synapses(&self, id: CorticalIdentifier) -> bool {
+        self.learned_mappings.keys().any(|pair| pair.source == id || pair.destination == id)
+    }
+
+    /// The synapses the rules made
+    fn wired_synapse_count(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> u64 {
         let Some((mapping, _)) = self.mappings_voxel_to_voxel.get(&CorticalMappingVoxelToVoxelIdentifier { source, destination }) else { return 0 };
         mapping
             .get_mappings()
@@ -523,7 +537,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// How many synapses all mappings together have
     pub(crate) fn total_synapse_count(&self) -> u64 {
-        self.mappings_voxel_to_voxel.keys().map(|pair| self.mapping_synapse_count(pair.source, pair.destination)).sum()
+        let wired: u64 = self.mappings_voxel_to_voxel.keys().map(|pair| self.wired_synapse_count(pair.source, pair.destination)).sum();
+        let learned = self.learned_counts.iter().filter(|(pair, _)| self.learned_mappings.contains_key(*pair));
+        wired + learned.map(|(_, &(count, _))| count.quant_to_u64_unchecked()).sum::<u64>()
     }
 
     /// The layout of the voxels of an area. None if it has none, or does not exist
@@ -753,34 +769,46 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 return Err(Error::MultiplierNotFinite);
             }
             let (rule, _) = self.connectivity_rules.get(&new.rule).ok_or(Error::UnknownRule(new.rule))?;
-            let mapper = rule.spawn_mapper(source_layout.clone(), destination_layout.clone()).map_err(|error| match error {
-                ConnectivityRuleMapperInitError::TooManySynapses => Error::TooManySynapses(new.rule),
-                _ => Error::RuleCannotSpawnMapper(new.rule),
-            })?;
-            let data: SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>> = match &new.kind {
-                NewMappingKind::Fixed { multiplier } => {
-                    let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VMultiplierFloat32Definition>::new(
-                        mapper,
-                        VoxelToVoxelSynaptogenesisGeneratorParameters {
-                            axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(*multiplier) },
-                            axon_bundle_internal: (),
-                            axon_bundle_scratch: (),
-                            axon_bundle_variance: (),
-                        },
-                    );
-                    SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
-                }
-                NewMappingKind::Learning(properties) => {
-                    let mut parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::PlasticSettings)?;
-                    parameters.axon_bundle_internal.is_frozen = is_frozen;
-                    let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
-                    SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
-                }
-            };
-            self.check_list(&new.modulators, Some(ModulatorTarget::Mapping)).map_err(Error::Modulators)?;
+            let data = Self::rule_synapse_data(&source_layout, &destination_layout, rule, new, is_frozen)?;
+            self.check_list(&new.modulators, acts_on_mappings).map_err(Error::Modulators)?;
             prepared.push((new.clone(), data));
         }
         Ok(prepared)
+    }
+
+    /// The synapses of one rule between two layouts. With `is_frozen` a learning one starts with its learning stopped
+    pub(super) fn rule_synapse_data(
+        source_layout: &NeuronLayoutVoxel<FIQ>,
+        destination_layout: &NeuronLayoutVoxel<FIQ>,
+        rule: &ConnectivityRuleMappingContainerEnum<FIQ>,
+        new: &NewMappingRule,
+        is_frozen: bool,
+    ) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>, ReplaceMappingError<FIQ>> {
+        use ReplaceMappingError as Error;
+        let mapper = rule.spawn_mapper(source_layout.clone(), destination_layout.clone()).map_err(|error| match error {
+            ConnectivityRuleMapperInitError::TooManySynapses => Error::TooManySynapses(new.rule),
+            _ => Error::RuleCannotSpawnMapper(new.rule),
+        })?;
+        Ok(match &new.kind {
+            NewMappingKind::Fixed { multiplier } => {
+                let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VMultiplierFloat32Definition>::new(
+                    mapper,
+                    VoxelToVoxelSynaptogenesisGeneratorParameters {
+                        axon_bundle_properties: SMV2VMultiplierDataAxonBundleProperties { multiplier: V2VMultiplier::new(*multiplier) },
+                        axon_bundle_internal: (),
+                        axon_bundle_scratch: (),
+                        axon_bundle_variance: (),
+                    },
+                );
+                SMV2VMultiplierQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
+            }
+            NewMappingKind::Learning(properties) => {
+                let mut parameters = plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties.clone()).map_err(Error::PlasticSettings)?;
+                parameters.axon_bundle_internal.is_frozen = is_frozen;
+                let generator = VoxelToVoxelSynaptogenesisGenerator::<FIQ, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
+                SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into()
+            }
+        })
     }
 
     /// Rebuilds these mappings in one pause, new bundles before removing old, so a refused add changes nothing.
@@ -828,13 +856,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         if let Some(error) = refused {
             // The old mappings stay. The ones just added go
-            let mut undone: Result<(), GenomeConnectomeEditError<FIQ>> = Ok(());
-            for (_, bundle, _) in added.iter().flat_map(|(_, entries)| entries) {
-                if let Err(failure) = self.remove_axon_bundle(*bundle).await {
-                    undone = Err(failure);
-                    break;
-                }
-            }
+            let new_bundles = added.iter().flat_map(|(_, entries)| entries).map(|(_, bundle, _)| *bundle).collect();
+            let undone = self.remove_axon_bundles(new_bundles).await;
             let resumed = self.resume_after_edit(edit_paused).await;
             if let Err(failure) = undone {
                 return Err(failure.into());

@@ -41,6 +41,19 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
 
+      # Only the outer crate is published
+      - name: Check that no inner crate can be published
+        run: |
+          set -o pipefail
+          # Not covered yet, needs Amir's agreement: feagi-basis-proc-common and feagi-macro-components
+          wrong=$(cargo metadata --no-deps --format-version 1 | jq -r '
+            ["feagi-basis-proc-common", "feagi-macro-components"] as $waiting
+            | ([.packages[] | select(.name != "feagi-core" and .publish != []) | .name] - $waiting
+               | map("\(.) lacks publish = false"))
+              + ($waiting - [.packages[].name] | map("\(.) is listed as not covered and does not exist"))
+            | .[]')
+          if [ -n "$wrong" ]; then echo "$wrong"; exit 1; fi
+
       - name: Build the workspace
         run: cargo build --workspace --locked
 
@@ -49,7 +62,11 @@ jobs:
 
       # Needs the old crates, to read the circuit's genome, so it is not part of the tests above
       - name: Compare firing with a recording of the old core
-        run: cargo test --locked --features legacy-genomes --test replay_recordings
+        run: cargo test --locked -p feagi-migrator --features legacy-genomes --test replay_recordings
+
+      # The old formats can be dropped: a brain still uploads without them
+      - name: Upload a brain without the old formats
+        run: cargo test --locked --no-default-features --features std,runtime_feagi_design_server --test upload_without_old_formats
 
       # The converter's tests need its feature, so the tests of the workspace don't run them
       - name: Run the converter's tests
@@ -58,6 +75,10 @@ jobs:
       # The Trainer's connection to a live brain needs its feature
       - name: Run the Trainer against a live brain
         run: cargo test -p feagi-trainer --features remote-runtime --locked
+
+      # They need their feature and a clock, so the tests of the workspace don't run them
+      - name: Run the tests of the Embassy channels
+        run: cargo test -p feagi-basis --features std,embassy --test embassy_channels --locked
 
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
@@ -106,9 +127,7 @@ jobs:
 
       # Every set listed here builds today. Add a set once it builds, and it stays that way.
       # Not listed because they fail today:
-      # - anything above feagi-basis and feagi-interop without `alloc`, except feagi-agent-loop and feagi-genome
-      # - feagi-migrator alone
-      # - for the small chip, everything but feagi-basis and feagi-io-units. The other crates lack `#![no_std]`
+      # - for the small chip, what needs burst-cpu, feagi-genome, feagi-interop, feagi-migrator or the Trainer, as they lack `#![no_std]`
       # - for the web, anything with the feature `std`, as its random numbers need to be told where to come from
       - name: Check each feature set
         shell: bash
@@ -133,6 +152,8 @@ jobs:
           -p connectome-basis --no-default-features --features alloc
           -p burst-basis --no-default-features --features alloc
           -p burst-esp32 --no-default-features --features alloc
+          -p feagi-core --no-default-features --features std
+          -p feagi-core --no-default-features --features burst-esp32
           -p feagi-connectome --features burst-cpu
           -p feagi-connectome --features burst-cpu,allow-reshape-edits
           -p feagi-genome
@@ -151,6 +172,7 @@ jobs:
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features alloc
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features log-defmt
           --target thumbv7em-none-eabihf -p feagi-io-units
+          --target thumbv7em-none-eabihf -p burst-esp32 --no-default-features
           --target wasm32-unknown-unknown -p feagi-basis --no-default-features --features alloc
           --target wasm32-unknown-unknown -p feagi-io-units
           --target wasm32-unknown-unknown -p feagi-interop --no-default-features --features alloc

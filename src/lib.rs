@@ -8,6 +8,7 @@
 // The REST server's router type nests deeply (one level per route and layer), and the compiler needs
 // more than the default depth to lay out its async body
 #![recursion_limit = "256"]
+#![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(feature = "runtime_feagi_design_server")]
 pub mod runtimes;
@@ -17,15 +18,79 @@ pub extern crate feagi_basis;
 // `feagi_`, keeps the paths of that crate, and holds only what a program uses today.
 // `pns` is the exception: it hands out `feagi_agent_loop`, the agent that stands beside `feagi_pns`
 
-/// The number types a brain is indexed with
-#[cfg(feature = "alloc")]
+/// The number types a brain is indexed with, its neuron models, and what a burst engine takes and gives
+#[cfg(any(feature = "alloc", feature = "burst-esp32"))]
 pub mod connectome {
+    pub use feagi_connectome::connectome_basis::neuron_models;
     pub use feagi_connectome::connectome_basis::quantization_levels;
+
+    pub mod burst_basis {
+        pub use feagi_connectome::connectome_burst::burst_basis::{burst_engine, connectome_editing, multi_engine, neuron_io};
+        /// The steps that a brain is loaded with
+        #[cfg(feature = "std")]
+        pub mod connectome_reshaping {
+            pub use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+                ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum,
+            };
+        }
+    }
+
+    #[cfg(feature = "std")]
+    pub mod burst_cpu {
+        pub mod parallel_burst_engines {
+            pub mod rayon_engine {
+                pub use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{
+                    CPURayonBurstEngine, CPURayonBurstEngineInitParameters,
+                };
+            }
+        }
+    }
+
+    #[cfg(feature = "burst-esp32")]
+    pub use feagi_connectome::connectome_burst::burst_esp32;
+
+    /// What the genome manager asks whoever runs the brain
+    #[cfg(feature = "std")]
+    pub mod worker_commands {
+        pub use feagi_connectome::connectome_burst::worker_commands::{
+            ConnectomeResponder, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant,
+        };
+    }
 }
 
 /// Genome files, their storage and how to build one
 #[cfg(feature = "std")]
 pub mod genome {
+    pub mod basis {
+        pub mod cortical_area {
+            pub mod cortical_identifiers {
+                pub use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+            }
+        }
+    }
+
+    pub mod genome_worker {
+        pub mod genome_server {
+            pub mod brain_summary {
+                pub use feagi_genome::genome_worker::genome_server::brain_summary::{
+                    create_brain_summary_channels, BrainSummary, BrainSummaryQuestion, BrainSummaryRequester,
+                };
+            }
+            pub mod worker_builder {
+                pub use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+            }
+            pub mod requests {
+                pub mod categories {
+                    pub mod cortical_area {
+                        pub use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+                            CorticalAreaIdList, CorticalAreaRequestCategory, CreateMultiCorticalAreaPropertiesFeagiRequestMessage,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
     pub mod data {
         pub mod genomes {
             pub use feagi_genome::data::genomes::{file, genome_builder, storage};
@@ -34,7 +99,7 @@ pub mod genome {
 }
 
 /// What a program needs to be a node on a FEAGI network and to reach the others
-#[cfg(feature = "alloc")]
+#[cfg(feature = "genome")]
 pub mod interop {
     pub mod node {
         pub use feagi_interop::node::{feagi_node_flags, feagi_node_id, feagi_role};
@@ -44,7 +109,7 @@ pub mod interop {
         pub mod zenoh {
             #[cfg(feature = "std")]
             pub use feagi_interop::transport::zenoh::zenoh_worker_builder;
-            pub use feagi_interop::transport::zenoh::{zenoh_configuration, zenoh_liveliness_path, zenoh_visualization_key};
+            pub use feagi_interop::transport::zenoh::{zenoh_configuration, zenoh_liveliness_path, zenoh_reached_at, zenoh_visualization_key};
         }
 
         #[cfg(feature = "rest_server")]
@@ -59,22 +124,30 @@ pub mod interop {
 /// What a sensor or motor unit is, to ask for one
 #[cfg(feature = "std")]
 pub mod io_units {
-    pub use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+    pub use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};
 }
 
 /// Converts genomes of the old FEAGI
 #[cfg(feature = "legacy-genomes")]
 pub mod migrator {
-    pub use feagi_migrator::{migrate_genome, MigrateError};
+    pub use feagi_migrator::{migrate_genome, MigrateError, MigrationReport, SkipReason};
 }
 
 /// An agent: the program of a body, connected to a brain
 #[cfg(feature = "std")]
 pub mod pns {
     pub mod agent {
-        pub use feagi_agent_loop::agent::{AgentEvent, FeagiAgent, FeagiAgentError, ValueShape};
+        pub use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, NotConfirmed, ValueShape};
         /// What the calls for sound and poses, and their errors, take and give
         pub use feagi_io_units::{CoderError, Colours, Joint, SpectrumColumn, ValueCount};
+    }
+
+    pub mod connection {
+        pub use feagi_agent_loop::connection::ConnectionError;
+    }
+
+    pub mod frames {
+        pub use feagi_agent_loop::frames::FrameError;
     }
 
     /// What an agent can say about its units, for [`agent::FeagiAgent::describe`]
@@ -85,7 +158,7 @@ pub mod pns {
     }
 
     pub mod registration {
-        pub use feagi_agent_loop::registration::FeagiAgentIdentifier;
+        pub use feagi_agent_loop::registration::{FeagiAgentIdentifier, RegistrationRefusal};
     }
 
     pub mod safe_stop {

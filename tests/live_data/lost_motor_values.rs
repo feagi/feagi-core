@@ -262,6 +262,7 @@ fn nothing_from_before_a_pause_or_a_new_agent_is_repeated() {
 
     brain.burst(&rotary);
     brain.answer(UnitAreasAnswerKind::AreasChanged);
+    brain.stand.next_of_kind(UnitAreasQuestionKind::AreasChangedSeen);
     brain.stand.next_of_kind(UnitAreasQuestionKind::Release);
     brain.link = register(&brain.stand, "all of it", &brain.units);
     assert_eq!(brain.burst(&[]), [], "the areas changed");

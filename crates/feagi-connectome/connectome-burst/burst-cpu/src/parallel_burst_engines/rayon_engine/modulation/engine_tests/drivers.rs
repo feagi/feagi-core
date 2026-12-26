@@ -22,6 +22,36 @@ fn without_driver(settings: ModulatorSettings, previous: Option<u16>) -> Placeme
     }
 }
 
+/// Without modulators and without a visualization due nothing is counted. A modulator added between two bursts still goes
+/// by what its driver did in the burst after, whether the count left from before says it fired or not
+#[test]
+fn a_modulator_added_between_bursts_never_sees_an_old_count() {
+    let mut rig = Rig::new(1);
+    let driver = rig.add_driver_that_fires_in(&[FIRST_DRIVER_BURST, FIRST_DRIVER_BURST + 4], 2.0);
+    let watching = || plan(vec![placement(reward(ModulatorTiming::EVERY_FIRE), driver, None)], vec![], vec![]);
+    let count = |rig: &Rig| rig.engine.rayon_data.firing.activity(driver).quant_to_usize();
+
+    for _ in 0..FIRST_DRIVER_BURST {
+        rig.run_burst();
+    }
+    // Never counted so far, and the driver fires now
+    assert_eq!(count(&rig), 0);
+    rig.replace(watching()).unwrap();
+    rig.run_burst();
+    assert_eq!(rig.signal(0), 1.0);
+
+    // With no modulator the count of that fire stays
+    rig.replace(plan(vec![], vec![], vec![])).unwrap();
+    rig.run_burst();
+    rig.run_burst();
+    assert_eq!(count(&rig), 1);
+    rig.replace(watching()).unwrap();
+    rig.run_burst();
+    assert_eq!((rig.signal(0), count(&rig)), (0.0, 0));
+    rig.run_burst();
+    assert_eq!(rig.signal(0), 1.0);
+}
+
 /// Every size around a word of 32 neurons, and one that is looked through in several tasks. Neurons fire one by one, the last one in a word
 /// that is only partly filled too, and nothing of the areas next to the driver counts
 #[test]
@@ -149,7 +179,7 @@ fn a_new_area_in_the_slot_of_a_driver_that_is_gone_starts_nothing() {
     rig.run_burst();
     assert_eq!((rig.signal(0), rig.charge(target)), (1.0, 0.5), "in the middle of the effect");
     let before = rig.fingerprint();
-    assert!(matches!(rig.remove(driver), Err(ConnectomeReshapeError::RemoveAreaDrivesModulator(_))));
+    assert!(matches!(rig.remove(driver), Err(ConnectomeReshapeError::CorticalAreaStillConnected(_))));
     assert_eq!(rig.fingerprint(), before);
 
     // Without its driver the effect ends at once, and the gate is closed from the next burst on

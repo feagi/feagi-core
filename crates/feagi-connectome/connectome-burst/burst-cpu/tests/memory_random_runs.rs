@@ -491,12 +491,6 @@ fn run(config: &Config, seed: u64, model_growth_shift: u32, reached: &mut Reache
 
         let mut real_gone: Vec<Removed> = Vec::new();
         let mut model_gone: Vec<Gone> = Vec::new();
-        if rng.below(100) < PROMOTE_PERCENT {
-            let slot = rng.below(config.slots as u64) as u32;
-            if storage.area().promote(slot) != model.promote(slot as usize) {
-                differences.push(format!("burst {burst}: promote"));
-            }
-        }
         if rng.below(100) < REMOVE_PERCENT {
             let slot = rng.below(config.slots as u64) as u32;
             let removed = storage.area().remove(slot, |gone| real_gone.push(gone));
@@ -505,6 +499,13 @@ fn run(config: &Config, seed: u64, model_growth_shift: u32, reached: &mut Reache
             }
             if model.slots[slot as usize].is_some() {
                 model.remove(slot as usize, "requested", &mut model_gone);
+            }
+        }
+        // As the engine: right before a step that is not frozen
+        if rng.below(100) < PROMOTE_PERCENT && !gate.is_frozen {
+            let slot = rng.below(config.slots as u64) as u32;
+            if storage.area().promote(slot) != model.promote(slot as usize) {
+                differences.push(format!("burst {burst}: promote"));
             }
         }
         let outcome = storage

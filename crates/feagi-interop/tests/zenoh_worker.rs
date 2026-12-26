@@ -2,6 +2,10 @@
 
 #![cfg(all(feature = "std", feature = "transport_ws"))]
 
+#[path = "../../../tests/common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -19,12 +23,6 @@ use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualizati
 use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohWorkerBuilder;
 use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohItem;
 use zenoh::Wait;
-
-/// A localhost address nothing is listening on
-fn free_address() -> SocketAddr {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
-    listener.local_addr().expect("ephemeral port address")
-}
 
 fn flags(role: FeagiRole) -> FeagiNodeFlags {
     let mut roles = FeagiRoles::new();

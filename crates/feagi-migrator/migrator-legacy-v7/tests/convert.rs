@@ -3,14 +3,16 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::leak_regulation::{
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_genome::basis::brain_region::BrainRegionID;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use migrator_legacy_v7::constants::*;
 use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
 use migrator_legacy_v7::report::{ChainSummary, ConnectionEntry};
+use migrator_legacy_v7::skip_reason::SkipReason;
 use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
@@ -156,8 +158,8 @@ fn only_connection(migrated: &Migrated) -> &ConnectionEntry {
     &migrated.report.connections[0]
 }
 
-fn skip_reason(migrated: &Migrated) -> Option<&str> {
-    only_connection(migrated).skip_reason.as_deref()
+fn skip_reason(migrated: &Migrated) -> Option<SkipReason> {
+    only_connection(migrated).skip_reason
 }
 
 //endregion
@@ -241,15 +243,15 @@ fn several_pairs_are_one_pattern_rule_and_a_voxel_reached_twice_is_one_pair() {
 #[test]
 fn a_pattern_with_nothing_readable_or_exact_is_skipped_with_its_own_reason() {
     for (pairs, reason) in [
-        (json!([]), SKIP_CONNECTION_PATTERN),
-        (json!([[["*", "*", "*"], ["nonsense", "?", "?"]]]), SKIP_CONNECTION_PATTERN_UNREADABLE),
-        (json!([[["*", "*"], ["*", "*", "*"]]]), SKIP_CONNECTION_PATTERN_UNREADABLE),
-        (json!([[[0, 0, 0], [3_000_000_000_i64, 0, 0]]]), SKIP_CONNECTION_PATTERN_TOO_LARGE),
+        (json!([]), SkipReason::ConnectionPattern),
+        (json!([[["*", "*", "*"], ["nonsense", "?", "?"]]]), SkipReason::ConnectionPatternUnreadable),
+        (json!([[["*", "*"], ["*", "*", "*"]]]), SkipReason::ConnectionPatternUnreadable),
+        (json!([[[0, 0, 0], [3_000_000_000_i64, 0, 0]]]), SkipReason::ConnectionPatternTooLarge),
         // The old core turns the end of this range into billions, the new rule into none
-        (json!([[["*", "*", "*"], ["?-5:?-3", "?", "?"]]]), SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO),
-        (json!([[["*", "*", "*"], ["?", "?", "?-2:?-2"]]]), SKIP_CONNECTION_PATTERN_RANGE_BELOW_ZERO),
+        (json!([[["*", "*", "*"], ["?-5:?-3", "?", "?"]]]), SkipReason::ConnectionPatternRangeBelowZero),
+        (json!([[["*", "*", "*"], ["?", "?", "?-2:?-2"]]]), SkipReason::ConnectionPatternRangeBelowZero),
         // The old core's end of this range overflows
-        (json!([[["*", "*", "*"], ["0..2147483647", "?", "?"]]]), SKIP_CONNECTION_PATTERN_TOO_LARGE),
+        (json!([[["*", "*", "*"], ["0..2147483647", "?", "?"]]]), SkipReason::ConnectionPatternTooLarge),
     ] {
         let migrated = pair_with("m", patterns(pairs.clone()), [3, 3, 3]);
         assert_eq!(skip_reason(&migrated), Some(reason), "{pairs}");
@@ -267,7 +269,7 @@ fn an_offset_that_overflows_the_old_sum_is_skipped_and_a_small_one_is_not() {
         let migrated = run(&genome(vec![(a, first), (b, area("B", [4, 1, 1], 1))], json!({"m": selecting.clone()})));
         assert_eq!(only_connection(&migrated).converted, converted, "{size}");
         if !converted {
-            assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_PATTERN_TOO_LARGE));
+            assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionPatternTooLarge));
         }
     }
 }
@@ -299,7 +301,7 @@ fn a_question_mark_on_the_source_side_means_any() {
 #[test]
 fn a_negative_position_is_skipped() {
     let migrated = pair_with("m", patterns(json!([[[0, 0, 0], [-1, 0, 0]]])), [2, 2, 2]);
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_PATTERN_NEGATIVE));
+    assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionPatternNegative));
 }
 
 //endregion
@@ -425,7 +427,7 @@ fn a_projector_that_the_old_core_rounds_differently_becomes_a_list_of_its_pairs(
 #[test]
 fn a_projector_with_too_many_pairs_to_list_is_skipped() {
     let migrated = sized_pair_with("projector", functions(), ([14, 3000, 1], [16, 3000, 400]));
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_LIST_TOO_LONG));
+    assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionListTooLong));
 }
 
 /// The destination voxels are those `randomizer_destination` of the old core draws for seed 7
@@ -555,18 +557,18 @@ fn a_name_with_another_type_is_wired_as_the_old_core_does_and_skipped_when_it_ha
         connect(&mut first, &b, rule("tile"));
         run(&genome(vec![(a, first), (b, area("B", [2, 2, 1], 1))], with_all_core_rules(json!({}))))
     };
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_TILE_AS_FUNCTION));
+    assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionTileAsFunction));
     // A composite other than tile is not wired at all
     let migrated = sized_pair_with("other", tile_composite(), ([2, 2, 1], [2, 2, 1]));
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_COMPOSITE));
+    assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionComposite));
     // A function with no built in rule
     for name in ["centered_projector", "unknown_thing"] {
         let migrated = sized_pair_with(name, functions(), ([2, 2, 1], [2, 2, 1]));
-        assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_FUNCTION), "{name}");
+        assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionFunction), "{name}");
     }
     // An unknown type
     let migrated = sized_pair_with("m", json!({"type": "strange", "parameters": {}}), ([2, 2, 1], [2, 2, 1]));
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_TYPE));
+    assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionType));
 }
 
 #[test]
@@ -595,7 +597,7 @@ fn a_missing_type_is_inferred_from_the_parameters_like_the_old_core_does() {
     // A type that is present but unknown stays skipped, and a missing one that names nothing too
     for definition in [json!({"type": "strange", "parameters": {}}), json!({"parameters": {"something": 1}})] {
         let migrated = sized_pair_with("m", definition.clone(), (two, two));
-        assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_TYPE), "{definition}");
+        assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionType), "{definition}");
     }
 }
 
@@ -655,7 +657,7 @@ fn a_function_defined_block_to_block_has_no_equal_when_the_file_is_complete() {
     // Complete file: the file's definition runs, and the old core's function of that name moves positions
     // past the edge to the last voxel, which the new core does not have
     let migrated = run(&block_to_block_genome(with_all_core_rules(json!({ "block_to_block": functions() }))));
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_FUNCTION));
+    assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionFunction));
 }
 
 //endregion
@@ -667,7 +669,7 @@ fn a_function_defined_block_to_block_has_no_equal_when_the_file_is_complete() {
 #[test]
 fn attractivity_skips_the_connection() {
     let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
-    for (key, value, reason) in [("synapse_attractivity", json!(50), SKIP_CONNECTION_ATTRACTIVITY)] {
+    for (key, value, reason) in [("synapse_attractivity", json!(50), SkipReason::ConnectionAttractivity)] {
         let (a, b) = (custom(1), custom(2));
         let mut first = area("A", [2, 2, 2], 1);
         let mut connection = rule("m");
@@ -687,7 +689,7 @@ fn attractivity_skips_the_connection() {
 }
 
 /// Converts one connection with the given value in one field, and says why it was skipped, if it was
-fn skip_reason_with(key: &str, value: Value) -> Option<String> {
+fn skip_reason_with(key: &str, value: Value) -> Option<SkipReason> {
     let all = patterns(json!([[["*", "*", "*"], ["*", "*", "*"]]]));
     let (a, b) = (custom(1), custom(2));
     let mut first = area("A", [2, 2, 2], 1);
@@ -695,7 +697,7 @@ fn skip_reason_with(key: &str, value: Value) -> Option<String> {
     connection[key] = value;
     connect(&mut first, &b, connection);
     let migrated = run(&genome(vec![(a, first), (b, area("B", [2, 2, 2], 1))], json!({"m": all})));
-    skip_reason(&migrated).map(str::to_string)
+    skip_reason(&migrated)
 }
 
 /// The old core reads the attractivity as an unsigned whole number, keeps it in one byte (cutting
@@ -703,17 +705,17 @@ fn skip_reason_with(key: &str, value: Value) -> Option<String> {
 #[test]
 fn attractivity_follows_how_the_old_core_reads_it() {
     for (value, expected) in [
-        (json!(0), Some(SKIP_CONNECTION_ATTRACTIVITY)),
-        (json!(99), Some(SKIP_CONNECTION_ATTRACTIVITY)),
+        (json!(0), Some(SkipReason::ConnectionAttractivity)),
+        (json!(99), Some(SkipReason::ConnectionAttractivity)),
         (json!(100), None),
         (json!(255), None),
-        (json!(256), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
-        (json!(300), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
-        (json!(355), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
+        (json!(256), Some(SkipReason::ConnectionAttractivityWraps)),
+        (json!(300), Some(SkipReason::ConnectionAttractivityWraps)),
+        (json!(355), Some(SkipReason::ConnectionAttractivityWraps)),
         // 356 is 100 in one byte, so every synapse is wired
         (json!(356), None),
         (json!(1000), None),
-        (json!(1100), Some(SKIP_CONNECTION_ATTRACTIVITY_WRAPS)),
+        (json!(1100), Some(SkipReason::ConnectionAttractivityWraps)),
         // Not whole and unsigned: read as the default
         (json!(50.0), None),
         (json!(50.5), None),
@@ -721,7 +723,7 @@ fn attractivity_follows_how_the_old_core_reads_it() {
         (json!(-5), None),
         (json!(-300), None),
     ] {
-        assert_eq!(skip_reason_with("synapse_attractivity", value.clone()).as_deref(), expected, "{value}");
+        assert_eq!(skip_reason_with("synapse_attractivity", value.clone()), expected, "{value}");
     }
 }
 
@@ -730,7 +732,7 @@ fn attractivity_follows_how_the_old_core_reads_it() {
 #[test]
 fn delay_follows_how_the_old_core_reads_it() {
     for (value, expected) in [
-        (json!(0), Some(SKIP_CONNECTION_DELAY_ZERO)),
+        (json!(0), Some(SkipReason::ConnectionDelayZero)),
         (json!(1), None),
         (json!(2), None),
         (json!(255), None),
@@ -742,7 +744,7 @@ fn delay_follows_how_the_old_core_reads_it() {
         (json!(2.5), None),
         (json!(-1), None),
     ] {
-        assert_eq!(skip_reason_with("synaptic_delay_bursts", value.clone()).as_deref(), expected, "{value}");
+        assert_eq!(skip_reason_with("synaptic_delay_bursts", value.clone()), expected, "{value}");
     }
 }
 
@@ -797,7 +799,7 @@ fn several_neurons_per_destination_voxel_skip_the_connection() {
         vec![(a.clone(), first), (b.clone(), area("B", [2, 1, 1], 3))],
         json!({"m": all.clone()}),
     ));
-    assert_eq!(skip_reason(&migrated), Some(SKIP_CONNECTION_DENSITY));
+    assert_eq!(skip_reason(&migrated), Some(SkipReason::ConnectionDensity));
 
     // Several neurons per source voxel are fine
     let mut first = area("A", [2, 1, 1], 3);
@@ -876,7 +878,7 @@ fn every_setting_is_written_out() {
 fn power_that_is_not_one_neuron_is_skipped() {
     let power = power_id();
     let migrated = run(&genome(vec![(power.clone(), area("Power", [2, 1, 1], 1))], json!({})));
-    assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(SKIP_POWER_SIZE));
+    assert_eq!(migrated.report.areas[0].skip_reason, Some(SkipReason::PowerSize));
     let migrated = run(&genome(vec![(power, area("Power", [1, 1, 1], 1))], json!({})));
     assert!(migrated.report.areas[0].converted);
     assert_eq!(migrated.areas[0].settings.cortical_level_psp, 3.0);
@@ -911,11 +913,11 @@ fn a_core_area_that_is_not_one_neuron_or_not_known_is_skipped() {
     let pain = STANDARD.encode(b"___pain_");
     for raw in [area("Pain", [1, 2, 1], 1), area("Pain", [1, 1, 1], 2)] {
         let migrated = run(&genome(vec![(pain.clone(), raw)], json!({})));
-        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(SKIP_SIGNAL_SIZE));
+        assert_eq!(migrated.report.areas[0].skip_reason, Some(SkipReason::SignalSize));
     }
     for id in [b"___other", b"_a_pain_"] {
         let migrated = run(&genome(vec![(STANDARD.encode(id), area("Other", [1, 1, 1], 1))], json!({})));
-        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(SKIP_AREA_CORE));
+        assert_eq!(migrated.report.areas[0].skip_reason, Some(SkipReason::AreaCore));
     }
 }
 
@@ -1216,9 +1218,9 @@ fn feed(source: &mut Value, memory: &str, rule_name: &str) {
     connect(source, memory, rule(rule_name));
 }
 
-fn skip_of(migrated: &Migrated, source: &str, destination: &str) -> Option<String> {
+fn skip_of(migrated: &Migrated, source: &str, destination: &str) -> Option<SkipReason> {
     let entry = migrated.report.connections.iter().find(|entry| entry.source == source && entry.destination == destination).expect("the connection");
-    entry.skip_reason.clone()
+    entry.skip_reason
 }
 
 fn with_classifier(areas: Vec<(String, Value)>, classifiers: Value) -> GenomeV7 {
@@ -1314,18 +1316,18 @@ fn missing_and_zero_memory_settings_start_differently_and_an_uncapped_area_has_t
 
 #[test]
 fn a_memory_area_with_a_setting_no_genome_uses_is_skipped_with_its_own_reason() {
-    let cases: [(&str, Value, &str); 5] = [
-        ("mp_change_mode", json!("differential"), SKIP_AREA_MEMORY_CHANGE_MODE),
-        ("mp_learning_enabled", json!(true), SKIP_AREA_MEMORY_MP_LEARNING),
-        ("replay_trigger", json!("on_long_term"), SKIP_AREA_MEMORY_REPLAY_TRIGGER),
-        ("mp_driven_psp", json!(true), SKIP_AREA_MEMORY_DRIVEN_PSP),
-        ("min_window_activity", json!(2), SKIP_AREA_MEMORY_WINDOW_ACTIVITY),
+    let cases: [(&str, Value, SkipReason); 5] = [
+        ("mp_change_mode", json!("differential"), SkipReason::AreaMemoryChangeMode),
+        ("mp_learning_enabled", json!(true), SkipReason::AreaMemoryMpLearning),
+        ("replay_trigger", json!("on_long_term"), SkipReason::AreaMemoryReplayTrigger),
+        ("mp_driven_psp", json!(true), SkipReason::AreaMemoryDrivenPsp),
+        ("min_window_activity", json!(2), SkipReason::AreaMemoryWindowActivity),
     ];
     for (key, value, reason) in cases {
         let mut memory = memory_area("M");
         memory[key] = value;
         let migrated = run(&genome(vec![(memory_id(1), memory)], json!({})));
-        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(reason), "{key}");
+        assert_eq!(migrated.report.areas[0].skip_reason, Some(reason), "{key}");
     }
     // The values the old core runs as the default are no reason
     let mut fine = memory_area("M");
@@ -1366,7 +1368,7 @@ fn a_feeding_rule_makes_one_input_also_in_the_list_form_and_a_second_rule_is_not
     let list = migrated.report.connections.iter().find(|entry| entry.source == second_id).expect("the list form");
     assert!(list.converted && list.notes.iter().any(|note| note == NOTE_FEEDING_LIST_FORM));
     // Another rule in the list form stays skipped
-    assert_eq!(skip_of(&migrated, &third_id, &memory).as_deref(), Some(SKIP_CONNECTION_MEMORY_OTHER));
+    assert_eq!(skip_of(&migrated, &third_id, &memory), Some(SkipReason::ConnectionMemoryOther));
     let GenomeStorageLiteOrFull::Lite(built) = &migrated.genome else { panic!("lite") };
     assert_eq!(built.get_memory_inputs().len(), 2);
     assert!(built.get_mappings_voxel_to_voxel().is_empty());
@@ -1410,7 +1412,7 @@ fn a_twin_in_the_file_is_the_twin_of_its_input() {
     let mut feeder = area("S", [1, 1, 1], 1);
     feed(&mut feeder, &memory, "classifier_class");
     let migrated = run(&genome(vec![(source_id, feeder), (stray.clone(), area("Stray", [1, 1, 1], 1)), (memory.clone(), other)], json!({})));
-    assert_eq!(skip_of(&migrated, &memory, &stray).as_deref(), Some(SKIP_CONNECTION_NOT_A_TWIN));
+    assert_eq!(skip_of(&migrated, &memory, &stray), Some(SkipReason::ConnectionNotATwin));
 }
 
 #[test]
@@ -1496,12 +1498,12 @@ fn a_classifier_memory_has_the_twin_its_classifier_names_and_no_other() {
     let named = build(true);
     let input = named.memory_inputs.iter().find(|input| input.memory == class_memory).expect("the class input");
     assert_eq!(input.twin.as_deref(), Some(named_twin.as_str()));
-    assert_eq!(skip_of(&named, &class_memory, &loose_twin).as_deref(), Some(SKIP_CONNECTION_REPLAY_CLASSIFIER));
+    assert_eq!(skip_of(&named, &class_memory, &loose_twin), Some(SkipReason::ConnectionReplayClassifier));
     // Not named: the area is kept, nothing plays into it, and no twin is made for the sample memory either
     let unnamed = build(false);
     assert!(unnamed.memory_inputs.iter().all(|input| input.twin.is_none()));
     assert_eq!(unnamed.report.counts.twins_made, 0);
-    assert_eq!(skip_of(&unnamed, &class_memory, &named_twin).as_deref(), Some(SKIP_CONNECTION_REPLAY_CLASSIFIER));
+    assert_eq!(skip_of(&unnamed, &class_memory, &named_twin), Some(SkipReason::ConnectionReplayClassifier));
 }
 
 #[test]
@@ -1521,17 +1523,91 @@ fn feeding_rules_into_an_ordinary_area_and_other_memory_connections_are_skipped_
         vec![(source_id.clone(), source), (ordinary.clone(), area("O", [1, 1, 1], 1)), (memory.clone(), from_memory), (other_memory.clone(), memory_area("N"))],
         with_all_core_rules(json!({})),
     ));
-    let reasons = |source: &str, destination: &str| -> Vec<Option<String>> {
-        migrated.report.connections.iter().filter(|entry| entry.source == source && entry.destination == destination).map(|entry| entry.skip_reason.clone()).collect()
+    let reasons = |source: &str, destination: &str| -> Vec<Option<SkipReason>> {
+        migrated.report.connections.iter().filter(|entry| entry.source == source && entry.destination == destination).map(|entry| entry.skip_reason).collect()
     };
-    let feeding_reason = Some(SKIP_CONNECTION_FEEDING_ORDINARY.to_string());
-    assert_eq!(&reasons(&source_id, &ordinary)[..3], &[feeding_reason.clone(), feeding_reason.clone(), feeding_reason]);
+    assert_eq!(reasons(&source_id, &ordinary)[..3], [Some(SkipReason::ConnectionFeedingWithoutEffect); 3]);
     // The learned connections here name no window, and the one from an ordinary area has no memory area to leave
-    assert_eq!(reasons(&source_id, &memory), vec![Some(SKIP_CONNECTION_LEARNED_SOURCE_NOT_MEMORY.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
-    assert_eq!(reasons(&memory, &ordinary), vec![Some(SKIP_CONNECTION_LEARNED_NO_WINDOW.to_string()), Some(SKIP_CONNECTION_MEMORY_OTHER.to_string())]);
-    assert_eq!(reasons(&memory, &other_memory), vec![Some(SKIP_CONNECTION_LEARNED_NO_WINDOW.to_string())]);
+    assert_eq!(reasons(&source_id, &memory), vec![Some(SkipReason::ConnectionLearnedSourceNotMemory), Some(SkipReason::ConnectionMemoryOther)]);
+    assert_eq!(reasons(&memory, &ordinary), vec![Some(SkipReason::ConnectionLearnedNoWindow), Some(SkipReason::ConnectionMemoryOther)]);
+    assert_eq!(reasons(&memory, &other_memory), vec![Some(SkipReason::ConnectionLearnedNoWindow)]);
     // None of them made an input
     assert!(migrated.memory_inputs.is_empty());
+}
+
+/// Only what the old core's code shows says that it had no effect: two converted areas that aren't memory, learning off
+#[test]
+fn a_feeding_rule_had_no_effect_only_where_it_is_proven() {
+    let (first, second, memory) = (custom(1), custom(2), memory_id(9));
+    let defined = |rules: Value, source_id: &str, mut source: Value, destination: Value, connection: Value, to: &str| {
+        source["cortical_mapping_dst"] = json!({ to: [connection] });
+        let migrated = run(&genome(vec![(source_id.to_string(), source), (to.to_string(), destination)], rules));
+        let reason = skip_of(&migrated, source_id, to).unwrap();
+        assert_eq!(migrated.report.skipped_by_reason.get(&reason), Some(&1));
+        reason
+    };
+    let reason = |source_id: &str, source: Value, destination: Value, connection: Value, to: &str| {
+        defined(with_all_core_rules(json!({})), source_id, source, destination, connection, to)
+    };
+    let ordinary = || area("A", [1, 1, 1], 1);
+    let rule = |learns: bool| json!({"morphology_id": "episodic_memory", "plasticity_flag": learns});
+    let core_area = STANDARD.encode(b"___pain_");
+    let switched_on = || {
+        let mut area = ordinary();
+        area["is_mem_type"] = json!(true);
+        area
+    };
+    // The id of the second source says memory, but it isn't switched on as memory, also not for its twin
+    let mut twin = ordinary();
+    twin["memory_twin_of"] = json!(first);
+    let as_vectors = json!({"episodic_memory": {"type": "vectors", "parameters": {"vectors": [[0, 0, 0]]}}});
+    for without_effect in [
+        reason(&first, ordinary(), ordinary(), rule(false), &second),
+        reason(&memory, ordinary(), twin, rule(false), &second),
+        // Other core rules are missing here, so the old core puts its own in the place of all of them
+        defined(as_vectors.clone(), &first, ordinary(), ordinary(), rule(false), &second),
+    ] {
+        assert_eq!(without_effect, SkipReason::ConnectionFeedingWithoutEffect);
+        assert!(without_effect.did_nothing_before());
+    }
+
+    let mut too_flat = ordinary();
+    too_flat["block_boundaries"] = json!([1, 0, 1]);
+    for (reason, expected) in [
+        (reason(&first, ordinary(), ordinary(), rule(true), &second), SkipReason::ConnectionFeedingOrdinary),
+        (reason(&first, ordinary(), ordinary(), json!(["episodic_memory", 1, 1]), &second), SkipReason::ConnectionFeedingOrdinary),
+        // An error in the old core, which then leaves out the rules after it too
+        (
+            reason(&first, ordinary(), ordinary(), json!({"morphology_id": "episodic_memory", "synaptic_delay_bursts": 0}), &second),
+            SkipReason::ConnectionFeedingOrdinary,
+        ),
+        // Memory by its switch, although it is a core area. Then as the source of the rule
+        (reason(&first, ordinary(), switched_on(), rule(false), &core_area), SkipReason::ConnectionFeedingOrdinary),
+        (reason(&core_area, switched_on(), ordinary(), rule(false), &second), SkipReason::ConnectionFeedingOrdinary),
+        // The genome's own definition counts, as it has all core rules, and it makes synapses
+        (
+            defined(with_all_core_rules(as_vectors), &first, ordinary(), ordinary(), rule(false), &second),
+            SkipReason::ConnectionFeedingOrdinary,
+        ),
+        // The old core makes a twin for an id that says memory, switched on or not
+        (reason(&first, ordinary(), ordinary(), rule(false), &memory), SkipReason::ConnectionFeedingOrdinary),
+        (reason(&memory, memory_area("M"), ordinary(), json!({"morphology_id": "classifier_sample"}), &second), SkipReason::ConnectionFeedingFromMemory),
+        (reason(&first, too_flat.clone(), ordinary(), rule(false), &second), SkipReason::ConnectionSource),
+        (reason(&first, ordinary(), too_flat, rule(false), &second), SkipReason::ConnectionDestination),
+    ] {
+        assert_eq!(reason, expected);
+        assert!(!reason.did_nothing_before(), "{reason:?}");
+    }
+}
+
+#[test]
+fn a_classifier_is_named_as_left_out() {
+    let mut genome = genome(vec![(custom(1), area("A", [1, 1, 1], 1))], with_all_core_rules(json!({})));
+    genome.classifiers = Some(serde_json::from_value(json!({"id": {"name": "Digits"}})).unwrap());
+    let report = run(&genome).report;
+    assert_eq!(report.classifiers.len(), 1);
+    assert_eq!((report.classifiers[0].old_id.as_str(), report.classifiers[0].name.as_deref()), ("id", Some("Digits")));
+    assert_eq!(report.skipped_by_reason.get(&SkipReason::Classifier), Some(&1));
 }
 
 #[test]
@@ -1542,7 +1618,7 @@ fn a_skipped_memory_area_takes_its_connections_with_it() {
     let mut off = memory_area("M");
     off["mp_learning_enabled"] = json!(true);
     let migrated = run(&genome(vec![(source_id.clone(), source), (memory.clone(), off)], json!({})));
-    assert_eq!(skip_of(&migrated, &source_id, &memory).as_deref(), Some(SKIP_CONNECTION_DESTINATION));
+    assert_eq!(skip_of(&migrated, &source_id, &memory), Some(SkipReason::ConnectionDestination));
     assert!(migrated.memory_inputs.is_empty());
 }
 
@@ -1577,7 +1653,7 @@ fn memory_areas_inputs_and_twins_give_the_same_report_digest_and_file_twice() {
 //region Leak
 
 /// The one area of a genome with these settings added: what the built genome holds, and the report's notes
-fn leak_of(settings: &[(&str, Value)]) -> (Option<LeakRegulationSettings>, Vec<String>) {
+fn leak_of(settings: &[(&str, Value)]) -> (Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>, Vec<String>) {
     let mut one = area("A", [1, 1, 1], 1);
     for (key, value) in settings {
         one[*key] = value.clone();
@@ -1589,7 +1665,7 @@ fn leak_of(settings: &[(&str, Value)]) -> (Option<LeakRegulationSettings>, Vec<S
     (leak, migrated.report.areas[0].notes.iter().filter(|note| note.contains("leak")).cloned().collect())
 }
 
-fn homeostat_of(block: Value) -> (Option<LeakHomeostatSettings>, Vec<String>) {
+fn homeostat_of(block: Value) -> (Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>, Vec<String>) {
     let (leak, notes) = leak_of(&[("rate_modulated_leak", block)]);
     (leak.and_then(|leak| leak.homeostat), notes)
 }
@@ -1631,7 +1707,7 @@ fn a_negative_or_too_large_constant_leak_skips_the_area() {
         let mut one = area("A", [1, 1, 1], 1);
         one["neuron_constant_leak"] = value.clone();
         let migrated = run(&genome(vec![(custom(1), one)], json!({})));
-        assert_eq!(migrated.report.areas[0].skip_reason.as_deref(), Some(SKIP_AREA_SETTING), "{value}");
+        assert_eq!(migrated.report.areas[0].skip_reason, Some(SkipReason::AreaSetting), "{value}");
     }
 }
 
@@ -1657,12 +1733,12 @@ fn every_setting_of_a_block_that_is_on_is_carried() {
             gain: 0.5,
             min: 1.5,
             max: 2.5,
-            update_every_n_bursts: 3,
-            arm_bursts: 70,
+            update_every_n_bursts: 3.0,
+            arm_bursts: 70.0,
             arm_tau_bursts: Some(9.0),
             min_target_firing_per_burst: 0.125,
-            leak_levels: 4,
-            counter_timeout_bursts: 6,
+            leak_levels: 4.0,
+            counter_timeout_bursts: 6.0,
         })
     );
     assert!(notes.is_empty());
@@ -1683,12 +1759,12 @@ fn a_block_that_only_switches_on_has_the_defaults_of_the_old_core() {
             gain: 0.2,
             min: 0.02,
             max: 0.5,
-            update_every_n_bursts: 1,
-            arm_bursts: 500,
+            update_every_n_bursts: 1.0,
+            arm_bursts: 500.0,
             arm_tau_bursts: None,
             min_target_firing_per_burst: 0.001,
-            leak_levels: 2,
-            counter_timeout_bursts: 1,
+            leak_levels: 2.0,
+            counter_timeout_bursts: 1.0,
         })
     );
     assert_eq!(notes, vec![NOTE_LEAK_BETWEEN_INPUTS.to_string()]);

@@ -4,7 +4,10 @@ use super::area_removal_tests::{Brain, Kind, Placed, RemoveError, MEMORY_SLOTS};
 use super::connectome::RayonConnectome;
 use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area, Fiq};
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport};
+use burst_basis::connectome_editing::{
+    ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapseCounts, ConnectomeEditResultantEnum,
+    LearnedMappingReport, LEARNED_SYNAPSES_REPLY_CAPACITY,
+};
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd};
 use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
@@ -21,7 +24,9 @@ use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_unifo
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
+};
 use core::num::{NonZeroU16, NonZeroU32};
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
 use feagi_basis::parallelism::block_on_thread;
@@ -107,6 +112,7 @@ pub(super) fn add_memory_with(brain: &mut Brain, id: usize, spec: MemorySpec) {
         kind: Kind::Memory,
         psp: spec.psp,
         leak: 0.0,
+        homeostat: None,
     });
 }
 
@@ -141,9 +147,11 @@ pub(super) fn try_learned(
     let step = ConnectomeReshapeStepLearnedMappingAdd {
         source_index: brain.area(from),
         destination_index: brain.area(to),
-        properties,
+        properties: SMV2VPlasticQuantEnum::Float32(properties),
         delay,
         most_links: most_links.and_then(NonZeroU32::new),
+        links_refused: 0,
+        was_ever_full: false,
     };
     match block_on_thread(brain.engine.run_connectome_edit(step.into())) {
         Ok(_) => Ok(()),
@@ -977,6 +985,39 @@ fn a_full_store_refuses_counts_goes_on_learning_and_is_reported_once() {
     assert_eq!(filled(&mut brain), 1);
 }
 
+/// The destinations in the reply to a range of learned mappings, or how long the range was if the engine refused it
+fn counted_destinations(brain: &mut Brain, mappings: core::ops::Range<u32>) -> Result<Vec<Area>, u32> {
+    let edit: burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = ConnectomeEditQueryLearnedSynapseCounts { mappings }.into();
+    assert!(!edit.pauses_bursting());
+    match block_on_thread(brain.engine.run_connectome_edit(edit)) {
+        Ok(ConnectomeEditResultantEnum::QueryLearnedSynapseCounts(reply)) => Ok(reply.0.iter().map(|held| held.destination).collect()),
+        Err(ConnectomeEditError::LearnedMappingRangeTooLong(asked)) => Err(asked),
+        _ => panic!("the engine answered with something else"),
+    }
+}
+
+#[test]
+fn a_range_of_learned_mappings_is_counted_and_a_range_longer_than_a_reply_is_refused() {
+    const FIRST: usize = 100;
+    let capacity = LEARNED_SYNAPSES_REPLY_CAPACITY as u32;
+    let mut brain = scene(MemorySpec::plain());
+    assert_eq!(counted_destinations(&mut brain, 0..capacity), Ok(vec![]), "there is no learned mapping yet");
+    for id in FIRST..=FIRST + LEARNED_SYNAPSES_REPLY_CAPACITY {
+        brain.add(id, 1, Kind::Input, 1.0);
+        learned(&mut brain, MEM, id, props(3, 1, 3, 1, PlasticityMode::CoFiring));
+    }
+    let added: Vec<Area> = (FIRST..=FIRST + LEARNED_SYNAPSES_REPLY_CAPACITY).map(|id| brain.area(id)).collect();
+
+    assert_eq!(counted_destinations(&mut brain, 0..capacity), Ok(added[..LEARNED_SYNAPSES_REPLY_CAPACITY].to_vec()));
+    assert_eq!(counted_destinations(&mut brain, capacity..2 * capacity), Ok(added[LEARNED_SYNAPSES_REPLY_CAPACITY..].to_vec()));
+    assert_eq!(counted_destinations(&mut brain, 3..7), Ok(added[3..7].to_vec()));
+    assert_eq!(counted_destinations(&mut brain, 7..7), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, core::ops::Range { start: 7, end: 3 }), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, 10 * capacity..11 * capacity), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, u32::MAX - 1..u32::MAX), Ok(vec![]));
+    assert_eq!(counted_destinations(&mut brain, 0..capacity + 1), Err(capacity + 1));
+}
+
 #[test]
 fn two_mappings_from_one_area_share_its_count_and_a_delay_holds_the_arrival_back() {
     let spec = MemorySpec {
@@ -1165,13 +1206,11 @@ fn a_learned_mapping_takes_its_reward_from_the_modulators_it_lists() {
 #[test]
 fn a_mapping_with_a_list_of_modulators_keeps_its_areas_from_being_removed_or_resized() {
     let mut brain = ord_brain(props(3, 1, 3, 1, PlasticityMode::CoFiring));
-    assert_eq!(brain.check(brain.area(ORD)), None);
+    // Only a learned mapping is attached to ORD
+    assert!(matches!(brain.try_remove(ORD), Err(RemoveError::CorticalAreaStillConnected(_))));
     give_reward_list(&mut brain, MEM, ORD);
-    use burst_basis::connectome_editing::CorticalAreaRemovalRefusal::BundleHasMappingList;
-    assert_eq!(brain.check(brain.area(ORD)), Some(BundleHasMappingList));
-    assert_eq!(brain.check(brain.area(MEM)), Some(BundleHasMappingList));
-    assert!(matches!(brain.try_remove(ORD), Err(RemoveError::RemoveBundleHasMappingList(_))));
-    assert!(matches!(brain.try_resize(ORD, 5), Err(RemoveError::ResizeBundleHasMappingList(_))));
+    let step = brain.resize_step(ORD, 5);
+    assert!(matches!(brain.run_resize(step), Err(RemoveError::CorticalAreaStillConnected(_))));
     assert_eq!(links(&mut brain, MEM, ORD), []);
 }
 

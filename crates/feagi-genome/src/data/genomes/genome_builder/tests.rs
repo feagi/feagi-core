@@ -3,7 +3,7 @@
 
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use super::*;
-use feagi_connectome::connectome_basis::leak_regulation::{
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationError, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
@@ -128,17 +128,17 @@ fn counters_saved_with_wider_totals_load_unchanged() {
     #[derive(Serialize)]
     struct Before(u32, u32, u32, u32, u32, u32, u32, u64, u64, u64, u64);
     let saved = postcard::to_allocvec(&Before(1, 2, 3, 4, 5, 6, 7, 8, 9, 300, u64::from(u32::MAX))).unwrap();
-    let counters: MemoryCounters = postcard::from_bytes(&saved).unwrap();
+    let counters: MemoryCounters<u32> = postcard::from_bytes(&saved).unwrap();
     assert_eq!((counters.evicted, counters.no_room, counters.blocked, counters.matched), (8, 9, 300, u32::MAX));
     assert_eq!(postcard::to_allocvec(&counters).unwrap(), saved);
 }
 
 /// Counters that are none of their defaults, which can only be made through what they save as
-pub(crate) fn counters_not_default() -> MemoryCounters {
+pub(crate) fn counters_not_default() -> MemoryCounters<u32> {
     #[derive(Serialize)]
     struct Mirror(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
     let bytes = postcard::to_allocvec(&Mirror(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)).unwrap();
-    let counters: MemoryCounters = postcard::from_bytes(&bytes).unwrap();
+    let counters: MemoryCounters<u32> = postcard::from_bytes(&bytes).unwrap();
     assert_ne!(counters, MemoryCounters::default());
     counters
 }
@@ -419,8 +419,6 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
         use ConnectomeReshapeError as Error;
         match error {
             Error::UnknownFailure | Error::InvalidCorticalAreaIndex(_) | Error::ExceedsIndexQuantization | Error::InvalidSynaptogenesis | Error::TooManySynapses => None,
-            Error::LeakRegulationRefused(_) => Some("LeakRefused"),
-            Error::LeakRegulationNeuronModelHasNone(_) => Some("LeakNotOfThisNeuronModel"),
             // Genomes hold no modulators yet
             Error::ModulationListUnknownModulator(_)
             | Error::ModulationUnknownMapping(_)
@@ -430,45 +428,29 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::ModulationNeuronModelHasNone(_)
             | Error::ModulationTargetListIsNone
             | Error::ModulationTargetListDoesNotFit
-            | Error::ModulationTargetNamedTwice => None,
+            | Error::ModulationTargetNamedTwice
+            | Error::MemoriesForgetAreaNotMemory(_) => None,
             Error::MappingSourceIsMemory(_) => Some("MappingSourceIsMemory"),
             Error::LearnedMappingSourceNotMemory(_) => Some("LearnedMappingSourceNotMemory"),
             Error::LearnedMappingNotAssociative => Some("LearnedMappingNotAssociative"),
             Error::LearnedMappingSettingsRefused(_) => Some("LearnedMappingSettingsRefused"),
             Error::LearnedMappingExists => Some("LearnedMappingExists"),
             // A builder only adds
-            Error::RemoveAreaMissing(_)
-            | Error::RemoveAreaIsTwin(_)
-            | Error::RemoveAreaDrivesModulator(_)
-            | Error::RemoveAreaHasModulatorList(_)
-            | Error::RemoveBundleHasMappingList(_)
+            Error::CorticalAreaStillConnected(_)
             | Error::MemoryInputMissing(_)
             | Error::LearnedMappingMissing
             | Error::LearnedMappingHasModulatorList
             | Error::RemoveAxonBundleMissing(_)
             | Error::RemoveAxonBundleHasMappingList(_)
+            | Error::RemoveAxonBundleNamedTwice(_)
             | Error::PlasticityReplaceBundleMissing(_)
             | Error::PlasticityReplaceBundleNotPlastic(_)
             | Error::PlasticityReplaceInvalidSettings(..) => None,
             // A builder never resizes or gives another temporal depth, and has no memory limit of its own
             Error::TemporalDepthAreaNotMemory(_)
             | Error::TemporalDepthForgetsMemories(_)
-            | Error::TemporalDepthTooManyAreas(_)
-            | Error::ResizeAreaMissing(_)
             | Error::ResizeOtherNeuronModel(_)
-            | Error::ResizeAreaFeedsMemory(_)
-            | Error::ResizeAreaNamedTwice(_)
-            | Error::ResizeTwinMissing(_)
-            | Error::ResizeTwinAlone(_)
-            | Error::ResizeTwinDiffers(_)
-            | Error::ResizeNumberOfAreas
-            | Error::ResizeAreaDrivesModulator(_)
-            | Error::ResizeAreaHasModulatorList(_)
-            | Error::ResizeBundleHasMappingList(_)
-            | Error::ResizeBundleNotOfArea(_)
-            | Error::ResizeBundleNamedTwice(_)
-            | Error::ResizeBundleMissing(_)
-            | Error::ResizeMapperLayoutDiffers(_)
+            | Error::ResizeMemoryArea(_)
             | Error::ResizeInvalidNeurogenesis(_)
             | Error::ResizeTooManyNeurons(_)
             | Error::WouldExceedMemory { .. } => None,
@@ -499,8 +481,6 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             Error::ExceedsIndexQuantization,
             Error::InvalidSynaptogenesis,
             Error::TooManySynapses,
-            Error::LeakRegulationRefused(LeakRegulationError::BaseNotValid),
-            Error::LeakRegulationNeuronModelHasNone(index(0)),
             Error::MemoryInputDestinationNotMemory(index(0)),
             Error::MemoryInputIsOwnSource(index(0)),
             Error::MemoryInputExists,
@@ -784,7 +764,7 @@ fn leak_refusals() -> [GenomeBuilderError; 2] {
     [builder.set_area_leak(a, constant_leak(-1.0)).unwrap_err(), builder.set_area_leak(m1, constant_leak(0.5)).unwrap_err()]
 }
 
-fn constant_leak(constant_leak: f32) -> LeakRegulationSettings {
+fn constant_leak(constant_leak: f32) -> LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakRegulationSettings { constant_leak, homeostat: None }
 }
 
@@ -800,7 +780,24 @@ fn a_leak_is_held_as_given_and_none_if_it_does_nothing() {
 }
 
 #[test]
-fn a_leak_the_engine_would_refuse_is_refused_and_changes_nothing() {
+fn a_leak_share_that_is_not_finite_is_refused_for_an_area_without_other_leak() {
+    let (mut builder, region) = builder_with_region();
+    let plain = add_interconnect(&mut builder, region, "A", 1, [2, 2, 1], [0, 0, 0]);
+    for (number, share) in [(2, f32::NAN), (3, f32::INFINITY), (4, f32::NEG_INFINITY)] {
+        let neurogenesis = &builder.cortical_areas[&plain].neurogenesis;
+        let properties = neurogenesis.copy_neurogenesis_as_generator::<Fiq>().copy_editable_cortical_properties();
+        let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(mut properties)) = properties else { panic!("a legacy area") };
+        properties.cortical_properties.leak_coefficient = CorticalAreaNeuronPotential::new(share);
+        let neurogenesis = neurogenesis.with_editable_cortical_properties(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties))).unwrap();
+        let id = id_of::<CSTProcessingInterconnect>(number);
+        let error = builder.add_cortical_area_with_neurogenesis_and_specific_id(meta("Bad"), Default::default(), region, id, neurogenesis).unwrap_err();
+        assert!(matches!(error, GenomeBuilderError::LeakRefused(area, LeakRegulationError::BaseNotValid) if area == id), "{error}");
+        assert!(!builder.cortical_areas.contains_key(&id), "nothing is added");
+    }
+}
+
+#[test]
+fn a_leak_that_is_not_valid_is_refused_and_changes_nothing() {
     let (mut builder, region) = builder_with_region();
     let area = add_interconnect(&mut builder, region, "A", 1, [2, 2, 1], [0, 0, 0]);
     builder.set_area_leak(area, constant_leak(0.5)).unwrap();
@@ -818,15 +815,15 @@ fn a_leak_the_engine_would_refuse_is_refused_and_changes_nothing() {
         gain: 1.0,
         min: 0.0,
         max: 1.0,
-        update_every_n_bursts: 1,
-        arm_bursts: 1,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 1.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.0,
-        leak_levels: 1,
-        counter_timeout_bursts: 1,
+        leak_levels: 1.0,
+        counter_timeout_bursts: 1.0,
     };
     let error = builder.set_area_leak(area, LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(settings) }).unwrap_err();
-    assert!(matches!(error, GenomeBuilderError::LeakRefused(_, LeakRegulationError::LevelsBelowTwo)), "{error}");
+    assert!(matches!(error, GenomeBuilderError::LeakRefused(_, LeakRegulationError::LevelsNotWhole)), "{error}");
     assert_eq!(builder.cortical_areas[&area].get_leak(), Some(constant_leak(0.5)));
 
     let missing = id_of::<CSTProcessingInterconnect>(77);

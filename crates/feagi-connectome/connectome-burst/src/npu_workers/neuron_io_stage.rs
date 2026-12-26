@@ -6,6 +6,7 @@ use burst_basis::neuron_io::{
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::target_frequency::TargetFrequency;
 use std::time::{Duration, Instant};
 
@@ -92,7 +93,8 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
                 };
                 output.areas.push(BurstOutputArea {
                     area: *area,
-                    number_fired: (output.fired.len() - before) as u64,
+                    // A neuron fires once in a burst, so the neuron count type holds them
+                    number_fired: FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(output.fired.len() - before),
                     has_charges: *with_charges,
                 });
             }
@@ -113,6 +115,18 @@ impl<FIQ: FeagiIndexQuantization> NeuronIoStage<FIQ> {
             self.next_pause_report = Some(now + PAUSE_REPORT_INTERVAL);
             self.send(BurstLoopState::Paused, burst_frequency, |_, _| {});
         }
+    }
+
+    /// Forgets everything that names an area, as the connectome is gone: input that waits, also what was sent but not taken yet, and the
+    /// watched areas
+    pub fn forget(&mut self) {
+        if let Some(channels) = &mut self.channels {
+            // Fails once empty, or if whatever sends is gone
+            while channels.input.try_recv_ref().is_ok() {}
+        }
+        self.staged.clear();
+        self.watched = None;
+        self.with_charges.clear();
     }
 
     fn receive(&mut self, engine: &mut impl BurstEngineNeuronIo<FIQ>, is_used: bool) {

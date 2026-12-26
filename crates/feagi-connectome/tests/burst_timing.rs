@@ -263,7 +263,7 @@ mod loop_tests {
         harness.wait_for_bursts(5);
         let answer = harness.request(Request::ConnectomeEdit(SingleEngineIndexing, ConnectomeEditQueryMetrics.into()));
         let Resultant::ConnectomeEdit(_, Ok(ConnectomeEditResultantEnum::QueryMetrics(metrics))) = answer else { panic!("wrong answer") };
-        let ran = harness.bursts() as u64;
+        let ran = harness.bursts() as u32;
         // Without any area, so any burst before the answer was counted, and none after it were
         assert!((5..=ran).contains(&metrics.0.bursts), "{} bursts counted, {ran} ran", metrics.0.bursts);
         harness.stop();

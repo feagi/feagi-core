@@ -11,7 +11,7 @@ use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys}
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MorphologyDefinition {
+pub struct MorphologyDefinition {
     /// Morphology name
     pub name: String,
     /// Morphology type (vectors, patterns, functions, composite)
@@ -26,7 +26,7 @@ pub(crate) struct MorphologyDefinition {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum MorphologyDefinitionParameters {
+pub enum MorphologyDefinitionParameters {
     #[serde(rename = "functions")]
     Functions(),
     #[serde(rename = "vectors")]
@@ -87,7 +87,7 @@ pub enum CreateMorphologyFeagiRequestMessageError {
     PatternsWrongShape,
     #[error("A morphology with that name already exists")]
     MorphologyNameTaken,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -117,7 +117,7 @@ pub enum EditMorphologyFeagiRequestMessageError {
     /// The words of the board rule, which name the connections
     #[error("{0}")]
     BoardRule(ErrorWords),
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -130,7 +130,7 @@ impl FeagiMessageError for EditMorphologyFeagiRequestMessageError {
 pub enum ReadInfoFeagiRequestMessageError {
     #[error("No morphology has that name")]
     MorphologyNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -143,7 +143,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum CreateMorphologyPropertiesFeagiRequestMessageError {
     #[error("No morphology has that name")]
     MorphologyNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -162,7 +162,7 @@ pub enum EditRenameFeagiRequestMessageError {
     MorphologyIdTaken,
     #[error("The new name is blank")]
     BlankName,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -179,7 +179,7 @@ pub enum DeleteMorphologyFeagiRequestMessageError {
     MorphologyBuiltIn,
     #[error("A mapping uses the morphology")]
     MorphologyInUse,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -284,14 +284,6 @@ define_request_message_category! {
                 usage: Vec<[CorticalIdentifierBase64; 2]>, "[source area ID, destination area ID] pairs",
             },
         },
-        "Create": {
-            path: "create",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     edit: {
         "Morphology": {
@@ -323,14 +315,6 @@ define_request_message_category! {
             },
             error: EditRenameFeagiRequestMessageError,
         },
-        "Update": {
-            path: "update",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     delete: {
         "Morphology": {
@@ -345,17 +329,6 @@ define_request_message_category! {
             },
             error: DeleteMorphologyFeagiRequestMessageError,
         },
-        "Delete": {
-            path: "delete/:morphology_id<String>",
-            path_item_descriptions: {
-                morphology_id: "Morphology name",
-            },
-            description: "Delete a morphology using path parameter",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
 }
 
@@ -365,6 +338,3 @@ define_request_message_category! {
 // MorphologyProperties, MorphologyUsage are reads but live in `create` because the old endpoints were POST.
 // MorphologyUsage: old response was a bare Vec<Vec<String>>; wrapped in `usage` and typed as pairs.
 // Composite parameters may be wrapped as {"composite": {...}} (old code accepted both forms).
-// POST create: unimplemented stub, payload unknown; response only had `message`.
-// PUT update: unimplemented stub, payload unknown; response only had `message`.
-// DELETE delete/{morphology_id}: unimplemented stub; response only had `message`.

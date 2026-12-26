@@ -13,6 +13,7 @@ use feagi_connectome::connectome_basis::visualization::VisualizationStructureCha
 use std::collections::HashMap;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
+use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
@@ -48,6 +49,8 @@ pub enum UnitAreasQuestionKind {
     /// Says the areas found under the number are not used any more. Only the number counts, nothing is answered, and an
     /// unknown number is ignored
     Release,
+    /// Says that `AreasChanged` was read, and nothing for the old brain will be sent any more. Nothing is answered
+    AreasChangedSeen,
 }
 
 /// Asks for the areas of these units, or says they are not used any more
@@ -188,6 +191,8 @@ pub(crate) enum NotStimulated {
 pub enum UnitAreasError {
     #[error("Unit {unit} asks for something its kind does not allow")]
     UnitRefused { unit: u8 },
+    #[error("There is no brain at the moment")]
+    NoBrain,
     #[error("The genome has no area {area} of unit {unit}")]
     AreaMissing { unit: u8, area: u8 },
     #[error("Areas of the units have another size or number of channels in the genome")]
@@ -268,6 +273,16 @@ type Receiver<T> = <FeagiChannelAllocBuilder<T> as FeagiChannelBuilder<T>>::Rece
 pub struct UnitAreasRequester<FIQ: FeagiIndexQuantization> {
     pub questions: Transmitter<UnitAreasQuestion>,
     pub answers: Receiver<UnitAreasAnswer<FIQ>>,
+}
+
+/// What a look for a question found while there is no brain
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LookWithoutBrain {
+    Nothing,
+    Answered,
+    AreasChangedSeen,
+    /// Whoever asked is gone
+    Gone,
 }
 
 /// Asks and waits for the answer, unlike [`UnitAreasRequester`]. Only for `Find` and `Release`
@@ -357,6 +372,9 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             self.sensors.remove(&question.number);
             return;
         }
+        if question.kind == UnitAreasQuestionKind::AreasChangedSeen {
+            return;
+        }
         let mut looked = find_unit_areas(genome, &question.units, &mut answer.size_conflicts);
         let mut made = Vec::new();
         if let (Err(UnitAreasError::AreaMissing { .. }), Some(limits)) = (&looked, &question.creation) {
@@ -395,6 +413,30 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
                 answer.stimulated_areas = stimulated_areas;
             }
             Err(error) => answer.refused = Some(error),
+        }
+    }
+
+    /// Answers the next question while there is no brain
+    pub(crate) fn answer_next_without_brain(&self) -> LookWithoutBrain {
+        let question = match self.questions.try_recv_ref() {
+            Ok(question) => question,
+            Err(error) => {
+                return match FeagiChannelReceiveError::from(error) {
+                    FeagiChannelReceiveError::ChannelClosed => LookWithoutBrain::Gone,
+                    _ => LookWithoutBrain::Nothing,
+                }
+            }
+        };
+        match question.kind {
+            UnitAreasQuestionKind::Find => {
+                let mut answer = UnitAreasAnswer::new_for_recycler();
+                answer.number = question.number;
+                answer.refused = Some(UnitAreasError::NoBrain);
+                let _ = self.answers.try_send(answer);
+                LookWithoutBrain::Answered
+            }
+            UnitAreasQuestionKind::Release => LookWithoutBrain::Answered,
+            UnitAreasQuestionKind::AreasChangedSeen => LookWithoutBrain::AreasChangedSeen,
         }
     }
 
@@ -452,7 +494,6 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
 
     /// Says that all areas found so far can't be used any more. To be called when the whole genome was replaced, before the next
     /// question is answered. False if there is no room, and it has to be called again
-    // TODO nothing calls it yet, as no request can replace the genome
     #[must_use]
     pub fn tell_areas_changed(&self) -> bool {
         let mut answer = UnitAreasAnswer::new_for_recycler();
@@ -620,12 +661,12 @@ fn size_and_layout<FIQ: FeagiIndexQuantization>(
     }
 }
 
-/// Not connected yet: values that say what changed since the last frame, which has to be added up (pictures and grids), notes,
-/// and text that the brain gives
+/// Not connected yet: pictures and grids that say what changed since the last frame, which has to be added up, notes, and text
+/// that the brain gives. A sensor's percentages may be changes: the newest frame replaces the one before, and nothing is added up
 fn is_supported(unit_area: &UnitArea) -> bool {
     match (unit_area.unit(), unit_area.coding()) {
         (_, AreaCoding::Boolean) => true,
-        (Unit::Sensor(_), AreaCoding::Percentage { frames, .. }) => frames == Frames::Absolute,
+        (Unit::Sensor(_), AreaCoding::Percentage { .. }) => true,
         (Unit::Sensor(sensor), AreaCoding::Picture { frames } | AreaCoding::Grid { frames }) => {
             let coder = sensor.definition().coder;
             frames == Frames::Absolute && matches!(coder, CoderRule::Picture | CoderRule::Grid | CoderRule::Text | CoderRule::Spectrum)

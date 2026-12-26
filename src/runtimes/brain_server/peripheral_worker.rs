@@ -51,7 +51,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
     BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
 };
-use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Unit, UnitArea, UnitAreaRole};
+use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, Unit, UnitArea, UnitAreaRole};
 use feagi_io_units::{AreaCoder, UnitCoder};
 use feagi_basis::feagi_warn;
 use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
@@ -290,6 +290,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     /// The frames that input is made of
     waiting_frames: Vec<Frame>,
     outputs_changed: bool,
+    /// `AreasChanged` was read, and the genome manager waits to hear so
+    must_confirm_areas_changed: bool,
     /// If the burst loop was told to say what it used, and what fired
     is_watching: bool,
     /// A burst ran since a stimulus was passed on, but did not use it. A pause too short to be reported may have thrown it
@@ -362,6 +364,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         waiting_input: WaitingInput::default(),
         waiting_frames: Vec::new(),
         outputs_changed: false,
+        must_confirm_areas_changed: false,
         is_watching: false,
         must_ask_again: false,
         last_input: 0,
@@ -546,6 +549,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             return false;
         }
         let mut busy = false;
+        if self.must_confirm_areas_changed {
+            let question = UnitAreasQuestion { kind: UnitAreasQuestionKind::AreasChangedSeen, ..UnitAreasQuestion::default() };
+            // Tried again if there is no room
+            if self.unit_areas.questions.try_send(question).is_ok() {
+                self.must_confirm_areas_changed = false;
+                busy = true;
+            }
+        }
         while let Some(session) = self.ended_sessions.last() {
             let question = UnitAreasQuestion {
                 number: session.get(),
@@ -593,9 +604,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 .waiting_registrations
                 .extract_if(.., |waiting| waiting.request.agent_node_id == request.agent_node_id);
             self.ended_sessions.extend(given_up.map(|waiting| waiting.session));
-            let is_replaced = |agent: &&RegisteredAgent<AreaLink<FIQ>>| {
-                (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id
-            };
+            let is_replaced =
+                |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id;
             let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent));
             let other_agents: Vec<u32> = others.map(|agent| agent.session().get()).collect();
             if other_agents.len() >= MAX_AGENTS {
@@ -645,6 +655,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             busy = true;
             if answer.kind == UnitAreasAnswerKind::AreasChanged {
                 self.end_all_registrations();
+                self.must_confirm_areas_changed = true;
                 continue;
             }
             if matches!(answer.kind, UnitAreasAnswerKind::Held | UnitAreasAnswerKind::Released) {
@@ -809,7 +820,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 link: AreaLink {
                     engine_index: area.engine_index,
                     layout: area.layout,
-                    is_held_for_a_burst: area.unit_area.hold_last_frame(),
+                    // A change is never given twice, whatever the area is set to
+                    is_held_for_a_burst: area.unit_area.hold_last_frame() && !is_change(&area.unit_area),
                     has_strengths: has_strengths(&area.unit_area),
                     repeat,
                 },
@@ -1105,7 +1117,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 }
                 let mut death = self.deaths.iter_mut().find(|death| death.session == agent.session());
                 let died = death.as_ref().is_some_and(|death| {
-                    output.areas.iter().any(|fired| fired.area == death.area && usize::try_from(fired.number_fired).is_ok_and(|number| number > 0))
+                    output.areas.iter().any(|fired| fired.area == death.area && fired.number_fired.quant_to_usize() > 0)
                 });
                 // Only bursts are skipped. That the brain paused is always said
                 if state == BrainState::Running {
@@ -1225,6 +1237,11 @@ fn stimulated_link<FIQ: FeagiIndexQuantization>(area: FoundStimulatedArea<FIQ>) 
     }
 }
 
+/// If the values of the area say what changed
+fn is_change(unit_area: &UnitArea) -> bool {
+    matches!(unit_area.coding(), AreaCoding::Percentage { frames: Frames::Incremental, .. })
+}
+
 /// If the values of an area of a motor are in the charge its neurons fire with. Of the others it is only which one fired
 fn has_strengths(unit_area: &UnitArea) -> bool {
     match unit_area.role() {
@@ -1312,7 +1329,7 @@ fn fired_areas<FIQ: FeagiIndexQuantization>(
     let mut fired = output.fired.as_slice();
     let mut charges = output.charges.as_slice();
     output.areas.iter().map(move |area| {
-        let number_fired = usize::try_from(area.number_fired).expect("a length of a list of this host");
+        let number_fired = area.number_fired.quant_to_usize();
         let (of_area, rest) = fired.split_at(number_fired);
         fired = rest;
         let (charges_of_area, rest) = charges.split_at(if area.has_charges { number_fired } else { 0 });
@@ -1411,7 +1428,7 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
             .areas
             .iter()
             .filter(|output| output.area == area.link.engine_index)
-            .map(|output| usize::try_from(output.number_fired).expect("a length of a list of this host"))
+            .map(|output| output.number_fired.quant_to_usize())
             .sum::<usize>()
     };
     let motors = areas.iter().enumerate().filter(|(_, area)| area.direction == AreaDirection::Motor);
@@ -1487,6 +1504,7 @@ fn reply(query: &ZenohIncomingQuery, reply: &AgentRegistrationReply) {
 
 fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> RegistrationRefusal {
     match error {
+        UnitAreasError::NoBrain => RegistrationRefusal::BrainNotReady,
         UnitAreasError::UnitRefused { unit } => RegistrationRefusal::UnitRefused { unit },
         UnitAreasError::AreaMissing { unit, area } => RegistrationRefusal::AreaMissing { unit, area },
         // A registration that was read has no more areas than the list holds

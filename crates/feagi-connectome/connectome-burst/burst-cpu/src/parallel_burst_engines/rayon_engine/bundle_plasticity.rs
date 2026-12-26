@@ -80,7 +80,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             .get_mut(model_slot)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?;
         element.properties = parameters.axon_bundle_properties;
-        element.scratch = parameters.axon_bundle_scratch;
+        element.engine_state = Default::default();
         if grows {
             data.firing.keep_spike_trains(source, neurons[0], bursts);
             data.firing.keep_spike_trains(destination, neurons[1], bursts);

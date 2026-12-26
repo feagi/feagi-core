@@ -21,8 +21,9 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     ReadVoxelNeuronsFeagiRequestMessageError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
-    CreateAmalgamationByFilenameFeagiRequestMessageError, CreateAmalgamationDestinationFeagiRequestMessageError, CreateResetFeagiRequestMessageError,
+    ApplyChangeError, CreateAmalgamationDestinationFeagiRequestMessageError, ReadChangesFeagiRequestMessageError,
 };
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::CreateResetFeagiRequestMessageError;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CreateAfferentsFeagiRequestMessageError, CreateEfferentsFeagiRequestMessageError, CreateManualStimulationFeagiRequestMessageError,
     CreateMappingPropertiesFeagiRequestMessageError, CreateMorphologyFeagiRequestMessageError, CreateMorphologyPropertiesFeagiRequestMessageError,
@@ -154,7 +155,10 @@ without_data! {
     ReadAreaMemoryUsageFeagiRequestMessageError {}
     CreateCorticalAreaPropertiesFeagiRequestMessageError {}
     CreateVoxelNeuronsFeagiRequestMessageError {}
-    EditResetFeagiRequestMessageError {}
+    EditResetFeagiRequestMessageError {
+        EditResetFeagiRequestMessageError::ConnectomeEditFailed => 500,
+        EditResetFeagiRequestMessageError::EngineDamaged => 500,
+    }
     EditLearningFrozenFeagiRequestMessageError {}
     DeleteCorticalAreaFeagiRequestMessageError {
         DeleteCorticalAreaFeagiRequestMessageError::AreaUsedByAgent => 409,
@@ -198,9 +202,13 @@ without_data! {
         EditResetMappingWeightsFeagiRequestMessageError::EngineDamaged => 500,
     }
     // Genome
-    CreateAmalgamationDestinationFeagiRequestMessageError {}
-    CreateResetFeagiRequestMessageError {}
-    CreateAmalgamationByFilenameFeagiRequestMessageError {}
+    ReadChangesFeagiRequestMessageError {}
+    CreateAmalgamationDestinationFeagiRequestMessageError {
+        CreateAmalgamationDestinationFeagiRequestMessageError::Failed(_) => 500,
+    }
+    CreateResetFeagiRequestMessageError {
+        CreateResetFeagiRequestMessageError::EngineGone => 500,
+    }
     // Modulators
     ReadModulatorFeagiRequestMessageError {
         ReadModulatorFeagiRequestMessageError::ModulatorNotFound => 404,
@@ -227,7 +235,7 @@ without_data! {
         DeleteMorphologyFeagiRequestMessageError::MorphologyNotFound => 404,
     }
     // Brain regions
-    CreateRegionCloneError {}
+    CreateRegionCloneError { CreateRegionCloneError::RegionNotFound => 404, CreateRegionCloneError::RootRegionNotCloneable => 403, }
     ReadRegionFeagiRequestMessageError {
         ReadRegionFeagiRequestMessageError::RegionNotFound => 404,
     }
@@ -298,6 +306,23 @@ enum SizeData<'a, Error: Serialize> {
     },
     #[serde(untagged)]
     AsIs(&'a Error),
+}
+
+impl WriteRefusal<ApplyChangeError> for OldFormats {
+    fn write(error: &ApplyChangeError) -> Refusal {
+        // The names of the settings that are not known, as for the edit of an area
+        let names = match error {
+            ApplyChangeError::FieldsNotSupported(_) => Some(error),
+            _ => None,
+        };
+        let status = match error {
+            ApplyChangeError::FieldsNotSupported(_) | ApplyChangeError::NotFound | ApplyChangeError::Taken | ApplyChangeError::Refused | ApplyChangeError::NothingToChange => 409,
+            // Not a conflict, as programs take one to mean that nothing was done
+            ApplyChangeError::PartlyMade | ApplyChangeError::EngineFailed => 500,
+            ApplyChangeError::NotImplemented => 501,
+        };
+        refusal(status, error, names)
+    }
 }
 
 impl WriteRefusal<CreateCustomCorticalAreaFeagiRequestMessageError> for OldFormats {
@@ -377,7 +402,7 @@ fn edit_area_status(error: &EditCorticalAreaFeagiRequestMessageError) -> u16 {
     use EditCorticalAreaFeagiRequestMessageError as E;
     match error {
         E::AreaUsedByAgent | E::GroupTaken | E::NotOfAUnit | E::ListedTwice => 409,
-        E::ConnectomeEditFailed | E::EngineDamaged => 500,
+        E::ConnectomeEditFailed | E::ResizeTakenBack | E::EngineDamaged => 500,
         _ => 400,
     }
 }

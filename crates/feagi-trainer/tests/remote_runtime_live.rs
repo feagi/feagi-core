@@ -1,5 +1,9 @@
 //! Samples through a real brain server on free ports with the remote runtime: Count Input voxels drive Count Output one to one.
 
+#[path = "../../../tests/common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -152,10 +156,6 @@ fn genome() -> GenomeStorageLiteOrFull<Fiq> {
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
 }
 
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).unwrap()
-}
-
 fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {
     start_brain_with_rest(address, free_address())
 }
@@ -172,8 +172,11 @@ fn start_brain_of(genome: GenomeStorageLiteOrFull<Fiq>, address: SocketAddr, res
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh_configuration.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: genome,
         run_seed: 0,
+        data_folder: None,
+        built_in_genomes: Default::default(),
     };
     builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0
 }
@@ -611,6 +614,23 @@ fn control_bursts(rest_address: SocketAddr, action: &str) {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 }
 
+/// After a pause, the runtime only knows that bursts run again once a brain frame said so. Until then its steps don't
+/// wait for a burst, and a reward sent then counts as unconfirmed. An answer to a sample shows that it knows.
+fn present_until_answered(runtime: &mut RemoteFeagiRuntime, index: usize) {
+    let started = Instant::now();
+    loop {
+        runtime.submit_sensory(sample(values(index).0)).unwrap();
+        runtime.step(3).unwrap();
+        // Before the silence, whose empty output takes the place of the answer
+        let is_answered = runtime.collect_motor().unwrap().is_some_and(|motor| !motor.is_empty());
+        runtime.step(12).unwrap();
+        if is_answered {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "the brain doesn't answer after the pause");
+    }
+}
+
 #[test]
 fn a_reward_sent_in_a_pause_is_unconfirmed_and_not_given_later() {
     /// Long enough for the brain to throw away what came in the pause
@@ -654,6 +674,8 @@ fn a_reward_sent_in_a_pause_is_unconfirmed_and_not_given_later() {
     assert_eq!(runtime.rewards_unconfirmed(), 3);
     thread::sleep(PAUSE);
     control_bursts(rest_address, "resume");
+    present_until_answered(&mut runtime, 1);
+    assert_eq!(runtime.rewards_unconfirmed(), 3);
 
     // The next one is given as always
     runtime.submit_reward(&[reward(1.0)]).unwrap();

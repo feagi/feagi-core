@@ -2,7 +2,7 @@
 
 #![cfg(feature = "alloc")]
 
-use core::num::{NonZeroU16, NonZeroU32};
+use core::num::{NonZeroU16, NonZeroU32, NonZeroU8};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
 use feagi_agent_loop::description::Description;
@@ -204,6 +204,177 @@ fn cut_off_frames_are_refused_at_every_length() {
     assert_eq!(receive(&mut registry(), &frame), Ok(1));
 }
 
+//region Shorter encodings
+
+/// A sensor frame with area 0 of the test registry, 2x3x4, written from these places and values
+fn byte_frame(values: &[(u32, u8)]) -> Vec<u8> {
+    let mut buffer = [0; 1024];
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session: SESSION, sequence: 1, echo_ms: NOW }).unwrap();
+    let value_at = |voxel| {
+        let place = place_of(voxel, [2, 3, 4]).unwrap();
+        values.iter().find(|(of, _)| *of == place).and_then(|(_, value)| NonZeroU8::new(*value))
+    };
+    writer.byte_area(0, [2, 3, 4], value_at).unwrap();
+    writer.finish().to_vec()
+}
+
+/// A frame of one area with this encoding, count and payload
+fn frame_of_area(encoding: u8, count: u32, payload: &[u8]) -> Vec<u8> {
+    let mut frame = sensor_frame(SESSION, 1, &[]);
+    frame[2] = 1;
+    frame.extend([0, 0, encoding, 0]);
+    frame.extend(count.to_le_bytes());
+    frame.extend(payload);
+    frame
+}
+
+fn voxels_of(frame: &[u8]) -> Vec<(u32, f32)> {
+    let (_, mut areas) = read_sensor_frame(frame).unwrap();
+    areas.next().unwrap().voxels().collect()
+}
+
+#[test]
+fn the_bytes_of_the_shorter_encodings_are_as_documented() {
+    // 24 voxels: 2 values are shortest as bits
+    #[rustfmt::skip]
+    assert_eq!(byte_frame(&[(1, 7), (23, 255)])[16..], [
+        0, 0, 3, 0,  2, 0, 0, 0,  24, 0, 0, 0,  0b10, 0, 0x80, 0,  7, 255, 0, 0,
+    ]);
+    let values: Vec<(u32, u8)> = (0..23).map(|place| (place, place as u8 + 1)).collect();
+    let frame = byte_frame(&values);
+    assert_eq!(frame[16..24], [0, 0, 2, 0, 24, 0, 0, 0]);
+    assert_eq!(frame[24..], (1..=23).chain([0]).collect::<Vec<u8>>());
+}
+
+#[test]
+fn the_shortest_encoding_is_written_and_gives_the_values() {
+    for count in 0..=24 {
+        let values: Vec<(u32, u8)> = (0..count).map(|place| (place, 200)).collect();
+        let frame = byte_frame(&values);
+        let listed = 8 * count as usize;
+        let bits = 4 + 4 + (count as usize).next_multiple_of(4);
+        assert_eq!(frame.len(), 16 + 8 + listed.min(24).min(bits), "{count} values");
+        let expected: Vec<(u32, f32)> = (0..count).map(|place| (place, 200.0)).collect();
+        assert_eq!(voxels_of(&frame), expected, "{count} values");
+        assert_eq!(receive(&mut registry(), &frame), Ok(1));
+    }
+}
+
+#[test]
+fn a_voxel_of_value_0_is_none() {
+    assert_eq!(voxels_of(&frame_of_area(2, 8, &[0; 8])), []);
+    assert_eq!(voxels_of(&frame_of_area(2, 4, &[0, 1, 2, 0])), [(1, 1.0), (2, 2.0)]);
+    // A set bit with value 0
+    assert_eq!(voxels_of(&frame_of_area(3, 2, &[24, 0, 0, 0, 0b11, 0, 0, 0, 0, 9, 0, 0])), [(1, 9.0)]);
+}
+
+#[test]
+fn an_area_of_one_voxel_never_goes_as_bits() {
+    let mut buffer = [0; 64];
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session: SESSION, sequence: 1, echo_ms: NOW }).unwrap();
+    writer.byte_area(2, [1, 1, 1], |_| NonZeroU8::new(5)).unwrap();
+    let frame = writer.finish().to_vec();
+    assert_eq!(frame[16..], [2, 0, 2, 0, 1, 0, 0, 0, 5, 0, 0, 0]);
+    assert_eq!(receive(&mut registry(), &frame), Ok(1));
+}
+
+#[test]
+fn wrong_shorter_areas_are_refused() {
+    let refused = |frame: &[u8]| receive(&mut registry(), frame).unwrap_err();
+    // Another number of voxels than the area has
+    assert_eq!(refused(&frame_of_area(2, 20, &[1; 20])), FrameError::VoxelOutside);
+    assert_eq!(refused(&frame_of_area(3, 0, &[25, 0, 0, 0, 0, 0, 0, 0])), FrameError::VoxelOutside);
+    // A value without its bit
+    assert_eq!(refused(&frame_of_area(3, 1, &[24, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0])), FrameError::TooShort);
+    // A bit after the last voxel
+    assert_eq!(refused(&frame_of_area(3, 1, &[20, 0, 0, 0, 0, 0, 0x10, 0, 9, 0, 0, 0])), FrameError::VoxelOutside);
+    // Set bits and values don't match
+    assert_eq!(refused(&frame_of_area(3, 2, &[24, 0, 0, 0, 1, 0, 0, 0, 9, 9, 0, 0])), FrameError::TooShort);
+    // Cut off, too long, and counts no frame can hold
+    let frame = byte_frame(&[(1, 7), (23, 255)]);
+    for length in 16..frame.len() {
+        assert_eq!(refused(&frame[..length]), FrameError::TooShort, "length {length}");
+    }
+    assert_eq!(refused(&[frame.clone(), vec![0; 4]].concat()), FrameError::TooLong);
+    for (encoding, payload) in [(0, [0; 8]), (2, [0; 8]), (3, [24, 0, 0, 0, 0, 0, 0, 0]), (3, [0xFF; 8])] {
+        assert_eq!(refused(&frame_of_area(encoding, u32::MAX, &payload)), FrameError::TooShort, "encoding {encoding}");
+    }
+    assert_eq!(refused(&frame_of_area(1, 0, &[])), FrameError::UnknownEncoding);
+}
+
+/// A late frame of an earlier registration may hold another size. The session is what is said
+#[test]
+fn an_earlier_session_is_said_before_the_size() {
+    let mut frame = frame_of_area(2, 20, &[1; 20]);
+    frame[4] ^= 1;
+    assert_eq!(receive(&mut registry(), &frame), Err(FrameError::WrongSession));
+}
+
+#[test]
+fn a_brain_frame_has_no_shorter_encoding() {
+    let header = BrainHeader {
+        state: BrainState::Running,
+        session: 1,
+        burst: 2,
+        sensor_note: SensorNote::Nothing,
+        refused: None,
+        microseconds_between_bursts: 5,
+        has_motor_values: true,
+        time_ms: 0,
+    };
+    for (encoding, payload) in [(2, &[1, 0, 0, 0][..]), (3, &[1, 0, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0][..])] {
+        let mut buffer = [0; BRAIN_HEADER_BYTES];
+        let mut frame = FrameWriter::new_brain(&mut buffer, header).unwrap().finish().to_vec();
+        frame[24] = 1;
+        frame.extend([0, 0, encoding, 1, 1, 0, 0, 0]);
+        frame.extend(payload);
+        assert_eq!(read_brain_frame(&frame).err(), Some(FrameError::UnknownEncoding), "encoding {encoding}");
+    }
+}
+
+#[test]
+fn an_area_that_does_not_fit_leaves_the_areas_before_it() {
+    let mut buffer = [0; 16 + 16 + 8 + 4];
+    let header = SensorHeader { session: SESSION, sequence: 1, echo_ms: NOW };
+    let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
+    writer.start_area(2).unwrap();
+    writer.write_voxel(0, 1.0).unwrap();
+    assert_eq!(writer.byte_area(0, [2, 3, 4], |_| NonZeroU8::new(9)), Err(BufferFull));
+    let frame = writer.finish().to_vec();
+    assert_eq!(frame, sensor_frame(SESSION, 1, &[(2, &[(0, 1.0)])]));
+}
+
+/// The values change after they were counted, from none to all and back
+#[test]
+fn a_picture_that_changes_while_written_gives_a_right_frame_or_none() {
+    for (before, after) in [(0, 24), (24, 0), (2, 24), (8, 0), (23, 1), (1, 23)] {
+        for room in 16..=16 + 8 + 24 * 8 {
+            let mut buffer = vec![0xEE; room];
+            let header = SensorHeader { session: SESSION, sequence: 1, echo_ms: NOW };
+            let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
+            let mut asked = 0;
+            let written = writer.byte_area(0, [2, 3, 4], |voxel| {
+                asked += 1;
+                let count = if asked <= 24 { before } else { after };
+                NonZeroU8::new(u8::from(place_of(voxel, [2, 3, 4]).unwrap() < count) * 9)
+            });
+            let frame = writer.finish().to_vec();
+            let expected = match written {
+                Ok(()) => (0..after).map(|place| (place, 9.0)).collect::<Vec<_>>(),
+                Err(BufferFull) => {
+                    // A buffer for the listed encoding is always enough
+                    assert!(room < 16 + 8 + 24 * 8);
+                    assert_eq!(frame.len(), 16, "nothing of the area stays");
+                    continue;
+                }
+            };
+            assert_eq!(voxels_of(&frame), expected, "{before} then {after}, {room} bytes");
+        }
+    }
+}
+
+//endregion
+
 /// Half of them random from start to end, half a valid frame with some bytes changed
 #[test]
 fn random_frames_do_no_harm() {
@@ -214,9 +385,12 @@ fn random_frames_do_no_harm() {
         state ^= state << 17;
         state
     };
-    let valid = sensor_frame(SESSION, 1, &[(0, &[(0, 1.0), (5, 1.0)]), (2, &[(0, 1.0)])]);
+    let listed = sensor_frame(SESSION, 1, &[(0, &[(0, 1.0), (5, 1.0)]), (2, &[(0, 1.0)])]);
+    let as_bits = byte_frame(&[(1, 7), (23, 255)]);
+    let as_bytes = byte_frame(&(0..20).map(|place| (place, 9)).collect::<Vec<_>>());
     let mut refused = 0;
-    for round in 0..20_000 {
+    for round in 0..60_000 {
+        let valid = [&listed, &as_bits, &as_bytes][round / 2 % 3];
         let bytes: Vec<u8> = if round % 2 == 0 {
             (0..random() % 200).map(|_| random() as u8).collect()
         } else {
@@ -238,7 +412,7 @@ fn random_frames_do_no_harm() {
         });
         refused += u32::from(result.is_err());
     }
-    assert!(refused > 15_000, "only {refused} were refused");
+    assert!(refused > 45_000, "only {refused} were refused");
 }
 
 #[test]

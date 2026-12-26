@@ -1,5 +1,5 @@
 //! Another temporal depth for a memory area that has a twin, learned mappings and a memory area behind it. It forgets, and then goes on as
-//! one that was made with the new depth. The brain is that of the tests of forgetting
+//! one that was made with the new depth. The memory area behind it forgets by being given the depth it has. The brain is that of the tests of forgetting
 
 use super::area_removal_tests::{compare_runs, memory_neurogenesis, some_fire_everywhere, Brain, RemoveError};
 use super::learned_links_tests::{links, memories};
@@ -10,7 +10,7 @@ use super::plastic_synapses_tests::Fiq;
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ResizeMemories, MOST_AREAS_PER_RESIZE,
+    ConnectomeReshapeError, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum,
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -21,8 +21,8 @@ use feagi_basis::parallelism::block_on_thread;
 /// Shorter and longer than the 3 the area has, and longer than one word of a spike train
 const DEPTHS: [u16; 5] = [1, 2, 4, 5, 40];
 
-/// Gives the memory areas that forgot, by id, with how many memories each held
-fn try_depth(brain: &mut Brain, id: usize, depth: u16, memories: ResizeMemories) -> Result<Vec<(usize, u32)>, RemoveError> {
+/// Gives how many memories the area held, which are gone
+fn try_depth(brain: &mut Brain, id: usize, depth: u16, may_forget: bool) -> Result<u32, RemoveError> {
     let NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(made))) =
         memory_neurogenesis(depth)
     else {
@@ -36,23 +36,19 @@ fn try_depth(brain: &mut Brain, id: usize, depth: u16, memories: ResizeMemories)
     let step = ConnectomeReshapeStepMemoryTemporalDepthSet::<Fiq> {
         memory_area: brain.area(id),
         new_properties: NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)),
-        memories,
+        may_forget,
     };
     let edit: ConnectomeEditEnum<Fiq> = step.into();
     match block_on_thread(brain.engine.run_connectome_edit(edit)) {
-        Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set))) => Ok(set
-            .forgotten
-            .iter()
-            .map(|forgotten| (brain.id_of(forgotten.memory_area), forgotten.memories))
-            .collect()),
+        Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::MemoryTemporalDepthSet(set))) => Ok(set.memories),
         Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
         _ => panic!("the engine answered with something else"),
     }
 }
 
-fn refused(brain: &mut Brain, id: usize, depth: u16, memories: ResizeMemories, what: &str) -> RemoveError {
+fn refused(brain: &mut Brain, id: usize, depth: u16, may_forget: bool, what: &str) -> RemoveError {
     let before = (brain.state(), brain.lengths());
-    let error = try_depth(brain, id, depth, memories).expect_err(what);
+    let error = try_depth(brain, id, depth, may_forget).expect_err(what);
     assert!(!error.is_corrupted(), "{what}: {error}");
     assert!((brain.state(), brain.lengths()) == before, "{what}: nothing changed");
     brain.check_integrity();
@@ -65,7 +61,7 @@ fn an_area_without_memories_takes_a_new_depth_without_a_go() {
         for depth in DEPTHS {
             let what = format!("ring {has_ring}, depth {depth}");
             let mut edited = brain_with_depth(3, true, has_ring, 3);
-            assert_eq!(try_depth(&mut edited, FIRST, depth, ResizeMemories::Refuse).unwrap(), [], "{what}");
+            assert_eq!(try_depth(&mut edited, FIRST, depth, false).unwrap(), 0, "{what}");
             edited.check_integrity();
             let mut fresh = brain_with_depth(3, true, has_ring, depth);
             // Spike trains never get shorter
@@ -105,16 +101,18 @@ fn an_area_that_forgot_goes_on_as_one_made_with_the_new_depth() {
                 "{what}: {counts:?}"
             );
 
-            let error = refused(&mut edited, FIRST, depth, ResizeMemories::Refuse, &what);
+            let error = refused(&mut edited, FIRST, depth, false, &what);
             assert!(
                 matches!(error, ConnectomeReshapeError::TemporalDepthForgetsMemories(area) if area == edited.area(FIRST)),
                 "{error}"
             );
-            assert_eq!(
-                try_depth(&mut edited, FIRST, depth, ResizeMemories::Forget).unwrap(),
-                held,
-                "{what}: what each held"
-            );
+            let behind = memories(&edited, WATCHES_FIRST);
+            assert_eq!(try_depth(&mut edited, FIRST, depth, true).unwrap(), held[0].1, "{what}: what it held");
+            assert!(memories(&edited, WATCHES_FIRST) == behind, "{what}: the step looks at no other area");
+            // As the genome does next, with the depth it has
+            let error = refused(&mut edited, WATCHES_FIRST, 2, false, &what);
+            assert!(matches!(error, ConnectomeReshapeError::TemporalDepthForgetsMemories(_)), "{error}");
+            assert_eq!(try_depth(&mut edited, WATCHES_FIRST, 2, true).unwrap(), held[1].1, "{what}: what it held");
             edited.check_integrity();
             for (memory, _) in held {
                 assert!(memories(&edited, memory).is_empty(), "{what}: memory area {memory}");
@@ -166,7 +164,7 @@ fn memories_formed_right_after_the_change_hold_only_what_fired_since() {
             let what = format!("after {bursts} bursts, depth {depth}");
             let mut brain = brain_with_depth(4, true, true, 3);
             brain.run(bursts);
-            try_depth(&mut brain, FIRST, depth, ResizeMemories::Forget).unwrap();
+            try_depth(&mut brain, FIRST, depth, true).unwrap();
             for burst in 1..depth {
                 brain.run(1);
                 assert!(memories(&brain, FIRST).is_empty(), "{what}: a memory after {burst} bursts");
@@ -179,20 +177,16 @@ fn memories_formed_right_after_the_change_hold_only_what_fired_since() {
     }
 }
 
-/// What a memory area behind it holds then is of memories that went before, which has nothing to do with the depth
 #[test]
-fn if_the_area_holds_no_memories_nothing_is_forgotten_behind_it() {
+fn an_area_without_memories_is_left_as_it_is_unless_it_may_forget() {
     let mut brain = brain_with_depth(3, true, false, 3);
     brain.run(80);
-    let area = brain.area(FIRST);
-    let engine = &mut brain.engine;
-    engine.connectome_allocator.forget_memories(area, &mut engine.rayon_data).unwrap();
-    let behind = memories(&brain, WATCHES_FIRST);
-    assert!(!behind.is_empty());
-    for memories_may in [ResizeMemories::Refuse, ResizeMemories::Forget] {
-        assert_eq!(try_depth(&mut brain, FIRST, 5, memories_may).unwrap(), []);
-        assert_eq!(memories(&brain, WATCHES_FIRST), behind);
-    }
+    assert!(try_depth(&mut brain, WATCHES_FIRST, 2, true).unwrap() > 0, "it had remembered");
+    let before = (brain.state(), brain.lengths());
+    assert_eq!(try_depth(&mut brain, WATCHES_FIRST, 2, false).unwrap(), 0);
+    assert!((brain.state(), brain.lengths()) == before);
+    // It may still forget the bursts it has seen
+    assert_eq!(try_depth(&mut brain, WATCHES_FIRST, 2, true).unwrap(), 0);
     brain.check_integrity();
 }
 
@@ -202,30 +196,30 @@ fn a_depth_that_cannot_be_set_changes_nothing() {
     let mut limited = brain_with_depth(3, true, true, 3);
     limited.run(80);
     limited.engine.connectome_allocator.set_most_bytes(0);
-    let error = refused(&mut limited, FIRST, 1_000, ResizeMemories::Forget, "the limit");
+    let error = refused(&mut limited, FIRST, 1_000, true, "the limit");
     let ConnectomeReshapeError::WouldExceedMemory { needed_bytes, .. } = error else {
         panic!("not a refusal by the limit: {error}")
     };
     limited.engine.connectome_allocator.set_most_bytes(needed_bytes - 1);
-    refused(&mut limited, FIRST, 1_000, ResizeMemories::Forget, "a byte short");
+    refused(&mut limited, FIRST, 1_000, true, "a byte short");
     limited.engine.connectome_allocator.set_most_bytes(needed_bytes);
-    try_depth(&mut limited, FIRST, 1_000, ResizeMemories::Forget).unwrap();
+    try_depth(&mut limited, FIRST, 1_000, true).unwrap();
     limited.check_integrity();
     // What the memories took counts too, as they are there until the trains are longer
     assert!(limited.engine.rayon_data.estimate_held().needed() < needed_bytes);
     // A brain that is over the limit can still have a shorter depth
     limited.engine.connectome_allocator.set_most_bytes(0);
-    try_depth(&mut limited, FIRST, 2, ResizeMemories::Forget).unwrap();
+    try_depth(&mut limited, FIRST, 2, true).unwrap();
 
     // Without memories the number is exact
     let mut empty = brain_with_depth(3, true, true, 3);
     empty.engine.connectome_allocator.set_most_bytes(0);
-    let error = refused(&mut empty, FIRST, 1_000, ResizeMemories::Refuse, "the limit, without memories");
+    let error = refused(&mut empty, FIRST, 1_000, false, "the limit, without memories");
     let ConnectomeReshapeError::WouldExceedMemory { needed_bytes, .. } = error else {
         panic!("not a refusal by the limit: {error}")
     };
     empty.engine.connectome_allocator.set_most_bytes(needed_bytes);
-    try_depth(&mut empty, FIRST, 1_000, ResizeMemories::Refuse).unwrap();
+    try_depth(&mut empty, FIRST, 1_000, false).unwrap();
     assert_eq!(
         empty.engine.rayon_data.estimate_held().needed(),
         needed_bytes,
@@ -234,21 +228,9 @@ fn a_depth_that_cannot_be_set_changes_nothing() {
 
     let mut other = brain_with_depth(3, true, false, 3);
     other.run(80);
-    let error = refused(&mut other, ORDINARY, 2, ResizeMemories::Forget, "not a memory area");
+    let error = refused(&mut other, ORDINARY, 2, true, "not a memory area");
     assert!(
         matches!(error, ConnectomeReshapeError::TemporalDepthAreaNotMemory(area) if area == other.area(ORDINARY)),
         "{error}"
     );
-
-    // One memory area too many at the end of the chain, with the area itself
-    let mut crowded = brain_with_depth(3, true, false, 3);
-    let mut last = WATCHES_FIRST;
-    for memory in 100..100 + MOST_AREAS_PER_RESIZE - 1 {
-        crowded.add_memory(memory, 1);
-        crowded.add_memory_input(memory, last);
-        last = memory;
-    }
-    crowded.run(80);
-    let error = refused(&mut crowded, FIRST, 2, ResizeMemories::Forget, "33 memory areas");
-    assert!(matches!(error, ConnectomeReshapeError::TemporalDepthTooManyAreas(_)), "{error}");
 }

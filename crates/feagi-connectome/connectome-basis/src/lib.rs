@@ -1,5 +1,10 @@
 //! Defines core structs needed for composable and non-composable burst engines
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
 pub mod quantization_levels;
 pub mod synapse_models;
 
@@ -11,5 +16,4 @@ pub mod neuron_models;
 pub mod neuron_layout;
 
 pub mod modulation;
-pub mod leak_regulation;
 pub mod spike_train;

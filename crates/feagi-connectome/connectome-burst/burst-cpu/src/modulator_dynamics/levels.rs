@@ -1,6 +1,7 @@
 //! What the modulators of a list make of their targets in this burst
 
-use connectome_basis::modulation::{FiringFactors, ModulatedStrength, ModulatorIndex, ModulatorKind, ModulatorListIndex};
+use super::ModulatedStrength;
+use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex};
 use feagi_basis::quantization::quantizable::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 
 /// What a modulator says from the burst its signal was worked out in, until the next one is
@@ -89,69 +90,17 @@ impl MappingModulation {
     }
 }
 
-/// What the leak of the neurons of one area gets from its modulators this burst. The `modulate_*` functions
-/// apply a factor to a value with the limits of that value
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LeakModulation {
-    leak: f32,
-    constant_leak: f32,
+/// The modulators of one list, as a neuron model gets them
+#[derive(Debug, Clone, Copy)]
+pub struct ModulatorList<'a, Q: QuantizedUnsignedIntegerUnwrappedTrait> {
+    levels: ModulationLevels<'a>,
+    list: ModulatorListIndex<Q>,
 }
 
-impl LeakModulation {
-    pub const NONE: Self = Self {
-        leak: 1.0,
-        constant_leak: 1.0,
-    };
-
-    /// A leak share after modulation: times the factor, kept from 0 to 1
-    pub fn modulate_leak(&self, leak: f32) -> f32 {
-        (leak * self.leak).clamp(0.0, 1.0)
-    }
-
-    /// A constant leak after modulation: times the factor, and not below 0
-    pub fn modulate_constant_leak(&self, constant_leak: f32) -> f32 {
-        (constant_leak * self.constant_leak).max(0.0)
-    }
-
-    /// Adds what one modulator of the list says. In the order of the list, as that decides the last digit
-    fn add(&mut self, ModulatorSignal { kind, signal }: ModulatorSignal) {
-        match kind {
-            ModulatorKind::Leak => self.leak *= 1.0 + signal,
-            ModulatorKind::ConstantLeak => self.constant_leak *= 1.0 + signal,
-            _ => {}
-        }
-    }
-}
-
-/// What one memory area gets from its modulators this burst
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MemoryModulation {
-    /// Product of the formation factors, from 1. Limited to 0 to 1 when read
-    formation: f32,
-    /// Sum of the freeze signals
-    freeze: f32,
-}
-
-impl MemoryModulation {
-    pub const NONE: Self = Self { formation: 1.0, freeze: 0.0 };
-
-    /// Closed: the area forms no new memory neurons. Known patterns still fire
-    pub fn formation(&self) -> ModulatedStrength {
-        ModulatedStrength::from_factor(self.formation.clamp(0.0, 1.0))
-    }
-
-    /// The area is a full snapshot: nothing is created, ages, expires or is promoted
-    pub fn is_frozen(&self) -> bool {
-        self.freeze > 0.0
-    }
-
-    /// Adds what one modulator of the list says. In the order of the list, as that decides the last digit
-    fn add(&mut self, ModulatorSignal { kind, signal }: ModulatorSignal) {
-        match kind {
-            ModulatorKind::MemoryFormation => self.formation *= 1.0 + signal,
-            ModulatorKind::MemoryFreeze => self.freeze += signal,
-            _ => {}
-        }
+impl<'a, Q: QuantizedUnsignedIntegerUnwrappedTrait> ModulatorList<'a, Q> {
+    /// Kind and signal of each, in the order of the list
+    pub fn signals(self) -> impl Iterator<Item = ModulatorSignal> + 'a {
+        self.levels.of(self.list)
     }
 }
 
@@ -190,34 +139,8 @@ impl<'a> ModulationLevels<'a> {
         level
     }
 
-    /// What the leak of the neurons of an area gets
-    pub fn leak<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> LeakModulation {
-        let mut level = LeakModulation::NONE;
-        if list != ModulatorListIndex::NONE {
-            self.of(list).for_each(|signal| level.add(signal));
-        }
-        level
-    }
-
-    /// What the threshold and the chance to fire of the neurons of an area get
-    pub fn firing<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> FiringFactors {
-        let mut factors = FiringFactors::NONE;
-        for ModulatorSignal { kind, signal } in self.of(list) {
-            match kind {
-                ModulatorKind::FiringThreshold => *factors.threshold.get_or_insert(1.0) *= 1.0 + signal,
-                ModulatorKind::FiringProbability => *factors.chance.get_or_insert(1.0) *= 1.0 + signal,
-                _ => {}
-            }
-        }
-        factors
-    }
-
-    /// What a memory area gets
-    pub fn memory<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> MemoryModulation {
-        let mut level = MemoryModulation::NONE;
-        if list != ModulatorListIndex::NONE {
-            self.of(list).for_each(|signal| level.add(signal));
-        }
-        level
+    /// The modulators of a list, for a model that applies them itself
+    pub fn list<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, list: ModulatorListIndex<Q>) -> ModulatorList<'a, Q> {
+        ModulatorList { levels: *self, list }
     }
 }

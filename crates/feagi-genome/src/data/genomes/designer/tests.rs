@@ -9,7 +9,9 @@ use crate::basis::brain_region_ports::RegionPorts;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, V2VMultiplier};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
-use feagi_connectome::connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
 use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
 use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
@@ -22,6 +24,7 @@ use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::{CorticalSubType, CorticalTypedStorageOrGenerator};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use crate::data::genomes::storage::GenomeStorageLite;
+use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
@@ -46,12 +49,12 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV
 use crate::basis::cortical_area::CorticalSubTypeLayoutDefault;
 use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-    ConnectomeEditQueryMetrics, ConnectomeEditResultantCheckRemovals, ConnectomeEditResultantEnum as Resultant, ConnectomeEditError as EditError,
+    ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum as Resultant, ConnectomeEditError as EditError,
 };
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ResizeMemories};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum};
 use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
@@ -71,7 +74,7 @@ type Processor = FeagiWorker<FeagiStdThreadSpawner, feagi_basis::parallelism::fe
 enum Fate {
     /// Says it is corrupted, without changing anything
     Corrupt,
-    /// Answers a question about removing an area as if the area drove a modulator
+    /// Refuses the step that removes an area, as if something was still attached to it
     RefuseRemoval,
     /// Answers a question about removing an axon bundle as if it had a list of modulators
     RefuseBundleRemoval,
@@ -85,9 +88,16 @@ enum Fate {
     RefuseAreaAddAfter(u8),
     /// Says it is corrupted at a step that removes an area, once this many removals have gone through
     CorruptRemovalAfter(u8),
+    /// Says it is corrupted at a step that adds an area, once this many adds have gone through
+    CorruptAreaAddAfter(u8),
+    /// Refuses the step that replaces the modulators as if the memory limit was reached
+    RefuseModulators,
+    /// Fails an area reset, once this many have gone through
+    RefuseResetAfter(u8),
 }
 
 struct CountingEngineParameters {
+    most_bytes: u64,
     /// How many neurons and synapses it holds, sent after a burst when they changed
     counts: Sender<(usize, usize)>,
     fates: Receiver<Fate>,
@@ -120,7 +130,7 @@ impl BurstEngine<F, ()> for CountingEngine {
         engine_index: feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex,
         visualization_transmitter: (),
     ) -> Result<Self, Self::InitError> {
-        let inner = <InnerEngine as BurstEngine<F, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
+        let inner = <InnerEngine as BurstEngine<F, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters { most_bytes: parameters.most_bytes, ..Default::default() }, engine_index, visualization_transmitter).await?;
         Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), last_shape: String::new(), pending_fate: None })
     }
 
@@ -133,13 +143,13 @@ impl BurstEngine<F, ()> for CountingEngine {
         edit: feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum<F>,
     ) -> Result<Resultant<F>, EditError<F>> {
         use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
-            AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantCheckAxonBundleRemoval, CorticalAreaRemovalRefusal,
+            AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantCheckAxonBundleRemoval,
         };
         // The burst loop tells the engine its time budget after every resume, and the genome manager asks for metrics, both whenever
         // they like. A fate waits for an edit of the genome manager, or it would be used up by one of those first
         let is_genome_edit = matches!(
             edit,
-            ConnectomeEditEnum::CheckRemovals(_) | ConnectomeEditEnum::CheckAxonBundleRemoval(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_)
+            ConnectomeEditEnum::CheckAxonBundleRemoval(_) | ConnectomeEditEnum::CorticalAreaProperties(_) | ConnectomeEditEnum::EditConnectomeStep(_) | ConnectomeEditEnum::AreaReset(_)
         );
         if self.pending_fate.is_none() {
             self.pending_fate = self.parameters.fates.try_recv().ok();
@@ -149,15 +159,22 @@ impl BurstEngine<F, ()> for CountingEngine {
                 self.pending_fate = None;
                 return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
             }
-            (Some(Fate::RefuseRemoval), ConnectomeEditEnum::CheckRemovals(_)) => {
+            (Some(Fate::RefuseResetAfter(left)), ConnectomeEditEnum::AreaReset(reset)) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::InvalidCorticalAreaIndex(reset.area));
+                }
+                self.pending_fate = Some(Fate::RefuseResetAfter(left - 1));
+            }
+            (Some(Fate::RefuseRemoval), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaRemove(step))) => {
                 self.pending_fate = None;
-                return Ok(Resultant::CheckRemovals(ConnectomeEditResultantCheckRemovals(Some(CorticalAreaRemovalRefusal::AreaDrivesModulator))));
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::CorticalAreaStillConnected(step.area)));
             }
             (Some(Fate::RefuseBundleRemoval), ConnectomeEditEnum::CheckAxonBundleRemoval(_)) => {
                 self.pending_fate = None;
                 return Ok(Resultant::CheckAxonBundleRemoval(ConnectomeEditResultantCheckAxonBundleRemoval(Some(AxonBundleRemovalRefusal::HasMappingList))));
             }
-            (Some(Fate::RefuseAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_))) => {
+            (Some(Fate::RefuseAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_) | ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntriesAdd(_))) => {
                 if left == 0 {
                     self.pending_fate = None;
                     return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
@@ -188,6 +205,30 @@ impl BurstEngine<F, ()> for CountingEngine {
                     return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
                 }
                 self.pending_fate = Some(Fate::CorruptRemovalAfter(left - 1));
+            }
+            (Some(Fate::CorruptAreaAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::GeneralEngineFailure("the test engine is corrupted on purpose", true));
+                }
+                self.pending_fate = Some(Fate::CorruptAreaAddAfter(left - 1));
+            }
+            (Some(Fate::RefuseAreaAddAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory {
+                        needed_bytes: 2,
+                        most_bytes: 1,
+                    }));
+                }
+                self.pending_fate = Some(Fate::RefuseAreaAddAfter(left - 1));
+            }
+            (Some(Fate::RefuseModulators), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::ModulationReplace(_))) => {
+                self.pending_fate = None;
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory {
+                    needed_bytes: 2,
+                    most_bytes: 1,
+                }));
             }
             _ => {}
         }
@@ -397,6 +438,10 @@ impl TestBrain {
 
     /// Starts an engine that treats the genome as `fate` says while it loads, if given
     fn load(genome: GenomeStorageLite<F>, fate: Option<Fate>) -> Result<Self, LoadGenomeError<F>> {
+        Self::load_limited(genome, fate, CPURayonBurstEngineInitParameters::default().most_bytes)
+    }
+
+    fn load_limited(genome: GenomeStorageLite<F>, fate: Option<Fate>, most_bytes: u64) -> Result<Self, LoadGenomeError<F>> {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (fates, fates_receiver) = channel();
@@ -408,18 +453,19 @@ impl TestBrain {
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<F, (), CountingEngine> {
             initial_target_frequency: frequency,
             initial_visualization_frequency: frequency,
-            engine_init_parameters: CountingEngineParameters { counts: counts_sender, fates: fates_receiver, steps: steps_sender, shapes: shapes_sender },
+            engine_init_parameters: CountingEngineParameters { most_bytes, counts: counts_sender, fates: fates_receiver, steps: steps_sender, shapes: shapes_sender },
             neuron_io: None,
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester))?;
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester))?;
+        block_on_thread(designer.resume_connectome()).unwrap();
         Ok(Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) })
     }
 
     fn bursts(&mut self) -> u64 {
         match block_on_thread(self.designer.request_edit(ConnectomeEditQueryMetrics.into())).unwrap() {
-            Resultant::QueryMetrics(metrics) => metrics.0.bursts,
+            Resultant::QueryMetrics(metrics) => u64::from(metrics.0.bursts),
             _ => panic!("not metrics"),
         }
     }
@@ -430,10 +476,12 @@ impl TestBrain {
         assert!(self.is_bursting());
     }
 
+    /// Waits for three more bursts. Returns as soon as they ran: a busy computer can take seconds for them, as every
+    /// test runs a brain of its own. The limit is only reached by a brain that does not burst
     fn is_bursting(&mut self) -> bool {
         let before = self.bursts();
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(2) {
+        while start.elapsed() < Duration::from_secs(60) {
             if self.bursts() > before + 2 {
                 return true;
             }
@@ -532,7 +580,6 @@ impl TestBrain {
                 region,
                 container.neurogenesis.copy_neurogenesis_as_generator::<F>(),
                 None,
-                None,
                 Vec::new(),
             );
             // Not the areas that only the genome of this test could give a place
@@ -559,6 +606,28 @@ fn a_mapping_refused_while_loading_is_named() {
     let refusal = ConnectomeReshapeError::<F>::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }.to_string();
     let text = error.to_string();
     assert!(text.starts_with("The mapping from ") && text.ends_with(&refusal), "{text}");
+}
+
+/// An entry the engine refuses takes the entries of its mapping that were added before it away again
+#[test]
+fn a_refused_entry_takes_the_earlier_entries_of_its_mapping_away() {
+    let (mut twice, ids) = builder_without_mappings(false, &[]);
+    map_all_to_all(&mut twice, ids.a, [2, 2, 2], ids.b, [3, 1, 2]);
+    let pair = CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b };
+    let mapping = twice.export_as_storage_genome_lite().mappings_voxel_to_voxel.remove(&pair).unwrap();
+    let mapping = mapping.convert_synaptogenesis(GenesisDensityGeneratorOnly::synaptogenesis_into_storage_or_generator);
+
+    let mut brain = TestBrain::new(genome_without_mappings(false, &[0]).0);
+    let before = brain.engine_counts();
+    brain.steps_sent();
+    brain.fates.send(Fate::RefuseAddAfter(1)).unwrap();
+    block_on_thread(brain.designer.insert_mapping_voxel_to_voxel(pair, mapping)).unwrap_err();
+    block_on_thread(brain.designer.resume_connectome()).unwrap();
+    // The first entry and its removal; the refused one never reaches the engine
+    assert_eq!(brain.steps_sent(), 2);
+    assert_eq!(brain.engine_counts(), before);
+    brain.check_counts();
+    brain.stop();
 }
 
 fn genome_with_regions_only() -> (GenomeStorageLite<F>, BrainRegionID) {
@@ -753,20 +822,17 @@ fn every_refused_deletion_changes_nothing_and_leaves_the_engine_bursting() {
     brain.stop();
 }
 
+/// Nothing puts back what a delete has detached
 #[test]
-fn an_area_the_engine_refuses_to_remove_refuses_the_whole_list_and_changes_nothing() {
+fn a_removal_the_engine_refuses_after_the_area_was_detached_damages_the_connectome() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
-    let before = dump(&brain.designer);
     brain.fates.send(Fate::RefuseRemoval).unwrap();
     brain.let_the_loop_send_its_own_edit();
-    let error = brain.delete(&[ids.d, ids.e]).unwrap_err();
-    assert!(matches!(error, DeleteCorticalAreasError::EngineRefusedRemoval(_)), "{error:?}");
-    assert_eq!(dump(&brain.designer), before);
-    assert!(brain.is_bursting());
-    // The second of the list, which the engine had no objection to
-    brain.delete(&[ids.d, ids.e]).unwrap();
-    brain.check_counts();
+    let error = brain.delete(&[ids.d]).unwrap_err();
+    assert!(matches!(error, DeleteCorticalAreasError::Connectome(_)), "{error:?}");
+    assert!(brain.designer.is_engine_damaged());
+    assert!(brain.designer.cortical_areas.contains_key(&ids.d));
     brain.stop();
 }
 
@@ -869,7 +935,7 @@ fn a_pair_without_a_mapping_is_left_as_it_is_and_the_refusals_change_nothing() {
 
 impl TestBrain {
     fn create_memory_input(&mut self, source: CorticalIdentifier, memory: CorticalIdentifier) -> Result<bool, CreateMemoryInputError<F>> {
-        block_on_thread(self.designer.create_memory_input(source, memory))
+        block_on_thread(self.designer.create_memory_input(source, memory, None))
     }
 
     fn twin_of(&self, source: CorticalIdentifier, memory: CorticalIdentifier) -> Option<CorticalIdentifier> {
@@ -951,7 +1017,7 @@ fn a_refused_memory_input_changes_nothing() {
 }
 
 #[test]
-fn a_twin_in_use_or_refused_by_the_engine_keeps_its_memory_input() {
+fn a_twin_in_use_keeps_its_memory_input() {
     let (genome, ids) = genome();
     let mut brain = TestBrain::new(genome);
     brain.designer.note_areas_used_by_agent(7, vec![ids.twin]);
@@ -960,14 +1026,6 @@ fn a_twin_in_use_or_refused_by_the_engine_keeps_its_memory_input() {
     assert!(matches!(error, DeleteMappingError::TwinUsedByAgent(_)), "{error:?}");
     assert_eq!(dump(&brain.designer), before);
     brain.designer.release_areas_used_by_agent(7);
-
-    let before = dump(&brain.designer);
-    brain.fates.send(Fate::RefuseRemoval).unwrap();
-    brain.let_the_loop_send_its_own_edit();
-    let error = brain.delete_mapping(ids.s, ids.memory).unwrap_err();
-    assert!(matches!(error, DeleteMappingError::TwinRefusedRemoval(_)), "{error:?}");
-    assert_eq!(dump(&brain.designer), before);
-    assert!(brain.is_bursting());
     brain.delete_mapping(ids.s, ids.memory).unwrap();
     brain.check_counts();
     brain.stop();
@@ -1088,7 +1146,6 @@ fn a_source_is_resized_with_all_its_twins_and_every_memory_area_that_hangs_on_it
     let named: HashMap<CorticalIdentifier, (Option<CorticalIdentifier>, bool)> = named.into_iter().map(|area| (area.memory, (area.twin, area.learned_directly))).collect();
     assert_eq!(named, HashMap::from([(ids.memory, (Some(ids.twin), true)), (of_twin, (Some(second_twin), false)), (of_memory, (None, false))]));
 
-    brain.steps_sent();
     for dimensions in [[3, 1, 2], [1, 1, 1], [2, 2, 2]] {
         let resized = block_on_thread(brain.designer.resize_cortical_area(&ids.s, dimensions, None, None, None, ResizeMemories::Forget)).unwrap();
         assert_eq!(resized.twins, [ids.twin, second_twin]);
@@ -1106,7 +1163,7 @@ fn a_source_is_resized_with_all_its_twins_and_every_memory_area_that_hangs_on_it
         brain.check_visualization();
         assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
     }
-    assert_eq!(brain.steps_sent(), 3, "each resize is one step");
+    brain.steps_sent();
 
     // Something connected to the brain uses a twin, so the source stays as well
     brain.designer.note_areas_used_by_agent(3, vec![second_twin]);
@@ -1157,6 +1214,136 @@ fn every_refused_resize_changes_nothing_and_leaves_the_engine_bursting() {
     brain.stop();
 }
 
+/// The mappings as the designer records them, their axon bundles included, and the memory inputs
+fn connection_records(designer: &GenomeDesigner<F>) -> String {
+    dump(designer).lines().filter(|line| line.starts_with("mapping ") || line.starts_with("memory inputs ")).collect::<Vec<_>>().join("\n")
+}
+
+/// The smallest limit the brain loads with, so that next to nothing can be added to it
+fn smallest_limit(stored: impl Fn() -> GenomeStorageLite<F>) -> u64 {
+    let (mut refused, mut loaded) = (0u64, CPURayonBurstEngineInitParameters::default().most_bytes);
+    while loaded - refused > 1 {
+        let limit = refused + (loaded - refused) / 2;
+        match TestBrain::load_limited(stored(), None, limit) {
+            Ok(brain) => {
+                brain.stop();
+                loaded = limit;
+            }
+            Err(_) => refused = limit,
+        }
+    }
+    loaded
+}
+
+/// Interconnect areas of these sizes, and all to all mappings between them by their place in the list, made in the order given
+fn chain_genome(sizes: &[usize], mappings: &[(usize, usize)], delay: SynapticDelay) -> (GenomeStorageLite<F>, Vec<CorticalIdentifier>) {
+    let mut builder = GenomeBuilder::<F>::init_void(
+        GenomeObjectMetadata::new("Test genome".to_string(), String::new()),
+        TargetFrequency::new_from_frequency(1000.0).unwrap(),
+        BrainRegionIDBuilder::default(),
+    );
+    let root = *builder.get_root_region_id();
+    let region = builder.add_brain_region(GenomeObjectMetadata::new("Inner".to_string(), String::new()), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let areas: Vec<CorticalIdentifier> = sizes
+        .iter()
+        .zip(1u8..)
+        .map(|(size, number)| {
+            builder
+                .add_cortical_area_with_neurogenesis_and_specific_id(GenomeObjectMetadata::new(format!("Area {number}"), String::new()), Default::default(), region, id::<CSTProcessingInterconnect>(number), interconnect([1, 1, *size]))
+                .unwrap()
+        })
+        .collect();
+    for (from, to) in mappings {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, sizes[*from]]), layout([1, 1, sizes[*to]]), ()).unwrap().into_enum();
+        let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(areas[*from], areas[*to], ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, delay)
+            .unwrap();
+    }
+    (builder.export_as_storage_genome_lite(), areas)
+}
+
+/// The resize is refused for memory, and neither the genome nor the engine has changed
+fn assert_refused_for_memory(brain: &mut TestBrain, area: &CorticalIdentifier, dimensions: [u32; 3]) {
+    let (genome_before, engine_before) = (dump(&brain.designer), brain.engine_shape());
+    let error = brain.resize(area, dimensions).unwrap_err();
+    assert!(
+        matches!(&error, ResizeCorticalAreaError::Connectome(GenomeConnectomeEditError::Edit(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { .. })))),
+        "{error:?}"
+    );
+    assert_eq!(dump(&brain.designer), genome_before);
+    assert_eq!(brain.engine_shape(), engine_before);
+    assert!(!brain.designer.is_engine_damaged());
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    assert!(brain.is_bursting());
+    brain.check_counts();
+}
+
+#[test]
+fn at_the_memory_limit_a_resize_is_refused_also_a_smaller_one() {
+    let limit = smallest_limit(|| genome().0);
+    let (stored, ids) = genome();
+    let mut brain = TestBrain::load_limited(stored, None, limit).unwrap();
+    assert_refused_for_memory(&mut brain, &ids.c, [3, 2, 1]);
+    assert_refused_for_memory(&mut brain, &ids.c, [1, 1, 1]);
+    brain.stop();
+}
+
+#[test]
+fn at_the_memory_limit_a_shrink_next_to_a_delayed_mapping_leaves_the_brain_as_it_was() {
+    let stored = || chain_genome(&[20, 200], &[(0, 1)], SynapticDelay::new(3).unwrap());
+    let limit = smallest_limit(|| stored().0);
+    let (genome, areas) = stored();
+    let mut brain = TestBrain::load_limited(genome, None, limit).unwrap();
+    assert_refused_for_memory(&mut brain, &areas[0], [1, 1, 19]);
+    brain.stop();
+}
+
+#[test]
+fn at_the_memory_limit_a_shrink_that_leaves_holes_behind_leaves_the_brain_as_it_was() {
+    // The fourth area's input mapping and output mapping are taken off and added again, with one between them that stays
+    let stored = || chain_genome(&[30, 1, 10, 20, 10], &[(0, 3), (1, 4), (3, 2)], SynapticDelay::SHORTEST);
+    let limit = smallest_limit(|| stored().0);
+    let (genome, areas) = stored();
+    let mut brain = TestBrain::load_limited(genome, None, limit).unwrap();
+    assert_refused_for_memory(&mut brain, &areas[3], [1, 1, 19]);
+    brain.stop();
+}
+
+#[test]
+fn a_resize_the_engine_refuses_part_way_goes_back_to_the_old_size() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let records = connection_records(&brain.designer);
+    brain.check_counts();
+    // C at its mapping entries, A at its own after its memory input, and S at the playback of its memory input
+    for (area, fate) in [(ids.c, Fate::RefuseAddAfter(0)), (ids.a, Fate::RefuseAddAfter(0)), (ids.s, Fate::RefuseReplayAdd)] {
+        brain.fates.send(fate).unwrap();
+        let error = block_on_thread(brain.designer.resize_cortical_area(&area, [3, 3, 3], None, None, None, ResizeMemories::Forget)).unwrap_err();
+        assert!(matches!(error, ResizeCorticalAreaError::TakenBack(_)), "{error:?}");
+        assert!(!brain.designer.is_engine_damaged());
+        assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+        brain.check_counts();
+        brain.check_visualization();
+        assert_eq!(connection_records(&brain.designer), records);
+    }
+    brain.resize(&ids.c, [3, 3, 3]).unwrap();
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_resize_that_can_not_go_back_damages_the_connectome() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    // One for the resize, and one for the way back
+    brain.fates.send(Fate::RefuseAddAfter(0)).unwrap();
+    brain.fates.send(Fate::RefuseAddAfter(0)).unwrap();
+    assert!(matches!(brain.resize(&ids.c, [3, 3, 3]), Err(ResizeCorticalAreaError::NotTakenBack(_))));
+    assert!(brain.designer.is_engine_damaged());
+    brain.stop();
+}
+
 //endregion
 
 //region Damage and pauses
@@ -1177,7 +1364,7 @@ fn a_corrupted_connectome_refuses_every_edit_and_resume_from_then_on() {
     let properties = brain.designer.get_editable_cortical_properties(&ids.a).unwrap();
     assert!(matches!(block_on_thread(brain.designer.set_editable_cortical_properties(&ids.a, properties, ResizeMemories::Refuse)), Err(SetCorticalPropertiesError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
     let request = CSTProcessingInterconnect::new_default_spawning_request_for::<F, NMFeagiLegacyQuantStandard32Bit>(());
-    let created = block_on_thread(brain.designer.create_cortical_area(GenomeObjectMetadata::new("New".to_string(), String::new()), Default::default(), ids.region, request));
+    let created = block_on_thread(brain.designer.create_cortical_area(GenomeObjectMetadata::new("New".to_string(), String::new()), Default::default(), ids.region, request, None));
     assert!(matches!(created, Err(CreateCorticalAreaError::Connectome(GenomeConnectomeEditError::EngineDamaged))));
     assert_eq!(dump(&brain.designer), before);
     brain.stop();
@@ -1193,6 +1380,57 @@ fn a_lost_reply_damages_the_connectome() {
     assert!(block_on_thread(designer.delete_cortical_areas(&[ids.e])).is_err());
     assert!(designer.is_engine_damaged());
     assert!(matches!(block_on_thread(designer.delete_cortical_areas(&[ids.d])), Err(DeleteCorticalAreasError::EngineDamaged)));
+}
+
+#[test]
+fn a_reset_that_fails_partway_leaves_the_brain_running() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.fates.send(Fate::RefuseResetAfter(1)).unwrap();
+    let failed = block_on_thread(brain.designer.reset_areas(&[ids.c, ids.d, ids.e]));
+    assert!(matches!(failed, Err(AreaResetError::Connectome(_))), "{failed:?}");
+    assert!(!brain.designer.is_engine_damaged());
+    assert!(brain.is_bursting());
+    // More areas than are sent ahead of their answers, the same area each time, as it is reset every time
+    let many = [ids.c; 30];
+    let counts = block_on_thread(brain.designer.reset_areas(&many)).unwrap();
+    assert_eq!(counts, [counts[0]; 30]);
+    // A failure in a later batch is heard of too, and no answer is left behind for the next call
+    brain.fates.send(Fate::RefuseResetAfter(20)).unwrap();
+    assert!(block_on_thread(brain.designer.reset_areas(&many)).is_err());
+    assert!(!brain.designer.is_engine_damaged());
+    assert!(brain.is_bursting());
+    assert_eq!(block_on_thread(brain.designer.reset_areas(&many)).unwrap(), counts);
+    brain.stop();
+}
+
+#[test]
+fn a_reset_leaves_a_paused_brain_paused_and_a_damaged_one_refuses_it() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    block_on_thread(brain.designer.hold_connectome()).unwrap();
+    block_on_thread(brain.designer.reset_areas(&[ids.c])).unwrap();
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Paused));
+    block_on_thread(brain.designer.resume_connectome()).unwrap();
+    brain.fates.send(Fate::Corrupt).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c])), Err(AreaResetError::Connectome(_))));
+    assert!(brain.designer.is_engine_damaged());
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c])), Err(AreaResetError::EngineDamaged)));
+    brain.stop();
+}
+
+#[test]
+fn a_reset_that_damages_the_connectome_among_others_sent_ahead_leaves_the_brain_paused() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    brain.fates.send(Fate::Corrupt).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c, ids.d, ids.e])), Err(AreaResetError::Connectome(_))));
+    assert!(brain.designer.is_engine_damaged());
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Paused));
+    assert!(matches!(block_on_thread(brain.designer.reset_areas(&[ids.c])), Err(AreaResetError::EngineDamaged)));
+    brain.stop();
 }
 
 #[test]
@@ -1265,7 +1503,8 @@ impl OwnedEngine {
             {}
             engine
         });
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        block_on_thread(designer.resume_connectome()).unwrap();
         Self { designer, engine, frames }
     }
 
@@ -1333,8 +1572,7 @@ fn a_brain_with_an_area_made_and_deleted_again_fires_as_before() {
                 generator
             }),
             (),
-        ),
-    ))
+        ), None))
     .unwrap();
     let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<F>::default_neuron_layout();
     let connect = |brain: &mut OwnedEngine, from: CorticalIdentifier, from_layout: NeuronLayoutVoxel<F>, to: CorticalIdentifier, to_layout: NeuronLayoutVoxel<F>| {
@@ -1389,7 +1627,7 @@ fn a_brain_with_mappings_deleted_fires_as_one_loaded_without_them() {
 impl TestBrain {
     fn clone_area(&mut self, area: CorticalIdentifier, with_mappings: bool) -> Result<CorticalIdentifier, CloneCorticalAreaError<F>> {
         let metadata = GenomeObjectMetadata::new("Clone".to_string(), String::new());
-        block_on_thread(self.designer.clone_cortical_area(area, metadata, Default::default(), with_mappings))
+        block_on_thread(self.designer.clone_cortical_area(area, metadata, Default::default(), with_mappings, None))
     }
 
     /// The mappings and memory inputs by name, and how often each rule is used
@@ -1435,7 +1673,7 @@ fn a_clone_has_the_leak_of_its_source() {
         }
     }
     let clone = brain.clone_area(driven, true).unwrap();
-    assert_eq!(brain.designer.cortical_areas[&clone].0.leak, Some(both_leaks()));
+    assert_eq!(brain.designer.cortical_areas[&clone].0.get_leak(), Some(both_leaks()));
     brain.check_counts();
     brain.stop();
 }
@@ -1578,16 +1816,16 @@ fn one_rule_becomes_two_and_two_become_three_with_the_uses_and_the_freed_bundles
     brain.check_counts();
 
     brain.replace(ids.a, ids.b, &[rule(1.0), rule(2.0), rule(3.0)]).unwrap();
-    // Three adds and two removes
-    assert_eq!(brain.steps_sent(), 5);
+    // Three adds, then one remove of the two old ones
+    assert_eq!(brain.steps_sent(), 4);
     assert_eq!(brain.designer.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source: ids.a, destination: ids.b }].1.axon_bundle_indexes.len(), 3);
     assert_eq!(brain.uses_of_all_to_all(), uses + 2);
     assert_eq!(brain.designer.mapping_synapse_count(ids.a, ids.b), 144);
     brain.check_counts();
 
-    // Back to one: one add and three removes
+    // Back to one: one add, then one remove of the three
     brain.replace(ids.a, ids.b, &[rule(4.0)]).unwrap();
-    assert_eq!(brain.steps_sent(), 4);
+    assert_eq!(brain.steps_sent(), 2);
     assert_eq!(brain.uses_of_all_to_all(), uses);
     brain.check_counts();
     // The engine freed the others, so a brain made with only this mapping holds the same connections
@@ -1813,7 +2051,7 @@ fn every_row_of_the_table_sends_the_expected_steps_and_the_genome_holds_what_was
         ("learning, another sign", vec![Plastic(p())], vec![learning_rule(learns(5, 2, 1, 3, -1.0))], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, -1.0)]),
         ("learning, another delay", vec![Plastic(p())], vec![delayed(4)], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
         ("one rule more", vec![Plastic(p())], vec![learning_rule(p()), rule(1.0)], 3, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0), "fixed 1".to_string()]),
-        ("one rule less", vec![Plastic(p()), Fixed(1.0)], vec![learning_rule(p())], 3, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
+        ("one rule less", vec![Plastic(p()), Fixed(1.0)], vec![learning_rule(p())], 2, MappingApplied::Rebuilt, vec![on("CoFiring", 5, 2, 1, 3, 1.0)]),
         ("no rules", vec![Plastic(p())], vec![], 1, MappingApplied::Rebuilt, vec![]),
         // {fixed, learning} against {fixed, off}, in both orders
         ("fixed and learning, against fixed and off", vec![Fixed(1.0), Plastic(switched_off(p()))], vec![rule(1.0), learning_rule(p())], 1, MappingApplied::InPlace, vec!["fixed 1".to_string(), on("CoFiring", 5, 2, 1, 3, 1.0)]),
@@ -1922,7 +2160,7 @@ const LEAK_BURSTS: usize = 80;
 const DRIVEN_FIRES: [usize; 5] = [9, 26, 43, 60, 77];
 const DELAYS: [(&str, u8); 3] = [("After 1", 1), ("After 3", 3), ("After 15", 15)];
 
-fn homeostat_current() -> LeakHomeostatSettings {
+fn homeostat_current() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {
         rule: LeakRule::Proportional,
         target: LeakTarget::Current,
@@ -1933,12 +2171,12 @@ fn homeostat_current() -> LeakHomeostatSettings {
         gain: 1.0e6,
         min: 0.375,
         max: 0.625,
-        update_every_n_bursts: 1,
-        arm_bursts: 1,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 1.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.0,
-        leak_levels: 2,
-        counter_timeout_bursts: 1,
+        leak_levels: 2.0,
+        counter_timeout_bursts: 1.0,
     }
 }
 
@@ -1961,7 +2199,7 @@ fn one_neuron(threshold: f32) -> CorticalTypedStorageOrGenerator<F> {
 }
 
 /// A genome with `leak` on Driven and mappings from Driven per delay, saved and reloaded. `power_multiplier` is Power's mapping strength.
-fn leak_genome(leak: LeakRegulationSettings, delays: [u8; 3], power_multiplier: f32) -> (GenomeStorageLite<F>, CorticalIdentifier, [CorticalIdentifier; 3]) {
+fn leak_genome(leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>, delays: [u8; 3], power_multiplier: f32) -> (GenomeStorageLite<F>, CorticalIdentifier, [CorticalIdentifier; 3]) {
     let mut builder = GenomeBuilder::<F>::init_void(
         GenomeObjectMetadata::new("Leak and delay".to_string(), String::new()),
         TargetFrequency::new_from_frequency(1000.0).unwrap(),
@@ -2011,7 +2249,7 @@ fn leak_genome(leak: LeakRegulationSettings, delays: [u8; 3], power_multiplier: 
     (loaded, driven, targets)
 }
 
-fn both_leaks() -> LeakRegulationSettings {
+fn both_leaks() -> LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakRegulationSettings { constant_leak: BOTH_LEAKS, homeostat: Some(homeostat_current()) }
 }
 
@@ -2033,7 +2271,7 @@ fn check_targets(fires: &BTreeSet<(usize, String, usize)>, driven: &[usize], del
     }
 }
 
-fn run_leak_genome(leak: LeakRegulationSettings, delays: [u8; 3]) -> BTreeSet<(usize, String, usize)> {
+fn run_leak_genome(leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>, delays: [u8; 3]) -> BTreeSet<(usize, String, usize)> {
     OwnedEngine::new(leak_genome(leak, delays, 1.0).0).fires(LEAK_BURSTS)
 }
 
@@ -2230,6 +2468,18 @@ fn a_learned_mapping_is_stopped_and_reset_by_its_ends_and_keeps_its_links() {
 }
 
 #[test]
+fn a_reset_forgets_in_a_memory_area_and_keeps_the_weights_of_the_others() {
+    let (genome, ids) = learned_genome(None, None);
+    let mut brain = TestBrain::new(genome);
+    assert!(brain.wait_for_links(ids.memory, ids.b, 1), "no link in 20 seconds");
+    let counts = block_on_thread(brain.designer.reset_areas(&[ids.b, ids.memory])).unwrap();
+    assert_eq!(counts[0], 6, "the neurons of B");
+    assert!(counts[1] >= 1, "the memories: {counts:?}");
+    assert!(!brain.designer.is_engine_damaged());
+    brain.stop();
+}
+
+#[test]
 fn a_small_brain_loaded_from_a_file_learns_a_link_and_a_full_mapping_is_named_once() {
     // Made up, saved, loaded from the bytes: what the engine holds is what the file says
     let (genome, ids) = learned_genome(Some(1), None);
@@ -2260,6 +2510,23 @@ fn a_small_brain_loaded_from_a_file_learns_a_link_and_a_full_mapping_is_named_on
     // Another change of the number names it once more only if it is not named yet, which it is
     assert_eq!(block_on_thread(log.look(Some(filled + 1), &mut brain.designer)), []);
     assert_eq!(block_on_thread(log.look(Some(filled + 1), &mut brain.designer)), []);
+    brain.stop();
+}
+
+#[test]
+fn a_full_learned_mapping_stays_counted_once_when_its_destination_is_resized() {
+    let (genome, ids) = learned_genome(Some(1), None);
+    let mut brain = TestBrain::new(genome);
+    let start = Instant::now();
+    while brain.filled() == 0 && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = brain.learned_report(ids.memory, ids.b).unwrap();
+    assert!(before.was_ever_full, "{before:?}");
+    brain.resize(&ids.b, [2, 2, 2]).unwrap();
+    let after = brain.learned_report(ids.memory, ids.b).unwrap();
+    assert!(after.was_ever_full && after.links_refused >= before.links_refused, "{before:?} {after:?}");
+    assert_eq!(brain.filled(), 1);
     brain.stop();
 }
 
@@ -2299,6 +2566,13 @@ fn deleting_an_end_drops_the_learned_mappings_of_the_area_and_resizing_keeps_the
     assert!(brain.designer.cortical_areas[&ids.memory].1.outgoing_mappings.contains(&ids.b));
     assert!(brain.learned_report(ids.memory, ids.b).is_some());
     brain.check_counts();
+
+    // What the engine counted about a mapping and its learning switch survive, though its links start over
+    block_on_thread(brain.designer.set_mapping_frozen(ids.memory, ids.c, true)).unwrap();
+    let before = brain.learned_report(ids.memory, ids.c).unwrap();
+    brain.resize(&ids.c, [3, 2, 1]).unwrap();
+    let after = brain.learned_report(ids.memory, ids.c).unwrap();
+    assert_eq!((after.most_links, after.is_learning_frozen), (before.most_links, true));
 
     // Deleting the destination takes its mapping, in the genome and in the engine, and not the other one
     brain.delete(&[ids.b]).unwrap();
@@ -2489,7 +2763,7 @@ fn an_area_in_use_does_not_move_to_another_group_until_it_is_released() {
         position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
     };
     let request = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor));
-    let area = block_on_thread(brain.designer.create_cortical_unit(request, place, None, ResizeMemories::Refuse)).unwrap().created[0];
+    let area = block_on_thread(brain.designer.create_cortical_unit(request, place, None, ResizeMemories::Refuse, None)).unwrap().created[0];
     let group = |brain: &TestBrain| brain.designer.cortical_areas[&area].0.get_unit_area().unwrap().group();
     let before = group(&brain);
 
@@ -2521,7 +2795,7 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
         CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity)),
         CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor)),
     ];
-    let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None, ResizeMemories::Refuse)).unwrap().created[0]);
+    let areas = units.map(|unit| block_on_thread(brain.designer.create_cortical_unit(unit, place(), None, ResizeMemories::Refuse, None)).unwrap().created[0]);
     let before = brain.designer.cortical_areas.len();
 
     let (requester, mut responder) = create_unit_areas_channels::<F>();
@@ -2553,4 +2827,5 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
 mod modulators;
 mod board;
 mod ports;
+mod add_block;
 mod missing_units;

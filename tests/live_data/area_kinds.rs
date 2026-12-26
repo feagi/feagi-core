@@ -198,3 +198,74 @@ fn whole_pictures_arrive() {
     camera.close();
     stop_brain(brain);
 }
+
+#[test]
+fn sensors_of_changes_give_each_change_once() {
+    let unit = |unit| CorticalUnitSpawnRequest::new(unit).with_channel_size(0, [1, 1, 20]).expect("an area");
+    let encoder = |group| unit(Unit::Sensor(SensorUnit::ServoEncoder)).with_group(group);
+    // Two channels, with a sign
+    let force = unit(Unit::Sensor(SensorUnit::Force)).with_channels(2.try_into().unwrap()).with_frames(Frames::Incremental);
+    let sensors = [encoder(0), encoder(1).with_frames(Frames::Incremental), force];
+    let size = |unit: &CorticalUnitSpawnRequest| unit.check().expect("a unit").areas(0).next().expect("an area").size();
+    let size_of = |unit: &CorticalUnitSpawnRequest| {
+        let [x, y, z] = size(unit);
+        [x * u32::from(unit.channels().get()), y, z]
+    };
+    let mut units = sensors.to_vec();
+    units.extend(sensors.iter().enumerate().map(|(group, sensor)| {
+        let motor = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MiscOutput)).with_group(group as u16);
+        motor.with_channel_size(0, size_of(sensor)).expect("an area")
+    }));
+
+    let zenoh = free_address();
+    let brain = start_brain_with_genome(zenoh, free_address(), connected_genome(BURSTS_PER_SECOND, &units, &[(0, 3), (1, 4), (2, 5)]));
+    let found = connection(zenoh, "matched", &units).expect("accepted");
+    assert!(found.registration().created.is_empty(), "the areas of the brain are used");
+    found.close();
+
+    // One program sends the sensors, another reads what fires behind them
+    let watch = connection(zenoh, "watch", &units[3..]).expect("accepted");
+    let mut agent = FeagiAgent::new(network(zenoh), id("changes"), &sensors, SafeStop::LeftToController).unwrap();
+    next_burst(&mut agent);
+    // The places that fired behind a sensor, once for each burst in which some did
+    let once = |agent: &mut FeagiAgent, sensor: usize, channel: u16, value: f32| {
+        while watch.read_next(|_, _| ()).expect("connected").is_some() {}
+        agent.set_sensor(sensor, 0, channel, &[value]).unwrap();
+        agent.send();
+        let mut seen: Vec<Vec<u32>> = Vec::new();
+        let (mut bursts, start) = (0, Instant::now());
+        while bursts < 10 {
+            let frame = watch.read_next(|_, areas| {
+                let of_sensor = areas.filter(|area| usize::from(area.number) == sensor);
+                of_sensor.flat_map(|area| area.voxels().map(|(place, _)| place)).collect::<Vec<_>>()
+            });
+            match frame.expect("connected") {
+                Some(places) => {
+                    bursts += 1;
+                    seen.extend((!places.is_empty()).then_some(places));
+                }
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+            assert!(start.elapsed() < LIMIT, "no bursts");
+        }
+        seen
+    };
+
+    // The absolute one is held for a burst, the change is not
+    let absolute = once(&mut agent, 0, 0, 0.25);
+    assert_eq!(absolute.len(), 2, "{absolute:?}");
+    let change = once(&mut agent, 1, 0, 0.25);
+    assert_eq!(change, absolute[..1], "the same neurons, once");
+
+    let up = once(&mut agent, 2, 0, 0.5);
+    let down = once(&mut agent, 2, 0, -0.5);
+    assert_eq!((up.len(), down.len()), (1, 1), "{up:?} {down:?}");
+    assert_ne!(up, down);
+    // The change of the first channel doesn't go again with that of the second
+    let second = once(&mut agent, 2, 1, -0.5);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert!(second[0].iter().all(|place| !down[0].contains(place)), "{down:?} {second:?}");
+    watch.close();
+    agent.disconnect();
+    stop_brain(brain);
+}

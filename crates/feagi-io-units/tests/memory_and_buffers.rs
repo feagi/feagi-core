@@ -8,8 +8,8 @@ use feagi_io_units::coders::picture::{Colours, PictureShape};
 use feagi_io_units::coders::pointer::{PointerForm, PointerKind};
 use feagi_io_units::{
     AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, Joint, JointScratch, MidiLayout, MotorUnit,
-    PercentageLayout, PictureLayout, Placement, PointerLayout, PointerState, PoseLayout, RequestError, SensorUnit, ServoLayout, ServoState,
-    SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, TextLayout, Unit, UnitCoder, ValueCount, Voxel,
+    PercentageLayout, PictureChanges, PictureLayout, Placement, PointerLayout, PointerState, PoseLayout, RequestError, SensorUnit, ServoLayout,
+    ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, TextLayout, Unit, UnitCoder, ValueCount, Voxel,
 };
 
 fn channels(n: u16) -> NonZeroU16 {
@@ -418,6 +418,19 @@ fn every_decoder_names_the_entries_a_short_buffer_lacks() {
     short(run(6 * n, 5 * n - 1, 5 * n, n), 5 * n);
     short(run(6 * n, 5 * n, 5 * n - 1, n), 5 * n);
     short(run(6 * n, 5 * n, 5 * n, n - 1), n);
+}
+
+/// The changed pixels step keeps only its limits: the two pictures are the caller's, and no scratch is asked for.
+#[test]
+fn changed_pixels_need_the_two_pictures_and_no_scratch() {
+    let shape = PictureShape::new(640, 480, Colours::Rgb).expect("shape");
+    let step = PictureChanges::new(shape, 10..=255, 0.0..=1.0).expect("limits");
+    let bytes = shape.bytes().expect("fits");
+    println!(
+        "changed pixels of 640 x 480 x 3: {} bytes kept, two pictures of {bytes}",
+        size_of_val(&step)
+    );
+    assert!(size_of_val(&step) <= 24);
 }
 
 /// What a pose decode keeps for one channel at the default size, the scratch of one joint apart.

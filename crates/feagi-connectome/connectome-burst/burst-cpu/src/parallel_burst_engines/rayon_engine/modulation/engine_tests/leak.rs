@@ -2,14 +2,17 @@
 
 use super::*;
 use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
-use burst_basis::connectome_reshaping::ConnectomeReshapeStepLeakRegulationSet;
-use connectome_basis::leak_regulation::{
-    leak_charge, step_leak_homeostat, LeakHomeostat, LeakHomeostatNeuron, LeakHomeostatSettings, LeakRegulationIndex,
-    LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::parallel_burst_engines::rayon_engine::leak_regulation_tests::{leak_edit, neuron_state};
+use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{
+    homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat,
 };
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 
-fn defaults() -> LeakHomeostatSettings {
+fn defaults() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {
         rule: LeakRule::Proportional,
         target: LeakTarget::Coefficient,
@@ -20,38 +23,36 @@ fn defaults() -> LeakHomeostatSettings {
         gain: 0.2,
         min: 0.02,
         max: 0.5,
-        update_every_n_bursts: 1,
-        arm_bursts: 500,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 500.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.001,
-        leak_levels: 2,
-        counter_timeout_bursts: 1,
+        leak_levels: 2.0,
+        counter_timeout_bursts: 1.0,
     }
 }
 
-fn set_leak(rig: &mut Rig, area: Area, constant_leak: f32, homeostat: Option<LeakHomeostatSettings>) -> Result<(), ConnectomeReshapeError<Fiq>> {
-    let step = ConnectomeReshapeStepLeakRegulationSet {
-        area,
-        settings: Some(LeakRegulationSettings { constant_leak, homeostat }),
-    };
-    match rig.edit(step.into()) {
-        Ok(_) => Ok(()),
-        Err(ConnectomeEditError::ConnectomeReshapingError(error)) => Err(error),
-        Err(other) => panic!("not a reshape error: {other:?}"),
-    }
+fn set_leak(rig: &mut Rig, area: Area, constant_leak: f32, homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>) -> Result<(), ConnectomeEditError<Fiq>> {
+    let edit = leak_edit(&rig.engine.rayon_data, area, constant_leak, homeostat);
+    rig.edit(edit.into()).map(|_| ())
 }
 
 fn take_leak_away(rig: &mut Rig, area: Area) {
-    let step = ConnectomeReshapeStepLeakRegulationSet { area, settings: None };
-    rig.edit(step.into()).unwrap();
+    set_leak(rig, area, 0.0, None).unwrap();
 }
 
-fn regulation_of(rig: &Rig, area: Area) -> LeakRegulationIndex<u16> {
-    rig.engine.rayon_data.table_cortical.cortical_lookups.get(area).unwrap().leak_regulation
+/// If the area leaks more than a fixed share, as of the burst before
+fn is_regulated(rig: &Rig, area: Area) -> bool {
+    let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(area).unwrap();
+    rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap().engine_state.leak.is_some()
 }
 
 fn state(rig: &Rig, area: Area, neuron: usize) -> Option<(f32, f32)> {
-    rig.engine.rayon_data.leak_regulation.neuron_state(area.quant_to_usize(), neuron)
+    neuron_state(&rig.engine.rayon_data, area, neuron)
+}
+
+fn bits(state: (f32, f32)) -> (u32, u32) {
+    (state.0.to_bits(), state.1.to_bits())
 }
 
 /// One accumulating neuron that gets `drive` in every burst and fires at 1, with the leak share `base`. The input of burst 0
@@ -126,20 +127,25 @@ fn load(name: &str) -> Golden {
 }
 
 /// Runs one trace's settings through the engine; it must fire as recorded and match the pure code bit for bit.
-fn run_trace(settings: &LeakHomeostatSettings, base: f32, drive: f32, trace: &Trace) {
+fn run_trace(settings: &LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>, base: f32, drive: f32, trace: &Trace) {
     let (mut rig, target) = driven_neuron(drive, base, 1.0);
     // Burst 0 puts the input of the first row into the neuron, with no leak settings yet, as the first row does
     rig.run_burst();
     set_leak(&mut rig, target, 0.0, Some(*settings)).unwrap();
     let reference = reference_with_two_factors(settings, base, 0.0, drive, |_| (1.0, 1.0), trace.rows.len());
+    // The engine's state takes a burst in before the next one, so it is that of the burst before
+    let mut held = (0.0, leak_homeostat(settings, base).unwrap().base);
     for (recorded, (fires, charge, average, leak)) in trace.rows.iter().zip(reference) {
         rig.run_burst();
         let at = format!("trace {} burst {}", trace.name, recorded.burst);
         assert_eq!(rig.fires(target)[0], recorded.fired, "fired, {at}");
         assert_eq!(fires, recorded.fired, "fired in the pure code, {at}");
         assert_eq!(rig.charge(target).to_bits(), charge.to_bits(), "charge, {at}");
-        assert_eq!(state(&rig, target, 0).map(|(average, leak)| (average.to_bits(), leak.to_bits())), Some((average.to_bits(), leak.to_bits())), "{at}");
+        assert_eq!(state(&rig, target, 0).map(bits), Some(bits(held)), "state of the burst before, {at}");
+        held = (average, leak);
     }
+    rig.run_burst();
+    assert_eq!(state(&rig, target, 0).map(bits), Some(bits(held)), "state of the last burst, trace {}", trace.name);
 }
 
 #[test]
@@ -154,8 +160,8 @@ fn the_recorded_leaks_come_out_through_real_bursts() {
         settings.gain = s.gain;
         settings.min = s.leak_min;
         settings.max = s.leak_max;
-        settings.update_every_n_bursts = s.update_every_n_bursts;
-        settings.arm_bursts = s.arm_bursts;
+        settings.update_every_n_bursts = s.update_every_n_bursts as f32;
+        settings.arm_bursts = s.arm_bursts as f32;
         settings.arm_tau_bursts = Some(s.arm_tau_bursts);
         settings.set_point = match s.target_mode.as_str() {
             "area" => LeakSetPoint::Area,
@@ -172,8 +178,8 @@ fn the_recorded_leaks_come_out_through_real_bursts() {
     settings.rule = LeakRule::Counter;
     settings.min = trace.leak_min;
     settings.max = trace.leak_max;
-    settings.leak_levels = trace.leak_levels;
-    settings.counter_timeout_bursts = trace.counter_timeout_bursts;
+    settings.leak_levels = trace.leak_levels as f32;
+    settings.counter_timeout_bursts = trace.counter_timeout_bursts as f32;
     settings.rate_ema_tau_bursts = 20.0;
     run_trace(&settings, trace.base_leak, trace.drive, trace);
 }
@@ -186,9 +192,8 @@ fn the_recorded_leaks_come_out_through_real_bursts() {
 #[test]
 fn a_constant_leak_alone_takes_its_charge_once_per_burst() {
     let (mut rig, target) = driven_neuron(0.5, 0.0, 1.0e9);
-    assert_eq!(regulation_of(&rig, target), LeakRegulationIndex::NONE);
+    assert!(!is_regulated(&rig, target));
     set_leak(&mut rig, target, 0.1, None).unwrap();
-    assert_ne!(regulation_of(&rig, target), LeakRegulationIndex::NONE);
     assert_eq!(state(&rig, target, 0), None, "a constant leak has no homeostat");
     let mut expected = 0.0f32;
     for burst in 0..20 {
@@ -196,6 +201,7 @@ fn a_constant_leak_alone_takes_its_charge_once_per_burst() {
         expected = leak_charge(expected, 0.0, 0.1, 1) + 0.5;
         assert_eq!(rig.charge(target).to_bits(), expected.to_bits(), "burst {burst}");
     }
+    assert!(is_regulated(&rig, target));
     // A share leak and a constant one together
     let (mut rig, target) = driven_neuron(0.5, 0.2, 1.0e9);
     set_leak(&mut rig, target, 0.05, None).unwrap();
@@ -234,6 +240,7 @@ fn a_leak_modulator_on_a_homeostat_multiplies_the_leak_of_the_burst_after_its_dr
     for burst in 1..=60 {
         rig.run_burst();
         driver_fired[burst] = rig.fires(driver)[0];
+        // The state read now is that of the burst before
         let (average, leak) = state(&rig, target, 0).unwrap();
         rows.push((rig.fires(target)[0], rig.charge(target), average, leak));
     }
@@ -244,23 +251,25 @@ fn a_leak_modulator_on_a_homeostat_multiplies_the_leak_of_the_burst_after_its_dr
     for (burst, (got, want)) in rows.iter().zip(&expected).enumerate() {
         assert_eq!(got.0, want.0, "fired, burst {}", burst + 1);
         assert_eq!(got.1.to_bits(), want.1.to_bits(), "charge, burst {}", burst + 1);
-        assert_eq!(got.2.to_bits(), want.2.to_bits(), "average, burst {}", burst + 1);
-        assert_eq!(got.3.to_bits(), want.3.to_bits(), "leak, burst {}", burst + 1);
+        if let Some(before) = burst.checked_sub(1) {
+            assert_eq!(got.2.to_bits(), expected[before].2.to_bits(), "average, burst {burst}");
+            assert_eq!(got.3.to_bits(), expected[before].3.to_bits(), "leak, burst {burst}");
+        }
     }
 }
 
 /// The pure code next to the engine: what the neuron holds after each burst from the second on, with the factors of the share
 /// and of the constant leak that each burst has
 fn reference_with_two_factors(
-    settings: &LeakHomeostatSettings,
+    settings: &LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>,
     base: f32,
     constant: f32,
     drive: f32,
     factors_at: impl Fn(usize) -> (f32, f32),
     bursts: usize,
 ) -> Vec<(bool, f32, f32, f32)> {
-    let area = LeakHomeostat::new(settings, base).unwrap();
-    let mut neuron = LeakHomeostatNeuron::new(&area);
+    let area = leak_homeostat(settings, base).unwrap();
+    let mut neuron = new_leak_state::<NMFeagiLegacyQuantStandard32Bit>(&area);
     let mut charge = drive;
     let mut rows = Vec::new();
     for burst in 1..=bursts {
@@ -268,12 +277,12 @@ fn reference_with_two_factors(
         if fired {
             charge = 0.0;
         }
-        step_leak_homeostat(&area, &area.burst(burst as u64), &mut neuron, fired);
+        let leak = step_leak_homeostat(&area, &homeostat_burst(&area, burst as u64), &mut neuron, fired);
         let (share_factor, constant_factor) = factors_at(burst);
-        let share = (neuron.leak() * share_factor).clamp(0.0, 1.0);
+        let share = (leak * share_factor).clamp(0.0, 1.0);
         let constant = (constant * constant_factor).max(0.0);
         charge = leak_charge(charge, share, constant, 1) + drive;
-        rows.push((fired, charge, neuron.average(), neuron.leak()));
+        rows.push((fired, charge, neuron.average.deref(), leak));
     }
     rows
 }
@@ -290,7 +299,8 @@ fn taking_each_leak_away_again_gives_the_area_back_to_phase_2() {
     let mut step = plan(vec![placement(leak, driver, None)], vec![vec![0]], vec![]);
     step.areas = vec![(target, ModulatorListIndex::new(1))];
     rig.replace(step).unwrap();
-    assert_ne!(regulation_of(&rig, target), LeakRegulationIndex::NONE, "a modulator of the leak is enough");
+    rig.run_burst();
+    assert!(is_regulated(&rig, target), "a modulator of the leak is enough");
     set_leak(&mut rig, target, 0.0, Some(settings)).unwrap();
     assert!(state(&rig, target, 0).is_some());
     for _ in 0..10 {
@@ -300,7 +310,7 @@ fn taking_each_leak_away_again_gives_the_area_back_to_phase_2() {
     let mut gone = plan(vec![placement(leak, driver, Some(0))], vec![vec![0]], vec![]);
     gone.areas = vec![];
     rig.replace(gone).unwrap();
-    assert_ne!(regulation_of(&rig, target), LeakRegulationIndex::NONE, "its settings keep it regulated");
+    assert!(is_regulated(&rig, target), "its settings keep it regulated");
     let (average, _) = state(&rig, target, 0).unwrap();
     assert!(average >= 0.0);
     for _ in 0..5 {
@@ -308,21 +318,22 @@ fn taking_each_leak_away_again_gives_the_area_back_to_phase_2() {
     }
     // The settings go: no leak settings are left
     take_leak_away(&mut rig, target);
-    assert_eq!(regulation_of(&rig, target), LeakRegulationIndex::NONE);
     assert_eq!(state(&rig, target, 0), None);
     let mut expected = rig.charge(target);
     for burst in 0..10 {
         rig.run_burst();
+        // An edit leaves the engine's state of the area, so only a burst, which writes all of it before the neurons read it, shows the
+        // edit there. Nothing but the burst reads it
+        assert!(!is_regulated(&rig, target));
         // In phase 2 an accumulating neuron keeps its charge times what its leak leaves, then the input is added
         expected = expected * (1.0 - 0.1) + 0.3;
         assert_eq!(rig.charge(target).to_bits(), expected.to_bits(), "burst {burst} after the settings went");
     }
 }
 
-/// A regulated leak is exactly once per burst: not in both phases and not in neither, also when the area is regulated
-/// from the start
+/// A leak is exactly once per burst, with a homeostat or without
 #[test]
-fn a_regulated_area_leaks_once_and_an_ordinary_one_leaks_in_phase_2() {
+fn a_regulated_area_and_an_ordinary_one_leak_once_per_burst() {
     // An ordinary one: V * (1 - leak) + input
     let (mut rig, target) = driven_neuron(0.3, 0.1, 1.0e9);
     let mut expected = 0.0f32;
@@ -331,15 +342,18 @@ fn a_regulated_area_leaks_once_and_an_ordinary_one_leaks_in_phase_2() {
         expected = expected * (1.0 - 0.1) + 0.3;
         assert_eq!(rig.charge(target).to_bits(), expected.to_bits(), "ordinary, burst {burst}");
     }
-    // A regulated one with a constant leak of 0, set before any burst, leaks the same amount: the share, once
+    // A homeostat that never moves its leak, set before any burst: the share, once
     let (mut rig, target) = driven_neuron(0.3, 0.1, 1.0e9);
-    set_leak(&mut rig, target, 0.0, None).unwrap();
+    let mut settings = defaults();
+    settings.gain = 0.0;
+    set_leak(&mut rig, target, 0.0, Some(settings)).unwrap();
     let mut expected = 0.0f32;
     for burst in 0..10 {
         rig.run_burst();
         expected = leak_charge(expected, 0.1, 0.0, 1) + 0.3;
         assert_eq!(rig.charge(target).to_bits(), expected.to_bits(), "regulated, burst {burst}");
     }
+    assert!(is_regulated(&rig, target));
 }
 
 //endregion
@@ -353,49 +367,46 @@ fn a_new_leak_coefficient_restarts_the_homeostat_and_keeps_the_averages() {
     let mut settings = defaults();
     settings.target_firing_per_burst = 0.5;
     settings.rate_ema_tau_bursts = 10.0;
-    let (mut rig, target) = driven_neuron(0.45, 0.1, 1.0);
-    set_leak(&mut rig, target, 0.0, Some(settings)).unwrap();
-    for _ in 0..60 {
-        rig.run_burst();
-    }
-    let (average, leak) = state(&rig, target, 0).unwrap();
+    // Two alike, of which one gets the edits
+    let [mut edited, mut left] = [(); 2].map(|()| {
+        let (mut rig, target) = driven_neuron(0.45, 0.1, 1.0);
+        set_leak(&mut rig, target, 0.0, Some(settings)).unwrap();
+        for _ in 0..60 {
+            rig.run_burst();
+        }
+        (rig, target)
+    });
+    let (average, leak) = state(&edited.0, edited.1, 0).unwrap();
     assert_ne!(leak.to_bits(), 0.1f32.to_bits(), "the homeostat moved the leak");
     assert!(average > 0.0, "and the neuron fired at times");
 
-    let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap();
-    let element = rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap();
-    let mut properties = NeuronModelEditableCorticalProperties::<NMFeagiLegacyQuantStandard32Bit> {
-        universal_properties: universal(1.0),
-        cortical_properties: element.properties.clone(),
-        cortical_variance: element.variance.clone(),
+    let properties_of = |rig: &Rig, target: Area| {
+        let table = rig.engine.rayon_data.table_cortical.cortical_lookups.get(target).unwrap();
+        let element = rig.engine.rayon_data.cortical_model_data.feagi_legacy_32_bit.get(table.model_cortical_quant_start).unwrap();
+        NeuronModelEditableCorticalProperties::<NMFeagiLegacyQuantStandard32Bit> {
+            universal_properties: universal(1.0),
+            cortical_properties: element.properties.clone(),
+            cortical_variance: element.variance.clone(),
+        }
     };
-    // The same coefficient does nothing to the homeostat
-    let edit = |properties: &NeuronModelEditableCorticalProperties<NMFeagiLegacyQuantStandard32Bit>| ConnectomeEditCorticalAreaProperties {
+    let edit = |target: Area, properties: &NeuronModelEditableCorticalProperties<NMFeagiLegacyQuantStandard32Bit>| ConnectomeEditCorticalAreaProperties {
         engine_cortical_index: target,
         new_properties: NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties.clone())),
     };
-    rig.edit(edit(&properties).into()).unwrap();
-    assert_eq!(state(&rig, target, 0), Some((average, leak)));
+    // The same coefficient does nothing to the homeostat
+    let mut properties = properties_of(&edited.0, edited.1);
+    edited.0.edit(edit(edited.1, &properties).into()).unwrap();
+    edited.0.run_burst();
+    left.0.run_burst();
+    assert_eq!(state(&edited.0, edited.1, 0).map(bits), state(&left.0, left.1, 0).map(bits));
+    // A new one restarts the leak with the next burst, after the state has taken in the burst before
     properties.cortical_properties.leak_coefficient = CorticalAreaNeuronPotential::new(0.3);
-    rig.edit(edit(&properties).into()).unwrap();
-    let (average_after, leak_after) = state(&rig, target, 0).unwrap();
+    edited.0.edit(edit(edited.1, &properties).into()).unwrap();
+    edited.0.run_burst();
+    left.0.run_burst();
+    let (average_after, leak_after) = state(&edited.0, edited.1, 0).unwrap();
     assert_eq!(leak_after.to_bits(), 0.3f32.to_bits(), "the leak starts again from the new coefficient");
-    assert_eq!(average_after.to_bits(), average.to_bits(), "the running average stays");
-}
-
-#[test]
-fn leak_settings_that_are_refused_change_nothing() {
-    let (mut rig, target) = driven_neuron(0.3, 0.1, 1.0e9);
-    assert!(matches!(set_leak(&mut rig, target, -1.0, None), Err(ConnectomeReshapeError::LeakRegulationRefused(_))));
-    let mut broken = defaults();
-    broken.gain = -1.0;
-    assert!(matches!(set_leak(&mut rig, target, 0.0, Some(broken)), Err(ConnectomeReshapeError::LeakRegulationRefused(_))));
-    // An area of another neuron model, and one that does not exist
-    let source = Area::quant_from_usize_unchecked(0);
-    assert!(matches!(set_leak(&mut rig, source, 0.0, None), Err(ConnectomeReshapeError::LeakRegulationNeuronModelHasNone(_))));
-    let missing = Area::quant_from_usize_unchecked(50);
-    assert!(matches!(set_leak(&mut rig, missing, 0.0, None), Err(ConnectomeReshapeError::InvalidCorticalAreaIndex(_))));
-    assert_eq!(regulation_of(&rig, target), LeakRegulationIndex::NONE);
+    assert_eq!(average_after.to_bits(), state(&left.0, left.1, 0).unwrap().0.to_bits(), "the running average stays");
 }
 
 //endregion
@@ -426,7 +437,7 @@ fn threads_do_not_change_a_single_bit_of_a_regulated_area() {
             let driver = rig.add_driver_that_fires_in(&[10, 11, 30], 1.0);
             let mut homeostat = defaults();
             homeostat.set_point = LeakSetPoint::PerNeuron;
-            homeostat.arm_bursts = 20;
+            homeostat.arm_bursts = 20.0;
             homeostat.rate_ema_tau_bursts = 8.0;
             set_leak(&mut rig, target, 0.01, Some(homeostat)).unwrap();
             let leak = ModulatorSettings::new(ModulatorKind::Leak, 50.0, ModulatorStrength::Fixed, ModulatorTiming::EVERY_FIRE).unwrap();

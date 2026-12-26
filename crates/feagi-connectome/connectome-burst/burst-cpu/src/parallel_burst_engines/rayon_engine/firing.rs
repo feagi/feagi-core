@@ -7,7 +7,8 @@ use connectome_basis::quantization_levels::FeagiIndexQuantization;
 use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD as WORD_BURSTS};
 use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 use feagi_basis::create_wrapped_quantized_unsigned_integer;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
 
@@ -58,6 +59,9 @@ pub struct RayonFiring<FIQ: FeagiIndexQuantization> {
     /// Who fired in the burst that ran last, one word per group. Bit `i` is the group's neuron `i`. Bits past
     /// its last neuron are 0
     fired: QuantIndexedVector<NeuronGroupIndex<FIQ::NeuronIndexCountQuant>, u32>,
+    /// By engine cortical index: how many neurons of the area fired. Counted only in a burst that has a visualization
+    /// due or modulators, which are all that read it. After another burst it is still that of the last one counted
+    activity: Vec<FIQ::NeuronIndexCountQuant>,
     /// By engine cortical index. None for areas without spike trains
     train_places: Vec<Option<SpikeTrainPlace>>,
     /// Area after area, without gaps
@@ -69,25 +73,36 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonFiring<FIQ> {
         Self {
             groups: QuantIndexedVector::default(),
             fired: QuantIndexedVector::default(),
+            activity: vec![],
             train_places: vec![],
             train_words: QuantIndexedVector::default(),
         }
     }
 }
 
-/// Writes who fired in an area that shows every neuron, four bytes per group. The lowest byte first, so that neuron
-/// `i` is bit `i % 8` of byte `i / 8` on any platform
-pub(super) fn write_fired_words(bytes: &mut [u8], words: &[u32]) {
-    let write = |(bytes, word): (&mut [u8], &u32)| bytes.copy_from_slice(&word.to_le_bytes());
+/// Counts who fired in an area that shows every neuron and writes it, four bytes per group. The lowest byte first, so
+/// that neuron `i` is bit `i % 8` of byte `i / 8` on any platform
+fn write_and_count_fired_words(bytes: &mut [u8], words: &[u32]) -> usize {
+    let write = |(bytes, word): (&mut [u8], &u32)| {
+        bytes.copy_from_slice(&word.to_le_bytes());
+        word.count_ones() as usize
+    };
     if words.len() <= MIN_GROUPS_PER_TASK {
-        bytes.chunks_mut(4).zip(words).for_each(write);
+        bytes.chunks_mut(4).zip(words).map(write).sum()
     } else {
         bytes
             .par_chunks_mut(4)
             .zip(words.par_iter())
             .with_min_len(MIN_GROUPS_PER_TASK)
-            .for_each(write);
+            .map(write)
+            .sum()
     }
+}
+
+/// Counts who fired in words of which nothing is written. In one thread, as counting a million neurons takes less than
+/// handing out tasks
+fn count_fired_words(words: &[u32]) -> usize {
+    words.iter().map(|word| word.count_ones() as usize).sum()
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
@@ -117,6 +132,11 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
                 .ok()?;
             self.fired.push(0).ok()?;
         }
+        let index = area.quant_to_usize();
+        if self.activity.len() <= index {
+            self.activity.resize(index + 1, FIQ::NeuronIndexCountQuant::QUANT_ZERO);
+        }
+        self.activity[index] = FIQ::NeuronIndexCountQuant::QUANT_ZERO;
         Some(NeuronGroupIndex::quant_from_usize_unchecked(first_group))
     }
 
@@ -134,6 +154,9 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         if let Some(place) = self.train_places.get_mut(area.quant_to_usize()).filter(|place| place.is_some()) {
             *place = None;
             self.lay_out_trains(self.train_places.clone());
+        }
+        if let Some(activity) = self.activity.get_mut(area.quant_to_usize()) {
+            *activity = FIQ::NeuronIndexCountQuant::QUANT_ZERO;
         }
         let groups = first_group.quant_to_usize()..first_group.quant_to_usize() + number_groups;
         self.groups.store_mut().drain(groups.clone());
@@ -206,10 +229,11 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
         Some(group * NEURONS_PER_GROUP + words[group].trailing_zeros() as usize)
     }
 
-    /// What the phase holds, in bytes: groups, who fired in each, and the words of the spike trains
+    /// What the phase holds, in bytes: groups, who fired in each, the activity of each area and the words of the spike trains
     pub(super) fn bytes_held(&self) -> usize {
         self.groups.len() * core::mem::size_of::<NeuronGroup<FIQ>>()
             + self.fired.len() * core::mem::size_of::<u32>()
+            + self.activity.len() * core::mem::size_of::<FIQ::NeuronIndexCountQuant>()
             + self.train_words.len() * core::mem::size_of::<u32>()
     }
 
@@ -305,8 +329,33 @@ impl<FIQ: FeagiIndexQuantization> RayonFiring<FIQ> {
     }
 
     /// Who fired in the burst that ran last, by group
+    #[cfg(test)]
     pub(super) fn fired(&self) -> &QuantIndexedVector<NeuronGroupIndex<FIQ::NeuronIndexCountQuant>, u32> {
         &self.fired
+    }
+
+    /// How many neurons of an area fired in the burst that ran last
+    pub(super) fn activity<Q: QuantizedUnsignedIntegerUnwrappedTrait>(&self, area: EngineCorticalIndex<Q>) -> FIQ::NeuronIndexCountQuant {
+        self.activity.get(area.quant_to_usize()).copied().unwrap_or(FIQ::NeuronIndexCountQuant::QUANT_ZERO)
+    }
+
+    /// One area of the phase's walk over the areas: counts who fired in it and, given `bytes`, writes who did into them.
+    /// The walk takes every area in every burst, once who fired is recorded
+    pub(super) fn count_area(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
+        number_neurons: usize,
+        bytes: Option<&mut [u8]>,
+    ) {
+        let first = first_group.quant_to_usize();
+        let words = &self.fired.store()[first..first + number_neurons.div_ceil(NEURONS_PER_GROUP)];
+        let count = match bytes {
+            Some(bytes) => write_and_count_fired_words(bytes, words),
+            None => count_fired_words(words),
+        };
+        // At most the neurons of the area, which this type counts
+        self.activity[area.quant_to_usize()] = FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(count);
     }
 
     /// The phase. `first_group_of` gives an area's first group
@@ -369,3 +418,79 @@ impl<'a> AreaFires<'a> {
         &self.trains[(word * words).min(end)..end]
     }
 }
+
+//region Tests
+
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod tests {
+    use super::*;
+    use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+
+    type FIQ = FeagiIndexQuantizationLegacy;
+
+    fn area(index: usize) -> EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant> {
+        EngineCorticalIndex::quant_from_usize_unchecked(index)
+    }
+
+    fn neuron(index: usize) -> EngineNeuronIndex<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant> {
+        EngineNeuronIndex::quant_from_usize_unchecked(index)
+    }
+
+    #[test]
+    fn activity_is_the_number_of_neurons_of_an_area_that_fired() {
+        let mut firing = RayonFiring::<FIQ>::default();
+        // 70 neurons in three words, then 10 in one
+        let first = firing.add_area(area(1), neuron(0)..neuron(70)).unwrap();
+        let second = firing.add_area(area(0), neuron(70)..neuron(80)).unwrap();
+        let mut flags = vec![PerNeuronUbiquitousFlags::default(); 80];
+        for fired in [0, 31, 32, 69, 70] {
+            flags[fired].set_scratch_is_firing(true);
+        }
+        firing.record(&QuantIndexedVector::from_vec(flags), |of| if *of == area(1) { first } else { second });
+        firing.count_area(area(1), first, 70, None);
+        firing.count_area(area(0), second, 10, None);
+        assert_eq!((firing.activity(area(1)), firing.activity(area(0)), firing.activity(area(2))), (4, 1, 0));
+
+        firing.remove_area(area(1), first, 3, 70, 70);
+        assert_eq!((firing.activity(area(1)), firing.activity(area(0))), (0, 1));
+    }
+
+    /// Areas below and above each size from which the walk splits its work, over bursts that fire different neurons
+    #[test]
+    fn the_walk_counts_and_writes_the_same_with_any_number_of_threads() {
+        const SIZES: [usize; 7] = [20_000, 1, 33, 9_000, 64, 5, 300_000];
+        let neurons: usize = SIZES.iter().sum();
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            let mut firing = RayonFiring::<FIQ>::default();
+            let mut areas = vec![];
+            let mut start = 0;
+            for (index, size) in SIZES.into_iter().enumerate() {
+                areas.push((firing.add_area(area(index), neuron(start)..neuron(start + size)).unwrap(), start, size));
+                start += size;
+            }
+            // Every second, third and seventh neuron, then none, then all
+            for step in [2, 3, 7, neurons + 1, 1] {
+                let mut flags = vec![PerNeuronUbiquitousFlags::default(); neurons];
+                (step - 1..neurons).step_by(step).for_each(|fired| flags[fired].set_scratch_is_firing(true));
+                let flags = QuantIndexedVector::from_vec(flags);
+                pool.install(|| firing.record(&flags, |of| areas[of.quant_to_usize()].0));
+                for is_written in [false, true] {
+                    for (index, (first_group, start, size)) in areas.iter().copied().enumerate() {
+                        let mut bytes = vec![0xAA; size.div_ceil(NEURONS_PER_GROUP) * 4];
+                        pool.install(|| firing.count_area(area(index), first_group, size, is_written.then_some(&mut bytes[..])));
+                        let fired = |neuron: usize| (start + neuron + 1) % step == 0;
+                        let expected = (0..size).filter(|neuron| fired(*neuron)).count();
+                        assert_eq!(firing.activity(area(index)).quant_to_usize(), expected, "{threads} threads, step {step}, area {index}");
+                        if is_written {
+                            let is_set = |neuron: usize| bytes[neuron / 8] >> (neuron % 8) & 1 == 1;
+                            assert!((0..size).all(|neuron| is_set(neuron) == fired(neuron)), "{threads} threads, step {step}, area {index}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+//endregion

@@ -2,6 +2,7 @@
 //! layout coordinates and IO designations. Converted from the old `region` endpoints.
 
 use crate::basis::error_words::ErrorWords;
+use crate::basis::brain_region_ports::PortSizes;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
 use crate::basis::brain_region_ports::PortKind;
@@ -357,7 +358,7 @@ pub enum UnsupportedRegionField {
 /// Why a brain region could not be made, changed, moved or deleted. Written by hand, as all of these calls share it
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditRegionError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("The title is blank")]
     BlankTitle,
@@ -365,10 +366,10 @@ pub enum EditRegionError {
     InvalidRegionId,
     #[error("There is a brain region with that region_id already")]
     RegionIdTaken,
-    #[error("No brain region has that ID")]
+    #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     RegionNotFound,
     /// As `RegionNotFound`, of a call that deletes, which the old core answered otherwise
-    #[error("No brain region has that ID")]
+    #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     NoRegionToDelete,
     #[error("No brain region has the ID given as parent_region_id")]
     ParentRegionNotFound,
@@ -409,7 +410,7 @@ pub enum EditRegionError {
     AreaUsedByAgent,
     #[error("The connectome refuses to remove an area of the region")]
     EngineRefusedRemoval,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome failed while it deleted the areas of the region")]
     ConnectomeEditFailed,
@@ -422,9 +423,9 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Errors of reading one region. Written by hand, as generated errors have no kind of their own
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ReadRegionFeagiRequestMessageError {
-    #[error("No brain region has that ID")]
+    #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     RegionNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -510,12 +511,12 @@ define_request_message_category! {
             response: {
                 message: String,
                 amalgamation_id: String, "ID of the queued amalgamation",
-                circuit_size: [i32; 3], "Size of the cloned circuit",
+                port_sizes: PortSizes, "The port areas of the cloned circuit",
             },
             error: {
-                RegionNotFound: "No brain region has that ID",
-                RootRegionNotCloneable: "The root region cannot be cloned",
-                AmalgamationAlreadyPending: "An amalgamation is already pending; cancel it first",
+                RegionNotFound: "This circuit doesn't exist. Choose another one. The brain is unchanged",
+                RootRegionNotCloneable: "The whole brain can't be copied as a circuit. Choose a circuit inside it. The brain is unchanged",
+                AmalgamationAlreadyPending: "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged",
             },
         },
     },

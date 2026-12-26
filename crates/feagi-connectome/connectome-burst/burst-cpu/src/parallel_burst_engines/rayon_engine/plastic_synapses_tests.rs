@@ -216,6 +216,8 @@ pub(super) fn area_neurogenesis_with(
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     };
     change(&mut cortical_properties);
     let generator = NeurogenesisGeneratorUniformDefault {
@@ -232,9 +234,7 @@ pub(super) fn area_neurogenesis_with(
             firing_threshold_increment_y: zero,
             firing_threshold_increment_z: zero,
         },
-        neuron_internal: NMFeagiLegacyDataNeuronInternal {
-            refractory_countdown: Period::QUANT_ZERO,
-        },
+        neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
     };
     NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
         generator,

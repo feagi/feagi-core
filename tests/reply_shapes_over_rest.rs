@@ -1,6 +1,10 @@
 //! The calls whose replies the old interface did not wrap in an object, asked of the real designer brain server
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -12,15 +16,9 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
 type FIQ = FeagiIndexQuantizationLegacy;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
@@ -57,8 +55,10 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     (brain, address)
@@ -110,9 +110,6 @@ fn replies_are_not_wrapped_where_the_old_interface_did_not() {
         assert!(get(path).is_u64(), "{path}: {}", get(path));
     }
     assert_eq!(get("/v1/burst_engine/simulation_timestep"), json!(0.001));
-    assert_eq!(get("/v1/connectome/properties/dimensions"), json!([0, 0, 0]));
-    assert_eq!(get("/v1/genome/circuits"), json!([]));
-    assert_eq!(get("/v1/neuroplasticity/plasticity_queue_depth"), json!(0));
     assert!(get("/v1/system/cortical_area_visualization_skip_rate").is_u64());
     assert!(get("/v1/system/cortical_area_visualization_suppression_threshold").is_u64());
     assert!(get("/v1/system/version").is_string());

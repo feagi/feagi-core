@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::positions_below;
 use crate::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::quantization_levels::FeagiIndexQuantization;

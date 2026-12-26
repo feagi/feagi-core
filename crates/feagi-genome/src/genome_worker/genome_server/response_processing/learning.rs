@@ -2,7 +2,7 @@
 
 use super::cortical_area::cortical_area_info;
 use super::cortical_mapping::find_cortical_id;
-use super::memory_inspection::memory_item;
+use super::memory_inspection::{memory_item, on_page, LARGEST_PAGE_SIZE};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
 use crate::basis::cortical_area::CorticalSubType;
@@ -11,11 +11,9 @@ use crate::genome_worker::genome_server::requests::categories::cortical_area::{C
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::memory_inspection::MOST_PER_MEMORY_PAGE;
 
-/// Memories on a page of the detail of a memory area, if the request doesn't say, and at most
+/// Memories on a page of the detail of a memory area, if the request doesn't say
 const PAGE_SIZE: u32 = 20;
-const LARGEST_PAGE_SIZE: u32 = MOST_PER_MEMORY_PAGE as u32;
 
 pub(super) async fn learning_frozen<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
@@ -169,18 +167,20 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
     if !CSTProcessingMemory::owns_cortical_identifier(&id) {
         return Err(Error::NotAMemoryArea);
     }
+    graph.refresh_learned_synapse_counts().await;
     let info = cortical_area_info(graph, &id).ok_or(Error::CorticalAreaNotFound)?;
     let page = request.page.unwrap_or(0);
     let page_size = request.page_size.unwrap_or(PAGE_SIZE).clamp(1, LARGEST_PAGE_SIZE);
     let skip = page.saturating_mul(page_size);
-    let held = graph
-        .query_memories(&id, skip, page_size)
+    let mut held = graph
+        .query_memories(&id)
         .await
         .ok()
         .flatten()
         .ok_or(Error::IntrospectionUnavailable)?;
     let report = held.area;
-    let (links_in, links_out) = links_of(graph, id).await.map_err(|_| Error::IntrospectionUnavailable)?;
+    // An area recalls or forms one memory per burst at the most, so two are only equal if they were read in different bursts
+    held.memories.sort_unstable_by_key(|(since_last_use, memory)| (*since_last_use, memory.birth_number));
     let mut upstream: Vec<u32> = graph
         .memory_inputs
         .keys()
@@ -205,40 +205,14 @@ pub(super) async fn memory_detail<FIQ: FeagiIndexQuantization>(
         upstream_cortical_area_indices: upstream,
         // Each memory is one pattern
         upstream_pattern_cache_size: u64::from(report.memories),
-        incoming_synapse_count: info.incoming_synapse_count + links_in,
-        outgoing_synapse_count: info.outgoing_synapse_count + links_out,
+        incoming_synapse_count: info.incoming_synapse_count,
+        outgoing_synapse_count: info.outgoing_synapse_count,
         total_memory_neuron_ids: u64::from(report.memories),
         page,
         page_size,
         memory_neuron_ids: Vec::new(),
-        has_more: skip.saturating_add(page_size) < report.memories,
-        memories: held.memories.iter().map(memory_item).collect(),
+        // By what was read, not by the count of the area, which can be of a later burst
+        has_more: (skip.saturating_add(page_size) as usize) < held.memories.len(),
+        memories: on_page(held.memories, page, page_size).map(|(_, memory)| memory_item(&memory)).collect(),
     })
-}
-
-/// Learned links into and out of an area
-async fn links_of<FIQ: FeagiIndexQuantization>(
-    graph: &mut GenomeDesigner<FIQ>,
-    id: CorticalIdentifier,
-) -> Result<(u64, u64), GenomeConnectomeEditError<FIQ>> {
-    let pairs: Vec<(CorticalIdentifier, CorticalIdentifier)> = graph
-        .get_learned_mappings()
-        .keys()
-        .filter(|pair| pair.source == id || pair.destination == id)
-        .map(|pair| (pair.source, pair.destination))
-        .collect();
-    let (mut links_in, mut links_out) = (0, 0);
-    for (source, destination) in pairs {
-        let links = graph
-            .query_learned_mapping(source, destination)
-            .await?
-            .map_or(0, |report| u64::from(report.links));
-        if destination == id {
-            links_in += links;
-        }
-        if source == id {
-            links_out += links;
-        }
-    }
-    Ok((links_in, links_out))
 }

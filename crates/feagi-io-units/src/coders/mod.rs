@@ -13,6 +13,7 @@ pub mod grid;
 pub mod midi;
 pub mod percentage;
 pub mod picture;
+pub mod picture_changes;
 pub mod pointer;
 pub mod pose;
 pub mod segmentation;
@@ -123,6 +124,10 @@ pub enum CoderError {
     TokenOutOfRange,
     /// A column of a spectrum has a phase step the layout does not have
     PhaseStepOutOfRange { phase_step: u32, steps: u32 },
+    /// A range of changes is empty, or a share of changed bytes is not a number or outside 0 to 1
+    BadChangeRange,
+    /// Rows of a picture are reversed or reach past its height
+    RowsOutsidePicture { start: u32, end: u32, height: u32 },
 }
 
 impl From<SinkFull> for CoderError {
@@ -158,6 +163,8 @@ impl fmt::Display for CoderError {
             Self::WrongGridLength { expected, got } => write!(f, "a grid has {got} values, its layout has {expected}"),
             Self::TokenOutOfRange => f.write_str("the token does not fit the depth"),
             Self::PhaseStepOutOfRange { phase_step, steps } => write!(f, "phase step {phase_step} is not one of the {steps} steps"),
+            Self::BadChangeRange => f.write_str("a range of changes is empty or a share is outside 0 to 1"),
+            Self::RowsOutsidePicture { start, end, height } => write!(f, "rows {start} to {end} are not inside a picture of height {height}"),
         }
     }
 }

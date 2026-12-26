@@ -172,7 +172,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
     pub fn force(&mut self, area: AreaIndex<FIQ>, signals: &[NeuronSignal<FIQ>]) {
         self.forced_areas.push(BurstInputArea {
             area,
-            number_signals: signals.len() as u64,
+            number_signals: u32::try_from(signals.len()).expect("the signals of one burst are counted in 32 bits"),
             is_held_for_a_burst: false,
             is_forced: true,
         });
@@ -243,7 +243,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
             }
             input.areas.push(BurstInputArea {
                 area: stimulus.area,
-                number_signals: (input.signals.len() - before) as u64,
+                number_signals: u32::try_from(input.signals.len() - before).expect("the signals of one burst are counted in 32 bits"),
                 // The stimulus would be given twice
                 is_held_for_a_burst: false,
                 is_forced: false,
@@ -258,7 +258,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
             written.note(sensor.echo_ms);
             input.areas.push(BurstInputArea {
                 area: sensor.area,
-                number_signals: sensor.signals.len() as u64,
+                number_signals: u32::try_from(sensor.signals.len()).expect("the signals of one burst are counted in 32 bits"),
                 is_held_for_a_burst: sensor.is_held_for_a_burst,
                 is_forced: false,
             });

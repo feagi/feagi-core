@@ -14,7 +14,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
 use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
 use core::ops::Range;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 /// Where a plastic axon bundle has its settings and its synapses among those of the plastic model
 struct PlasticBundlePlace<FIQ: FeagiIndexQuantization> {
@@ -108,7 +108,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditReset
                 (number_synapses, weight)
             }
             WeightsTarget::LearnedMapping { source, destination } => {
-                data.learned_mappings.find_mut(source, destination).ok_or(missing)?.reset_weights()
+                let (links, weight) = data.learned_mappings.find_mut(source, destination).ok_or(missing)?.reset_weights();
+                (links, weight.quant_to_f32())
             }
         };
         Ok(ConnectomeEditResultantResetWeights { synapses, weight })

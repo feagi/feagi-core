@@ -1,6 +1,10 @@
 //! Bodies as the old interface took them, sent to the real designer brain server
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -12,15 +16,9 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
 type FIQ = FeagiIndexQuantizationLegacy;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
@@ -59,8 +57,10 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr, String) {
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     (brain, address, region)
@@ -81,36 +81,11 @@ fn bodies_in_the_old_forms_are_taken() {
         let (status, body) = call(address, "POST", path, Some(&json!({})));
         assert_eq!(status, 200, "{path}: {body}");
     }
-    assert_eq!(
-        call(address, "POST", "/v1/connectome/neurons/batch", Some(&json!([{"a": 1}]))),
-        (200, json!({"processed": 0}))
-    );
-    assert_eq!(
-        call(address, "POST", "/v1/cortical_mapping/batch_update", Some(&json!([{"a": "b"}]))),
-        (200, json!({"message": "Batch update not yet implemented", "updated_count": 0}))
-    );
-    assert_eq!(
-        call(address, "POST", "/v1/genome/append-file", Some(&Value::String("not a form".to_string()))),
-        done("Not yet implemented")
-    );
-    let (status, body) = call(address, "POST", "/v1/training/reward/intensity", Some(&json!({"intensity": 1})));
-    assert_eq!(
-        (status, &body["message"]),
-        (
-            400,
-            &json!("Reward strength is each Reward modulator's magnitude_percent; update the modulator")
-        )
-    );
-
-    // A bare value, and the object
-    assert_eq!(
-        call(address, "PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(&json!(4))),
-        done("Plasticity queue depth set to 4")
-    );
-    assert_eq!(
-        call(address, "PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(&json!({"depth": 5}))),
-        done("Plasticity queue depth set to 5")
-    );
+    // A bare value and the object are both read, and answered as not implemented
+    for body in [json!(4), json!({"depth": 5})] {
+        let (status, reply) = call(address, "PUT", "/v1/neuroplasticity/plasticity_queue_depth", Some(&body));
+        assert_eq!(status, 501, "{reply}");
+    }
     let (status, all) = call(address, "GET", "/v1/cortical_area/cortical_area_id_list", None);
     assert_eq!(status, 200, "{all}");
     let (status, properties) = call(

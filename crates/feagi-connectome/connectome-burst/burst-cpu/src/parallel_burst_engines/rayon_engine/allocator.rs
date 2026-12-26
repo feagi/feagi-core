@@ -1,12 +1,13 @@
 use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
 use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
 use burst_basis::connectome_editing::{
-    ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCheckRemovals, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditResultantCheckRemovals, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
-    ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
+    ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
+    ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapseCounts, ConnectomeEditResultantQueryLearnedSynapseCounts, LearnedSynapseCounts, LEARNED_SYNAPSES_REPLY_CAPACITY, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
@@ -25,7 +26,6 @@ use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, En
 use core::ops::Range;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::parallel_burst_engines::rayon_engine::leak_regulation;
 use feagi_basis::quantization::quantizable::{DecimalQuantizationLevel, QuantizedDecimalTrait};
 
 pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
@@ -93,8 +93,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 #[cfg(feature = "allow-reshape-edits")]
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// The axon bundle slot the next axon bundle takes, if one is free
+    #[cfg(test)]
     pub(super) fn next_free_axon_bundle(&self) -> Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> {
         self.axon_bundle_indexes_free.last().copied()
+    }
+
+    /// How many axon bundles the next ones can take the slot of
+    pub(super) fn number_free_axon_bundles(&self) -> usize {
+        self.axon_bundle_indexes_free.len()
     }
 
     pub(super) fn take_free_axon_bundle(&mut self) -> Option<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>> {
@@ -124,8 +130,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 
     /// The same for its data in a synapse model
-    pub(super) fn has_free_model_bundle_slot(&self, definition: SMV2VDefinition) -> bool {
-        self.axon_bundle_model_free_slots.iter().any(|(known, free)| *known == definition && !free.is_empty())
+    pub(super) fn number_free_model_bundle_slots(&self, definition: SMV2VDefinition) -> usize {
+        self.axon_bundle_model_free_slots.iter().find(|(known, _)| *known == definition).map_or(0, |(_, free)| free.len())
     }
 
     /// Frees the slot of an area, and its slot among the cortical level data of its neuron model
@@ -265,22 +271,26 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQuery
     }
 }
 
-/// Answers if removing an area would be refused. Changes nothing
-impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheckRemovals<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+/// Answers the synapse counts of a range of the learned mappings. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQueryLearnedSynapseCounts, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
     async fn handle_edit(
         &mut self,
-        edit: ConnectomeEditCheckRemovals<FIQ>,
+        edit: ConnectomeEditQueryLearnedSynapseCounts,
         data: &mut RayonConnectome<FIQ>,
-    ) -> Result<<ConnectomeEditCheckRemovals<FIQ> as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
-        #[cfg(feature = "allow-reshape-edits")]
-        let refusal = self.removal_refusal(&edit.area, data);
-        // Areas can only be added by reshaping, so without it there are none
-        #[cfg(not(feature = "allow-reshape-edits"))]
-        let refusal = {
-            let _ = (&edit, &data);
-            Some(burst_basis::connectome_editing::CorticalAreaRemovalRefusal::AreaMissing)
-        };
-        Ok(ConnectomeEditResultantCheckRemovals(refusal))
+    ) -> Result<<ConnectomeEditQueryLearnedSynapseCounts as ConnectomeEditStep<FIQ>>::Resultant, ConnectomeEditError<FIQ>> {
+        let core::ops::Range { start, end } = edit.mappings;
+        let asked = end.saturating_sub(start);
+        if asked as usize > LEARNED_SYNAPSES_REPLY_CAPACITY {
+            return Err(ConnectomeEditError::LearnedMappingRangeTooLong(asked));
+        }
+        let in_range = data.learned_mappings.mappings.iter().take(end as usize).skip(start as usize);
+        let counts = in_range.map(|mapping| {
+            let report = mapping.report();
+            // Neither is over what the type holds: a mapping's limit is held to it when the mapping is made
+            let quant = |synapses: u32| FIQ::SynapseIndexCountQuant::quant_from_usize_unchecked(synapses as usize);
+            LearnedSynapseCounts { source: mapping.source, destination: mapping.destination, count: quant(report.links), limit: quant(report.most_links) }
+        });
+        Ok(ConnectomeEditResultantQueryLearnedSynapseCounts(counts.collect()))
     }
 }
 
@@ -341,15 +351,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCorti
             NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float64(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
-            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => {
-                // Checked first, so nothing changes if the leak settings of the area refuse the new leak coefficient
-                let new_leak = p.cortical_properties.leak_coefficient.quant_to_f32();
-                data.leak_regulation.check_new_leak(edit.engine_cortical_index.quant_to_usize(), new_leak).map_err(|_| {
-                    ConnectomeEditError::GeneralEngineFailure("The leak coefficient does not fit the leak settings of the area", false)
-                })?;
-                self.set_cortical_properties(&edit.engine_cortical_index, p, data)
-                    .map(|()| leak_regulation::after_property_edit(data, &self.cortical_areas))
-            }
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(p)) => self.set_cortical_properties(&edit.engine_cortical_index, p, data),
             NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(p)) => {
                 let temporal_depth = p.cortical_properties.temporal_depth;
@@ -421,7 +423,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             }
         }
 
-        element.scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
+        element.scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &new.cortical_properties, &element.internal);
         element.cortical_level_psp = new.universal_properties.cortical_level_psp;
         element.properties = new.cortical_properties;
         element.variance = new.cortical_variance;
@@ -450,14 +452,15 @@ mod reshaping {
         with_neurogenesis, RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
     use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
-    use connectome_basis::leak_regulation::LeakRegulationIndex;
     use connectome_basis::modulation::ModulatorListIndex;
     use burst_basis::connectome_reshaping::{
-        ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaAdd,
-        ConnectomeReshapeStepHandler, ConnectomeReshapeStepLeakRegulationSet, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
+        ConnectomeReshapeError, ConnectomeReshapeResultantClear, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepClear,
+        ConnectomeReshapeStepCorticalAreaAdd,
+        ConnectomeReshapeStepHandler, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
     };
     use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
     use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+    use connectome_basis::neuron_models::model_basis::NeuronModel;
     use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
         EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
     };
@@ -470,6 +473,20 @@ mod reshaping {
     use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
     impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {}
+
+    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepClear, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
+        async fn handle_reshape(
+            &mut self,
+            _step: ConnectomeReshapeStepClear,
+            data: &mut RayonConnectome<FIQ>,
+        ) -> Result<ConnectomeReshapeResultantClear, ConnectomeReshapeError<FIQ>> {
+            let structure = data.phase_3_visualization.change_counter();
+            *data = Default::default();
+            data.phase_3_visualization.follow(structure);
+            *self = Self::with_most_bytes(self.most_bytes());
+            Ok(ConnectomeReshapeResultantClear)
+        }
+    }
 
     //region Add Cortical Area
     /// Add Cortical Area
@@ -522,7 +539,6 @@ mod reshaping {
                 model_cortical_quant_start: model.cortical_index,
                 neuron_model_quant_identifier: kind,
                 cortical_flags,
-                leak_regulation: LeakRegulationIndex::NONE,
                 modulation: ModulatorListIndex::NONE,
                 delayed_inputs: None,
                 first_group,
@@ -562,6 +578,10 @@ mod reshaping {
                     self.cortical_areas.push(Some(details));
                 }
             }
+            data.phase_1_cortical_dynamics
+                .cortical_indexes_dynamics
+                .push(new_cortical_index)
+                .map_err(|_| ConnectomeReshapeError::ExceedsIndexQuantization)?;
 
             if let NMKind::FeagiLegacyMemory(memory) = kind {
                 let add = match memory {
@@ -708,6 +728,8 @@ mod reshaping {
                 if !self.has_free_model_area_slot(kind) {
                     needed = needed.bytes(core::mem::size_of::<RayonDataCorticalModelElement<NM>>());
                 }
+                // Its place in the list of the areas that run their cortical level dynamics
+                needed = needed.bytes(core::mem::size_of::<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>());
                 needed.check::<FIQ>(self.most_bytes())?;
             }
             let cortical_variance = method.get_model_cortical_variance().clone();
@@ -743,11 +765,12 @@ mod reshaping {
             // Cortical level data
             let spike_train_bursts = NM::spike_train_bursts(method.get_model_cortical_properties());
             let (properties, internal) = method.into_model_cortical_data();
-            let scratch = NM::settled_cortical_scratch::<FIQ>(&layout, &properties, &internal);
+            let scratch = NM::generate_cortical_scratch::<FIQ>(&layout, &properties, &internal);
             let element = RayonDataCorticalModelElement {
                 properties,
                 internal,
                 scratch,
+                engine_state: Default::default(),
                 variance: cortical_variance,
                 cortical_level_psp: universal_properties.cortical_level_psp,
             };
@@ -827,17 +850,6 @@ mod reshaping {
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<<ConnectomeReshapeStepModulationReplace<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
             crate::parallel_burst_engines::rayon_engine::modulation::replace(&self.cortical_areas, &self.axon_bundles, step, data)
-        }
-    }
-
-    /// Set the leak of an area. The settings, their checks and their changes are in `leak_regulation`
-    impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepLeakRegulationSet<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
-        async fn handle_reshape(
-            &mut self,
-            step: ConnectomeReshapeStepLeakRegulationSet<FIQ>,
-            data: &mut RayonConnectome<FIQ>,
-        ) -> Result<<ConnectomeReshapeStepLeakRegulationSet<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-            crate::parallel_burst_engines::rayon_engine::leak_regulation::set(&self.cortical_areas, step, data)
         }
     }
 

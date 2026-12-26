@@ -8,6 +8,9 @@ mod memory_quantization_tests;
 mod memory_edits;
 mod memory_inspection;
 mod learning_edits;
+mod area_reset;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod area_reset_tests;
 mod learned_links;
 mod learned_pieces;
 #[cfg(feature = "allow-reshape-edits")]
@@ -17,7 +20,6 @@ mod learned_mapping_edits;
 #[cfg(feature = "allow-reshape-edits")]
 mod memory_allocator;
 mod modulation;
-mod leak_regulation;
 #[cfg(feature = "allow-reshape-edits")]
 mod mapping_allocator;
 #[cfg(feature = "allow-reshape-edits")]
@@ -61,6 +63,10 @@ mod learning_edits_tests;
 mod memory_inspection_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod firing_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod leak_equality_tests;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod leak_regulation_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod area_resize_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
@@ -162,7 +168,6 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
         self.rayon_data.burst_phase_5b_learned_links(&current_burst);
         self.rayon_data.burst_phase_5c_learned_links(&current_burst);
         self.rayon_data.burst_phase_5d_learned_links();
-        self.rayon_data.burst_phase_leak_count();
         self.rayon_data.burst_phase_6_synapse_consolidation();
         self.rayon_data.burst_phase_modulators();
 

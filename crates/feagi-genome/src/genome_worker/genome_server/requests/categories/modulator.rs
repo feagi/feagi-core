@@ -79,11 +79,11 @@ pub enum WriteModulatorError {
     LearningIntoRewardDriver,
     #[error("The connectome can't hold more modulators")]
     TooManyModulators,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome refused the change. Everything is as it was")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -101,11 +101,11 @@ pub enum DeleteModulatorError {
     ModulatorInUse { users: u32, first_user: ModulatorUserInfo },
     #[error("Something connected to the brain uses the area the modulator made")]
     AreaUsedByAgent,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome refused the change. Everything is as it was")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -118,7 +118,7 @@ impl FeagiMessageError for DeleteModulatorError {
 pub enum ReadModulatorFeagiRequestMessageError {
     #[error("No modulator has that name")]
     ModulatorNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -131,7 +131,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 pub enum ReadModulatorUsageFeagiRequestMessageError {
     #[error("No modulator has that name")]
     ModulatorNotFound,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -148,7 +148,7 @@ pub enum EditModulatorRenameFeagiRequestMessageError {
     ModulatorNameTaken,
     #[error("The new name is blank")]
     BlankName,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 

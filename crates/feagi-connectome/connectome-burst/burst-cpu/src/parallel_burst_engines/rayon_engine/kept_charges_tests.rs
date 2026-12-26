@@ -3,10 +3,10 @@
 use super::combined_tests::{add_memory, add_twin, connect, edit, fired};
 use super::plastic_synapses_tests::{add_area, add_area_with, area_neurogenesis_with, fire, new_engine, run_burst, Area, Engine, Fiq};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepLeakRegulationSet, ResizeMemories,
+    ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize,
 };
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
-use connectome_basis::leak_regulation::LeakRegulationSettings;
+use super::leak_regulation_tests::leak_edit;
 use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 
@@ -75,11 +75,8 @@ fn what_was_left_of_earlier_input_is_in_the_charge() {
         let mut engine = new_engine();
         let output = add_output(&mut engine, 1, 1.0, true, leak);
         if let Some(constant_leak) = constant_leak {
-            let settings = Some(LeakRegulationSettings {
-                constant_leak,
-                homeostat: None,
-            });
-            edit(&mut engine, ConnectomeReshapeStepLeakRegulationSet { area: output, settings }.into());
+            let step = leak_edit(&engine.rayon_data, output, constant_leak, None);
+            edit(&mut engine, step.into());
         }
         input(&mut engine, output, 0, 0.8);
         assert_eq!(burst(&mut engine, output), []);
@@ -155,15 +152,11 @@ fn areas_may_move_and_change_their_size() {
     assert_eq!(charges(&engine, removed), Err(NeuronIoError::UnknownArea));
     for neurons in [5, 1] {
         let step = ConnectomeReshapeStepCorticalAreaResize {
-            areas: vec![(
-                resized,
-                area_neurogenesis_with(neurons, 1.0, |properties| {
-                    properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
-                    properties.is_accumulating_charge = false;
-                }),
-            )],
-            mappings: vec![],
-            memories: ResizeMemories::Refuse,
+            area: resized,
+            cortical_area_neurogenesis: area_neurogenesis_with(neurons, 1.0, |properties| {
+                properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
+                properties.is_accumulating_charge = false;
+            }),
         };
         edit(&mut engine, step.into());
         assert_eq!(

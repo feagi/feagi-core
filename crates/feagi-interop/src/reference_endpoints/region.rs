@@ -91,7 +91,7 @@ define_request_message_category! {
                 parent_region_id: Option<String>, "ID of the parent region, None for the root region",
             },
             error: {
-                RegionNotFound: "No brain region has that ID",
+                RegionNotFound: "This circuit doesn't exist. Choose another one. The brain is unchanged",
             },
         },
     },
@@ -139,9 +139,9 @@ define_request_message_category! {
                 circuit_size: [i32; 3], "Size of the cloned circuit",
             },
             error: {
-                RegionNotFound: "No brain region has that ID",
-                RootRegionNotCloneable: "The root region cannot be cloned",
-                AmalgamationAlreadyPending: "An amalgamation is already pending; cancel it first",
+                RegionNotFound: "This circuit doesn't exist. Choose another one. The brain is unchanged",
+                RootRegionNotCloneable: "The whole brain can't be copied as a circuit. Choose a circuit inside it. The brain is unchanged",
+                AmalgamationAlreadyPending: "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged",
             },
         },
     },

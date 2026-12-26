@@ -3,7 +3,7 @@ use crate::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, 
 use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
-    SMV2VPlasticDataAxonBundleScratch, SMV2VPlasticDefinition, SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum,
+    SMV2VPlasticDefinition, SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum,
     SMV2VPlasticSynapseInternalGeneration,
 };
 use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
@@ -22,7 +22,7 @@ impl SynapseV2VModelDefinition for SMV2VPlasticFloat32Definition {
 
     type AxonBundleDataProperties = SMV2VPlasticDataAxonBundleProperties;
     type AxonBundleDataInternal = SMV2VPlasticDataAxonBundleInternal;
-    type AxonBundleDataScratch = SMV2VPlasticDataAxonBundleScratch<Self>;
+    type AxonBundleDataScratch = ();
     type AxonBundleDataVariance = ();
     type SynapseDataInternal = SynapseLearning<f32>;
     type SynapseDataScratch = ();

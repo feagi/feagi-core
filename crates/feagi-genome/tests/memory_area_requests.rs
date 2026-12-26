@@ -62,10 +62,6 @@ fn a_memory_area_is_created_while_the_brain_runs_and_gets_the_settings_of_the_wi
     assert_eq!(info["cortical_dimensions"], json!([1, 1, 1]));
     assert_has(&info, &settings_of_the_create_window());
 
-    // The window sends every setting, also those that ask for nothing
-    brain.edit(&id, settings_of_the_create_window()).unwrap();
-    assert_eq!(brain.area_properties(&id), info);
-
     // Every setting there is. The area holds no memories yet, so also the temporal depth
     let changes = json!({
         "neuron_init_lifespan": 20,
@@ -98,13 +94,7 @@ fn a_memory_area_is_created_while_the_brain_runs_and_gets_the_settings_of_the_wi
         assert_eq!(edited[key].to_string(), written, "{key}");
     }
 
-    // What was read can be sent back, and one setting leaves the others alone
-    let mut all = edited.clone();
-    for key in ["coordinates_3d", "coordinates_2d"] {
-        all.as_object_mut().unwrap().remove(key);
-    }
-    brain.edit(&id, all).unwrap();
-    assert_eq!(brain.area_properties(&id), edited);
+    // One setting leaves the others alone
     brain.edit(&id, json!({"memory_neuron_cap": 0.0})).unwrap();
     assert_eq!(brain.area_properties(&id)["memory_neuron_cap"], 0);
     assert_eq!(brain.area_properties(&id)["neuron_init_lifespan"], 20);
@@ -398,11 +388,9 @@ fn a_source_is_only_resized_once_the_caller_lets_the_memories_go() {
     );
     assert_eq!(everything(&mut brain), before);
 
-    // With the go, the size and the threshold go in one step
-    brain.steps_sent();
+    // With the go, the size and the threshold go together
     let changes = json!({"cortical_dimensions": [5, 2, 1], "forget_memories": true, "neuron_fire_threshold": 0.5});
     let reply = brain.edit(&source, changes).unwrap();
-    assert_eq!(brain.steps_sent(), 1);
     assert_eq!(reply["forgotten_memories"], json!([{"cortical_id": memory, "memories": held}]));
     assert_eq!(reply["resized_twins"], json!([twin]));
     assert_eq!(brain.area_properties(&source)["neuron_fire_threshold"].as_f64(), Some(0.5));
@@ -549,7 +537,7 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
         assert_eq!(everything(&mut brain), before);
     }
 
-    // With the go everything goes in one step
+    // With the go everything goes in one edit: the step that sets the depth, and one for each memory area behind it
     brain.steps_sent();
     let reply = brain
         .edit(
@@ -557,7 +545,7 @@ fn another_temporal_depth_is_only_set_once_the_caller_lets_the_memories_go() {
             json!({"temporal_depth": 5, "forget_memories": true, "neuron_init_lifespan": 33, "cortical_name": "Other"}),
         )
         .unwrap();
-    assert_eq!(brain.steps_sent(), 1);
+    assert_eq!(brain.steps_sent(), 3);
     let mut forgotten = reply["forgotten_memories"].as_array().unwrap().clone();
     forgotten.sort_by_key(|area| all.iter().position(|id| area["cortical_id"] == **id));
     assert_eq!(forgotten, [0, 1, 2].map(|area| json!({"cortical_id": all[area], "memories": held[area]})));

@@ -23,7 +23,9 @@ impl ZenohConfigurationBuilder {
         self.building_config.ws_client_target = Some(socket)
     }
 
-    #[cfg(feature = "std")] // TODO also feature for shm
+    /// On by default. Large payloads then go through shared memory to a node of the same computer that allows it
+    /// too, and over the network to every other one
+    #[cfg(feature = "shared_memory")]
     pub fn set_shared_memory(&mut self, allow_shm: bool) {
         self.building_config.enable_memory_sharing = allow_shm;
     }
@@ -44,19 +46,29 @@ impl Default for ZenohConfigurationBuilder {
     }
 }
 
-/// A unified Zenoh configuration struct. Starts with nothing enabled. Use the functions to
-/// enable systems one by one. Note that rust crate level features can disable certain
-/// functionality of zenoh and thus would be disabled here.
-#[derive(Default, Clone, Debug)]
+/// A unified Zenoh configuration struct. Starts with no way of connecting enabled. Use the functions to
+/// enable them one by one. Shared memory is the one thing that starts on, where it is built in. Note that
+/// rust crate level features can disable certain functionality of zenoh and thus would be disabled here.
+#[derive(Clone, Debug)]
 pub struct ZenohConfiguration {
     /// TODO We are exposing the internal data structs for the future case where if we serialize
     /// a config that is calling for features that arent enabled, we can return a descript
     /// error later
     ws_server_bind: Option<SocketAddr>,
     ws_client_target: Option<SocketAddr>,
+    #[cfg(feature = "shared_memory")]
     enable_memory_sharing: bool,
+}
 
-
+impl Default for ZenohConfiguration {
+    fn default() -> Self {
+        Self {
+            ws_server_bind: None,
+            ws_client_target: None,
+            #[cfg(feature = "shared_memory")]
+            enable_memory_sharing: true,
+        }
+    }
 }
 
 impl ZenohConfiguration {
@@ -68,6 +80,12 @@ impl ZenohConfiguration {
     /// The socket of the websocket server to connect to, if enabled
     pub fn ws_client_target(&self) -> Option<SocketAddr> {
         self.ws_client_target
+    }
+
+    /// Whether large payloads may go through shared memory
+    #[cfg(feature = "shared_memory")]
+    pub fn shared_memory(&self) -> bool {
+        self.enable_memory_sharing
     }
 }
 

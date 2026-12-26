@@ -1,11 +1,33 @@
-//! What the brain server reads and writes as the old interface did, so that its programs go on working. Nothing else
-//! depends on it: the REST server reads and answers as the messages say if it is not given [`OldFormats`]
+//! What the brain server reads and writes as the old interface did, so that its programs go on working: how the REST server reads and
+//! answers, as [`OldFormats`] says, the two old edit calls of cortical areas, which the brain server worker turns into the genome's
+//! edit, and the old names of connectivity rules, which it turns into the current ones, also in a change that is to be repeated. Nothing
+//! else depends on it
 
+mod area_edits;
+mod area_words;
 mod body_and_query;
+mod changes;
+mod connection_info;
+mod form;
+mod genome_file;
+mod genome_upload;
+mod old_genomes;
+mod in_properties;
+mod old_leak;
+mod old_rule_names;
+mod own_calls;
 mod refusals;
 pub mod registration;
+mod repeated_changes;
 mod replies;
 mod requests;
+
+pub use area_edits::OldAreaEditRequestCategory;
+pub(crate) use own_calls::{create_old_calls, old_call_configurables, OldCallRequesters, OldCallsWork};
+#[cfg(test)]
+pub(crate) use own_calls::create_old_calls_to;
+#[cfg(test)]
+pub use area_edits::{EditCorticalAreaFeagiRequestMessage as OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
 
 use super::request_agents::RegisteredAgentsRequestCategory;
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
@@ -26,6 +48,8 @@ impl OldFormats {
     }
 }
 
+pub(crate) use genome_upload::OldUploads;
+
 /// How the old interface read and wrote the calls of a category. As it is, a category takes requests in the old
 /// way, and writes replies as its messages say
 pub trait OldCalls: FeagiRequestCategory {
@@ -45,6 +69,10 @@ pub trait OldCalls: FeagiRequestCategory {
     fn write(response: Self::ResponseEnum) -> RestReply<Self::ResponseEnum> {
         RestReply::AsMessage(response)
     }
+
+    fn body_limit(_call: &Self::PathMatch) -> Option<(usize, &'static str)> {
+        None
+    }
 }
 
 impl<Category: OldCalls> RestForm<Category> for OldFormats {
@@ -54,6 +82,10 @@ impl<Category: OldCalls> RestForm<Category> for OldFormats {
 
     fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum> {
         <Category as OldCalls>::write(response)
+    }
+
+    fn body_limit(call: &Category::PathMatch) -> Option<(usize, &'static str)> {
+        <Category as OldCalls>::body_limit(call)
     }
 }
 

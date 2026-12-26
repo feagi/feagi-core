@@ -39,7 +39,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         }
         learned.remove(place);
         // No check of the memory limit: a removal leaves fewer slots, and learned links may have grown past the limit since
-        let plan = self.plan_input_slots_with(destination, None, &learned, data)?;
+        let plan = self.plan_input_slots_with(destination, &learned, data)?;
         self.lay_out_input_slots(destination, plan, data)
     }
 
@@ -50,7 +50,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         learned: Vec<SynapticDelay>,
         data: &mut RayonConnectome<FIQ>,
     ) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        let plan = self.plan_input_slots_with(destination, None, &learned, data)?;
+        let plan = self.plan_input_slots_with(destination, &learned, data)?;
         Self::add_layout_bytes(data.estimate_held(), destination, &plan, data).check::<FIQ>(self.most_bytes())?;
         self.lay_out_input_slots(destination, plan, data)
     }
@@ -62,20 +62,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         plan: &InputSlotsPlan,
         data: &RayonConnectome<FIQ>,
     ) -> Estimate {
-        let old_ring = data.delayed_inputs.ring_length_of(
-            data.table_cortical
-                .cortical_lookups
-                .get(*destination)
-                .and_then(|area| area.delayed_inputs),
+        let rings_now = data.table_cortical.cortical_lookups.get(*destination).and_then(|area| area.delayed_inputs);
+        let rings = bytes_of_new_rings(
+            plan.level,
+            plan.inputs_per_neuron.len(),
+            plan.slots.len(),
+            plan.longest_delay,
+            data.delayed_inputs.ring_length_of(rings_now),
         );
+        // The new rings take the place of those the area has
         needed
             .items(plan.additional_slots, bytes_per_input_slot(plan.level))
-            .bytes(bytes_of_new_rings(
-                plan.level,
-                plan.inputs_per_neuron.len(),
-                plan.slots.len(),
-                plan.longest_delay,
-                old_ring,
-            ))
+            .bytes(rings.saturating_sub(data.delayed_inputs.bytes_of_area(rings_now)))
     }
 }

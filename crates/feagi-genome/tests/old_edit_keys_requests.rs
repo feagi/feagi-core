@@ -1,11 +1,10 @@
 #![cfg(feature = "std")]
-//! The keys of the old interface that `PUT cortical_area` takes: other spellings, the constant and the self regulating leak, and the
-//! hold of a sensor's last frame
+//! The keys of `PUT cortical_area` for the constant leak, the leak that adjusts itself, and the hold of a sensor's last frame
 
 mod common;
 
-use common::real_brain::{base_64, genome, unit_message, RealBrain};
-use serde_json::{json, Value};
+use common::real_brain::{RealBrain, base_64, genome, unit_message};
+use serde_json::{Value, json};
 
 fn brain() -> (RealBrain, String) {
     let (genome, layout) = genome(2, 1, |below| 1 % below);
@@ -13,69 +12,27 @@ fn brain() -> (RealBrain, String) {
 }
 
 #[test]
-fn old_spellings_change_what_their_keys_do() {
-    let (mut brain, area) = brain();
-    let spellings: [(&str, Value, &str, Value); 16] = [
-        ("name", json!("Renamed"), "cortical_name", json!("Renamed")),
-        ("position", json!({"x": 1, "y": 2, "z": 3}), "coordinates_3d", json!([1, 2, 3])),
-        ("coordinates", json!([4, 5, 6]), "coordinates_3d", json!([4, 5, 6])),
-        ("coordinate_2d", json!({"x": 7, "y": 8}), "coordinates_2d", json!([7, 8])),
-        ("firing_threshold", json!(3.0), "neuron_fire_threshold", json!(3.0)),
-        ("firing_threshold_limit", json!(9.0), "neuron_firing_threshold_limit", json!(9.0)),
-        (
-            "firing_threshold_increment",
-            json!(0.5),
-            "neuron_fire_threshold_increment",
-            json!([0.5, 0.5, 0.5]),
-        ),
-        (
-            "firing_threshold_increment_y",
-            json!(1.0),
-            "neuron_fire_threshold_increment",
-            json!([0.5, 1.0, 0.5]),
-        ),
-        ("refrac", json!(2), "neuron_refractory_period", json!(2)),
-        ("leak", json!(0.25), "neuron_leak_coefficient", json!(0.25)),
-        ("snooze_length", json!(4), "neuron_snooze_period", json!(4)),
-        ("consecutive_fire_cnt_max", json!(6), "neuron_consecutive_fire_count", json!(6)),
-        ("excitability", json!(0.5), "neuron_excitability", json!(0.5)),
-        ("postsynaptic_current", json!(2.0), "neuron_post_synaptic_potential", json!(2.0)),
-        ("postsynaptic_current_max", json!(4.0), "neuron_post_synaptic_potential_max", json!(4.0)),
-        ("mp_charge_accumulation", json!(true), "neuron_mp_charge_accumulation", json!(true)),
-    ];
-    for (key, value, read_as, expected) in spellings {
-        brain
-            .edit(&area, json!({key: value, "requester_agent_id": "somebody"}))
-            .unwrap_or_else(|error| panic!("{key}: {error}"));
-        assert_eq!(brain.area_properties(&area)[read_as], expected, "{key}");
-    }
-    brain.stop();
-}
-
-#[test]
 fn leaks_are_set_and_cleared() {
     let (mut brain, area) = brain();
     // Its reply comes once the engine has taken everything from loading the genome
     brain.edit(&area, json!({"neuron_fire_threshold": 2.0})).unwrap();
+    // The leak goes to the engine with the other properties of the area
     let steps = |brain: &mut RealBrain, body: Value| {
-        brain.steps_sent();
+        brain.property_edits_sent();
         brain.edit(&area, body.clone()).unwrap_or_else(|error| panic!("{body}: {error}"));
-        brain.steps_sent()
+        brain.property_edits_sent()
     };
     assert_eq!(steps(&mut brain, json!({"neuron_constant_leak": 40.0})), 1);
     assert_eq!(steps(&mut brain, json!({"neuron_constant_leak": 40.0})), 0);
-    assert_eq!(steps(&mut brain, json!({"rate_modulated_leak": {"enabled": true, "gain": 0.3}})), 1);
-    assert_eq!(steps(&mut brain, json!({"rate_modulated_leak": {"gain": 0.3}})), 0);
-    assert_eq!(steps(&mut brain, json!({"rate_modulated_leak": null, "neuron_constant_leak": 0.0})), 1);
+    assert_eq!(steps(&mut brain, json!({"neuron_leak_homeostat": homeostat()})), 1);
+    assert_eq!(steps(&mut brain, json!({"neuron_leak_homeostat": {"gain": 0.25}})), 0);
+    assert_eq!(steps(&mut brain, json!({"neuron_leak_homeostat": null, "neuron_constant_leak": 0.0})), 1);
     for (body, refusal) in [
         (json!({"neuron_constant_leak": -0.5}), json!("InvalidInput")),
+        // The old name is no name of the genome
         (
-            json!({"rate_modulated_leak": {"enabled": true, "update_rule": "other"}}),
-            json!("InvalidInput"),
-        ),
-        (
-            json!({"rate_modulated_leak": {"enabled": true, "arm_epoch": 2}}),
-            json!({"FieldsNotSupported": "rate_modulated_leak.arm_epoch"}),
+            json!({"rate_modulated_leak": {"enabled": true}}),
+            json!({"FieldsNotSupported": "rate_modulated_leak"}),
         ),
         (
             json!({"sensory_hold_last_frame": true}),
@@ -85,6 +42,80 @@ fn leaks_are_set_and_cleared() {
     ] {
         assert_eq!(brain.edit(&area, body.clone()).unwrap_err(), refusal, "{body}");
     }
+    brain.stop();
+}
+
+/// Every setting, each a number that 32 bits hold exactly
+fn homeostat() -> Value {
+    json!({
+        "rule": "Proportional", "target": "Coefficient", "set_point": "Area", "silent_neurons": "OneSided",
+        "target_firing_per_burst": 0.125, "rate_ema_tau_bursts": 50.0, "gain": 0.25, "min": 0.0625, "max": 0.5,
+        "update_every_n_bursts": 1, "arm_bursts": 500, "arm_tau_bursts": null, "min_target_firing_per_burst": 0.0078125,
+        "leak_levels": 2, "counter_timeout_bursts": 1,
+    })
+}
+
+#[test]
+fn the_leak_that_adjusts_itself_is_read_back_and_only_what_is_given_changes() {
+    let (mut brain, area) = brain();
+    let read = |brain: &mut RealBrain| brain.area_properties(&area).get("neuron_leak_homeostat").cloned();
+    assert_eq!(read(&mut brain), None);
+
+    // Without one, every setting has to be given
+    for missing in ["rule", "gain", "min", "leak_levels"] {
+        let mut settings = homeostat();
+        settings.as_object_mut().unwrap().remove(missing);
+        assert_eq!(
+            brain.edit(&area, json!({"neuron_leak_homeostat": settings})).unwrap_err(),
+            json!("InvalidInput"),
+            "{missing}"
+        );
+    }
+    assert_eq!(read(&mut brain), None);
+
+    let mut expected = homeostat();
+    brain
+        .edit(&area, json!({"neuron_leak_homeostat": expected, "neuron_constant_leak": 1.5}))
+        .unwrap();
+    assert_eq!(read(&mut brain), Some(expected.clone()));
+    assert_eq!(brain.area_properties(&area)["neuron_constant_leak"], 1.5);
+
+    // As programs write whole numbers that they have read
+    brain
+        .edit(
+            &area,
+            json!({"neuron_leak_homeostat": {"gain": 0.75, "arm_tau_bursts": 8.0, "arm_bursts": 20.0}}),
+        )
+        .unwrap();
+    (expected["gain"], expected["arm_tau_bursts"], expected["arm_bursts"]) = (json!(0.75), json!(8.0), json!(20));
+    assert_eq!(read(&mut brain), Some(expected.clone()));
+    brain.edit(&area, json!({"neuron_leak_homeostat": {"arm_tau_bursts": null}})).unwrap();
+    expected["arm_tau_bursts"] = json!(null);
+    assert_eq!(read(&mut brain), Some(expected.clone()));
+
+    // The bounds of another target are of another unit
+    for refused in [
+        json!({"target": "Current"}),
+        json!({"target": "Current", "max": 3.0}),
+        json!({"max": 0.03125}),
+        json!({"gain": -1.0}),
+    ] {
+        assert_eq!(
+            brain.edit(&area, json!({"neuron_leak_homeostat": refused})).unwrap_err(),
+            json!("InvalidInput"),
+            "{refused}"
+        );
+        assert_eq!(read(&mut brain), Some(expected.clone()), "{refused}");
+    }
+    brain
+        .edit(&area, json!({"neuron_leak_homeostat": {"target": "Current", "min": 1.0, "max": 3.0}}))
+        .unwrap();
+    (expected["target"], expected["min"], expected["max"]) = (json!("Current"), json!(1.0), json!(3.0));
+    assert_eq!(read(&mut brain), Some(expected));
+
+    brain.edit(&area, json!({"neuron_leak_homeostat": null})).unwrap();
+    assert_eq!(read(&mut brain), None);
+    assert_eq!(brain.area_properties(&area)["neuron_constant_leak"], 1.5);
     brain.stop();
 }
 

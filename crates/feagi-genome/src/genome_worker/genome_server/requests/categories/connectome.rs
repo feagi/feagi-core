@@ -122,13 +122,6 @@ define_request_message_category! {
                 count: i64,
             },
         },
-        "CumulativeStats": {
-            path: "cumulative_stats",
-            description: "Get cumulative connectome statistics",
-            response: {
-                total_bursts: i64,
-            },
-        },
         "NeuronPropertiesById": { // cannot be implemented
             path: "neuron/:neuron_id<u64>/properties",
             path_item_descriptions: {
@@ -200,57 +193,10 @@ define_request_message_category! {
         },
         "PropertiesDimensions": {
             path: "properties/dimensions",
-            description: "Always zero, as in the old interface",
+            description: "The sizes of the brain. This isn't available yet",
             alloc_only: true,
             response: {
                 dimensions: [u32; 3],
-            },
-        },
-        "Validation": {
-            path: "validation",
-            description: "Always valid, as in the old interface",
-            alloc_only: true,
-            response: {
-                valid: bool,
-            },
-        },
-        "Topology": {
-            path: "topology",
-            description: "Always no layers, as in the old interface",
-            alloc_only: true,
-            response: {
-                layers: u64,
-            },
-        },
-        "ConnectivityMatrix": {
-            path: "connectivity_matrix",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            response: {
-                matrix: Vec<Vec<i32>>,
-            },
-        },
-        "FireQueueArea": {
-            path: "fire_queue/:cortical_area<String>",
-            path_item_descriptions: {
-                cortical_area: "Cortical area ID",
-            },
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                entries: std::collections::HashMap<String, String>,
-            },
-        },
-        "StatsCorticalCumulative": {
-            path: "stats/cortical/cumulative/:cortical_area<String>",
-            path_item_descriptions: {
-                cortical_area: "Cortical area ID",
-            },
-            description: "Always zero, as in the old interface",
-            alloc_only: true,
-            response: {
-                total_fires: u64,
             },
         },
     },
@@ -269,70 +215,14 @@ define_request_message_category! {
                 InvalidSnapshot: "The data is not a valid connectome snapshot",
             },
         },
-        "BatchNeuronOperations": {
-            path: "batch_neuron_operations",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
-            },
-        },
-        "BatchSynapseOperations": {
-            path: "batch_synapse_operations",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
-            },
-        },
-        "Rebuild": {
-            path: "rebuild",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Clear": {
-            path: "clear",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Optimize": {
-            path: "optimize",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "NeuronsBatch": {
-            path: "neurons/batch",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
-            },
-        },
-        "SynapsesBatch": {
-            path: "synapses/batch",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                processed: u64,
-            },
-        },
     },
 }
 
 // NOTES:
 // Most old handlers returned bare maps/arrays/numbers/tuples; each is wrapped in one named field.
-// Many old handlers were stubs (paths, path, area_neurons, fire_queue, topology, rebuild, clear, optimize, batch ops, uploads of areas).
+// Many old handlers were stubs (paths, path, area_neurons, uploads of areas).
 // Paths, Path, AreaNeurons: old query params were never parsed, so payloads are omitted (unknown).
-// Batch ops / UploadCorticalArea bodies were untyped maps; operation shape unknown (Value).
+// UploadCorticalArea bodies were untyped maps; shape unknown (Value).
 // Upload / Download: connectome snapshot kept as serde_json::Value (ConnectomeSnapshot lives in feagi_services); old body was the bare snapshot, now wrapped.
 // CorticalAreasListDetailed, CorticalAreaListTypes: bare maps, as in the old code, since programs read them so.
 // Neuron properties, synapse lists: untyped Value maps in the old code.

@@ -6,12 +6,14 @@ mod genome_file_support;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount};
 use migrator_legacy_v7::constants::*;
 use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
 use migrator_legacy_v7::report::{AreaEntry, ChainSummary};
+use migrator_legacy_v7::skip_reason::SkipReason;
 use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
@@ -216,8 +218,8 @@ fn an_unknown_code_skips_that_area_only() {
         ],
         json!({}),
     );
-    assert_eq!(entry(&migrated, "unknown unit").skip_reason.as_deref(), Some(SKIP_AREA_IO_UNIT));
-    assert_eq!(entry(&migrated, "unknown coding").skip_reason.as_deref(), Some(SKIP_AREA_IO_CODING));
+    assert_eq!(entry(&migrated, "unknown unit").skip_reason, Some(SkipReason::AreaIoUnit));
+    assert_eq!(entry(&migrated, "unknown coding").skip_reason, Some(SkipReason::AreaIoCoding));
     assert!(entry(&migrated, "kept").converted);
     assert_eq!(migrated.report.counts.areas_converted, 1);
 }
@@ -277,7 +279,7 @@ fn a_sensor_and_a_motor_carry_their_leak() {
         .get_cortical_areas()
         .values()
         .filter_map(|area| area.get_leak())
-        .map(|leak: LeakRegulationSettings| leak.constant_leak)
+        .map(|leak: LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>| leak.constant_leak)
         .collect();
     leaks.sort_by(f32::total_cmp);
     assert_eq!(leaks, vec![0.25, 0.5]);

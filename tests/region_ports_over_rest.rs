@@ -2,6 +2,10 @@
 //! old core
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -9,19 +13,14 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
 type FIQ = FeagiIndexQuantizationLegacy;
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-}
 
 /// Sends one HTTP request, and gives the status and the body of the reply as JSON, or as text if it is not JSON
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
@@ -51,6 +50,11 @@ fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> 
 fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
     let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    // For the test that replaces the brain
+    let built_in = GenomeStorageLiteOrFull::Lite(GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite())
+        .to_file_bytes()
+        .unwrap()
+        .leak();
     let address = free_address();
     let mut zenoh = ZenohConfigurationBuilder::new();
     zenoh.set_ws_server_bind(free_address());
@@ -59,8 +63,14 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr) {
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
+        data_folder: None,
+        built_in_genomes: BuiltInGenomes {
+            barebones: Some(built_in),
+            essential: None,
+        },
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     (brain, address)
@@ -654,3 +664,175 @@ fn undesignating_the_port_drops_its_entry_from_reads() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(encoding(), json!({}));
 }
+
+//region Waiting block
+
+impl Brain {
+    /// A region with an input port of a stated signal type, an output port, and a mapping from one to the other
+    fn make_source(&self) -> String {
+        let region = self.make_region("Source", &self.root);
+        let body = json!({"cortical_name": "In", "cortical_dimensions": [3, 1, 2], "coordinates_3d": [0, 10, 0], "brain_region_id": region});
+        let (status, made) = call(self.address, "POST", "/v1/cortical_area/custom_cortical_area", Some(&body));
+        assert_eq!(status, 200, "{made}");
+        let input = made["cortical_id"].as_str().unwrap().to_string();
+        let output = self.make_area("Out", &region, 20);
+        let (status, reply) = self.map(&input, &output, rule("projector"));
+        assert_eq!(status, 200, "{reply}");
+        let mut encoding = serde_json::Map::new();
+        encoding.insert(input.clone(), json!({"kind": "Boolean", "signed": false}));
+        let ports = json!({"designated_inputs": [input], "designated_outputs": [output], "port_encoding": encoding});
+        let (status, reply) = self.put_region(&region, ports);
+        assert_eq!(status, 200, "{reply}");
+        region
+    }
+
+    fn clone_region(&self, region: &str, title: &str) -> (u16, Value) {
+        call(
+            self.address,
+            "POST",
+            "/v1/region/clone",
+            Some(&json!({"source_region_id": region, "region_name": title})),
+        )
+    }
+
+    /// In the form of the Brain Visualizer: all but the parent is in the query
+    fn confirm(&self, amalgamation: &str, parent: &str) -> (u16, Value) {
+        let path = format!(
+            "/v1/genome/amalgamation_destination?circuit_origin_x=40&circuit_origin_y=0&circuit_origin_z=0&amalgamation_id={amalgamation}&rewire_mode=rewire_all"
+        );
+        call(self.address, "POST", &path, Some(&json!({"brain_region_id": parent})))
+    }
+
+    fn waiting(&self) -> Value {
+        let (status, health) = call(self.address, "GET", "/v1/system/health_check", None);
+        assert_eq!(status, 200, "{health}");
+        health["amalgamation_pending"].clone()
+    }
+
+    fn history(&self) -> Vec<String> {
+        let (status, history) = call(self.address, "GET", "/v1/genome/amalgamation_history", None);
+        assert_eq!(status, 200, "{history}");
+        let entries = history.as_array().expect("a bare list");
+        entries.iter().map(|entry| entry["status"].as_str().unwrap().to_string()).collect()
+    }
+}
+
+#[test]
+fn a_cloned_region_waits_and_is_placed_with_its_ports_and_signal_types() {
+    let brain = Brain::start();
+    let source = brain.make_source();
+    let (status, queued) = brain.clone_region(&source, " Copy ");
+    assert_eq!(status, 200, "{queued}");
+    assert_eq!(
+        (&queued["message"], &queued["circuit_size"]),
+        (&json!("Region clone queued"), &json!([13, 1, 6]))
+    );
+    let id = queued["amalgamation_id"].as_str().unwrap().to_string();
+    let summary = json!({"amalgamation_id": id, "genome_title": "Copy", "circuit_size": [13, 1, 6]});
+    assert_eq!(brain.waiting(), summary);
+    let (status, pending) = call(brain.address, "GET", "/v1/genome/amalgamation", None);
+    assert_eq!((status, &pending["pending"]), (200, &summary), "{pending}");
+
+    let areas_before = brain.area_count();
+    let (status, placed) = brain.confirm(&id, &brain.root);
+    assert_eq!(status, 200, "{placed}");
+    assert_eq!(brain.waiting(), Value::Null);
+    assert_eq!(brain.history(), ["pending", "confirmed"]);
+    let regions = placed["brain_regions"].as_array().unwrap();
+    for (field, expected) in [
+        ("message", json!("Amalgamation confirmed")),
+        ("skipped_existing_areas", json!([])),
+        ("imported_new_area_count", json!(2)),
+        ("guest_cortical_area_count", json!(2)),
+        ("guest_custom_memory_id_remap_count", json!(2)),
+        ("imported_cortical_mappings", json!(1)),
+        ("skipped_cortical_mappings", json!(0)),
+        ("imported_morphology_count", json!(0)),
+        ("skipped_morphology_existing_count", json!(1)),
+        ("post_merge_brain_region_count", json!(regions.len())),
+        ("post_merge_cortical_area_total", json!(areas_before + 2)),
+        ("created_sub_region_count", json!(0)),
+        ("modulator_notices", json!([])),
+        ("imported_modulator_count", json!(0)),
+        ("imported_classifier_count", json!(0)),
+    ] {
+        assert_eq!(placed[field], expected, "{field}");
+    }
+
+    let members = brain.members();
+    let (old, new) = (&members[&source], &members[&id]);
+    assert_eq!((&new["title"], &new["parent_region_id"]), (&json!("Copy"), &json!(brain.root)));
+    let listed = regions
+        .iter()
+        .find(|region| region["region_id"] == id.as_str())
+        .expect("the new region is listed");
+    let types = |region: &Value| region["port_encoding"].as_object().unwrap().values().cloned().collect::<Vec<_>>();
+    assert_eq!(types(new), types(old));
+    assert_eq!(listed["port_encoding"], new["port_encoding"]);
+    for list in ["designated_inputs", "designated_outputs"] {
+        assert_eq!(new[list].as_array().unwrap().len(), 1, "{new}");
+        assert_eq!(listed[list], new[list]);
+        assert_ne!(old[list], new[list]);
+    }
+}
+
+#[test]
+fn a_waiting_block_is_cancelled_and_what_cannot_be_cloned_is_refused() {
+    let brain = Brain::start();
+    let source = brain.make_source();
+    let cancel = || call(brain.address, "DELETE", "/v1/genome/amalgamation_cancellation", None);
+    let cancelled = (200, json!({"message": "Amalgamation cancelled"}));
+    assert_eq!(cancel(), cancelled);
+
+    let (status, reply) = brain.clone_region(&brain.root, "Copy");
+    assert_eq!((status, &reply["message"]), (403, &json!("The whole brain can't be copied as a circuit. Choose a circuit inside it. The brain is unchanged")));
+    assert_eq!(brain.clone_region("00000000-0000-0000-0000-000000000000", "Copy").0, 404);
+    assert_eq!(brain.history(), Vec::<String>::new());
+
+    assert_eq!(brain.clone_region(&source, "Copy").0, 200);
+    let areas = brain.area_count();
+    assert_eq!(cancel(), cancelled);
+    assert_eq!((brain.waiting(), brain.area_count()), (Value::Null, areas));
+    assert_eq!(brain.history(), ["pending", "cancelled"]);
+}
+
+#[test]
+fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
+    let brain = Brain::start();
+    let source = brain.make_source();
+    let (status, reply) = brain.confirm("none", &brain.root);
+    assert_eq!((status, &reply["message"]), (400, &json!("No circuit is waiting to be added. The brain is unchanged")));
+
+    let (status, queued) = brain.clone_region(&source, "Copy");
+    assert_eq!(status, 200, "{queued}");
+    let id = queued["amalgamation_id"].as_str().unwrap();
+    let (status, reply) = brain.clone_region(&source, "Again");
+    let pending_text = "Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged";
+    assert_eq!((status, &reply["message"]), (400, &json!(pending_text)));
+    let (status, reply) = brain.confirm("other", &brain.root);
+    let mismatch = "Another circuit is waiting now, not the one you chose. The brain is unchanged. Add or cancel that one, then choose yours again";
+    assert_eq!((status, &reply["message"]), (400, &json!(mismatch)));
+    assert_eq!(brain.waiting()["amalgamation_id"], id);
+
+    let (status, reply) = call(brain.address, "POST", "/v1/genome/upload/barebones", None);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(brain.waiting(), Value::Null);
+    assert_eq!(brain.history(), ["pending"]);
+}
+
+#[test]
+fn a_block_that_cannot_be_placed_stops_waiting_and_changes_nothing() {
+    let brain = Brain::start();
+    let source = brain.make_source();
+    let (status, queued) = brain.clone_region(&source, "Copy");
+    assert_eq!(status, 200, "{queued}");
+    let before = (brain.members(), brain.area_count());
+    let (status, reply) = brain.confirm(queued["amalgamation_id"].as_str().unwrap(), "00000000-0000-0000-0000-000000000000");
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(reply["message"], "The circuit you want to add this to doesn't exist. Add this circuit again and choose another place. The brain is unchanged");
+    assert_eq!((brain.members(), brain.area_count()), before);
+    assert_eq!(brain.waiting(), Value::Null);
+    assert_eq!(brain.history(), ["pending", "cancelled"]);
+}
+
+//endregion

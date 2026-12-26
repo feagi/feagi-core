@@ -3,7 +3,7 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ResizeMemories,
+    ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
@@ -138,6 +138,8 @@ impl LegacyArea {
                 // After the last fire in a row
                 snooze_period: Period::new(if most_fires > 0 { 3.0 } else { 0.0 }),
                 is_accumulating_charge: keeps_charge,
+                constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+                homeostat: None,
             },
             cortical_internal: Default::default(),
             cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -145,9 +147,7 @@ impl LegacyArea {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::QUANT_ZERO,
-            },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(
             generator,
@@ -236,6 +236,66 @@ fn the_threshold_decides() {
     engine.add_neuron_input(area, &signals(&[(0, 0.75), (3, 0.5), (3, 0.5)])).unwrap();
     engine.add_neuron_input(area, &signals(&[(0, 0.5)])).unwrap();
     assert_eq!(burst(&mut engine, [area]), [&[0, 3]]);
+}
+
+/// As in the previous engine, which added all input of a neuron before it looked at whether the sum was below zero
+#[test]
+fn the_signals_of_a_neuron_add_up_before_a_neuron_that_keeps_its_charge_ignores_a_sum_below_zero() {
+    let mut engine = engine();
+    let area = add_legacy_area(&mut engine, 1.0, 0.0, true);
+    engine.add_neuron_input(area, &signals(&[(0, 0.5), (1, 0.5), (2, 0.5)])).unwrap();
+    assert_eq!(burst(&mut engine, [area]), [NOTHING]);
+    // Neuron 0 gets 0.25 in all, not 0.75. Neuron 1 gets less than nothing in all, which is ignored. Neuron 2 gets 0.5
+    engine
+        .add_neuron_input(area, &signals(&[(0, 0.75), (1, 0.25), (2, 0.5), (0, -0.5), (1, -0.75)]))
+        .unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[2]]);
+    engine.add_neuron_input(area, &signals(&[(0, 0.25), (1, 0.5)])).unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[0, 1]], "neuron 0 was at 0.75, neuron 1 still at 0.5");
+}
+
+#[test]
+fn each_call_adds_up_its_own_signals() {
+    let mut engine = engine();
+    let area = add_legacy_area(&mut engine, 1.0, 0.0, true);
+    // Neuron 0 gets 0.5 in all, neuron 1 less than nothing, neuron 2 gets 0.5
+    engine
+        .add_neuron_input(area, &signals(&[(0, 0.75), (1, 0.25), (2, 1.0), (0, -0.25), (1, -0.75), (2, -0.5)]))
+        .unwrap();
+    // Neuron 0 gets 0.5 more, neuron 1 gets 1.0, neuron 2 nothing in all. Anything left of the first call would change that
+    engine
+        .add_neuron_input(area, &signals(&[(0, 0.75), (1, 1.25), (2, 0.25), (0, -0.25), (1, -0.25), (2, -0.25)]))
+        .unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[0, 1]]);
+    engine.add_neuron_input(area, &signals(&[(2, 0.5)])).unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[2]], "neuron 2 was still at 0.5");
+}
+
+/// Where the sums run out of digits or range, only adding in the order of the signals gives these results
+#[test]
+fn very_large_signals_add_up_in_their_order() {
+    let mut engine = engine();
+    let area = add_legacy_area(&mut engine, 1.0, 0.0, true);
+    const MOST: f32 = f32::MAX;
+    // Neuron 0 ends at infinity. Neuron 1 ends at 1.0, as the two large signals go first. Neuron 2 ends at nothing, as 1.0 is lost in one
+    let input = [
+        (0, MOST),
+        (1, -MOST),
+        (2, MOST),
+        (0, MOST),
+        (1, MOST),
+        (2, 1.0),
+        (0, -MOST),
+        (1, 1.0),
+        (2, -MOST),
+    ];
+    engine.add_neuron_input(area, &signals(&input)).unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[0, 1]]);
+    // No sum is left over, and neuron 2 is still at nothing
+    engine
+        .add_neuron_input(area, &signals(&[(1, 0.5), (1, -0.25), (2, 1.25), (2, -0.25)]))
+        .unwrap();
+    assert_eq!(burst(&mut engine, [area]), [&[2]]);
 }
 
 #[test]
@@ -333,9 +393,8 @@ fn a_resized_area_takes_input_for_its_new_neurons() {
 
     for neurons in [6, 2] {
         let step = ConnectomeReshapeStepCorticalAreaResize {
-            areas: vec![(resized, legacy_neurogenesis(neurons, 1.0, 0.0, false))],
-            mappings: vec![],
-            memories: ResizeMemories::Refuse,
+            area: resized,
+            cortical_area_neurogenesis: legacy_neurogenesis(neurons, 1.0, 0.0, false),
         };
         assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());
         // Neurons of the new size take input, and the next one does not
@@ -495,9 +554,8 @@ fn forced_neurons_follow_their_area_through_edits() {
     }
     assert!(block_on_thread(engine.run_connectome_edit(ConnectomeReshapeStepCorticalAreaRemove { area: removed }.into())).is_ok());
     let step = ConnectomeReshapeStepCorticalAreaResize {
-        areas: vec![(resized, legacy_neurogenesis(6, 1.0, 0.0, false))],
-        mappings: vec![],
-        memories: ResizeMemories::Refuse,
+        area: resized,
+        cortical_area_neurogenesis: legacy_neurogenesis(6, 1.0, 0.0, false),
     };
     assert!(block_on_thread(engine.run_connectome_edit(step.into())).is_ok());
     let added = add_legacy_area(&mut engine, 1.0, 0.0, false);

@@ -45,6 +45,8 @@ fn properties() -> Properties {
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
@@ -70,7 +72,7 @@ impl Neuron {
             ])),
             index: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0),
             properties: properties(),
-            internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
             flags: PerNeuronUbiquitousFlags::default(),
             cortical_flags,
             burst: 0,
@@ -95,6 +97,7 @@ impl Neuron {
             &self.layout,
             &self.index,
             &self.properties,
+            &Default::default(),
             &Default::default(),
             &Default::default(),
             &mut self.internal,

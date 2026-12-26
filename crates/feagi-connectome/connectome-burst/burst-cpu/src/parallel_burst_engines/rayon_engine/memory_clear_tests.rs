@@ -1,11 +1,8 @@
-//! Resizing areas that memory areas watch, with their twins, in one step. The memory areas forget, and then go on as those of a brain that
-//! was made with the new sizes. The helpers are those of the tests of removing and resizing an area, and of learned mappings
+//! Resizing areas that memory areas watch, with their twins, as the genome does. The memory areas forget, and then go on as those of a brain
+//! that was made with the new sizes. The helpers are those of the tests of removing and resizing an area, and of learned mappings
 
-use super::area_removal_tests::{compare_runs, memory_neurogenesis, some_fire_everywhere, Brain, Kind, RemoveError};
-use super::combined_tests::{modulate, modulator};
+use super::area_removal_tests::{compare_runs, some_fire_everywhere, Brain, Kind};
 use super::learned_links_tests::{links, memories, props, try_learned};
-use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ResizeMemories, MOST_AREAS_PER_RESIZE};
-use connectome_basis::modulation::{ModulatorKind, ModulatorStrength, ModulatorTiming};
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
 
@@ -95,14 +92,8 @@ fn all_to(neurons: usize) -> [(usize, usize); 3] {
     [(SOURCE, neurons), (TWIN_FIRST, neurons), (TWIN_SECOND, neurons)]
 }
 
-fn refused(brain: &mut Brain, areas: &[(usize, usize)], memories: ResizeMemories, what: &str) -> RemoveError {
-    let before = (brain.state(), brain.lengths());
-    let error = brain.try_resize_areas(areas, memories).expect_err(what);
-    assert!(!error.is_corrupted(), "{what}: {error}");
-    assert!((brain.state(), brain.lengths()) == before, "{what}: nothing changed");
-    brain.check_integrity();
-    error
-}
+/// The memory areas that watch `SOURCE`, and the one behind them, with their depths
+const WATCHERS: [(usize, u16); 3] = [(FIRST, 3), (SECOND, 1), (WATCHES_FIRST, 2)];
 
 #[test]
 fn before_the_first_burst_the_brain_is_the_one_made_with_the_new_sizes() {
@@ -110,12 +101,8 @@ fn before_the_first_burst_the_brain_is_the_one_made_with_the_new_sizes() {
         for neurons in [1, 3, 7] {
             let what = format!("ring {has_ring}, {neurons} neurons");
             let mut edited = brain(3, true, has_ring);
-            let forgotten = edited.try_resize_areas(&all_to(neurons), ResizeMemories::Forget).unwrap();
-            assert_eq!(
-                forgotten,
-                [(FIRST, 0), (SECOND, 0), (WATCHES_FIRST, 0)],
-                "{what}: named also without a memory"
-            );
+            edited.resize_areas(&all_to(neurons));
+            assert_eq!(edited.forget_memories_of(&WATCHERS), [], "{what}: there is nothing to forget");
             edited.check_integrity();
             let mut fresh = brain(neurons, false, has_ring);
             assert_eq!(edited.state(), fresh.state(), "{what}: before the first burst");
@@ -153,7 +140,8 @@ fn a_memory_area_that_forgot_goes_on_as_one_that_never_remembered() {
         let apart = memories(&edited, APART);
         assert!(!apart.is_empty());
 
-        let forgotten = edited.try_resize_areas(&all_to(6), ResizeMemories::Forget).unwrap();
+        edited.resize_areas(&all_to(6));
+        let forgotten = edited.forget_memories_of(&WATCHERS);
         assert_eq!(forgotten, held, "what each held");
         edited.check_integrity();
         for (memory, _) in held {
@@ -193,7 +181,8 @@ fn nothing_of_a_forgotten_memory_is_played_back_or_fires() {
     for bursts in 60..75 {
         let mut brain = brain(4, true, true);
         brain.run(bursts);
-        brain.try_resize_areas(&all_to(2), ResizeMemories::Forget).unwrap();
+        brain.resize_areas(&all_to(2));
+        brain.forget_memories_of(&WATCHERS);
         brain.check_integrity();
         // The first burst after may form memories, but none that is played back or fires yet
         for (area, fired) in &brain.run(1)[0] {
@@ -205,101 +194,4 @@ fn nothing_of_a_forgotten_memory_is_played_back_or_fires() {
         some_fire_everywhere(&fires, &[SOURCE, TWIN_FIRST, TWIN_SECOND, FIRST, SECOND, WATCHES_FIRST]);
         brain.check_integrity();
     }
-}
-
-#[test]
-fn sources_and_twins_are_only_resized_together_and_with_a_go() {
-    let mut brain = brain(3, true, false);
-    brain.run(80);
-    let error = refused(&mut brain, &all_to(5), ResizeMemories::Refuse, "without a go");
-    assert!(matches!(error, ConnectomeReshapeError::ResizeAreaFeedsMemory(_)), "{error}");
-    let error = refused(&mut brain, &[(SOURCE, 5), (TWIN_FIRST, 5)], ResizeMemories::Forget, "a twin is missing");
-    assert!(
-        matches!(error, ConnectomeReshapeError::ResizeTwinMissing(area) if area == brain.area(TWIN_SECOND)),
-        "{error}"
-    );
-    let error = refused(&mut brain, &[(TWIN_FIRST, 5)], ResizeMemories::Forget, "a twin alone");
-    assert!(
-        matches!(error, ConnectomeReshapeError::ResizeTwinAlone(area) if area == brain.area(TWIN_FIRST)),
-        "{error}"
-    );
-    let error = refused(
-        &mut brain,
-        &[(SOURCE, 5), (TWIN_FIRST, 5), (TWIN_SECOND, 4)],
-        ResizeMemories::Forget,
-        "another size",
-    );
-    assert!(
-        matches!(error, ConnectomeReshapeError::ResizeTwinDiffers(area) if area == brain.area(TWIN_SECOND)),
-        "{error}"
-    );
-    let error = refused(&mut brain, &[], ResizeMemories::Forget, "no area");
-    assert!(matches!(error, ConnectomeReshapeError::ResizeNumberOfAreas), "{error}");
-    // A memory area has no size, with or without a go
-    let (mut step, _) = brain.resize_areas_step(&[(ORDINARY, 2)], ResizeMemories::Forget, |link| link.delay);
-    step.areas = vec![(brain.area(FIRST), memory_neurogenesis(3))];
-    step.mappings.clear();
-    assert!(matches!(brain.run_resize(step), Err(ConnectomeReshapeError::ResizeAreaFeedsMemory(_))));
-    // An area that no memory area watches needs no go, and a go has nothing forget
-    assert_eq!(brain.try_resize_areas(&[(ORDINARY, 2)], ResizeMemories::Forget).unwrap(), []);
-    brain.check_integrity();
-}
-
-/// Everything that can stand in the way of one part, wherever in the chain it is. Nothing is forgotten or resized then
-#[test]
-fn one_part_that_cannot_be_done_stops_all_of_it() {
-    // The memory limit, which counts all areas together
-    let mut limited = brain(3, true, true);
-    limited.run(80);
-    assert!(!memories(&limited, FIRST).is_empty() && !memories(&limited, WATCHES_FIRST).is_empty());
-    limited.engine.connectome_allocator.set_most_bytes(0);
-    let error = refused(&mut limited, &all_to(400), ResizeMemories::Forget, "the limit");
-    let ConnectomeReshapeError::WouldExceedMemory { needed_bytes, .. } = error else {
-        panic!("not a refusal by the limit: {error}")
-    };
-    limited.engine.connectome_allocator.set_most_bytes(needed_bytes - 1);
-    refused(&mut limited, &all_to(400), ResizeMemories::Forget, "a byte short");
-    limited.engine.connectome_allocator.set_most_bytes(needed_bytes);
-    limited.try_resize_areas(&all_to(400), ResizeMemories::Forget).unwrap();
-    limited.check_integrity();
-
-    // The last twin drives a modulator
-    let mut driving = brain(3, true, false);
-    let driver = driving.area(TWIN_SECOND);
-    let gain = modulator(
-        driver,
-        ModulatorKind::TransmissionGain,
-        100.0,
-        ModulatorStrength::Fixed,
-        ModulatorTiming::EVERY_FIRE,
-    );
-    let bundle = driving.bundle_of(INPUT, OTHER_SOURCE);
-    modulate(&mut driving.engine, vec![(gain, bundle)], None);
-    driving.run(80);
-    let error = refused(&mut driving, &all_to(5), ResizeMemories::Forget, "a twin drives a modulator");
-    assert!(
-        matches!(error, ConnectomeReshapeError::ResizeAreaDrivesModulator(area) if area == driver),
-        "{error}"
-    );
-
-    // A connection of the last twin is not for its new size
-    let mut mapped = brain(3, true, false);
-    mapped.run(80);
-    let before = (mapped.state(), mapped.lengths());
-    let (mut step, _) = mapped.resize_areas_step(&all_to(5), ResizeMemories::Forget, |link| link.delay);
-    step.mappings.pop();
-    assert!(matches!(mapped.run_resize(step), Err(ConnectomeReshapeError::ResizeBundleMissing(_))));
-    assert!((mapped.state(), mapped.lengths()) == before, "a connection is missing: nothing changed");
-
-    // One memory area too many at the end of the chain. The state is compared as a whole, so with every memory and link
-    let mut crowded = brain(3, true, false);
-    let mut last = WATCHES_FIRST;
-    for memory in 100..100 + MOST_AREAS_PER_RESIZE - 2 {
-        crowded.add_memory(memory, 1);
-        crowded.add_memory_input(memory, last);
-        last = memory;
-    }
-    crowded.run(80);
-    let error = refused(&mut crowded, &all_to(5), ResizeMemories::Forget, "33 memory areas");
-    assert!(matches!(error, ConnectomeReshapeError::ResizeNumberOfAreas), "{error}");
 }

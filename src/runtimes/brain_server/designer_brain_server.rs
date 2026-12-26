@@ -1,7 +1,14 @@
+use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
+use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::runtimes::brain_server::agent_numbers::create_agent_numbers_channels;
+use super::served::{create_old_calls, old_call_configurables, Forms, OldCallRequesters, OldCallsWork, Uploads};
 use crate::runtimes::brain_server::health::HealthReporter;
+use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
+use feagi_genome::genome_worker::genome_file_worker::GenomeLoading;
+use feagi_genome::genome_worker::genome_load::{create_load_step_channels, BuiltInGenomes};
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::rest_registration::RestRegistration;
+use crate::runtimes::brain_server::request_network::{connection_info, AdvertisedAddresses, ReadConnectionInfoFeagiRequestMessageResponse, NetworkRequestCategory, NetworkRequests, NetworkResponses};
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
     ReadBeaconSubscribersFeagiRequestMessageResponse, ReadCorticalAreaTypesFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
@@ -30,7 +37,10 @@ use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisual
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_file_worker::{GenomeFileWorkerBuilder, UploadCalls};
 use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
+use feagi_genome::genome_worker::genome_server::genome_copy::create_genome_copy_channels;
+use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
 use feagi_genome::genome_worker::genome_server::unit_areas::create_unit_areas_channels;
 use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
@@ -38,7 +48,6 @@ use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use feagi_interop::transport::rest::server::error::FeagiRestServerError;
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use super::old_formats::OldFormats;
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
@@ -53,7 +62,7 @@ const FEAGI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The quantization of the brain server's connectome. Genome files and the migrator use the same one, so that the
 /// server can start from them
-type FIQ = FeagiIndexQuantizationLegacy;
+pub(super) type FIQ = FeagiIndexQuantizationLegacy;
 
 /// How the burst engine publishes visualization
 type Visualization = BurstEngineVisualizationFull<FIQ, AllocVisualizationTransmitter<FIQ>>;
@@ -64,19 +73,41 @@ type BurstEngine = CPURayonBurstEngine<FIQ, Visualization>;
 /// The neural processor worker, running the burst engine
 type NeuralProcessorWorker = FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>;
 
-/// The request categories the REST server serves: the genome manager's, system, which the brain server worker answers
-/// itself, and those about agents, which the worker for connected bodies answers
+type UploadCategory = <Uploads as UploadCalls>::Category;
+
+/// The request categories the REST server serves: [`OldCallRequesters`], which the brain server worker answers or sends on to the genome
+/// manager, genome files and uploads, which the file worker answers, the genome manager's, system, which the brain server worker answers
+/// itself, those about agents, which the worker for connected bodies answers, and network, which the brain server worker answers itself.
+/// The first are the old edits of areas and all calls about mappings and rules, and none without the old formats.
+///
+/// Order matters: the first category that has a path answers it. The first two share paths with the genome manager's, so both have to
+/// stay before those: every path of [`OldCallRequesters`], and others such as `v1/genome/download` and `v1/genome/upload/barebones`. The
+/// genome manager's own reply to a download is declared as the genome in a JSON value, not the file, and is not answered yet
 type RestGroup = (
+    OldCallRequesters,
+    (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
     FeagiCategoryRequester<AgentRegistrationRequestCategory, ChannelBackend>,
+    FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
 );
 
-/// OpenAPI document of `RestGroup`, written at compile time
+/// [`RestGroup`] without [`OldCallRequesters`], as the genome manager's own categories describe the same paths
+#[cfg(feature = "rest_open_api")]
+type DocumentedGroup = (
+    (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
+    GenomeManagerRequesters<ChannelBackend>,
+    FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
+    AgentQuestionRequesters,
+    FeagiCategoryRequester<AgentRegistrationRequestCategory, ChannelBackend>,
+    FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
+);
+
+/// OpenAPI document of `DocumentedGroup`, written at compile time
 #[cfg(feature = "rest_open_api")]
 #[allow(long_running_const_eval)] // It ends: the work grows with the number of routes only
-const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(RestGroup, ChannelBackend);
+const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(DocumentedGroup, ChannelBackend);
 
 /// How many commands can be queued on the brain server worker at once. Only `Stop` is sent
 const COMMAND_QUEUE_LENGTH: usize = 1;
@@ -113,11 +144,19 @@ pub struct DesignerBrainServerWorkerBuilder {
     /// Whether an agent that registers gets the areas the genome lacks. On unless turned off
     pub auto_create_missing_cortical_areas: bool,
     pub zenoh_configuration: ZenohConfiguration,
+    /// Where others reach the REST server and Zenoh, told to the programs that ask
+    ///
+    /// Set `zenoh` to the address and port where other programs reach FEAGI's live data. Without it, they can't find it.
+    pub advertised_addresses: AdvertisedAddresses,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
     /// Decides everything left to chance while the genome runs. The same one at every start makes runs
     /// comparable, another one varies them
     pub run_seed: u64,
+    /// Where `genome/save` without a path writes to, below `cache/.genome`. Without one, a path has to be named
+    pub data_folder: Option<std::path::PathBuf>,
+    /// The genomes that `genome/upload/barebones` and `essential` load. Without them those are refused
+    pub built_in_genomes: BuiltInGenomes,
 }
 
 /// The brain server worker. Stopping it stops the worker for connected bodies, the zenoh worker, the REST server, the genome
@@ -154,12 +193,43 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let (unit_areas_requester, mut unit_areas_responder) = create_unit_areas_channels();
         let rest_unit_areas = unit_areas_responder.add_asker();
         let (brain_summary_requester, brain_summary_responder) = create_brain_summary_channels();
+        let (genome_copy_requester, genome_copy_responder) = create_genome_copy_channels::<FIQ>();
+        // The genome manager says when there is no brain to work on, and the genome file worker when it writes a file
+        let (state_notifier, state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let (file_state_notifier, file_state_listener) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let (saving_notifier, saving_listener) = FeagiSignalStdBackend::create_signal_pair::<bool>();
+        // Loading a genome is the file worker's too. The manager only swaps the brains for it
+        let (load_step_requester, load_step_responder) = create_load_step_channels::<FIQ>();
+        let (old_brain_gone_notifier, old_brain_gone_listener) = FeagiSignalStdBackend::create_signal_pair::<()>();
+        let loading = GenomeLoading {
+            steps: load_step_requester,
+            old_brain_gone: old_brain_gone_listener,
+            brain_access: file_state_listener,
+            connectome: connectome_requester.clone(),
+            built_in_genomes: self.built_in_genomes,
+        };
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
+            .with_genome_copies(genome_copy_responder)
+            .with_state_signal(state_notifier)
+            .with_file_state_signal(file_state_notifier)
+            .with_saving_signal(saving_listener)
             .with_unit_areas(unit_areas_responder)
+            .with_load_steps(load_step_responder, old_brain_gone_notifier)
             .with_brain_summary(brain_summary_responder);
         let (genome_manager_requesters, genome_manager_responders) = genome_manager_builder.spawn_related_channel_pairs();
         let (genome_manager, ()) = genome_manager_builder
             .build_worker(spawner, (genome_manager_responders, connectome_requester))
+            .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
+
+        let (old_call_requesters, old_calls) = create_old_calls(&genome_manager_requesters);
+
+        // Genome files have a worker of their own, as writing one takes too long for the genome manager. It asks the
+        // manager for a copy of the genome
+        let genome_file_builder = GenomeFileWorkerBuilder::<FIQ, Uploads>::new(self.data_folder).with_saving_signal(saving_notifier);
+        let ((genome_file_requester, genome_file_responder), (upload_requester, upload_responder)) =
+            genome_file_builder.spawn_related_channel_pairs();
+        let (genome_files, ()) = genome_file_builder
+            .build_worker(spawner, (genome_file_responder, upload_responder, genome_copy_requester, loading))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // System requests are answered by the brain server worker itself, which keeps the responder
@@ -175,11 +245,18 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             keeper: agent_questions.add_keeper(),
             creates_missing_areas: self.auto_create_missing_cortical_areas,
         };
+        let (network_requester, network_responder) = NetworkRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
+        let connection_info = connection_info(&self.advertised_addresses, self.zenoh_configuration.ws_server_bind().is_some());
 
         // The REST server gets the requesters, as a group. None of the categories have
         // configurables yet. If it fails to start, the genome manager is dropped here, which
         // disconnects it so it exits on its own
         let configurables = (
+            old_call_configurables(),
+            (
+                GenomeFileRequestCategory::EMPTY_CONFIGURABLES.expect("the category of genome files declares no configurables"),
+                UploadCategory::EMPTY_CONFIGURABLES.expect("the category of uploads declares no configurables"),
+            ),
             GenomeManagerConfigurables::without_configurables(),
             SystemRequestCategory::EMPTY_CONFIGURABLES.expect("the system category declares no configurables"),
             (
@@ -187,9 +264,10 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
                 AgentInputRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent input declares no configurables"),
             ),
             AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent registration declares no configurables"),
+            NetworkRequestCategory::EMPTY_CONFIGURABLES.expect("the network category declares no configurables"),
         );
         #[allow(unused_mut)]
-        let mut rest_server_builder = StdRestServerBuilder::<RestGroup>::new(self.rest_server_socket).with_forms(OldFormats::new(agent_question_requesters.0.clone()));
+        let mut rest_server_builder = StdRestServerBuilder::<RestGroup>::new(self.rest_server_socket).with_forms(Forms::new(agent_question_requesters.0.clone()));
         rest_server_builder.web_page_access = self.rest_web_page_access;
         rest_server_builder.max_body_len = Some(REST_MAX_BODY_LEN);
         #[cfg(feature = "rest_open_api")]
@@ -197,7 +275,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters, registration_requester), configurables))
+            .with_refusals(BrainRefusals::new(state_listener))
+            .build_worker(spawner, ((old_call_requesters, (genome_file_requester, upload_requester), genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -225,12 +304,14 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         let health = HealthReporter::new(brain_summary_requester, agent_numbers_requester, started_at);
         let handler = DesignerBrainServerCommandHandler {
             genome_manager,
+            genome_files,
             neural_processor,
             rest_server,
             peripherals,
             zenoh,
         };
-        let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler, rest_registration, system_responder, health))?;
+        let slow_calls = SlowCalls { old_calls, registration: rest_registration, system: system_responder, health, network: network_responder, connection_info };
+        let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler, slow_calls))?;
         Ok((FeagiWorker::new(command_requester, handle), ()))
     }
 
@@ -244,6 +325,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 /// Holds the workers the brain server runs, and stops them when the brain server is stopped
 pub struct DesignerBrainServerCommandHandler {
     genome_manager: FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>,
+    genome_files: FeagiWorker<FeagiStdThreadSpawner, ChannelBackend, (), ()>,
     neural_processor: NeuralProcessorWorker,
     rest_server: StdRestServerWorker,
     peripherals: PeripheralWorker,
@@ -263,6 +345,8 @@ impl FeagiWorkerCommandProcessor for DesignerBrainServerCommandHandler {
         let _ = self.zenoh.stop().await;
         // The REST server may wait for a system request or a slow call, which go on beside this stop
         let _ = self.rest_server.stop().await;
+        // Before the genome manager, which it asks
+        let _ = self.genome_files.stop().await;
         let _ = self.genome_manager.stop().await;
         let _ = self.neural_processor.stop().await;
     }
@@ -299,23 +383,47 @@ async fn system_response(request: &SystemRequests, health: &mut HealthReporter) 
     }
 }
 
-/// Answers the calls that wait on another worker, polled beside the rest of this worker's work. Each category has a loop of
-/// its own, and none is dropped before the worker stops, so no request is received and then dropped
-async fn answer_slow_calls(
-    mut registration: RestRegistration<FIQ>,
+/// The calls that wait on another worker before they are answered
+struct SlowCalls {
+    old_calls: OldCallsWork,
+    registration: RestRegistration<FIQ>,
     system: FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>,
-    mut health: HealthReporter,
-) -> Infallible {
-    // Each loop ends only when its channel is closed
+    /// The health check waits for the worker for connected bodies
+    health: HealthReporter,
+    network: FeagiCategoryResponder<NetworkRequestCategory, ChannelBackend>,
+    /// The addresses don't change while the brain server runs
+    connection_info: ReadConnectionInfoFeagiRequestMessageResponse,
+}
+
+/// Answers the calls that wait on another worker. It is polled beside the rest of this worker's work, so the health check and
+/// commands are answered while one waits. Each category with such calls has a loop of its own here, which owns the responder, takes
+/// one request after another with `async_process_next` and then pends. `polled_beside` joins several. None of them is dropped before
+/// the worker stops, so no request is received and then dropped
+async fn answer_slow_calls(calls: SlowCalls) -> Infallible {
+    let SlowCalls { old_calls, mut registration, system, mut health, network, connection_info } = calls;
+    // Each loop ends only when its channel is closed, and then nothing more comes
     let registrations = pin!(async {
         while registration.answer_next().await {}
         pending::<Infallible>().await
     });
+    let old_calls_and_registrations = pin!(polled_beside(old_calls.answer(), registrations));
     let system_requests = async {
         while system.async_process_next(async |request| system_response(&request, &mut health).await).await.is_ok() {}
         pending::<Infallible>().await
     };
-    polled_beside(system_requests, registrations).await
+    let network_requests = pin!(async {
+        while network
+            .async_process_next(async |request| match request {
+                NetworkRequests::ReadConnectionInfo(_) => NetworkResponses::ReadConnectionInfo(Ok(connection_info.clone())),
+                _ => NetworkRequestCategory::not_implemented_response(&request),
+            })
+            .await
+            .is_ok()
+        {}
+        pending::<Infallible>().await
+    });
+    let others = pin!(polled_beside(old_calls_and_registrations, network_requests));
+    polled_beside(system_requests, others).await
 }
 
 /// Runs `work` to its end, moving `beside` on each time `work` is polled
@@ -352,20 +460,20 @@ async fn serve_until_stopped(
 async fn server_runtime(
     command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     handler: DesignerBrainServerCommandHandler,
-    registration: RestRegistration<FIQ>,
-    system: FeagiCategoryResponder<SystemRequestCategory, ChannelBackend>,
-    health: HealthReporter,
+    slow_calls: SlowCalls,
 ) {
     let mut commands = FeagiWorkerCommandRouter::new(handler, command_responder);
-    serve_until_stopped(&mut commands, answer_slow_calls(registration, system, health)).await;
+    serve_until_stopped(&mut commands, answer_slow_calls(slow_calls)).await;
 
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder is gone by now, so a REST request
     // waiting on it fails rather than holding the REST server up
-    let DesignerBrainServerCommandHandler { genome_manager, neural_processor, rest_server, peripherals, zenoh } = commands.into_processor();
+    let DesignerBrainServerCommandHandler { genome_manager, genome_files, neural_processor, rest_server, peripherals, zenoh } =
+        commands.into_processor();
     let _ = peripherals.join();
     let _ = zenoh.join();
     let _ = rest_server.join();
+    let _ = genome_files.join();
     let _ = genome_manager.join();
     let _ = neural_processor.join();
 }
@@ -376,6 +484,8 @@ async fn server_runtime(
 pub enum DesignerBrainServerLaunchError {
     #[error("Genome manager failed to start: {0}")]
     GenomeManager(#[from] WorkerStartError<GenomeManagerWorkerBuilderError>),
+    #[error("Genome file worker failed to start: {0}")]
+    GenomeFiles(#[from] WorkerStartError<FeagiWorkerSpawnError>),
     #[error("Neural processor failed to start: {0}")]
     NeuralProcessor(#[from] WorkerStartError<NeuronProcessorSingleEngineWorkerBuilderError<CPURayonBurstEngineInitError>>),
     #[error("REST server failed to start: {0}")]
@@ -388,4 +498,247 @@ pub enum DesignerBrainServerLaunchError {
     Spawn(#[from] FeagiWorkerSpawnError),
     #[error("Neural processor rate is invalid: {0}")]
     InvalidFrequency(#[from] TargetFrequencyError),
+}
+
+#[cfg(test)]
+mod file_worker_stop_tests {
+    use super::*;
+    use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{
+        CreateUploadFeagiRequestMessage, GenomeFileUploads, GenomeUploadRequests,
+    };
+    use feagi_genome::genome_worker::genome_load::{LoadStep, LoadStepDone};
+    use feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
+    use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
+        GenomeFileRequests, GenomeLoadError, ReadDownloadFeagiRequestMessage,
+    };
+    use std::time::Instant;
+    use feagi_basis::parallelism::block_on_thread;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// The server drops the requesters of the file and upload requests before it stops the file worker. The worker has to
+    /// wait for that `Stop`: one that ends by itself can miss it, and the server then waits forever
+    #[test]
+    fn the_file_worker_waits_for_stop_after_its_requesters_are_gone() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let neural_processor = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
+                initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ).unwrap(),
+                initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ).unwrap(),
+                engine_init_parameters: CPURayonBurstEngineInitParameters { run_seed: 0, ..Default::default() },
+                neuron_io: None,
+            };
+            let (_, (connectome, _connectome_responder)) = neural_processor.spawn_related_channel_pairs();
+            let (steps, _step_responder) = create_load_step_channels::<FIQ>();
+            let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
+            let (genome, _copies) = create_genome_copy_channels::<FIQ>();
+            let (_state_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+            let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+            let builder = GenomeFileWorkerBuilder::<FIQ, GenomeFileUploads>::new(None);
+            let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
+            let (mut worker, ()) = builder
+                .build_worker(&FeagiStdThreadSpawner, (responder, upload_responder, genome, loading))
+                .expect("the file worker starts");
+            drop(requester);
+            drop(upload_requester);
+            // Long enough for a worker that ends by itself to have ended
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = done.send(block_on_thread(worker.stop()).map_err(|error| format!("{error:?}")));
+        });
+        let stopped = finished.recv_timeout(Duration::from_secs(10)).expect("stop returns");
+        assert_eq!(stopped, Ok(()));
+    }
+
+    /// File requests that keep coming must not keep an upload or `Stop` waiting. The test stands in for the genome manager, and
+    /// answers one question of the file worker at a time, so that the next file request is waiting whenever one is answered
+    #[test]
+    fn file_requests_that_keep_coming_leave_uploads_and_stop_their_turn() {
+        const LIMIT: Duration = Duration::from_secs(10);
+        let neural_processor = NeuronProcessorSingleEngineWorkerBuilder::<FIQ, Visualization, BurstEngine> {
+            initial_target_frequency: TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ).unwrap(),
+            initial_visualization_frequency: TargetFrequency::new_from_frequency(INITIAL_VISUALIZATION_FREQUENCY_HZ).unwrap(),
+            engine_init_parameters: CPURayonBurstEngineInitParameters { run_seed: 0, ..Default::default() },
+            neuron_io: None,
+        };
+        let (_, (connectome, _connectome_responder)) = neural_processor.spawn_related_channel_pairs();
+        let (steps, step_responder) = create_load_step_channels::<FIQ>();
+        let (_gone_notifier, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
+        let (genome, copies) = create_genome_copy_channels::<FIQ>();
+        let (_access_notifier, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+        let builder = GenomeFileWorkerBuilder::<FIQ, GenomeFileUploads>::new(None);
+        let ((requester, responder), (upload_requester, upload_responder)) = builder.spawn_related_channel_pairs();
+        let (mut worker, ()) = builder
+            .build_worker(&FeagiStdThreadSpawner, (responder, upload_responder, genome, loading))
+            .expect("the file worker starts");
+
+        // Two programs that keep downloading. Each ends once the worker is gone
+        for _ in 0..2 {
+            let mut requester = requester.clone();
+            std::thread::spawn(move || {
+                while block_on_thread(requester.make_request(GenomeFileRequests::ReadDownload(ReadDownloadFeagiRequestMessage {}))).is_ok() {}
+            });
+        }
+        // Answers one question of the file worker, after time for the other program to send its next request
+        let answer_one = |upload_taken: &mut bool| {
+            std::thread::sleep(Duration::from_millis(5));
+            let _ = block_on_thread(copies.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Err(BrainAccess::NoBrain) }));
+            let _ = block_on_thread(step_responder.try_process_next(async |_: LoadStep<FIQ>| {
+                *upload_taken = true;
+                LoadStepDone(Err(GenomeLoadError::EngineGone))
+            }));
+        };
+        let mut upload_taken = false;
+        for _ in 0..10 {
+            answer_one(&mut upload_taken);
+        }
+
+        let mut upload_requester = upload_requester.clone();
+        std::thread::spawn(move || {
+            let upload = CreateUploadFeagiRequestMessage { genome: Vec::new(), file_name: None };
+            let _ = block_on_thread(upload_requester.make_request(GenomeUploadRequests::CreateUpload(upload)));
+        });
+        let start = Instant::now();
+        while !upload_taken {
+            assert!(start.elapsed() < LIMIT, "the upload got no turn");
+            answer_one(&mut upload_taken);
+        }
+
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(block_on_thread(worker.stop()).map_err(|error| format!("{error:?}")));
+        });
+        let start = Instant::now();
+        let stopped = loop {
+            if let Ok(stopped) = finished.try_recv() {
+                break stopped;
+            }
+            assert!(start.elapsed() < LIMIT, "`Stop` got no turn");
+            answer_one(&mut upload_taken);
+        };
+        assert_eq!(stopped, Ok(()));
+    }
+}
+
+#[cfg(test)]
+mod stalled_save_test;
+
+#[cfg(all(test, feature = "old-formats"))]
+mod tests {
+    use super::*;
+    use crate::runtimes::brain_server::old_formats::{
+        create_old_calls_to, OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses,
+    };
+    use core::task::Poll;
+    use feagi_genome::genome_worker::genome_server::requests::categories::genome::GenomeRequestCategory;
+    use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+        CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory, ReadInfoFeagiRequestMessage,
+        ReadMappingListFeagiRequestMessage,
+    };
+
+    /// The old calls that are sent on to these areas. Nothing answers about mappings, rules and the change history
+    fn old_calls_to(
+        cortical_areas: FeagiCategoryRequester<CorticalAreaRequestCategory, ChannelBackend>,
+    ) -> (FeagiCategoryRequester<OldAreaEditRequestCategory, ChannelBackend>, OldCallsWork) {
+        let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (genome, _) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((old_edits, ..), work) = create_old_calls_to(cortical_areas, mappings, rules, genome);
+        (old_edits, work)
+    }
+
+    fn old_edit(name: &str) -> OldAreaEditRequests {
+        let body = format!(r#"{{"cortical_id": "X19fcG93ZXI=", "cortical_name": "{name}"}}"#);
+        OldAreaEditRequests::EditCorticalArea(OldAreaEditMessage { edit: serde_json::from_str(&body).expect("a body of an old edit") })
+    }
+
+    /// Lets the other side of a join run, then goes on
+    async fn yield_once() {
+        let mut has_yielded = false;
+        poll_fn(|context| {
+            if std::mem::replace(&mut has_yielded, true) {
+                Poll::Ready(())
+            } else {
+                context.waker().wake_by_ref();
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    /// The work beside goes on while old edits wait for the genome, and may itself wait for them, as stopping does for the REST server.
+    /// Two edits are answered in the order they came
+    #[test]
+    fn old_edits_wait_for_the_genome_beside_the_rest_of_the_work() {
+        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(2);
+        let (old_requester, work) = old_calls_to(cortical_areas);
+        let (sent, answered) = std::sync::mpsc::channel();
+        let asking = std::thread::spawn(move || {
+            let mut old_requester = old_requester;
+            for name in ["First", "Second"] {
+                let response = block_on_thread(old_requester.make_request(old_edit(name))).expect("answered");
+                sent.send(response).expect("the test waits for it");
+            }
+        });
+        let mut slow_calls = pin!(work.answer());
+        block_on_thread(polled_beside(
+            async {
+                for _ in 0..1000 {
+                    yield_once().await;
+                }
+                assert!(answered.try_recv().is_err(), "the genome has not answered yet");
+                for _ in 0..2 {
+                    while genome.try_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request)).await.is_err() {
+                        yield_once().await;
+                    }
+                    let response = loop {
+                        match answered.try_recv() {
+                            Ok(response) => break response,
+                            Err(_) => yield_once().await,
+                        }
+                    };
+                    assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
+                }
+            },
+            slow_calls.as_mut(),
+        ));
+        asking.join().expect("the asking thread did not panic");
+    }
+
+    /// The work polled beside only waits for the answer to an old edit and wakes nothing itself, as stopping waits for the REST server.
+    /// The genome answers from another thread, so this ends only if every wake-up arrives through its channel
+    #[test]
+    fn an_old_edit_is_answered_to_work_that_only_waits_for_it() {
+        let (cortical_areas, genome) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (mut old_requester, work) = old_calls_to(cortical_areas);
+        let genome_side = std::thread::spawn(move || {
+            block_on_thread(genome.async_process_next(async |request| CorticalAreaRequestCategory::not_implemented_response(&request))).expect("asked");
+        });
+        let mut slow_calls = pin!(work.answer());
+        let response = block_on_thread(polled_beside(old_requester.make_request(old_edit("First")), slow_calls.as_mut())).expect("answered");
+        assert!(matches!(response, OldAreaEditResponses::EditCorticalArea(Err(_))));
+        genome_side.join().expect("the genome thread did not panic");
+    }
+
+    /// A call about mappings or rules fails on its channel once the genome manager is gone, which the REST server answers with 503, as it
+    /// does for the calls it sends to the genome manager itself
+    #[test]
+    fn mapping_and_rule_calls_fail_once_the_genome_manager_is_gone() {
+        let (cortical_areas, _) = CorticalAreaRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let (genome, _) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((_, mut mapping_calls, mut rule_calls, _), work) = create_old_calls_to(cortical_areas, mappings, rules, genome);
+        let mut slow_calls = pin!(work.answer());
+        block_on_thread(polled_beside(
+            async {
+                // The first is taken, and the second finds nobody
+                for _ in 0..2 {
+                    assert!(mapping_calls.request(ReadMappingListFeagiRequestMessage {}).await.is_err());
+                    assert!(rule_calls.request(ReadInfoFeagiRequestMessage::new("projector".to_string())).await.is_err());
+                }
+            },
+            slow_calls.as_mut(),
+        ));
+    }
 }

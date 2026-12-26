@@ -4,14 +4,16 @@
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLeakRegulationSet,
+    ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStepCorticalAreaAdd,
     ConnectomeReshapeStepModulationReplace,
     ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
@@ -118,7 +120,7 @@ pub struct HomeostatSpec {
 }
 
 impl HomeostatSpec {
-    fn settings(&self) -> LeakHomeostatSettings {
+    fn settings(&self) -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
         LeakHomeostatSettings {
             rule: if self.counter { LeakRule::Counter } else { LeakRule::Proportional },
             target: if self.current { LeakTarget::Current } else { LeakTarget::Coefficient },
@@ -129,12 +131,12 @@ impl HomeostatSpec {
             gain: self.gain,
             min: self.min,
             max: self.max,
-            update_every_n_bursts: self.every_n,
-            arm_bursts: self.arm_bursts,
+            update_every_n_bursts: self.every_n as f32,
+            arm_bursts: self.arm_bursts as f32,
             arm_tau_bursts: None,
             min_target_firing_per_burst: self.min_target,
-            leak_levels: self.levels,
-            counter_timeout_bursts: self.timeout,
+            leak_levels: self.levels as f32,
+            counter_timeout_bursts: self.timeout as f32,
         }
     }
 }
@@ -305,6 +307,8 @@ impl New {
             consecutive_fire_count_max: spec.fire_limit,
             snooze_period: Period::new(spec.snooze as f32),
             is_accumulating_charge: spec.accumulate,
+            constant_leak: CorticalAreaNeuronPotential::new(spec.constant_leak),
+            homeostat: spec.homeostat.as_ref().map(HomeostatSpec::settings),
         };
         let storage = NeurogenesisByStorage::<Fiq, NMFeagiLegacyQuantStandard32Bit>::new(
             layout(spec.neurons),
@@ -318,9 +322,7 @@ impl New {
             },
             countdowns
                 .into_iter()
-                .map(|c| NMFeagiLegacyDataNeuronInternal {
-                    refractory_countdown: Period::new(c),
-                })
+                .map(|c| NMFeagiLegacyDataNeuronInternal::new(Period::new(c)))
                 .collect(),
         );
         self.add_area(
@@ -553,20 +555,6 @@ fn run_new(spec: &Spec) -> Vec<Burst> {
         if !listed.is_empty() {
             lists.push(listed);
             areas.push((*target, ModulatorListIndex::new(lists.len() as u16)));
-        }
-        let (constant_leak, homeostat) = (spec.areas[area].constant_leak, spec.areas[area].homeostat.as_ref());
-        if constant_leak > 0.0 || homeostat.is_some() {
-            let settings = LeakRegulationSettings {
-                constant_leak,
-                homeostat: homeostat.map(HomeostatSpec::settings),
-            };
-            new.edit(
-                ConnectomeReshapeStepLeakRegulationSet {
-                    area: *target,
-                    settings: Some(settings),
-                }
-                .into(),
-            );
         }
     }
     let plan = ConnectomeReshapeStepModulationReplace {

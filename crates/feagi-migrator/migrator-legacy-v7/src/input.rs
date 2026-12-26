@@ -28,7 +28,7 @@ pub struct GenomeV7 {
     #[serde(default)]
     pub neuron_morphologies: BTreeMap<String, MorphologyV7>,
     pub physiology: Option<PhysiologyV7>,
-    /// Classifiers by id. Only the ids of their memory areas and their class bindings are read
+    /// Classifiers by id. Only their names, the ids of their memory areas and their class bindings are read
     pub classifiers: Option<Lenient<BTreeMap<String, ClassifierV7>>>,
     /// Modulators by name
     pub modulators: Option<Lenient<BTreeMap<String, ModulatorV7>>>,
@@ -67,6 +67,7 @@ pub fn read_text(field: &Option<Lenient<String>>) -> Option<&str> {
 /// A classifier of the genome, as far as the converter needs it
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ClassifierV7 {
+    pub name: Option<Lenient<String>>,
     pub sample_memory_id: Option<Lenient<String>>,
     pub class_memory_id: Option<Lenient<String>>,
     pub class_bindings: Option<Lenient<Vec<ClassBindingV7>>>,
@@ -84,6 +85,10 @@ pub struct ClassBindingV7 {
 /// What the chain drops, read from the original document
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct OriginalHeader {
+    /// Old genomes name their schema here or under `genome_schema_version`
+    pub version: Option<IgnoredAny>,
+    pub genome_schema_version: Option<IgnoredAny>,
+    pub blueprint: Option<IgnoredAny>,
     pub genome_description: Option<String>,
     pub visualization_voxel_granularity_overrides: Option<IgnoredAny>,
     pub brain_regions: Option<Lenient<BTreeMap<String, Lenient<OriginalRegion>>>>,

@@ -1,5 +1,6 @@
 [package]
 name = "feagi-interop"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -36,6 +37,11 @@ transport_rest = [
 
 transport_ws = [
     "zenoh?/transport_ws"
+]
+
+# Large payloads stay off the network between programs of one computer
+shared_memory = [
+    "zenoh?/shared-memory"
 ]
 
 transport_quic = []

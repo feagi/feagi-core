@@ -31,7 +31,7 @@ impl PlasticityNumber {
 }
 
 /// One connection rule of a mapping from a source to a destination cortical area
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MappingRule {
     /// ID of the morphology defining the connection pattern
     pub morphology_id: String, // This is the name
@@ -157,9 +157,9 @@ pub enum EditResetMappingWeightsFeagiRequestMessageError {
     MemoryInputHasNoWeights,
     #[error("The connectome did not take the change")]
     ConnectomeEditFailed,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -226,7 +226,7 @@ pub enum EditMappingPropertiesFeagiRequestMessageError {
     /// The words of the board rule, which name the connections
     #[error("{0}")]
     BoardRule(ErrorWords),
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -399,7 +399,7 @@ define_request_message_category! {
                 MappingNotFound: "There is no connection between the areas",
                 MappingDoesNotLearn: "The connection has no rule that learns",
                 ConnectomeEditFailed: "The connectome did not take the change",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+                EngineDamaged: "An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again",
             },
         },
         "ResetMappingWeights": {

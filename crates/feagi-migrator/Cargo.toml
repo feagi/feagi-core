@@ -1,5 +1,6 @@
 [package]
 name = "feagi-migrator"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -32,6 +33,19 @@ legacy-genomes = [
 # Sub Crates
 migrator-legacy-v7 = {path = "migrator-legacy-v7" }
 
+
+[dev-dependencies]
+feagi-basis = {path = "../feagi-basis", features = ["std", "rayon"]}
+feagi-connectome = {path = "../feagi-connectome", features = ["burst-cpu"]}
+feagi-genome = {path = "../feagi-genome", features = ["std"]}
+flate2 = "1.1.10"
+serde = {workspace = true, features = ["derive", "std"]}
+serde_json = {workspace = true, features = ["std"]}
+
+# Plays the recorded input of the old core on converted genomes, and compares every fire
+[[test]]
+name = "replay_recordings"
+required-features = ["legacy-genomes"]
 
 [lints]
 workspace = true

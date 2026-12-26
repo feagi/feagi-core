@@ -135,27 +135,30 @@ create_step_and_result_enums! {
     CorticalAreaProperties: ConnectomeEditCorticalAreaProperties<FIQ> => ConnectomeEditResultantCorticalAreaProperties<FIQ>,
     QueryMetrics: ConnectomeEditQueryMetrics => ConnectomeEditResultantQueryMetrics,
     TimeBudget: ConnectomeEditTimeBudget => ConnectomeEditResultantTimeBudget,
-    CheckRemovals: ConnectomeEditCheckRemovals<FIQ> => ConnectomeEditResultantCheckRemovals,
     CheckAxonBundleRemoval: ConnectomeEditCheckAxonBundleRemoval<FIQ> => ConnectomeEditResultantCheckAxonBundleRemoval,
     QueryLearnedMapping: ConnectomeEditQueryLearnedMapping<FIQ> => ConnectomeEditResultantQueryLearnedMapping,
+    QueryLearnedSynapseCounts: ConnectomeEditQueryLearnedSynapseCounts => ConnectomeEditResultantQueryLearnedSynapseCounts<FIQ>,
     QueryMemoryArea: ConnectomeEditQueryMemoryArea<FIQ> => ConnectomeEditResultantQueryMemoryArea,
     QueryMemories: ConnectomeEditQueryMemories<FIQ> => ConnectomeEditResultantQueryMemories,
     QueryMemory: ConnectomeEditQueryMemory<FIQ> => ConnectomeEditResultantQueryMemory,
-    QueryMemoryNeurons: ConnectomeEditQueryMemoryNeurons<FIQ> => ConnectomeEditResultantQueryMemoryNeurons,
-    QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks,
+    QueryMemoryNeurons: ConnectomeEditQueryMemoryNeurons<FIQ> => ConnectomeEditResultantQueryMemoryNeurons<FIQ>,
+    QueryMemoryLinks: ConnectomeEditQueryMemoryLinks<FIQ> => ConnectomeEditResultantQueryMemoryLinks<FIQ>,
     LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
     ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
+    AreaReset: ConnectomeEditAreaReset<FIQ> => ConnectomeEditResultantAreaReset<FIQ>,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
     /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::QueryMetrics(_) | Self::CheckRemovals(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryMemoryArea(_) => {
+            Self::QueryMetrics(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapseCounts(_) | Self::QueryMemoryArea(_) => {
                 false
             }
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
-            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) => true,
+            Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) | Self::AreaReset(_) => true,
+            #[cfg(feature = "allow-reshape-edits")]
+            Self::EditConnectomeStep(ConnectomeReshapeStepEnum::CheckRoom(_)) => false,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(_) => true,
         }
@@ -217,28 +220,6 @@ pub struct ConnectomeEditResultantTimeBudget;
 
 //region Check Removals
 
-/// Why the engine would not remove a cortical area. Nothing is changed in any case
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CorticalAreaRemovalRefusal {
-    AreaMissing,
-    /// It plays back a memory area, so goes with it. Removing it alone is refused, so that a caller can treat it as free when its
-    /// owner goes too
-    AreaIsTwin,
-    AreaDrivesModulator,
-    AreaHasModulatorList,
-    BundleHasMappingList,
-}
-
-/// Asks if the engine would refuse to remove one cortical area. Changes nothing, so bursting does not pause for it
-#[derive(Debug, Clone, Copy)]
-pub struct ConnectomeEditCheckRemovals<FIQ: FeagiIndexQuantization> {
-    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-}
-
-/// None: the engine would remove it
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConnectomeEditResultantCheckRemovals(pub Option<CorticalAreaRemovalRefusal>);
-
 /// Why the engine would not remove one axon bundle. Nothing is changed in any case
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxonBundleRemovalRefusal {
@@ -288,6 +269,32 @@ pub struct LearnedMappingReport {
 /// None: there is no learned mapping between these two areas
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantQueryLearnedMapping(pub Option<LearnedMappingReport>);
+
+/// The most learned mappings whose synapse counts one reply holds
+pub const LEARNED_SYNAPSES_REPLY_CAPACITY: usize = 128;
+
+/// Asks for the synapse counts of a range of the learned mappings. Changes nothing, so bursting does not pause for it
+#[derive(Debug, Clone)]
+pub struct ConnectomeEditQueryLearnedSynapseCounts {
+    /// Places in the engine's list of learned mappings, at most [`LEARNED_SYNAPSES_REPLY_CAPACITY`] of them. A fixed type: a number
+    /// of mappings has no quantization type
+    pub mappings: core::ops::Range<u32>,
+}
+
+/// How many synapses one learned mapping holds and can hold
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LearnedSynapseCounts<FIQ: FeagiIndexQuantization> {
+    pub source: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub count: FIQ::SynapseIndexCountQuant,
+    /// How many synapses the mapping can hold
+    pub limit: FIQ::SynapseIndexCountQuant,
+}
+
+/// The counts of the mappings in the range, in the order of their places. A place past the end of the list has none
+pub struct ConnectomeEditResultantQueryLearnedSynapseCounts<FIQ: FeagiIndexQuantization>(
+    pub heapless::Vec<LearnedSynapseCounts<FIQ>, LEARNED_SYNAPSES_REPLY_CAPACITY>,
+);
 
 //endregion
 
@@ -375,6 +382,22 @@ pub struct ConnectomeEditResultantResetWeights {
 
 //endregion
 
+//region Area reset
+
+/// Puts the neurons of an area to rest: charges, model state, one-burst marks and what is on its way to them. What was learned stays.
+/// Refused for a memory area, which forgets with a reshape step
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectomeEditAreaReset<FIQ: FeagiIndexQuantization> {
+    pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantAreaReset<FIQ: FeagiIndexQuantization> {
+    pub neurons: FIQ::NeuronIndexCountQuant,
+}
+
+//endregion
+
 // TODO Edit in place
 
 // TODO Force Fire
@@ -410,6 +433,16 @@ pub mod reshape {
 
 //endregion
 
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditResultantEnum<FIQ> {
+    /// Whether the whole connectome was dropped
+    pub fn is_clear(&self) -> bool {
+        #[cfg(feature = "allow-reshape-edits")]
+        return matches!(self, Self::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::Clear(_)));
+        #[cfg(not(feature = "allow-reshape-edits"))]
+        false
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     #[error("Burst Engine has failed! {0}")]
@@ -422,6 +455,10 @@ pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     LearningTargetMissing,
     #[error("What the edit names does not learn")]
     LearningTargetDoesNotLearn,
+    #[error("A range of {0} learned mappings is longer than one reply holds")]
+    LearnedMappingRangeTooLong(u32),
+    #[error("A range of {0} places in a memory area is longer than one reply holds")]
+    MemoryRangeTooLong(u32),
 
     #[cfg(feature = "allow-reshape-edits")]
     #[error("Error Reshaping")]
@@ -441,6 +478,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditError<FIQ> {
             ConnectomeEditError::InvalidCorticalAreaIndex(_) => false,
             ConnectomeEditError::MismatchedNeuronModel(_) => false,
             ConnectomeEditError::LearningTargetMissing | ConnectomeEditError::LearningTargetDoesNotLearn => false,
+            ConnectomeEditError::LearnedMappingRangeTooLong(_) => false,
+            ConnectomeEditError::MemoryRangeTooLong(_) => false,
 
             #[cfg(feature = "allow-reshape-edits")]
             ConnectomeEditError::ConnectomeReshapingError(error) => error.is_corrupted(),

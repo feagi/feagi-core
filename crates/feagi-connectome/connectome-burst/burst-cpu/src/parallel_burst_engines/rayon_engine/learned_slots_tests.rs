@@ -446,6 +446,7 @@ fn add_single_neuron_memory(brain: &mut Brain, id: usize, source: usize) {
         kind: Kind::Memory,
         psp: 1.0,
         leak: 0.0,
+        homeostat: None,
     });
     brain.add_memory_input(id, source);
 }

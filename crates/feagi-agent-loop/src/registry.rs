@@ -32,7 +32,7 @@ pub struct RegisteredAgent<Link> {
     session: NonZeroU32,
     areas: Vec<AgentArea<Link>>,
     max_frame_bytes: u64,
-    frames_received: u64,
+    frames_received: u32,
     newest_received: Option<u32>,
     newest_used: Option<u32>,
     refused: Option<(u32, FrameError)>,
@@ -62,8 +62,8 @@ impl<Link> RegisteredAgent<Link> {
         &self.areas
     }
 
-    /// Frames of this agent that were not refused, since it registered
-    pub fn frames_received(&self) -> u64 {
+    /// Frames of this agent that were not refused, since it registered. It stops at the highest value
+    pub fn frames_received(&self) -> u32 {
         self.frames_received
     }
 
@@ -173,6 +173,11 @@ impl<Link> RegisteredAgent<Link> {
                 return Err(FrameError::AreaTwice);
             }
             seen |= bit;
+            // A shorter encoding is of the whole area
+            let voxels = || area.size.iter().try_fold(1u32, |voxels, side| voxels.checked_mul(*side));
+            if frame_area.places().is_some_and(|places| voxels() != Some(places)) {
+                return Err(FrameError::VoxelOutside);
+            }
             for (place, strength) in frame_area.voxels() {
                 if voxel_at(place, area.size).is_none() {
                     return Err(FrameError::VoxelOutside);
@@ -188,7 +193,7 @@ impl<Link> RegisteredAgent<Link> {
         }
         self.newest_received = Some(header.sequence);
         self.received = Some(header.sequence);
-        self.frames_received += 1;
+        self.frames_received = self.frames_received.saturating_add(1);
         Ok(header)
     }
 }

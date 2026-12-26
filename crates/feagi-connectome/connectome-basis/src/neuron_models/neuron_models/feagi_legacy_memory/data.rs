@@ -140,7 +140,7 @@ impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data
 #[derive(Clone, PartialEq, Debug, ::serde::Serialize, ::serde::Deserialize)]
 pub struct NMFeagiLegacyMemoryDataCorticalInternal<NM: NMFeagiLegacyMemoryTrait> {
     /// Birth numbers, the area's own clock, and how many neurons it holds, with its totals
-    pub counters: MemoryCounters,
+    pub counters: MemoryCounters<NM::NeuronCount>,
 
     /// The learning switch of the area, saved with the brain. While it is on, the area creates, grows, ages and promotes nothing, and
     /// plasticity reads it for both ends of a mapping, so nothing entering or leaving the area learns. Known patterns still fire
@@ -152,7 +152,7 @@ pub struct NMFeagiLegacyMemoryDataCorticalInternal<NM: NMFeagiLegacyMemoryTrait>
 }
 
 impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalInternal<NM> {
-    pub fn new(counters: MemoryCounters, is_learning_frozen: bool) -> Self {
+    pub fn new(counters: MemoryCounters<NM::NeuronCount>, is_learning_frozen: bool) -> Self {
         Self {
             counters,
             is_learning_frozen,
@@ -161,12 +161,12 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalInternal<NM> {
     }
 
     #[doc = r" Converts to the quantization of `To`. Returns an error if a decimal becomes"]
-    #[doc = r" infinite or NaN"]
+    #[doc = r" infinite or NaN, or a neuron count doesn't fit"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
     ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
     {
-        Ok(NMFeagiLegacyMemoryDataCorticalInternal::new(self.counters, self.is_learning_frozen))
+        Ok(NMFeagiLegacyMemoryDataCorticalInternal::new(self.counters.requantize()?, self.is_learning_frozen))
     }
 }
 

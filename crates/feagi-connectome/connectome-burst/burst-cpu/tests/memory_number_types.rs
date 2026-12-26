@@ -64,6 +64,7 @@ fn a_rest_and_snooze_above_65_535_bursts_run_in_full() {
             &properties,
             &internal,
             &NMFeagiLegacyMemoryDataCorticalScratch::new(),
+            &(),
             neuron,
             &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
             &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),

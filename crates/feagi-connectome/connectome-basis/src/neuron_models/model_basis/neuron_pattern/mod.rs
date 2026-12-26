@@ -1,7 +1,8 @@
 pub mod pattern_all;
+// Holds a heap allocated index list
+#[cfg(feature = "alloc")]
 pub mod pattern_certain_indexes;
 
-use std::process::Output;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::neuron_layout::NeuronLayoutTag;
 use crate::neuron_models::model_basis::NeuronModel;

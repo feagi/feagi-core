@@ -12,7 +12,7 @@ pub enum CreateManualStimulationFeagiRequestMessageError {
     InvalidPotential,
     #[error("The burst engine is too busy to take the stimulation, so nothing was stimulated. Try again")]
     NotHandedOver,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -59,15 +59,6 @@ define_request_message_category! {
                 error: Option<String>, "What was not stimulated, and why",
             },
             error: CreateManualStimulationFeagiRequestMessageError,
-        },
-        "Configure": {
-            path: "configure",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-                status: String,
-            },
         },
     },
 }

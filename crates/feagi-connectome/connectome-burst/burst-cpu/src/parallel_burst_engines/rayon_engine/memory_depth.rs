@@ -2,15 +2,19 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryModel;
 use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_spike_train, Estimate};
 use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditHandler};
 use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantMemoryTemporalDepthSet, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
-    ConnectomeReshapeStepMemoryTemporalDepthSet, ForgottenMemories, ResizeMemories, MOST_AREAS_PER_RESIZE,
+    ConnectomeReshapeStepMemoryTemporalDepthSet,
 };
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use feagi_basis::prelude::QuantizedElementBase;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
@@ -26,7 +30,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         let ConnectomeReshapeStepMemoryTemporalDepthSet {
             memory_area,
             new_properties,
-            memories,
+            may_forget,
         } = step;
 
         //region Checks, which change nothing
@@ -45,19 +49,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             data.estimate_held().plus(growth).check(self.most_bytes())?;
         }
 
-        // A memory area behind this one only knows memories that are held now, or that went before and are no concern of this step
-        let mut to_forget: heapless::Vec<Area<FIQ>, MOST_AREAS_PER_RESIZE> = heapless::Vec::new();
-        if holds_memories(memory_area, data)? {
-            if memories == ResizeMemories::Refuse {
-                return Err(ConnectomeReshapeError::TemporalDepthForgetsMemories(memory_area));
-            }
-            let behind = data.memory_areas.watching(&[memory_area]);
-            // It is behind itself if memory areas watch each other in a ring
-            for area in core::iter::once(memory_area).chain(behind.into_iter().filter(|area| *area != memory_area)) {
-                to_forget
-                    .push(area)
-                    .map_err(|_| ConnectomeReshapeError::TemporalDepthTooManyAreas(memory_area))?;
-            }
+        if holds_memories(memory_area, data)? && !may_forget {
+            return Err(ConnectomeReshapeError::TemporalDepthForgetsMemories(memory_area));
         }
         //endregion
 
@@ -67,18 +60,25 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
             new_properties,
         };
         self.handle_edit(edit, data).await.map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
-        let mut forgotten = heapless::Vec::new();
-        for area in to_forget {
-            let memories = self.forget_memories(area, data)?;
-            let _ = forgotten.push(ForgottenMemories { memory_area: area, memories });
-        }
-        Ok(ConnectomeReshapeResultantMemoryTemporalDepthSet { forgotten })
+        // Also with no memory held: what it has seen lately can name neurons of memories that just went
+        let memories = if may_forget { self.forget_memories(memory_area, data)? } else { 0 };
+        Ok(ConnectomeReshapeResultantMemoryTemporalDepthSet { memories })
     }
 }
 
 fn holds_memories<FIQ: FeagiIndexQuantization>(area: Area<FIQ>, data: &RayonConnectome<FIQ>) -> Result<bool, ConnectomeReshapeError<FIQ>> {
-    data.memory_saved(area)
-        .map(|(_, counters, _)| counters.in_use > 0)
+    match data.memory_areas.kind_of(area).ok_or(ConnectomeReshapeError::UnknownFailure)? {
+        NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => holds_memories_of::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(area, data),
+    }
+}
+
+/// The area must be of the quantization `NM`, as `kind_of` says
+fn holds_memories_of<FIQ: FeagiIndexQuantization, NM: RayonMemoryModel>(
+    area: Area<FIQ>,
+    data: &RayonConnectome<FIQ>,
+) -> Result<bool, ConnectomeReshapeError<FIQ>> {
+    data.memory_saved::<NM>(area)
+        .map(|(_, counters, _)| counters.in_use > NM::NeuronCount::QUANT_ZERO)
         .ok_or(ConnectomeReshapeError::UnknownFailure)
 }
 

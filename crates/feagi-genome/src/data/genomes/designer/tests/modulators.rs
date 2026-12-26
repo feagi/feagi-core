@@ -33,7 +33,7 @@ fn step_of(edit: &ConnectomeEditEnum<F>) -> Option<Refused> {
         ConnectomeReshapeStepEnum::CorticalAreaRemove(_) => Some(Refused::AreaRemoval),
         ConnectomeReshapeStepEnum::CorticalAreaResize(_) => Some(Refused::AreaResize),
         ConnectomeReshapeStepEnum::AxonBundleRemove(_) => Some(Refused::MappingRemoval),
-        ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_) => Some(Refused::MappingAdd),
+        ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntryAdd(_) | ConnectomeReshapeStepEnum::VoxelToVoxelMappingEntriesAdd(_) => Some(Refused::MappingAdd),
         ConnectomeReshapeStepEnum::MemoryInputRemove(_) => Some(Refused::MemoryInputRemoval),
         ConnectomeReshapeStepEnum::LearnedMappingRemove(_) => Some(Refused::LearnedMappingRemoval),
         ConnectomeReshapeStepEnum::AxonBundlePlasticityReplace(_) => Some(Refused::Plasticity),
@@ -94,7 +94,8 @@ impl Rig {
             .is_ok()
             {}
         });
-        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
+        block_on_thread(designer.resume_connectome()).unwrap();
         Self {
             designer,
             frames,

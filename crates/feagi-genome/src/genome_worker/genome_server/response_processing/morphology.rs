@@ -1,5 +1,5 @@
 use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use super::legacy_rule_names::built_in_of;
+use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation, RecordedRule};
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::HashMap;
@@ -19,7 +19,8 @@ use crate::data::genomes::designer::{GenomeDesigner, ReplaceMappingError};
 
 pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<MorphologyRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
-    graph:  &mut GenomeDesigner<FIQ>
+    graph:  &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
 ) -> bool {
 
     responder.try_process_next(
@@ -95,21 +96,7 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                         None => MorphologyResponses::ReadInfo(Err(ReadInfoFeagiRequestMessageError::MorphologyNotFound)),
                     }
                 }
-                MorphologyRequests::CreateMorphology(m) => {
-
-                    if find_morphology_definition(graph, &m.morphology_name).is_some() {
-                        return MorphologyResponses::CreateMorphology(Err(CreateMorphologyFeagiRequestMessageError::MorphologyNameTaken));
-                    }
-
-                    MorphologyResponses::CreateMorphology(match rule_from_request(&m.morphology_type, &m.morphology_parameters, metadata_of(&m.morphology_name)) {
-                        Err(error) => Err(error),
-                        Ok((variant, container)) => {
-                            let identifier = new_unused_identifier(graph, variant);
-                            graph.connectivity_rules.insert(identifier, (container, Default::default()));
-                            Ok(CreateMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
-                        }
-                    })
-                }
+                MorphologyRequests::CreateMorphology(m) => MorphologyResponses::CreateMorphology(create_and_record(graph, changes, m)),
                 MorphologyRequests::CreateMorphologyProperties(m) => {
 
                     // Same as ReadInfo, but the name comes in the payload
@@ -133,27 +120,69 @@ pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
                     };
                     MorphologyResponses::CreateMorphologyUsage(Ok(CreateMorphologyUsageFeagiRequestMessageResponse { usage }))
                 }
-                MorphologyRequests::EditMorphology(m) => {
-                    MorphologyResponses::EditMorphology(edit_morphology(graph, m).await)
-                }
-                MorphologyRequests::EditRename(m) => {
-                    MorphologyResponses::EditRename(rename_morphology(graph, m))
-                }
-                MorphologyRequests::DeleteMorphology(m) => {
-                    MorphologyResponses::DeleteMorphology(delete_morphology(graph, &m.morphology_name))
-                }
-                MorphologyRequests::DeleteDelete(m) => MorphologyResponses::DeleteDelete(Ok(DeleteDeleteFeagiRequestMessageResponse {
-                    message: format!("Morphology {} deletion not yet implemented", m.morphology_id),
-                })),
-                MorphologyRequests::CreateCreate(_) => MorphologyResponses::CreateCreate(Ok(CreateCreateFeagiRequestMessageResponse {
-                    message: "Morphology creation not yet implemented".to_string(),
-                })),
-                MorphologyRequests::EditUpdate(_) => MorphologyResponses::EditUpdate(Ok(EditUpdateFeagiRequestMessageResponse {
-                    message: "Morphology update not yet implemented".to_string(),
-                })),
+                MorphologyRequests::EditMorphology(m) => MorphologyResponses::EditMorphology(edit_morphology(graph, changes, m).await),
+                MorphologyRequests::EditRename(m) => MorphologyResponses::EditRename(rename_and_record(graph, changes, m)),
+                MorphologyRequests::DeleteMorphology(m) => MorphologyResponses::DeleteMorphology(delete_and_record(graph, changes, m)),
             }
         }
     ).await.is_ok()
+}
+
+pub(super) fn create_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &CreateMorphologyFeagiRequestMessage,
+) -> Result<CreateMorphologyFeagiRequestMessageResponse, CreateMorphologyFeagiRequestMessageError> {
+    if find_morphology_definition(graph, &request.morphology_name).is_some() {
+        return Err(CreateMorphologyFeagiRequestMessageError::MorphologyNameTaken);
+    }
+    let (variant, container) = rule_from_request(&request.morphology_type, &request.morphology_parameters, metadata_of(&request.morphology_name))?;
+    let identifier = new_unused_identifier(graph, variant);
+    graph.connectivity_rules.insert(identifier, (container, Default::default()));
+    if let Some((morphology, after)) = recorded_rule(graph, &request.morphology_name) {
+        let operation = GenomeChangeOperation::CreateMorphology { morphology_id: request.morphology_name.clone(), morphology };
+        changes.record(operation, None, Some(ChangeSnapshot::Morphology(after)));
+    }
+    Ok(CreateMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
+}
+
+pub(super) fn rename_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &EditRenameFeagiRequestMessage,
+) -> Result<EditRenameFeagiRequestMessageResponse, EditRenameFeagiRequestMessageError> {
+    let before = find_morphology_definition(graph, &request.old_morphology_id).map(ChangeSnapshot::Morphology);
+    let renamed = rename_morphology(graph, request)?;
+    let after = find_morphology_definition(graph, &renamed.new_morphology_id).map(ChangeSnapshot::Morphology);
+    let operation =
+        GenomeChangeOperation::RenameMorphology { old_id: renamed.old_morphology_id.clone(), new_id: renamed.new_morphology_id.clone() };
+    changes.record(operation, before, after);
+    Ok(renamed)
+}
+
+pub(super) fn delete_and_record<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
+    request: &DeleteMorphologyFeagiRequestMessage,
+) -> Result<DeleteMorphologyFeagiRequestMessageResponse, DeleteMorphologyFeagiRequestMessageError> {
+    let before = find_morphology_definition(graph, &request.morphology_name).map(ChangeSnapshot::Morphology);
+    let deleted = delete_morphology(graph, &request.morphology_name)?;
+    changes.record(GenomeChangeOperation::DeleteMorphology { morphology_id: request.morphology_name.clone() }, before, None);
+    Ok(deleted)
+}
+
+/// The rule of that name as it was made, and as reading it gives it. None for a kind that can't be made
+fn recorded_rule<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, name: &str) -> Option<(RecordedRule, MorphologyDefinition)> {
+    let (rule, _) = graph.connectivity_rules.get(&find_rule(graph, name)?)?;
+    let recorded = match rule {
+        ConnectivityRuleMappingContainerEnum::Vector(rule) => {
+            RecordedRule::Vectors(rule.get_parameters().0.iter().map(vector_element_to_legacy::<FIQ>).collect())
+        }
+        ConnectivityRuleMappingContainerEnum::Pattern(rule) => RecordedRule::Patterns(PatternTexts::from(rule.get_parameters())),
+        ConnectivityRuleMappingContainerEnum::Randomizer(rule) => RecordedRule::Randomizer { seed: rule.get_parameters().seed },
+        _ => return None,
+    };
+    Some((recorded, morphology_definition(rule)))
 }
 
 /// What the calls that change morphologies answer as status, as in the old core
@@ -222,14 +251,16 @@ fn sorted_pairs(pairs: impl Iterator<Item = (CorticalIdentifier, CorticalIdentif
 }
 
 /// Gives the rule of that name another definition, and makes the mappings that use it anew
-async fn edit_morphology<FIQ: FeagiIndexQuantization>(
+pub(super) async fn edit_morphology<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
+    changes: &mut ChangeLog,
     request: &EditMorphologyFeagiRequestMessage,
 ) -> Result<EditMorphologyFeagiRequestMessageResponse, EditMorphologyFeagiRequestMessageError> {
     use EditMorphologyFeagiRequestMessageError as Error;
     let old_id = find_rule(graph, &request.morphology_name).ok_or(missing(&request.morphology_name, Error::MorphologyBuiltIn, Error::MorphologyNotFound))?;
     let user_defined = user_defined_id(&old_id).ok_or(Error::MorphologyBuiltIn)?;
     let old = &graph.connectivity_rules[&old_id].0;
+    let before = Some(ChangeSnapshot::Morphology(morphology_definition(old)));
     let metadata = GenomeObjectMetadata { name: old.get_name().to_string(), description: old.get_description().to_string() };
     let (variant, definition) = rule_from_request(&request.morphology_type, &request.morphology_parameters, metadata).map_err(|error| match error {
         CreateMorphologyFeagiRequestMessageError::UnknownMorphologyType => Error::UnknownMorphologyType,
@@ -245,7 +276,6 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::NotVoxelArea(_)
         | ReplaceMappingError::MemoryInputNotEditable { .. }
         | ReplaceMappingError::TwinUsedByAgent(_)
-        | ReplaceMappingError::TwinRefusedRemoval(_)
         | ReplaceMappingError::MultiplierNotFinite
         | ReplaceMappingError::PlasticSettings(_) => Error::DoesNotFitMapping,
         ReplaceMappingError::UnknownRule(_) => Error::MorphologyNotFound,
@@ -259,6 +289,10 @@ async fn edit_morphology<FIQ: FeagiIndexQuantization>(
         | ReplaceMappingError::Connectome(_) => Error::MappingConflict,
         ReplaceMappingError::BoardRule(refused) => Error::BoardRule(refused.0),
     })?;
+    if let Some((morphology, after)) = recorded_rule(graph, &request.morphology_name) {
+        let operation = GenomeChangeOperation::UpdateMorphology { morphology_id: request.morphology_name.clone(), morphology };
+        changes.record(operation, before, Some(ChangeSnapshot::Morphology(after)));
+    }
     Ok(EditMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
 }
 
@@ -304,10 +338,9 @@ fn delete_morphology<FIQ: FeagiIndexQuantization>(
     Ok(DeleteMorphologyFeagiRequestMessageResponse { status: SUCCESS.to_string() })
 }
 
-/// The rule of that name, or else the built in one that the old core had under it
+/// The rule of that name
 fn find_rule<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, name: &str) -> Option<ConnectivityRuleIdentifier> {
-    let named = graph.connectivity_rules.iter().find(|(_, (rule, _))| rule.get_name() == name).map(|(id, _)| *id);
-    named.or_else(|| built_in_of(name).filter(|id| graph.connectivity_rules.contains_key(id)))
+    graph.connectivity_rules.iter().find(|(_, (rule, _))| rule.get_name() == name).map(|(id, _)| *id)
 }
 
 /// Which error a name that is no rule of the genome gets: those of memory inputs and learned mappings are known, but built in
@@ -434,11 +467,7 @@ fn new_unused_identifier<FIQ: FeagiIndexQuantization>(
 
 /// The definition of the morphology of the given name, if there is one
 fn find_morphology_definition<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, morphology_name: &str) -> Option<MorphologyDefinition> {
-    morphology_definitions(graph).find(|definition| definition.name == morphology_name).or_else(|| {
-        // Asked for by the old name, it is answered under it
-        let (rule, _) = graph.connectivity_rules.get(&built_in_of(morphology_name)?)?;
-        Some(MorphologyDefinition { name: morphology_name.to_string(), ..morphology_definition(rule) })
-    })
+    morphology_definitions(graph).find(|definition| definition.name == morphology_name)
 }
 
 /// Every connectivity rule of the genome as a morphology, and the rules of memory inputs and learned mappings unless the genome has one of that name

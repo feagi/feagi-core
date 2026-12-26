@@ -1,6 +1,6 @@
 use crate::basis::brain_region::{BrainRegionID};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
+use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversalMut, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -60,6 +60,11 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
+    /// Names the genome, which is the name of its root region
+    pub(crate) fn set_title(&mut self, title: String) {
+        self.root_brain_region.get_metadata_mut().name = title;
+    }
+
     /// The refresh rate the genome asks for
     pub fn get_target_frequency(&self) -> TargetFrequency {
         self.target_frequency

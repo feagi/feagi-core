@@ -1,9 +1,11 @@
 //! Bridge for the old core's constant and self regulating leak; blocks it refuses are refused here and the area leaks without.
 
+use crate::skip_reason::SkipReason;
 use crate::constants::*;
-use feagi_connectome::connectome_basis::leak_regulation::{
-    LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    bursts_from_count, levels_from_count, LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
 
@@ -107,16 +109,16 @@ fn default_min_target() -> f32 {
 #[derive(Debug, Default)]
 pub struct ConvertedLeak {
     /// None for an area that has only its leak share
-    pub settings: Option<LeakRegulationSettings>,
+    pub settings: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     pub notes: Vec<String>,
 }
 
 /// The two leaks of an area of the legacy neuron model. Fails on a constant leak that is negative or
 /// too large
-pub fn convert_leak(constant_leak: Option<f64>, block: Option<&RateLeakBlock>) -> Result<ConvertedLeak, &'static str> {
+pub fn convert_leak(constant_leak: Option<f64>, block: Option<&RateLeakBlock>) -> Result<ConvertedLeak, SkipReason> {
     let constant_leak = constant_leak.unwrap_or(0.0) as f32;
     if !constant_leak.is_finite() || constant_leak < 0.0 {
-        return Err(SKIP_AREA_SETTING);
+        return Err(SkipReason::AreaSetting);
     }
     let mut notes = Vec::new();
     let homeostat = match block {
@@ -146,7 +148,7 @@ pub fn convert_leak(constant_leak: Option<f64>, block: Option<&RateLeakBlock>) -
 
 impl RateModulatedLeakV7 {
     /// The settings of a block that is switched on, or None if the old core refuses it
-    fn checked(&self) -> Option<LeakHomeostatSettings> {
+    fn checked(&self) -> Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>> {
         let silent_neurons = match self.silent_neurons.as_deref() {
             None | Some(OLD_LEAK_ONE_SIDED) => SilentNeurons::OneSided,
             Some(OLD_LEAK_UNREGULATED) => SilentNeurons::Unregulated,
@@ -205,6 +207,7 @@ impl RateModulatedLeakV7 {
         if !share.contains(&self.min_target_firing_per_burst) {
             return None;
         }
+        let period = |count: u32| bursts_from_count::<NMFeagiLegacyQuantStandard32Bit>(count).ok();
         Some(LeakHomeostatSettings {
             rule,
             target,
@@ -215,17 +218,17 @@ impl RateModulatedLeakV7 {
             gain: self.gain,
             min,
             max,
-            update_every_n_bursts: self.update_every_n_bursts,
-            arm_bursts: self.arm_bursts,
+            update_every_n_bursts: period(self.update_every_n_bursts)?,
+            arm_bursts: period(self.arm_bursts)?,
             arm_tau_bursts: self.arm_tau_bursts,
             min_target_firing_per_burst: self.min_target_firing_per_burst,
             // What the old core falls back to. Only a counter reads them, and it has to give both
-            leak_levels: self.leak_levels.unwrap_or(OLD_LEAK_LEVELS),
-            counter_timeout_bursts: self.counter_timeout_bursts.unwrap_or(OLD_LEAK_COUNTER_TIMEOUT),
+            leak_levels: levels_from_count::<NMFeagiLegacyQuantStandard32Bit>(self.leak_levels.unwrap_or(OLD_LEAK_LEVELS)).ok()?,
+            counter_timeout_bursts: period(self.counter_timeout_bursts.unwrap_or(OLD_LEAK_COUNTER_TIMEOUT))?,
         })
     }
 
-    fn note_what_is_left_out(&self, homeostat: &LeakHomeostatSettings, notes: &mut Vec<String>) {
+    fn note_what_is_left_out(&self, homeostat: &LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>, notes: &mut Vec<String>) {
         let unused_pair = match homeostat.target {
             LeakTarget::Current => self.leak_min.is_some() || self.leak_max.is_some(),
             LeakTarget::Coefficient => self.leak_current_min.is_some() || self.leak_current_max.is_some(),

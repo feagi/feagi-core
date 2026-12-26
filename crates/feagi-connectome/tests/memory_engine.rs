@@ -231,6 +231,8 @@ impl Brain {
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: false,
+            constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+            homeostat: None,
         }
     }
 
@@ -252,7 +254,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }
@@ -276,7 +278,7 @@ impl Brain {
             },
             countdowns
                 .iter()
-                .map(|countdown| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new(*countdown) })
+                .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(*countdown)))
                 .collect(),
         );
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))), countdowns.len())
@@ -371,7 +373,7 @@ impl Brain {
     }
 
     /// The counters of a memory area, as they are saved with the brain
-    fn counters(&mut self, memory: &Memory) -> MemoryCounters {
+    fn counters(&mut self, memory: &Memory) -> MemoryCounters<u32> {
         let (_, data) = self.engine.get_connectome_allocator_and_connectome_data();
         let index = NeuronModelCorticalQuantIndex::<u16>::quant_from_usize_unchecked(memory.ordinal);
         data.cortical_model_data.feagi_legacy_memory_32_bit.get(index).unwrap().internal.counters
@@ -653,6 +655,27 @@ fn a_memory_area_is_sent_as_one_voxel_and_changes_no_byte_of_other_areas() {
     }
 }
 
+/// Without modulators, who fired is only counted in a burst with a visualization due. What a memory area shows is counted
+/// then, whatever the bursts before it did
+#[test]
+fn a_memory_area_shows_its_own_burst_after_bursts_without_a_visualization() {
+    let mut brain = Brain::new();
+    let source = brain.source(4);
+    let memory = brain.memory(&ONE_MEMORY);
+    brain.input(&source, &memory, 1);
+    // The memory neuron fires in bursts 4 and 8
+    brain.play(&source, &[(2, vec![0, 1]), (6, vec![0, 1])]);
+    let mut shown = Vec::new();
+    for burst in 0..10 {
+        if [4, 6, 8, 9].contains(&burst) {
+            shown.push((burst, brain.burst().memory_fired(&memory)));
+        } else {
+            block_on_thread(brain.engine.run_burst(false));
+        }
+    }
+    assert_eq!(shown, [(4, true), (6, false), (8, true), (9, false)]);
+}
+
 //endregion
 
 //region Memory areas as sources, and sharing a source
@@ -771,7 +794,7 @@ fn a_closed_formation_creates_nothing_but_known_patterns_still_fire_and_everythi
 
 //region The same result on any number of threads
 
-type Trace = Vec<(Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters>)>;
+type Trace = Vec<(Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters<u32>>)>;
 
 /// A source of 10,000 neurons, and two memory areas, one of which watches the other
 fn threaded_trace() -> Trace {
@@ -814,7 +837,7 @@ fn memory_neurons_counters_and_fires_are_the_same_on_1_2_and_8_threads() {
 }
 
 /// Every burst: what the first twin fired, how many twins fired the same, and the counters and replay blocks of the memory area
-type ManyTwinsTrace = Vec<(Vec<usize>, usize, MemoryCounters, Option<(usize, usize)>)>;
+type ManyTwinsTrace = Vec<(Vec<usize>, usize, MemoryCounters<u32>, Option<(usize, usize)>)>;
 
 /// A memory area of 3 bursts with four twins of a source of 5,000 neurons. It makes a neuron in every burst, so that in the end it
 /// has enough slots for each twin to be replayed by a task of its own, and each window is packed in several parts
@@ -865,6 +888,61 @@ fn many_twins_of_a_large_source_play_the_same_on_1_2_and_8_threads() {
     assert!(traces[0].iter().all(|row| row.1 == 4), "the four twins fire the same");
     assert!(traces[0] == traces[1], "1 thread against 2");
     assert!(traces[0] == traces[2], "1 thread against 8");
+}
+
+/// Every burst: whether the area fired, and its counters. Then the neurons it holds at the end
+type ManyMemoriesTrace = (Vec<(bool, MemoryCounters<u32>)>, Vec<Listed>);
+
+/// A memory area that holds so many short-term neurons that they are aged in several parts. Some are seen again and become
+/// long-term, and in the last bursts the others expire
+fn many_memories_trace() -> ManyMemoriesTrace {
+    trace_of_many_memories(&MemorySpec { depth: 1, initial_lifespan: 4_300, growth: 1_000, threshold: 4_800, most_neurons: None, slots: 8_192 })
+}
+
+fn trace_of_many_memories(spec: &MemorySpec) -> ManyMemoriesTrace {
+    const BURSTS: usize = 5_000;
+    let mut brain = Brain::new();
+    let source = brain.source(BURSTS);
+    let memory = brain.memory(spec);
+    brain.input(&source, &memory, 1);
+    // One burst in a hundred shows the pattern of five bursts before
+    let firings: Vec<(usize, Vec<usize>)> = (0..BURSTS).map(|step| (step + 2, vec![if step % 100 == 9 { step - 5 } else { step }])).collect();
+    brain.play(&source, &firings);
+    let bursts = (0..BURSTS + 8)
+        .map(|_| {
+            let frame = brain.burst();
+            (frame.memory_fired(&memory), brain.counters(&memory))
+        })
+        .collect();
+    (bursts, brain.listed(&memory))
+}
+
+#[test]
+fn many_memories_of_an_area_age_the_same_on_1_2_and_8_threads() {
+    let traces: Vec<ManyMemoriesTrace> = [1, 2, 8]
+        .into_iter()
+        .map(|threads| rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(many_memories_trace))
+        .collect();
+    let (bursts, listed) = &traces[0];
+    assert!(bursts.iter().any(|(_, counters)| counters.short_term_listed > 4_096), "enough short-term neurons for two parts");
+    assert_eq!(listed.iter().filter(|neuron| neuron.1).count(), 50, "every pattern that came back is long-term");
+    assert!(bursts.windows(2).any(|pair| pair[1].1.in_use < pair[0].1.in_use), "some expired");
+    assert!(traces[0] == traces[1], "1 thread against 2");
+    assert!(traces[0] == traces[2], "1 thread against 8");
+}
+
+/// The neuron that goes is looked for in several parts, among short-term neurons and then among long-term ones
+#[test]
+fn many_memories_of_a_full_area_make_room_the_same_on_1_and_8_threads() {
+    for (initial_lifespan, threshold) in [(20_000, 100_000), (50, 40)] {
+        let spec = MemorySpec { depth: 1, initial_lifespan, growth: 1_000, threshold, most_neurons: Some(4_500), slots: 8_192 };
+        let trace = |threads| rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| trace_of_many_memories(&spec));
+        let one_thread = trace(1);
+        let (bursts, listed) = &one_thread;
+        assert_eq!((listed.len(), bursts.last().unwrap().1.evicted), (4_500, 450), "of 4,950 patterns");
+        assert_eq!(listed.iter().any(|neuron| neuron.1), initial_lifespan == 50, "long-term neurons");
+        assert!(one_thread == trace(8), "1 thread against 8");
+    }
 }
 
 //endregion
@@ -971,6 +1049,7 @@ fn dynamics(
         properties,
         &NMFeagiLegacyMemoryDataCorticalInternal::default(),
         &NMFeagiLegacyMemoryDataCorticalScratch::new(),
+        &(),
         internal,
         &mut NMFeagiLegacyMemoryDataNeuronScratch::new(),
         &mut NMFeagiLegacyMemoryDataNeuronVariance::new(),
@@ -1102,7 +1181,7 @@ impl Brain {
                 firing_threshold_increment_y: zero,
                 firing_threshold_increment_z: zero,
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
         };
         self.add_area(NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))), neurons)
     }
@@ -1457,7 +1536,7 @@ fn a_refused_step_leaves_the_circuit_as_it_was_and_the_twin_works_on() {
     assert!(plain == refused);
 }
 
-type TwinTrace = Vec<(Vec<usize>, Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters>)>;
+type TwinTrace = Vec<(Vec<usize>, Vec<usize>, Vec<bool>, Vec<Vec<Listed>>, Vec<MemoryCounters<u32>>)>;
 
 /// A source and a twin of 10,000 neurons, so that the frames are made in several parts. A memory area of 3 bursts has the
 /// twin, and a second one watches it
@@ -1577,3 +1656,12 @@ fn the_old_recordings_with_twin_fires_give_the_same_twin_fires_one_burst_later()
 }
 
 //endregion
+
+#[test]
+fn counts_that_do_not_fit_the_other_number_type_are_refused() {
+    let few = MemoryCounters::<u32> { in_use: 3, long_term: 2, matched: 70_000, ..Default::default() };
+    let narrow = few.requantize::<u16>().expect("the counts fit");
+    assert_eq!((narrow.in_use, narrow.long_term, narrow.matched), (3_u16, 2, 70_000));
+    let many = MemoryCounters::<u32> { in_use: 70_000, ..Default::default() };
+    assert!(many.requantize::<u16>().is_err());
+}

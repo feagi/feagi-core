@@ -12,6 +12,7 @@ use burst_basis::connectome_reshaping::{
 use burst_basis::multi_engine::BurstEngineIndex;
 use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationFull};
 use crate::modulator_dynamics::MappingModulation;
+use crate::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
 use connectome_basis::modulation::{ModulatorKind, ModulatorTiming};
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelNeuronQuantIndex;
@@ -191,6 +192,8 @@ impl Rig {
             consecutive_fire_count_max: 0,
             snooze_period: Period::QUANT_ZERO,
             is_accumulating_charge: spec.accumulating,
+            constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+            homeostat: None,
         };
         let countdowns = countdowns.unwrap_or_else(|| vec![0.0; spec.neurons]);
         let storage = NeurogenesisByStorage::<Fiq, NMFeagiLegacyQuantStandard32Bit>::new(
@@ -205,9 +208,7 @@ impl Rig {
             },
             countdowns
                 .into_iter()
-                .map(|countdown| NMFeagiLegacyDataNeuronInternal {
-                    refractory_countdown: Period::new(countdown),
-                })
+                .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(countdown)))
                 .collect(),
         );
         self.add_area(
@@ -914,7 +915,7 @@ fn memory_levels_follow_their_drivers_without_a_memory_area() {
     let frozen: Vec<bool> = (0..7)
         .map(|_| {
             rig.run_burst();
-            rig.engine.rayon_data.modulation.levels().memory(ModulatorListIndex::<u16>::new(1)).is_frozen()
+            MemoryModulation::of(rig.engine.rayon_data.modulation.levels().list(ModulatorListIndex::<u16>::new(1)).signals()).is_frozen()
         })
         .collect();
     // The driver fires in burst 4, so the level of that burst is frozen

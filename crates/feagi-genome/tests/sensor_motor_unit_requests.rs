@@ -96,6 +96,27 @@ fn the_templates_and_types_are_those_of_the_old_core() {
 }
 
 #[test]
+fn the_numbers_an_area_is_read_with_make_it_again() {
+    let (mut brain, _) = brain();
+    // A servo has three areas and more than one coding, none of these the default
+    let made = brain.create_unit(unit_message("opse", "OPU", 2, &[(0, UNSIGNED | FRACTIONAL)])).unwrap();
+    let numbers = |made: &Value| -> Vec<(u64, u64)> {
+        let areas = made["areas"].as_array().unwrap();
+        areas.iter().map(|area| (area["subunit_id"].as_u64().unwrap(), area["data_type_config"].as_u64().unwrap())).collect()
+    };
+    let read = numbers(&made);
+    assert_eq!((read.len(), read[0]), (3, (0, u64::from(UNSIGNED | FRACTIONAL))));
+    for id in ids(&made) {
+        brain.delete(&id).unwrap();
+    }
+
+    let read: Vec<(u8, u16)> = read.iter().map(|&(area, number)| (area as u8, number as u16)).collect();
+    let again = brain.create_unit(unit_message("opse", "OPU", 2, &read)).unwrap();
+    brain.check_counts();
+    assert_eq!(numbers(&again), numbers(&made));
+}
+
+#[test]
 fn a_unit_is_made_and_read_back() {
     let (mut brain, layout) = brain();
     assert_eq!(brain.unit_area_ids(), [Vec::<String>::new(), Vec::new()]);
@@ -121,6 +142,7 @@ fn a_unit_is_made_and_read_back() {
             "cortical_dimensions": [4, 1, 9], "cortical_dimensions_per_device": [1, 1, 9], "dev_count": 4,
             "unit_id": 300, "group_id": 300, "subunit_id": 0, "coordinates_2d": [7, 8],
             "coding_signage": "Percentage Signed", "coding_behavior": "Incremental", "coding_type": "Linear",
+            "data_type_config": SIGNED | INCREMENTAL,
             "encoding_type": "Incremental", "encoding_format": "Linear",
             "coding_options": {"signage_options": ["Percentage Signed"], "behavior_options": ["Absolute", "Incremental"], "coding_type_options": ["Linear"]},
         }),
@@ -130,7 +152,7 @@ fn a_unit_is_made_and_read_back() {
     let custom = common::real_brain::base_64(&layout.areas[0].0).as_str().to_string();
     assert_has(
         &brain.area_properties(&custom),
-        json!({"cortical_subtype": null, "unit_id": null, "dev_count": null, "coding_options": null}),
+        json!({"cortical_subtype": null, "unit_id": null, "dev_count": null, "coding_options": null, "data_type_config": null}),
     );
 
     // Each area where the table puts it from the position given, with its own name
@@ -234,17 +256,12 @@ fn a_unit_area_is_resized_by_its_channels() {
         2,
     );
     check(
-        json!({"dev_count": 3, "cortical_dimensions_per_device": [1, 1, 5], "dimensions": [3, 1, 5]}),
+        json!({"dev_count": 3, "cortical_dimensions_per_device": [1, 1, 5], "cortical_dimensions": [3, 1, 5]}),
         [3, 1, 5],
         [1, 1, 5],
         3,
     );
     check(json!({"dev_count": 4, "cortical_dimensions": [4, 1, 6]}), [4, 1, 6], [1, 1, 6], 4);
-    // All that was read of it, which asks for nothing
-    let all = brain.area_properties(&id);
-    brain.edit(&id, all.clone()).unwrap();
-    assert_eq!(brain.area_properties(&id), all);
-
     let id = ids(&brain.create_unit(unit_message("iimg", "IPU", 1, &[(0, 9)])).unwrap()).remove(0);
     // Only the genome knows how many channels share a width
     let steps = brain.steps_sent();

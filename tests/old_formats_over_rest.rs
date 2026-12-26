@@ -4,8 +4,14 @@
 //! What differs from run to run is made the same first: region IDs, the IDs of areas made here, the burst counter and
 //! the version are named, and the members of a json object (a map of the server has no order) and the elements of
 //! the lists marked so are sorted, each keeping its own text
+
+#![cfg(feature = "old-formats")]
 #![cfg(feature = "runtime_feagi_design_server")]
 
+#[path = "common/ports.rs"]
+mod ports;
+
+use ports::free_address;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
@@ -29,7 +35,7 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 
 type FIQ = FeagiIndexQuantizationLegacy;
 
@@ -71,12 +77,6 @@ fn genome() -> (GenomeStorageLite<FIQ>, [String; 3], String) {
         .unwrap();
     let ids = [fed, feeding, memory].map(|id| id.to_base_64().to_string());
     (builder.export_as_storage_genome_lite(), ids, region.to_uuid_string())
-}
-
-fn free_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
 }
 
 /// Sends one HTTP request with exactly this body, and gives the status, content type and body of the reply
@@ -245,8 +245,10 @@ fn started() -> Brain {
         rest_web_page_access: WebPageAccess::default(),
         auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh.build().unwrap(),
+        advertised_addresses: Default::default(),
         initial_genome: GenomeStorageLiteOrFull::Lite(genome),
         run_seed: 0,
+        data_folder: None, built_in_genomes: Default::default(),
     };
     let brain: DesignerBrainServerWorker = builder.build_worker(&FeagiStdThreadSpawner, ()).expect("the brain server starts").0;
     let start = std::time::Instant::now();
@@ -546,8 +548,6 @@ fn values_of_a_wrong_kind_are_answered_as_recorded() {
         record.take(InOrder, "PUT", area, &edit(&format!(r#""designated_outputs":[{value}]"#)));
         record.take(InOrder, "PUT", area, &edit(&format!(r#""region_type":{value}"#)));
         record.take(InOrder, "PUT", area, &edit(&format!(r#""colour":{value}"#)));
-        record.take(InOrder, "POST", "/v1/evolution/config", &format!(r#"{{"config":{value}}}"#));
-        record.take(InOrder, "POST", "/v1/training/shock", &format!(r#"{{"shock":{value}}}"#));
     }
     for fields in [
         r#"{"zebra":null,"colour":1}"#,

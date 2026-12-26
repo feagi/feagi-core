@@ -10,6 +10,10 @@ use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    bursts_from_count, levels_from_count, LeakHomeostatSettings, LeakRegulationError, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::cortical_unit::RequestError;
@@ -17,7 +21,7 @@ use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys}
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalXyzI32 {
+pub struct CorticalXyzI32 {
     pub x: i32,
     pub y: i32,
     pub z: i32,
@@ -25,7 +29,7 @@ pub(crate) struct CorticalXyzI32 {
 
 /// An x/y/z triple keyed by axis name (unsigned, used for dimensions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalXyzU32 {
+pub struct CorticalXyzU32 {
     pub x: u32,
     pub y: u32,
     pub z: u32,
@@ -58,7 +62,7 @@ impl CorticalXyzU32 {
 
 /// Allowed IO coding options for an IPU/OPU cortical unit
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalIOCodingOptions {
+pub struct CorticalIOCodingOptions {
     pub signage_options: Vec<String>,
     pub behavior_options: Vec<String>,
     pub coding_type_options: Vec<String>,
@@ -66,13 +70,27 @@ pub(crate) struct CorticalIOCodingOptions {
 
 /// The settings of a cortical area that are held elsewhere in the genome
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaExtraProperties {
+pub struct CorticalAreaExtraProperties {
     /// ID of each area this one maps to, voxel to voxel, to the rules of the mapping. The rules are those `cortical_mapping/mapping_properties`
     /// gives, and can be sent back to it. The inputs of memory areas are not in it, as they have no such rules
     pub cortical_mapping_dst: HashMap<CorticalIdentifierBase64, Vec<MappingRule>>,
     /// Names of the modulators that act on the area, in the order their effects are combined. Left out if there are none
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
+    /// Memory areas only: each source area that is played back, to the area that plays it. Left out if there are none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_twin_areas: Option<HashMap<CorticalIdentifierBase64, CorticalIdentifierBase64>>,
+    /// Memory areas only: the synapses learned toward each area. Left out if there are none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub associative_mappings: Option<HashMap<CorticalIdentifierBase64, AssociativeMapping>>,
+}
+
+/// What a memory area has learned toward one area
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AssociativeMapping {
+    /// Both as wide as every other synapse count of a reply, whatever the brain is quantized with
+    pub synapse_count: u64,
+    pub synapse_limit: u64,
 }
 
 /// What a full memory area does with a new pattern
@@ -88,7 +106,7 @@ pub enum LongTermEviction {
 
 /// If a memory area learns from changes of the membrane potential. This core knows of no other value, so a request with one is refused
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum MembraneChangeMode {
+pub enum MembraneChangeMode {
     #[serde(rename = "none")]
     Never,
 }
@@ -106,11 +124,11 @@ pub struct CorticalAreaInfo {
     pub cortical_dimensions: [u32; 3],
     pub coordinates_3d: [i32; 3],
     pub coordinates_2d: [i32; 2],
-    /// "Sensory", "Motor", "Memory", "Custom", or "Modulator" for the area a modulator made to be its driver
+    /// "Sensory", "Motor", "Core", "Memory", "Custom", or "Modulator" for the area a modulator made to be its driver
     pub area_type: String,
     /// "IPU", "OPU", "CORE", "CUSTOM", "MEMORY", "MODULATOR"
     pub cortical_group: String,
-    /// "sensory", "motor", "memory", "custom", "core"
+    /// "ipu", "opu", "memory", "custom", "core"
     pub cortical_type: String,
     pub neuron_count: u64,
     pub synapse_count: u64,
@@ -135,6 +153,12 @@ pub struct CorticalAreaInfo {
     pub neuron_refractory_period: u32,
     pub neuron_leak_coefficient: f64,
     pub neuron_leak_variability: f64,
+    /// Charge lost per burst by every neuron, besides the leak share. Left out for areas that can't have one, as memory areas
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neuron_constant_leak: Option<f64>,
+    /// The leak that adjusts itself. Left out if the area has none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neuron_leak_homeostat: Option<NeuronLeakHomeostat>,
     pub neuron_mp_charge_accumulation: bool,
     pub neuron_excitability: f64,
     pub neuron_burst_engine_active: bool,
@@ -162,6 +186,8 @@ pub struct CorticalAreaInfo {
     pub unit_id: Option<u16>,
     /// IPU/OPU only: the number of the area in its unit
     pub subunit_id: Option<u8>,
+    /// IPU/OPU only: the number of the area's coding, as `data_type_configs_by_subunit` takes it when the unit is made
+    pub data_type_config: Option<u16>,
     /// Legacy alias of unit_id
     pub group_id: Option<u16>,
     pub coding_signage: Option<String>,
@@ -182,7 +208,7 @@ pub struct CorticalAreaInfo {
 
 /// Geometry and neural parameters of one cortical area, in the shape the Brain Visualizer expects
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaGeometry {
+pub struct CorticalAreaGeometry {
     pub classifier_role: Option<()>, // TODO
     pub scan_twin: bool, // TODO
     pub sensory_hold_last_frame: Option<()>, // TODO
@@ -279,13 +305,13 @@ pub(crate) struct CorticalAreaResetItem {
 pub(crate) struct CorticalAreaResetWeightsItem {
     pub cortical_id: CorticalIdentifierBase64,
     /// Connections into the area that learn
-    pub mappings_reset: u64,
+    pub mappings_reset: u32,
     pub synapses_reset: u64,
 }
 
 /// A position in 3D, as `[x, y, z]` or as `{"x", "y", "z"}`, which the Brain Visualizer sends from its properties window. Bridges the
 /// two forms of the old interface
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum CorticalPosition3d {
     Array([i32; 3]),
@@ -348,7 +374,7 @@ impl From<WrittenNumber> for u32 {
 
 /// Dimensions, as `[x, y, z]` or as `{"x", "y", "z"}`. Whatever else is given, such as a fraction or a negative number, is kept as
 /// `Invalid`, so that the request is refused as invalid input and not as unreadable. Bridges the two forms of the old interface
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum CorticalDimensions {
     Array([u32; 3]),
@@ -411,7 +437,7 @@ pub struct AreaParameterItem {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AreaParameter {
     pub key: String,
-    /// Other names an edit takes for the key
+    /// Other names an edit takes for the key. The genome takes none: whoever serves the list to old programs adds theirs
     pub aliases: Vec<String>,
     pub label: String,
     pub description: String,
@@ -500,85 +526,222 @@ fn given<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deseriali
     T::deserialize(deserializer).map(Some)
 }
 
-/// The old interface's `rate_modulated_leak` block. Each setting is missing (kept), null (its default) or a value
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct RateLeakChange {
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub enabled: Option<Option<bool>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub target_firing_per_burst: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub rate_ema_tau_bursts: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub gain: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_min: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_max: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub update_every_n_bursts: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub target_mode: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub arm_bursts: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub arm_tau_bursts: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub min_target_firing_per_burst: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub silent_neurons: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub update_rule: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_levels: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub counter_timeout_bursts: Option<Option<u32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_target: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_current_min: Option<Option<f32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub leak_current_max: Option<Option<f32>>,
-    /// Settings that are not known, among them `arm_epoch`. Refused unless null
-    #[serde(flatten)]
-    pub others: UnknownKeys,
+/// The settings of the leak that adjusts itself, as [`LeakHomeostatSettings`] has them. `min` and `max` are shares from 0 to 1 for
+/// `Coefficient`, and currents of at least 0 for `Current`
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NeuronLeakHomeostat {
+    pub rule: LeakRule,
+    pub target: LeakTarget,
+    pub set_point: LeakSetPoint,
+    pub silent_neurons: SilentNeurons,
+    pub target_firing_per_burst: f64,
+    pub rate_ema_tau_bursts: f64,
+    pub gain: f64,
+    pub min: f64,
+    pub max: f64,
+    pub update_every_n_bursts: u32,
+    pub arm_bursts: u32,
+    /// Null for a quarter of `arm_bursts`
+    pub arm_tau_bursts: Option<f64>,
+    pub min_target_firing_per_burst: f64,
+    pub leak_levels: u32,
+    pub counter_timeout_bursts: u32,
 }
 
+/// The model keeps the counts as decimals, but only whole ones
+impl From<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>> for NeuronLeakHomeostat {
+    fn from(settings: LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>) -> Self {
+        Self {
+            rule: settings.rule,
+            target: settings.target,
+            set_point: settings.set_point,
+            silent_neurons: settings.silent_neurons,
+            target_firing_per_burst: settings.target_firing_per_burst.into(),
+            rate_ema_tau_bursts: settings.rate_ema_tau_bursts.into(),
+            gain: settings.gain.into(),
+            min: settings.min.into(),
+            max: settings.max.into(),
+            update_every_n_bursts: settings.update_every_n_bursts as u32,
+            arm_bursts: settings.arm_bursts as u32,
+            arm_tau_bursts: settings.arm_tau_bursts.map(f64::from),
+            min_target_firing_per_burst: settings.min_target_firing_per_burst.into(),
+            leak_levels: settings.leak_levels as u32,
+            counter_timeout_bursts: settings.counter_timeout_bursts as u32,
+        }
+    }
+}
+
+/// Rounded to the 32 bits the neuron model has. Refuses a count its decimals can't hold as a whole number
+impl TryFrom<NeuronLeakHomeostat> for LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
+    type Error = LeakRegulationError;
+
+    fn try_from(settings: NeuronLeakHomeostat) -> Result<Self, LeakRegulationError> {
+        let bursts = bursts_from_count::<NMFeagiLegacyQuantStandard32Bit>;
+        Ok(Self {
+            rule: settings.rule,
+            target: settings.target,
+            set_point: settings.set_point,
+            silent_neurons: settings.silent_neurons,
+            target_firing_per_burst: settings.target_firing_per_burst as f32,
+            rate_ema_tau_bursts: settings.rate_ema_tau_bursts as f32,
+            gain: settings.gain as f32,
+            min: settings.min as f32,
+            max: settings.max as f32,
+            update_every_n_bursts: bursts(settings.update_every_n_bursts)?,
+            arm_bursts: bursts(settings.arm_bursts)?,
+            arm_tau_bursts: settings.arm_tau_bursts.map(|tau| tau as f32),
+            min_target_firing_per_burst: settings.min_target_firing_per_burst as f32,
+            leak_levels: levels_from_count::<NMFeagiLegacyQuantStandard32Bit>(settings.leak_levels)?,
+            counter_timeout_bursts: bursts(settings.counter_timeout_bursts)?,
+        })
+    }
+}
+
+/// What to change of a [`NeuronLeakHomeostat`]. Only what is given changes. An area without one needs every setting but
+/// `arm_tau_bursts`, and another `target` needs `min` and `max`, as they are then of another unit
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NeuronLeakHomeostatChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<LeakRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<LeakTarget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_point: Option<LeakSetPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silent_neurons: Option<SilentNeurons>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_firing_per_burst: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_ema_tau_bursts: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gain: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub update_every_n_bursts: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub arm_bursts: Option<u32>,
+    /// Null takes it away
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub arm_tau_bursts: Option<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_target_firing_per_burst: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub leak_levels: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_whole_number")]
+    pub counter_timeout_bursts: Option<u32>,
+}
+
+impl NeuronLeakHomeostatChanges {
+    /// The settings once these changes are made to those the area has. None if one that is needed is missing
+    pub fn applied_to(&self, now: Option<NeuronLeakHomeostat>) -> Option<NeuronLeakHomeostat> {
+        let target = self.target.or(now.map(|now| now.target))?;
+        let bounds = now.filter(|now| now.target == target);
+        Some(NeuronLeakHomeostat {
+            rule: self.rule.or(now.map(|now| now.rule))?,
+            target,
+            set_point: self.set_point.or(now.map(|now| now.set_point))?,
+            silent_neurons: self.silent_neurons.or(now.map(|now| now.silent_neurons))?,
+            target_firing_per_burst: self.target_firing_per_burst.or(now.map(|now| now.target_firing_per_burst))?,
+            rate_ema_tau_bursts: self.rate_ema_tau_bursts.or(now.map(|now| now.rate_ema_tau_bursts))?,
+            gain: self.gain.or(now.map(|now| now.gain))?,
+            min: self.min.or(bounds.map(|now| now.min))?,
+            max: self.max.or(bounds.map(|now| now.max))?,
+            update_every_n_bursts: self.update_every_n_bursts.or(now.map(|now| now.update_every_n_bursts))?,
+            arm_bursts: self.arm_bursts.or(now.map(|now| now.arm_bursts))?,
+            arm_tau_bursts: self.arm_tau_bursts.unwrap_or(now.and_then(|now| now.arm_tau_bursts)),
+            min_target_firing_per_burst: self.min_target_firing_per_burst.or(now.map(|now| now.min_target_firing_per_burst))?,
+            leak_levels: self.leak_levels.or(now.map(|now| now.leak_levels))?,
+            counter_timeout_bursts: self.counter_timeout_bursts.or(now.map(|now| now.counter_timeout_bursts))?,
+        })
+    }
+}
+
+/// Every setting given, whatever the area has
+impl From<NeuronLeakHomeostat> for NeuronLeakHomeostatChanges {
+    fn from(settings: NeuronLeakHomeostat) -> Self {
+        Self {
+            rule: Some(settings.rule),
+            target: Some(settings.target),
+            set_point: Some(settings.set_point),
+            silent_neurons: Some(settings.silent_neurons),
+            target_firing_per_burst: Some(settings.target_firing_per_burst),
+            rate_ema_tau_bursts: Some(settings.rate_ema_tau_bursts),
+            gain: Some(settings.gain),
+            min: Some(settings.min),
+            max: Some(settings.max),
+            update_every_n_bursts: Some(settings.update_every_n_bursts),
+            arm_bursts: Some(settings.arm_bursts),
+            arm_tau_bursts: Some(settings.arm_tau_bursts),
+            min_target_firing_per_burst: Some(settings.min_target_firing_per_burst),
+            leak_levels: Some(settings.leak_levels),
+            counter_timeout_bursts: Some(settings.counter_timeout_bursts),
+        }
+    }
+}
+
+/// The keys of [`CorticalAreaChanges`] that only a memory area has
+pub const MEMORY_AREA_KEYS: [&str; 6] =
+    ["neuron_init_lifespan", "neuron_lifespan_growth_rate", "neuron_longterm_mem_threshold", "temporal_depth", "memory_neuron_cap", "ltm_eviction"];
+
+/// The neural parameters of [`CorticalAreaChanges`] that a memory area doesn't have
+pub const KEYS_NOT_OF_MEMORY_AREAS: [&str; 12] = [
+    "firing_threshold_increment_x",
+    "firing_threshold_increment_y",
+    "firing_threshold_increment_z",
+    "neuron_constant_leak",
+    "neuron_leak_homeostat",
+    "neuron_fire_threshold_increment",
+    "neuron_leak_coefficient",
+    "neuron_leak_variability",
+    "neuron_mp_charge_accumulation",
+    "neuron_excitability",
+    "neuron_post_synaptic_potential_max",
+    "neuron_degeneracy_coefficient",
+];
+
 /// What to change of a cortical area. Only what is given changes. `area_parameters` describes every key
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CorticalAreaChanges {
-    #[serde(alias = "name")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_name: Option<String>,
     /// Position [x, y, z] or {"x", "y", "z"}
-    #[serde(alias = "coordinate_3d", alias = "coordinates", alias = "position")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates_3d: Option<CorticalPosition3d>,
     /// New [x, y, z] or {"x","y","z"}; not for core, memory or twin areas; feeding a memory area needs `forget_memories`; channels share width.
-    /// Must agree with `cortical_dimensions_per_device` if both given. Neurorobotics Studio calls it `dimensions`.
-    #[serde(alias = "dimensions")]
+    /// Must agree with `cortical_dimensions_per_device` if both given.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_dimensions: Option<CorticalDimensions>,
     /// Lets memory areas forget for a new size (those that learned from the area) or `temporal_depth` (it and those learners).
     /// Otherwise refused with `ResizeForgetsMemories` or `TemporalDepthForgetsMemories`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forget_memories: Option<bool>,
     /// Sensor and motor areas only: new dimensions of one channel, which times the number of channels in x are those of the area
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_dimensions_per_device: Option<CorticalDimensions>,
     /// Sensor and motor areas only: new number of channels. Each keeps its dimensions if no others are given
     #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dev_count: Option<u32>,
-    /// Only 1 is supported. The Brain Visualizer calls it `cortical_neuron_per_vox_count`
-    #[serde(default, deserialize_with = "read_whole_number", alias = "cortical_neuron_per_vox_count", alias = "per_voxel_neuron_cnt", alias = "neuron_density")]
+    /// Only 1 is supported.
+    #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neurons_per_voxel: Option<u32>,
-    /// Position [x, y] in the circuit builder. Ignored if either is null. The Brain Visualizer calls
-    /// it `coordinate_2d` when moving areas there
-    #[serde(alias = "coordinate_2d")]
+    /// Position [x, y] in the circuit builder. Ignored if either is null
     #[serde(default, deserialize_with = "read_position_2d")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates_2d: Option<[Option<i32>; 2]>,
-    #[serde(alias = "firing_threshold")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_fire_threshold: Option<f64>,
     /// Added to the threshold per voxel along [x, y, z]
-    #[serde(default, deserialize_with = "read_increment", alias = "firing_threshold_increment")]
+    #[serde(default, deserialize_with = "read_increment")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_fire_threshold_increment: Option<[f64; 3]>,
-    /// The old interface's keys for one axis of the increment
+    /// One axis of the increment each. Setting one leaves the others, as the neuron model has a field for each
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firing_threshold_increment_x: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -586,62 +749,70 @@ pub struct CorticalAreaChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firing_threshold_increment_z: Option<f64>,
     /// 0 for no limit
-    #[serde(alias = "firing_threshold_limit")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_firing_threshold_limit: Option<f64>,
     /// In bursts
-    #[serde(default, deserialize_with = "read_whole_number", alias = "refractory_period", alias = "refrac")]
+    #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_refractory_period: Option<u32>,
     /// 0 to 1
-    #[serde(alias = "leak_coefficient", alias = "leak")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_leak_coefficient: Option<f64>,
     /// 0 to 1
-    #[serde(alias = "leak_variability")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_leak_variability: Option<f64>,
     /// 0 for no limit
-    #[serde(default, deserialize_with = "read_whole_number", alias = "consecutive_fire_cnt_max", alias = "consecutive_fire_count")]
+    #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_consecutive_fire_count: Option<u32>,
     /// In bursts
-    #[serde(default, deserialize_with = "read_whole_number", alias = "snooze_length", alias = "snooze_period")]
+    #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_snooze_period: Option<u32>,
-    #[serde(alias = "mp_charge_accumulation")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_mp_charge_accumulation: Option<bool>,
     /// 0 to 1
-    #[serde(alias = "excitability")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_excitability: Option<f64>,
-    #[serde(alias = "postsynaptic_current")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_post_synaptic_potential: Option<f64>,
-    #[serde(alias = "postsynaptic_current_max")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_post_synaptic_potential_max: Option<f64>,
-    #[serde(alias = "degeneration")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_degeneracy_coefficient: Option<f64>,
-    #[serde(alias = "psp_uniform_distribution")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_psp_uniform_distribution: Option<bool>,
-    #[serde(alias = "mp_driven_psp")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_mp_driven_psp: Option<bool>,
     /// Memory areas only: the lifespan of a new memory, in bursts. At least 1
-    #[serde(default, deserialize_with = "read_whole_number", alias = "init_lifespan")]
+    #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_init_lifespan: Option<u32>,
     /// Memory areas only: what the lifespan of a new memory grows by each time its pattern is seen again
-    #[serde(default, deserialize_with = "read_whole_number", alias = "lifespan_growth_rate")]
+    #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_lifespan_growth_rate: Option<u32>,
     /// Memory areas only: the lifespan at which a memory becomes long-term. At least 1
-    #[serde(default, deserialize_with = "read_whole_number", alias = "longterm_mem_threshold")]
+    #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub neuron_longterm_mem_threshold: Option<u32>,
     /// Memory areas only: how many bursts a pattern lasts, 1 to 65535. Another one needs `forget_memories` if the area holds memories
     #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub temporal_depth: Option<u32>,
     /// Memory areas only: the most memories, 0 for as many as it has room for
     #[serde(default, deserialize_with = "read_whole_number")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_neuron_cap: Option<u32>,
     /// Memory areas only: "lru" or "none"
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ltm_eviction: Option<LongTermEviction>,
     /// Charge lost per burst by every neuron, besides the leak share. 0 or more
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neuron_constant_leak: Option<f64>,
-    /// The self regulating leak, as the old interface wrote it. Only the given settings change, a null setting goes back to its default,
-    /// and null instead of the whole block takes it away
+    /// The leak that adjusts itself. Null switches it off
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    pub rate_modulated_leak: Option<Option<RateLeakChange>>,
+    pub neuron_leak_homeostat: Option<Option<NeuronLeakHomeostatChanges>>,
     /// Sensor areas only: whether the last frame stays while no new one arrives
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensory_hold_last_frame: Option<bool>,
@@ -650,11 +821,21 @@ pub struct CorticalAreaChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<WrittenNumber>,
     /// Names of the modulators that act on the area, in the order their effects are combined. Empty for none
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub modulators: Option<Vec<String>>,
     /// Whether visualizers draw the area
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
     /// Free text kept with the area. Empty for none
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cortical_sub_group: Option<String>,
+}
+
+impl CorticalAreaChanges {
+    /// Whether nothing is asked for. Saying that memories may be forgotten asks for nothing by itself
+    pub(crate) fn asks_nothing(&self) -> bool {
+        *self == Self { forget_memories: self.forget_memories, ..Self::default() }
+    }
 }
 
 /// An edit of a cortical area, as the flat body the Brain Visualizer sends
@@ -663,20 +844,26 @@ pub struct CorticalAreaEdit {
     pub cortical_id: CorticalIdentifierBase64,
     #[serde(flatten)]
     pub changes: CorticalAreaChanges,
-    /// Every other key. None of them can be changed, so the edit is refused unless each is null or what the area has already. Must be the
+    /// Every other key. None of them can be changed, so the edit is refused unless each is null. Must be the
     /// last field, as it takes whatever keys are left
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
 }
 
-/// The changes to only one area of a [`MultiCorticalAreaEdit`]
+/// The changes to one area, without its ID: those to only it of a [`MultiCorticalAreaEdit`], and those the record of changes holds
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnCorticalAreaChanges {
     #[serde(flatten)]
     pub changes: CorticalAreaChanges,
     /// As in [`CorticalAreaEdit`]
     #[serde(flatten)]
-    pub others: HashMap<String, serde_json::Value>,
+    pub others: UnknownKeys,
+}
+
+impl From<CorticalAreaChanges> for OwnCorticalAreaChanges {
+    fn from(changes: CorticalAreaChanges) -> Self {
+        Self { changes, others: UnknownKeys::default() }
+    }
 }
 
 /// The outcome of a `CorticalAreaEdit`
@@ -720,7 +907,18 @@ pub struct MultiCorticalAreaEdit {
     /// which override the shared ones. The rest are as the other keys of a [`CorticalAreaEdit`], for
     /// every listed area. Must be the last field, as it takes whatever keys are left
     #[serde(flatten)]
-    pub per_area_changes: HashMap<String, serde_json::Value>,
+    pub per_area_changes: HashMap<String, PerAreaEntry>,
+}
+
+/// What a key of a [`MultiCorticalAreaEdit`] holds that is not a shared change
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+#[allow(clippy::large_enum_variant)] // Nearly all of them are of the first kind
+pub enum PerAreaEntry {
+    /// The changes to only the area the key is the ID of
+    Own(OwnCorticalAreaChanges),
+    /// Anything else, which is refused unless null
+    Other(Unread),
 }
 
 /// The outcome of a `MultiCorticalAreaEdit`
@@ -766,7 +964,7 @@ pub struct CorticalAreaIdList {
 /// Why a cortical area could not be created. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("A required field is missing or malformed, a dimension is zero, or there are too many neurons")]
     InvalidInput,
@@ -774,9 +972,9 @@ pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
     RegionNotFound,
     #[error("Custom cortical areas can't be placed in the root brain region")]
     RegionNotAllowed,
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The cortical area could not be added to the connectome")]
     CreationFailed,
@@ -789,7 +987,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Why a cortical area could not be cloned. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum CreateCloneFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("No cortical area has the source ID")]
     CorticalAreaNotFound,
@@ -799,14 +997,14 @@ pub enum CreateCloneFeagiRequestMessageError {
     RegionMismatch,
     #[error("A memory area's twin can't be cloned with its mappings. Clone it without them")]
     MemoryInputNotCloneable,
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
     #[error("The connectome refused the mappings of the clone, so it was not made")]
     MappingsRefused,
     /// The words of the board rule, which name the connections. The clone was not made
     #[error("{0}")]
     BoardRule(ErrorWords),
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The cortical area could not be added to the connectome")]
     CreationFailed,
@@ -839,7 +1037,7 @@ pub struct MemoryAreaToForget {
 /// Why a cortical area could not be changed. Written by hand, as it holds numbers the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum EditCorticalAreaFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("The cortical area does not exist")]
     CorticalAreaNotFound,
@@ -851,7 +1049,7 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     SizesDisagree,
     #[error("Neural parameters can only be changed on Feagi Legacy and memory areas for now")]
     UnsupportedNeuronModel,
-    #[error("With another temporal depth memory areas would forget all their memories: {} listed, {not_listed} more. Ask again with forget_memories to go on", memory_areas.len())]
+    #[error("Changing the temporal depth would erase all memories in {} memory areas. The brain is unchanged. To erase them, send the request again with forget_memories", memory_areas.len() + *not_listed as usize)]
     TemporalDepthForgetsMemories {
         /// The area itself first, then those that learned from it
         memory_areas: heapless::Vec<MemoryAreaToForget, MOST_MEMORY_AREAS_LISTED>,
@@ -860,22 +1058,25 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     },
     #[error("The memory area has room for {most} memories. It can't get more room while the brain runs")]
     NoRoomForMemoryCap { most: u32 },
-    #[error("The connectome could not apply the change")]
+    #[error("The change to the cortical area failed. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
+    /// The connectome refused the new size part way, so it was undone. What the mappings of the resized areas had learned starts over
+    #[error("The cortical area could not be resized. It has its old size again, but its connections may have lost what they learned")]
+    ResizeTakenBack,
     #[error("Core areas can't be resized")]
     CoreAreaNotResizable,
     #[error("Memory areas have no size, and a twin gets the size of its source")]
     ResizeAreaFeedsMemory,
-    #[error("Memory areas would forget all their memories: {} listed, {not_listed} more. Ask again with forget_memories to go on", memory_areas.len())]
+    #[error("Changing the size would erase all memories in {} memory areas. The brain is unchanged. To erase them, send the request again with forget_memories", memory_areas.len() + *not_listed as usize)]
     ResizeForgetsMemories {
         /// A fixed size, so that the error holding it has one
         memory_areas: heapless::Vec<MemoryAreaToForget, MOST_MEMORY_AREAS_LISTED>,
         /// How many more there are than the list has room for
         not_listed: u32,
     },
-    #[error("Too many areas would be resized together, or too many memory areas would forget. The most is {most} of each")]
+    #[error("This change affects too many cortical areas at once. It can resize up to {most} areas and erase the memories of up to {most} memory areas")]
     ResizeTooManyAreas { most: u32 },
-    #[error("The area is a sensor or motor area, but it is not known of which unit")]
+    #[error("This sensor or motor area can't be resized, because its unit is not known")]
     UnitAreaNotResizable,
     #[error("dev_count and cortical_dimensions_per_device are only for areas of sensor and motor units")]
     AreaHasNoChannels,
@@ -891,11 +1092,11 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("Only one neuron per voxel is supported")]
     DensityNotSupported,
-    #[error("The new size needs more synapses than can be indexed")]
+    #[error("The new size needs more synapses than FEAGI can hold")]
     TooManySynapses,
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("Outside the limits that parameter_schema gives: {0}")]
     OutOfRange(FieldNames),
@@ -920,7 +1121,7 @@ impl feagi_basis::feagi_message::request::feagi_request_response_payloads::Feagi
 /// Why the areas of a unit could not be created. Written by hand, as it holds what the generated ones can't
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum CreateCorticalAreaFeagiRequestMessageError {
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
     #[error("cortical_type must be IPU or OPU")]
     InvalidCorticalType,
@@ -940,14 +1141,14 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
     DataTypeConfigsDontMatch,
     #[error("The unit can't be made like this: {0}")]
     UnitRefused(RequestError),
-    #[error("Subunit {subunit} would have more neurons than can be indexed")]
+    #[error("Subunit {subunit} would have more neurons than FEAGI can hold")]
     SubunitTooLarge { subunit: u8 },
     /// If memory areas would forget for several areas of the unit, the ID is of the first, and the reason lists the memory areas for all
-    #[error("Area {cortical_id} of the unit, the first that is refused, exists already and could not be resized: {reason}")]
+    #[error("Cortical area {cortical_id} of this unit already exists and could not be resized: {reason}")]
     ResizeRefused { cortical_id: CorticalIdentifierBase64, reason: EditCorticalAreaFeagiRequestMessageError },
-    #[error("The brain would need {needs_mb} MB, and the most is {limit_mb} MB")]
+    #[error("The brain would be too big. It would need {needs_mb} MB of memory, and the limit is {limit_mb} MB")]
     BrainTooLarge { needs_mb: u64, limit_mb: u64 },
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("An area of the unit could not be added to the connectome")]
     CreationFailed,
@@ -992,11 +1193,11 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("The connectome refuses to remove the area")]
     EngineRefusedRemoval,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome could not remove the area")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -1021,11 +1222,11 @@ pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("The connectome refuses to remove one of the areas")]
     EngineRefusedRemoval,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
     #[error("The connectome could not remove an area")]
     ConnectomeEditFailed,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -1048,11 +1249,30 @@ pub enum CreateMoveGroupsFeagiRequestMessageError {
     GroupTaken,
     #[error("Something connected to the brain uses one of the areas")]
     AreaUsedByAgent,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
 impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMoveGroupsFeagiRequestMessageError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
+/// Errors of resetting areas
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum EditResetFeagiRequestMessageError {
+    #[error("No cortical area has one of the IDs")]
+    CorticalAreaNotFound,
+    #[error("area_list is empty")]
+    EmptyAreaList,
+    #[error("The connectome did not take the change")]
+    ConnectomeEditFailed,
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
+    EngineDamaged,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1065,9 +1285,9 @@ pub enum EditResetWeightsFeagiRequestMessageError {
     EmptyAreaList,
     #[error("The connectome did not take the change")]
     ConnectomeEditFailed,
-    #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
     EngineDamaged,
-    #[error("This function is not implemented!")]
+    #[error("This isn't available yet")]
     NotImplemented,
 }
 
@@ -1080,23 +1300,6 @@ define_request_message_category! {
     base_path: "v1/cortical_area",
     category_description: "Cortical area management: listing, properties, creation, cloning, updates, runtime resets and deletion, plus IPU/OPU type metadata and voxel/memory introspection",
     read: {
-        "Visualization": {
-            path: "visualization",
-            description: "Always enabled, as in the old interface",
-            alloc_only: true,
-            response: {
-                enabled: bool,
-            },
-        },
-        "MappingRestrictions": {
-            path: "mapping_restrictions",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                restrictions: HashMap<String, Vec<String>>,
-            },
-        },
         "Ipu": {
             path: "ipu",
             description: "List the IDs of all IPU (sensory) cortical areas",
@@ -1302,24 +1505,6 @@ define_request_message_category! {
         },
     },
     create: {
-        "MappingRestrictions": {
-            path: "mapping_restrictions",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                restrictions: HashMap<String, Vec<String>>,
-            },
-        },
-        "MappingRestrictionsBetweenAreas": {
-            path: "mapping_restrictions_between_areas",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            flatten: true,
-            response: {
-                restrictions: HashMap<String, Vec<String>>,
-            },
-        },
         "CorticalNameLocation": {
             path: "cortical_name_location",
             description: "Get the 2D location of a cortical area by name",
@@ -1381,8 +1566,8 @@ define_request_message_category! {
             },
             response: {
                 message: String,
-                cortical_id: String, "ID of the first area of the unit (backward compatibility)",
-                cortical_ids: String, "IDs of all areas of the unit in the order of its sub-units, also of those that existed already, separated by a comma and a space",
+                cortical_id: String, "The first of `cortical_ids`, empty if there is none (backward compatibility)",
+                cortical_ids: String, "IDs of the areas that were created, then of those that were resized, separated by a comma and a space. An area that was there as asked for is not named",
                 unit_count: u32, "Number of areas in `cortical_ids`",
                 areas: Vec<CorticalAreaInfo>, "Full details of every created area. Empty if the unit existed already",
                 forgotten_memories: Option<Vec<ForgottenMemories>>, "The memory areas that forgot for the resized areas, as in an edit. Left out over REST if none did",
@@ -1511,10 +1696,7 @@ define_request_message_category! {
                 message: String,
                 results: Vec<CorticalAreaResetItem>, "Neurons reset per area",
             },
-            error: {
-                CorticalAreaNotFound: "No cortical area has one of the IDs",
-                EmptyAreaList: "area_list is empty",
-            },
+            error: EditResetFeagiRequestMessageError,
         },
         "ResetWeights": {
             path: "reset_weights",
@@ -1544,7 +1726,7 @@ define_request_message_category! {
                 CorticalAreaNotFound: "No cortical area has that ID",
                 NotAMemoryArea: "The cortical area is not a memory area. The learning of a connection is stopped on the connection",
                 ConnectomeEditFailed: "The connectome did not take the change",
-                EngineDamaged: "The connectome can't be edited any more, as an earlier edit left it in an unknown state",
+                EngineDamaged: "An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again",
             },
         },
         "Coord2d": {
@@ -1603,9 +1785,6 @@ define_request_message_category! {
 // - POST cortical_area: `cortical_id` is actually the IPU/OPU type key, not an area ID. The Brain Visualizer also sends cortical_type_info, which is ignored.
 // - GET ipu/list: alias of GET ipu.
 // - GET opu/list: alias of GET opu.
-// - GET mapping_restrictions: always returned an empty map; old untyped query HashMap<String, String> omitted.
-// - POST mapping_restrictions: always returned an empty map; old untyped ignored body HashMap<String, String> omitted.
-// - POST mapping_restrictions_between_areas: always returned an empty map; old untyped ignored body omitted.
 // - PUT coord_2d: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
 // - PUT suppress_cortical_visibility: stub, always returned a "Not yet implemented" error; untyped ignored body omitted.
 // - POST batch_operations: stub, always returned processed = 0; bare array body wrapped as `operations`, items untyped.

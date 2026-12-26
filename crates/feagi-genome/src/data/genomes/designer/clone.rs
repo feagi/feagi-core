@@ -55,8 +55,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,
         with_mappings: bool,
+        id: Option<CorticalIdentifier>,
     ) -> Result<CorticalIdentifier, CloneCorticalAreaError<FIQ>> {
-        let result = self.clone_cortical_area_edit(source, metadata, positioning, with_mappings).await;
+        let result = self.clone_cortical_area_edit(source, metadata, positioning, with_mappings, id).await;
         self.refresh_ports();
         result
     }
@@ -67,6 +68,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,
         with_mappings: bool,
+        id: Option<CorticalIdentifier>,
     ) -> Result<CorticalIdentifier, CloneCorticalAreaError<FIQ>> {
         use CloneCorticalAreaError as Error;
         if self.is_engine_damaged {
@@ -80,9 +82,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         if with_mappings && self.memory_inputs.values().any(|input| input.twin == Some(source)) {
             return Err(Error::MemoryInputNotCloneable(source));
         }
-        let copy_id = match is_memory {
-            true => CSTProcessingMemory::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
-            false => CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
+        let copy_id = match (id, is_memory) {
+            (Some(id), _) => id,
+            (None, true) => CSTProcessingMemory::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
+            (None, false) => CSTProcessingInterconnect::wrap_cortical_identifier_from_data_and_context((), &CorticalIDInnerRNGSTD)?,
         };
         if self.contains_cortical_area_id(&copy_id) {
             return Err(Error::CollidingCorticalID(copy_id));
@@ -97,7 +100,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             area.parent_region,
             area.neurogenesis.copy_neurogenesis_as_generator(),
             None,
-            area.leak,
             area.modulators.clone(),
         );
         copy.visible = area.visible;
@@ -225,7 +227,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 .map_err(Error::Connectome)?;
         }
         for id in inputs {
-            self.create_memory_input(id.source, id.memory).await.map_err(Error::MemoryInputRefused)?;
+            self.create_memory_input(id.source, id.memory, None).await.map_err(Error::MemoryInputRefused)?;
         }
         for (pair, mapping) in learned {
             self.insert_learned_mapping(pair, mapping).await?;

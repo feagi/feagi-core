@@ -7,20 +7,26 @@ use super::plastic_synapses_tests::{
     Fiq, PlasticMapping,
 };
 use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{
-    ConnectomeEditCheckRemovals, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum, CorticalAreaRemovalRefusal,
-};
+use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 use burst_basis::connectome_reshaping::{
-    ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepMemoryInputAdd,
-    ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
+    ConnectomeReshapeError, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove,
+    ConnectomeReshapeStepCorticalAreaResize,
+    ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputAdd,
+    ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepLeakRegulationSet, ModulatorPlacement};
-use connectome_basis::leak_regulation::{LeakHomeostatSettings, LeakRegulationIndex, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use burst_basis::connectome_reshaping::ModulatorPlacement;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+    LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
+};
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use super::leak_regulation_tests::{leak_edit, neuron_state, state_after_last_burst};
 use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
@@ -67,6 +73,7 @@ pub(super) struct Placed {
     /// What a fire sends, and the share of its charge a neuron loses in each burst. A resize makes the area again from these
     pub(super) psp: f32,
     pub(super) leak: f32,
+    pub(super) homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
 }
 
 pub(super) struct Link {
@@ -120,7 +127,7 @@ impl Rng {
     }
 }
 
-pub(super) fn homeostat_settings() -> LeakHomeostatSettings {
+pub(super) fn homeostat_settings() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {
         rule: LeakRule::Proportional,
         target: LeakTarget::Coefficient,
@@ -131,17 +138,43 @@ pub(super) fn homeostat_settings() -> LeakHomeostatSettings {
         gain: 0.2,
         min: 0.02,
         max: 0.5,
-        update_every_n_bursts: 1,
-        arm_bursts: 20,
+        update_every_n_bursts: 1.0,
+        arm_bursts: 20.0,
         arm_tau_bursts: None,
         min_target_firing_per_burst: 0.001,
-        leak_levels: 2,
-        counter_timeout_bursts: 1,
+        leak_levels: 2.0,
+        counter_timeout_bursts: 1.0,
     }
 }
 
 pub(super) fn remove_step(area: Area) -> ConnectomeEditEnum<Fiq> {
     ConnectomeReshapeStepCorticalAreaRemove { area }.into()
+}
+
+/// Takes the axon bundles, learned mappings and memory inputs of the area off, in the order the genome does before it removes an area
+pub(super) fn detach(engine: &mut Engine, area: Area) {
+    let (allocator, data) = engine.get_connectome_allocator_and_connectome_data();
+    let mut steps: Vec<ConnectomeEditEnum<Fiq>> = Vec::new();
+    if let Some(details) = allocator.cortical_areas.get(area.quant_to_usize()).and_then(Option::as_ref) {
+        let mut bundles = details.incoming_axon_bundles.clone();
+        bundles.extend(details.outgoing_axon_bundles.iter().filter(|bundle| !details.incoming_axon_bundles.contains(bundle)));
+        steps.push(ConnectomeReshapeStepAxonBundleRemove { bundles }.into());
+    }
+    let learned = data.learned_mappings.mappings.iter().filter(|mapping| mapping.source == area || mapping.destination == area);
+    steps.extend(learned.map(|mapping| {
+        ConnectomeReshapeStepLearnedMappingRemove { source_index: mapping.source, destination_index: mapping.destination }.into()
+    }));
+    for memory in data.memory_areas.all() {
+        for input in &memory.inputs {
+            let source = data.memory_areas.sources[input.source].cortical_index;
+            if source == area || memory.cortical_index == area {
+                steps.push(ConnectomeReshapeStepMemoryInputRemove { source_index: source, memory_index: memory.cortical_index }.into());
+            }
+        }
+    }
+    for step in steps {
+        edit(engine, step);
+    }
 }
 
 impl Brain {
@@ -177,32 +210,41 @@ impl Brain {
 
     /// As `add`, with a share of its charge that every neuron loses in each burst
     pub(super) fn add_leaking(&mut self, id: usize, neurons: usize, kind: Kind, psp: f32, leak: f32) {
-        let cortical_area_neurogenesis = neurogenesis_of(kind, neurons, psp, leak, self.chance);
+        let cortical_area_neurogenesis = neurogenesis_of(kind, neurons, psp, leak, None, self.chance);
         let area = add_cortical_area(&mut self.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis });
-        self.areas.push(Placed { id, area, neurons, kind, psp, leak });
+        self.areas.push(Placed { id, area, neurons, kind, psp, leak, homeostat: None });
     }
 
     /// Remembers patterns of up to `MEMORY_SLOTS` neurons, over `depth` bursts
     pub(super) fn add_memory(&mut self, id: usize, depth: u16) {
         let area = add_cortical_area(&mut self.engine, ConnectomeReshapeStepCorticalAreaAdd { cortical_area_neurogenesis: memory_neurogenesis(depth) });
-        self.areas.push(Placed { id, area, neurons: MEMORY_SLOTS, kind: Kind::Memory, psp: 1.0, leak: 0.0 });
+        self.areas.push(Placed { id, area, neurons: MEMORY_SLOTS, kind: Kind::Memory, psp: 1.0, leak: 0.0, homeostat: None });
     }
 }
 
 /// The neurons of an area that fires by chance, if the brain has any, and else as the script says
-pub(super) fn neurogenesis_of(kind: Kind, neurons: usize, psp: f32, leak: f32, chance: bool) -> Neurogenesis {
+pub(super) fn neurogenesis_of(
+    kind: Kind,
+    neurons: usize,
+    psp: f32,
+    leak: f32,
+    homeostat: Option<LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit>>,
+    chance: bool,
+) -> Neurogenesis {
     let excitability = if chance { 0.5 } else { 1.0 };
     match kind {
-        Kind::Input => area_neurogenesis_with(neurons, psp, |_| {}),
+        Kind::Input => area_neurogenesis_with(neurons, psp, |properties| properties.homeostat = homeostat),
         Kind::Relay if leak > 0.0 => area_neurogenesis_with(neurons, psp, |properties| {
             properties.firing_threshold = CorticalAreaNeuronPotential::new(2.0);
             properties.is_accumulating_charge = true;
             properties.leak_coefficient = CorticalAreaNeuronPotential::new(leak);
+            properties.homeostat = homeostat;
             properties.excitability = CorticalAreaNeuronPotential::new(excitability);
         }),
         Kind::Relay => area_neurogenesis_with(neurons, psp, |properties| {
             properties.firing_threshold = CorticalAreaNeuronPotential::QUANT_ONE;
             properties.is_accumulating_charge = false;
+            properties.homeostat = homeostat;
             properties.excitability = CorticalAreaNeuronPotential::new(excitability);
         }),
         Kind::Memory => panic!("memory areas are made by `add_memory`"),
@@ -302,11 +344,9 @@ impl Brain {
 
     /// Gives the area a leak that tunes itself
     pub(super) fn set_homeostat(&mut self, id: usize) {
-        let step = ConnectomeReshapeStepLeakRegulationSet {
-            area: self.area(id),
-            settings: Some(LeakRegulationSettings { constant_leak: 0.0, homeostat: Some(homeostat_settings()) }),
-        };
+        let step = leak_edit(&self.engine.rayon_data, self.area(id), 0.0, Some(homeostat_settings()));
         edit(&mut self.engine, step.into());
+        self.areas.iter_mut().find(|placed| placed.id == id).unwrap().homeostat = Some(homeostat_settings());
     }
 
     pub(super) fn bundle_of(&self, from: usize, to: usize) -> Bundle {
@@ -369,7 +409,10 @@ impl Brain {
         }
     }
 
+    /// Detaches the area as the genome does, then removes it
     pub(super) fn remove(&mut self, id: usize) {
+        let area = self.area(id);
+        detach(&mut self.engine, area);
         self.try_remove(id).unwrap_or_else(|error| panic!("area {id} was not removed: {error}"));
     }
 
@@ -379,16 +422,6 @@ impl Brain {
         self.links.retain(|link| link.from != id && link.to != id);
         self.inputs.retain(|(memory, source)| *memory != id && *source != id);
         self.twins.retain(|twin| twin.memory != id && twin.source != id);
-    }
-
-    /// What the engine says it would do, without pausing
-    pub(super) fn check(&mut self, area: Area) -> Option<CorticalAreaRemovalRefusal> {
-        let edit: ConnectomeEditEnum<Fiq> = ConnectomeEditCheckRemovals { area }.into();
-        assert!(!edit.pauses_bursting());
-        match block_on_thread(self.engine.run_connectome_edit(edit)) {
-            Ok(ConnectomeEditResultantEnum::CheckRemovals(answer)) => answer.0,
-            _ => panic!("the engine answered with something else"),
-        }
     }
 
     //endregion
@@ -531,7 +564,7 @@ impl Brain {
             .map(|slots| slots.count.quant_to_usize())
             .collect();
         let homeostats = (0..count)
-            .map(|local| data.leak_regulation.neuron_state(placed.area.quant_to_usize(), local).map(|(average, leak)| (average.to_bits(), leak.to_bits())))
+            .map(|local| state_after_last_burst(data, placed.area, local).map(|(average, leak)| (average.to_bits(), leak.to_bits())))
             .collect();
         AreaState { charges, neurons, inverse, flags, spike_trains, inputs, homeostats }
     }
@@ -647,6 +680,12 @@ impl Brain {
         assert_eq!(data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(), next);
         assert_eq!(data.phase_2_neuron_dynamics.neuron_flags.len(), next);
         assert_eq!(data.phase_6_consolidator_dynamics.neuron_inputs.len(), next);
+        // Every area runs its cortical level dynamics once: two places in this list would write the same data at the same time
+        let mut listed: Vec<usize> = data.phase_1_cortical_dynamics.cortical_indexes_dynamics.iter().map(|area| area.quant_to_usize()).collect();
+        listed.sort_unstable();
+        let mut places: Vec<usize> = live.iter().map(|(place, _)| *place).collect();
+        places.sort_unstable();
+        assert_eq!(listed, places, "every area listed once, and no removed one");
         // The neurons of each neuron model follow each other too
         for (is_memory, length) in [(false, data.neuron_model_data.feagi_legacy_32_bit.len()), (true, data.neuron_model_data.feagi_legacy_memory_32_bit.len())] {
             let mut ranges: Vec<(usize, usize)> = live
@@ -1128,6 +1167,32 @@ pub(super) fn clear_modulators(brain: &mut Brain) {
     edit(&mut brain.engine, replace.into());
 }
 
+/// The new area takes the place of the removed one, among the areas and in the list of those that run their cortical level dynamics
+#[test]
+fn an_area_in_the_place_of_a_removed_one_is_listed_once_and_runs_on_several_threads() {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    pool.install(|| {
+        let mut brain = Brain::without_chance();
+        small(&mut brain);
+        brain.run(20);
+        let place = brain.area(22);
+        brain.remove(22);
+        brain.check_integrity();
+        brain.add(23, 5, Kind::Relay, 1.0);
+        assert_eq!(brain.area(23), place, "the new area takes the place of the removed one");
+        brain.link(20, 23);
+        brain.check_integrity();
+        let fires = brain.run(20);
+        for id in [21, 23] {
+            let fired = fires.iter().any(|burst| burst.iter().any(|(area, neurons)| *area == id && !neurons.is_empty()));
+            assert!(fired, "area {id} never fires");
+        }
+        brain.resize(23, 7);
+        brain.check_integrity();
+        brain.run(20);
+    });
+}
+
 #[test]
 pub(super) fn the_oldest_area_alone_can_go_and_come_back() {
     let mut brain = Brain::new();
@@ -1276,63 +1341,57 @@ pub(super) fn refusals() -> Refusals {
     Refusals { brain }
 }
 
+/// Each kind of attachment keeps an area from being removed or resized, and a refusal changes nothing
 #[test]
-pub(super) fn every_refusal_changes_nothing_and_the_check_agrees_with_the_step() {
+fn whatever_is_attached_refuses_removal_and_resize_and_changes_nothing() {
+    const LEARNED_INTO: usize = 48;
     let Refusals { mut brain } = refusals();
+    brain.add(LEARNED_INTO, 2, Kind::Relay, 1.0);
+    let mut properties = learns();
+    properties.rule.is_associative = true;
+    let learned = ConnectomeReshapeStepLearnedMappingAdd {
+        source_index: brain.area(id::MEMORY),
+        destination_index: brain.area(LEARNED_INTO),
+        properties: SMV2VPlasticQuantEnum::Float32(properties),
+        delay: SynapticDelay::SHORTEST,
+        most_links: None,
+        links_refused: 0,
+        was_ever_full: false,
+    };
+    edit(&mut brain.engine, learned.into());
     brain.run(40);
-    let expected = [
-        (GAIN_DRIVER, CorticalAreaRemovalRefusal::AreaDrivesModulator),
-        (FORMATION_DRIVER, CorticalAreaRemovalRefusal::AreaDrivesModulator),
-        (LEAK_DRIVER, CorticalAreaRemovalRefusal::AreaDrivesModulator),
-        (LEAK_AREA, CorticalAreaRemovalRefusal::AreaHasModulatorList),
-        (id::MEMORY, CorticalAreaRemovalRefusal::AreaHasModulatorList),
-        (GAIN_FROM, CorticalAreaRemovalRefusal::BundleHasMappingList),
-        (GAIN_TO, CorticalAreaRemovalRefusal::BundleHasMappingList),
-        (id::TWIN_S, CorticalAreaRemovalRefusal::AreaIsTwin),
+    // Drives a modulator, has a list, has bundles with and without one, feeds or is a memory area, plays it back, or is learned into
+    let attached = [
+        GAIN_DRIVER, FORMATION_DRIVER, LEAK_DRIVER, LEAK_AREA, GAIN_FROM, GAIN_TO, id::INPUT, FREE_SOURCE, SILENT_SOURCE, id::MEMORY,
+        id::TWIN_S, LEARNED_INTO,
     ];
-    for (area, refusal) in expected {
-        let before = brain.state();
-        let before_lengths = brain.lengths();
-        let index = brain.area(area);
-        assert_eq!(brain.check(index), Some(refusal), "check of area {area}");
+    for area in attached {
+        let before = (brain.state(), brain.lengths());
         let error = brain.try_remove(area).expect_err("the engine refuses");
-        assert!(!error.is_corrupted(), "{error}");
-        let matches = match refusal {
-            CorticalAreaRemovalRefusal::AreaDrivesModulator => matches!(error, ConnectomeReshapeError::RemoveAreaDrivesModulator(_)),
-            CorticalAreaRemovalRefusal::AreaHasModulatorList => matches!(error, ConnectomeReshapeError::RemoveAreaHasModulatorList(_)),
-            CorticalAreaRemovalRefusal::BundleHasMappingList => matches!(error, ConnectomeReshapeError::RemoveBundleHasMappingList(_)),
-            CorticalAreaRemovalRefusal::AreaIsTwin => matches!(error, ConnectomeReshapeError::RemoveAreaIsTwin(_)),
-            CorticalAreaRemovalRefusal::AreaMissing => matches!(error, ConnectomeReshapeError::RemoveAreaMissing(_)),
-        };
-        assert!(matches, "area {area}: {error}");
-        assert_eq!(brain.state(), before, "nothing changed by the refusal of area {area}");
-        assert_eq!(brain.lengths(), before_lengths);
+        assert!(matches!(error, ConnectomeReshapeError::CorticalAreaStillConnected(_)) && !error.is_corrupted(), "area {area}: {error}");
+        assert_eq!((brain.state(), brain.lengths()), before, "nothing changed by the refusal of area {area}");
+        // Whatever the new neurons are, as what is attached is looked at first
+        let step = ConnectomeReshapeStepCorticalAreaResize { area: brain.area(area), cortical_area_neurogenesis: memory_neurogenesis(1) };
+        let error = brain.run_resize(step).expect_err("the engine refuses");
+        assert!(matches!(error, ConnectomeReshapeError::CorticalAreaStillConnected(_)) && !error.is_corrupted(), "area {area}: {error}");
+        assert_eq!((brain.state(), brain.lengths()), before, "nothing changed by the refusal to resize area {area}");
         brain.check_integrity();
     }
 
     // An area that never existed
     let missing = EngineCorticalIndex::quant_from_usize_unchecked(999);
-    assert_eq!(brain.check(missing), Some(CorticalAreaRemovalRefusal::AreaMissing));
     let answer = block_on_thread(brain.engine.run_connectome_edit(remove_step(missing)));
     let Err(ConnectomeEditError::ConnectomeReshapingError(error)) = answer else {
         panic!("the engine takes it");
     };
-    assert!(matches!(error, ConnectomeReshapeError::RemoveAreaMissing(_)) && !error.is_corrupted());
+    assert!(matches!(error, ConnectomeReshapeError::InvalidCorticalAreaIndex(_)) && !error.is_corrupted());
 
-    // The ones that are free: the check says so and the step does it
-    for area in [SILENT_SOURCE, FREE_SOURCE, id::INPUT] {
-        let index = brain.area(area);
-        assert_eq!(brain.check(index), None, "check of area {area}");
+    // Once nothing is attached, each goes
+    for area in [LEARNED_INTO, SILENT_SOURCE, FREE_SOURCE, id::TWIN_S, id::INPUT] {
         brain.remove(area);
-        assert_eq!(brain.check(index), Some(CorticalAreaRemovalRefusal::AreaMissing), "gone: {area}");
         brain.check_integrity();
         brain.run(5);
     }
-    // Its owner's source went, so the twin has no owner and goes now
-    let twin = brain.area(id::TWIN_S);
-    assert_eq!(brain.check(twin), None);
-    brain.remove(id::TWIN_S);
-    brain.check_integrity();
 }
 
 //endregion
@@ -1453,10 +1512,8 @@ pub(super) fn a_source_goes_and_the_memory_area_remembers_and_replays_as_before(
 pub(super) fn a_source_with_a_twin_goes_and_the_twin_goes_after_it() {
     memory_case(true, |brain| {
         // The twin of the source is a twin until the source goes
-        let twin = brain.area(52);
-        assert_eq!(brain.check(twin), Some(CorticalAreaRemovalRefusal::AreaIsTwin));
+        assert!(matches!(brain.try_remove(52), Err(ConnectomeReshapeError::CorticalAreaStillConnected(_))));
         brain.remove(50);
-        assert_eq!(brain.check(twin), None);
         brain.remove(52);
     });
 }
@@ -1598,12 +1655,10 @@ pub(super) fn a_new_area_in_the_slot_of_one_with_a_homeostat_has_no_leak_regulat
     brain.remove(2);
     brain.add_leaking(4, 3, Kind::Relay, 1.0, 0.1);
     assert_eq!(brain.area(4), slot);
-    // Setting the leak of another area makes the table of leaks again, from what was set
+    // Giving another area a homeostat lays the states out again
     brain.add_leaking(5, 3, Kind::Relay, 1.0, 0.1);
     brain.set_homeostat(5);
-    let table = brain.engine.rayon_data.table_cortical.cortical_lookups.get(brain.area(4)).unwrap();
-    assert_eq!(table.leak_regulation, LeakRegulationIndex::NONE);
-    assert!((0..3).all(|neuron| brain.engine.rayon_data.leak_regulation.neuron_state(brain.area(4).quant_to_usize(), neuron).is_none()));
+    assert!((0..3).all(|neuron| neuron_state(&brain.engine.rayon_data, brain.area(4), neuron).is_none()));
     // The areas that kept theirs, still have them
     let state = brain.state();
     for id in [3, 5] {
@@ -1637,3 +1692,16 @@ pub(super) fn a_new_area_takes_the_slot_of_a_removed_one() {
 }
 
 //endregion
+
+/// A cleared engine holds what it held at the start, and keeps the structure number going
+#[test]
+fn a_clear_leaves_the_engine_holding_nothing() {
+    let mut brain = world(true, false);
+    let held = brain.engine.rayon_data.estimate_held().needed();
+    let structure = brain.engine.rayon_data.phase_3_visualization.change_counter().0;
+    assert!(held > 0);
+    let clear = burst_basis::connectome_reshaping::ConnectomeReshapeStepClear;
+    feagi_basis::parallelism::block_on_thread(BurstEngine::<Fiq, ()>::run_connectome_edit(&mut brain.engine, clear.into())).unwrap();
+    assert_eq!(brain.engine.rayon_data.estimate_held().needed(), 0);
+    assert_eq!(brain.engine.rayon_data.phase_3_visualization.change_counter().0, structure.wrapping_add(1));
+}

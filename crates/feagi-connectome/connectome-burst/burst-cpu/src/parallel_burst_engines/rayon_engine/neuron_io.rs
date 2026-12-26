@@ -99,50 +99,46 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     ) -> Result<(), NeuronIoError> {
         let element = self.table_cortical.cortical_lookups.get(area).ok_or(NeuronIoError::UnknownArea)?;
         let number_neurons = number_neurons(element)?;
-        if input.iter().any(|signal| signal.neuron.quant_to_usize() >= number_neurons) {
+        // It has no way out in the middle, so that the compiler can look at several signals at once
+        let highest = input.iter().map(|signal| signal.neuron.quant_to_usize()).max();
+        if highest.is_some_and(|highest| highest >= number_neurons) {
             return Err(NeuronIoError::UnknownNeuron);
         }
         with_neuron_model!(
             element.neuron_model_quant_identifier,
-            NM => self.add_checked_neuron_input::<NM>(area, input),
+            NM => self.add_checked_neuron_input::<NM>(area, input, number_neurons),
             _ => return Err(NeuronIoError::UnsupportedNeuronModel)
         );
         Ok(())
     }
 
-    /// Does to a neuron what phase 6 consolidation would have, for input that came since. Differs from adding all input first only for a
-    /// charge-keeping neuron whose added negative input exceeds the positive.
-    fn add_checked_neuron_input<NM>(&mut self, area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, input: &[NeuronSignal<FIQ>])
-    where
+    /// Marks who got input and leaves the rest to the model. Each call is judged by itself, apart from other calls and from what comes
+    /// through synapses
+    fn add_checked_neuron_input<NM>(
+        &mut self,
+        area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+        input: &[NeuronSignal<FIQ>],
+        number_neurons: usize,
+    ) where
         NM: RayonNeuronModel,
         CPUParallelNeuronDynamics<FIQ, NM::QuantKind>: NeuronCPUParallelDynamics<FIQ, NM>,
     {
         let element = self.table_cortical.cortical_lookups.get(area).expect("checked by the caller");
         let engine_start = element.engine_neuron_start.quant_to_usize();
         let model_start = element.model_neuron_quant_start.quant_to_usize();
-        let cortical = NM::cortical_data(&self.cortical_model_data)
-            .get(element.model_cortical_quant_start)
-            .unwrap();
-        let takes_negative =
-            <CPUParallelNeuronDynamics<FIQ, NM::QuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::is_lowered_by_negative_input(&cortical.properties);
+        let model_cortical = element.model_cortical_quant_start;
 
+        // Stays on if a synapse set it, as phase 6 decides it anew after the burst. Signals that cancel each other out are still input
+        let flags = &mut self.phase_2_neuron_dynamics.neuron_flags.store_mut()[engine_start..engine_start + number_neurons];
         for signal in input.iter().filter(|signal| signal.potential != 0.0) {
-            let local = signal.neuron.quant_to_usize();
-            // Stays on if a synapse set it, as phase 6 decides it anew after the burst
-            let flags = self
-                .phase_2_neuron_dynamics
-                .neuron_flags
-                .get_mut(EngineNeuronIndex::quant_from_usize_unchecked(engine_start + local))
-                .unwrap();
-            flags.set_scratch_is_getting_incoming_fire(true);
-            if signal.potential > 0.0 || takes_negative {
-                let potentials = NM::collections_mut(self).potentials;
-                let potential = potentials
-                    .get_mut(NeuronModelNeuronQuantIndex::quant_from_usize_unchecked(model_start + local))
-                    .unwrap();
-                *potential += CorticalAreaNeuronPotential::new(NM::MembranePotentialQuant::from_quantization(signal.potential));
-            }
+            flags[signal.neuron.quant_to_usize()].set_scratch_is_getting_incoming_fire(true);
         }
+        let collections = NM::collections_mut(self);
+        <CPUParallelNeuronDynamics<FIQ, NM::QuantKind> as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_outside_signals(
+            &mut collections.potentials.store_mut()[model_start..model_start + number_neurons],
+            input,
+            &collections.cortical.get(model_cortical).unwrap().properties,
+        );
     }
 }
 

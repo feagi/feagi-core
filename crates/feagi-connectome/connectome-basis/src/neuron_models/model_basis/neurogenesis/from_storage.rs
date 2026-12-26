@@ -1,6 +1,7 @@
+use alloc::vec::Vec;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
 use crate::neuron_models::model_basis::neurogenesis::by_generator::{NeurogenesisByGenerator, NeurogenesisOtherDataForStorageOf};
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutParameters, NeuronLayoutOf};
@@ -49,6 +50,13 @@ where
             cortical_variance,
             neuron_internal,
         }
+    }
+
+    /// Replaces everything that can be edited at the cortical level. The neurons stay as saved
+    pub fn set_editable_cortical_properties(&mut self, properties: NeuronModelEditableCorticalProperties<NM>) {
+        self.cortical_universal_properties = properties.universal_properties;
+        self.cortical_properties = properties.cortical_properties;
+        self.cortical_variance = properties.cortical_variance;
     }
 
     /// Creates the generator of this neuron model from this storage, with the other data it needs

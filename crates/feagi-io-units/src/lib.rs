@@ -18,6 +18,7 @@ pub use coders::gaze::{GazeLayout, GazeState};
 pub use coders::grid::GridLayout;
 pub use coders::midi::{MidiControl, MidiControls, MidiLayout};
 pub use coders::picture::{Colours, PictureLayout, PictureShape};
+pub use coders::picture_changes::{ChangedShare, PictureChanges};
 pub use coders::pointer::{PointerForm, PointerKind, PointerLayout, PointerState};
 pub use coders::pose::{Joint, JointScratch, PoseLayout};
 pub use coders::segmentation::{ColourSpace, Segmentation};

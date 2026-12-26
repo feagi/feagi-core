@@ -12,6 +12,9 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalStdBackend};
+use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
+use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
@@ -66,6 +69,15 @@ fn genome() -> GenomeStorageLite<FIQ> {
     builder.export_as_storage_genome_lite()
 }
 
+/// A stop during the load ends the genome manager at once, so a test of what was loaded waits for its end
+fn wait_until_loaded(mut changes: FeagiSignalListenerStd<BrainAccess>) {
+    let start = std::time::Instant::now();
+    while changes.try_take().unwrap() != Some(BrainAccess::Running) {
+        assert!(start.elapsed().as_secs() < 30, "the genome was never loaded");
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn memory_ids_are_not_interconnect_ids() {
     let memory = id::<CSTProcessingMemory>(7);
@@ -109,9 +121,11 @@ fn memory_inputs_are_added_to_the_connectome_after_the_areas_in_the_order_of_the
     assert_eq!(number_areas, 4);
 
     let (connectome_requester, connectome) = stand_in_connectome();
-    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome));
+    let (state, changes) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+    let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(genome)).with_state_signal(state);
     let (_requesters, responders) = builder.spawn_related_channel_pairs();
     let (mut worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
+    wait_until_loaded(changes);
     block_on_thread(worker.stop()).unwrap();
     worker.join().unwrap();
 

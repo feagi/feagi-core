@@ -40,6 +40,15 @@ fn the_brain_fires_the_voxels_of_a_picture() {
     }
     assert_eq!(seen, [3, 3 * 6 + 2]);
 
+    // Two lit voxels go as bits, a picture that is lit all over as a byte per voxel
+    agent.set_sensor_picture(0, 0, 0, &[255; BYTES]).unwrap();
+    while seen.len() < BYTES {
+        assert!(start.elapsed() < LIMIT, "{seen:?} fired");
+        agent.send();
+        next_burst(&mut agent);
+        seen = fired(&agent);
+    }
+
     drop(agent);
     stop_brain(brain);
 }

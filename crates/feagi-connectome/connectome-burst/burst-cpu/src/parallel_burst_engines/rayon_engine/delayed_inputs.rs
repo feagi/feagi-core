@@ -17,12 +17,12 @@ create_wrapped_quantized_unsigned_integer!(
 );
 
 /// All areas with delayed inputs
-#[cfg_attr(test, derive(Clone))]
+#[cfg_attr(test, derive(Clone, Debug))]
 pub struct RayonDelayedInputs<FIQ: FeagiIndexQuantization> {
     areas: QuantIndexedVector<DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>, AreaWithDelayedInputs<FIQ>>,
 }
 
-#[cfg_attr(test, derive(Clone))]
+#[cfg_attr(test, derive(Clone, Debug))]
 struct AreaWithDelayedInputs<FIQ: FeagiIndexQuantization> {
     /// The first input slot of the area
     slots_start: usize,
@@ -37,6 +37,16 @@ struct AreaWithDelayedInputs<FIQ: FeagiIndexQuantization> {
     pending: RayonDataNeuronInputSlotsCollection<FIQ>,
     /// If there is any input at a place. Not told by `pending`, as inputs can cancel each other out
     has_pending: QuantIndexedVector<NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, bool>,
+}
+
+impl<FIQ: FeagiIndexQuantization> AreaWithDelayedInputs<FIQ> {
+    fn bytes_held(&self) -> usize {
+        let pending = self.pending.float_16.len() * core::mem::size_of::<CorticalAreaNeuronPotential<half::f16>>()
+            + self.pending.bfloat_16.len() * core::mem::size_of::<CorticalAreaNeuronPotential<half::bf16>>()
+            + self.pending.float_32.len() * core::mem::size_of::<CorticalAreaNeuronPotential<f32>>()
+            + self.pending.float_64.len() * core::mem::size_of::<CorticalAreaNeuronPotential<f64>>();
+        pending + self.has_pending.len() * core::mem::size_of::<bool>() + self.delays.len() * core::mem::size_of::<SynapticDelay>()
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization> Default for RayonDelayedInputs<FIQ> {
@@ -198,17 +208,13 @@ impl<FIQ: FeagiIndexQuantization> RayonDelayedInputs<FIQ> {
 
     /// What the rings and delays of all areas take, from the lengths of what they hold
     pub fn bytes_held(&self) -> usize {
-        self.areas
-            .store()
-            .iter()
-            .map(|area| {
-                let pending = area.pending.float_16.len() * core::mem::size_of::<CorticalAreaNeuronPotential<half::f16>>()
-                    + area.pending.bfloat_16.len() * core::mem::size_of::<CorticalAreaNeuronPotential<half::bf16>>()
-                    + area.pending.float_32.len() * core::mem::size_of::<CorticalAreaNeuronPotential<f32>>()
-                    + area.pending.float_64.len() * core::mem::size_of::<CorticalAreaNeuronPotential<f64>>();
-                pending + area.has_pending.len() * core::mem::size_of::<bool>() + area.delays.len() * core::mem::size_of::<SynapticDelay>()
-            })
-            .sum()
+        self.areas.store().iter().map(AreaWithDelayedInputs::bytes_held).sum()
+    }
+
+    /// The part of [`Self::bytes_held`] that is one area's. 0 for an area without rings
+    #[cfg(feature = "allow-reshape-edits")]
+    pub fn bytes_of_area(&self, area: Option<DelayedInputsIndex<FIQ::CorticalAreaIndexCountQuant>>) -> usize {
+        area.and_then(|index| self.areas.get(index)).map_or(0, AreaWithDelayedInputs::bytes_held)
     }
 }
 

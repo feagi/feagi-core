@@ -2,18 +2,23 @@
 //!
 //! Converted from the old `genome` endpoints.
 
+use crate::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation};
+use crate::basis::brain_region_ports::PortSizes;
+use super::cortical_area::FieldNames;
+use super::region::PortEncodingEntry;
+use crate::basis::error_words::ErrorWords;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::time::SystemTime;
 
 /// Summary of an amalgamation that is waiting for a destination
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AmalgamationPendingSummary {
     /// ID of the pending amalgamation
     pub amalgamation_id: String,
     /// Title of the genome being amalgamated
     pub genome_title: String,
-    /// Dimensions of the imported circuit bounding box (x, y, z)
-    pub circuit_size: [i32; 3],
+    pub port_sizes: PortSizes,
 }
 
 /// One entry of the amalgamation history
@@ -21,8 +26,7 @@ pub struct AmalgamationPendingSummary {
 pub struct AmalgamationHistoryEntry {
     pub amalgamation_id: String,
     pub genome_title: String,
-    /// Dimensions of the imported circuit bounding box (x, y, z)
-    pub circuit_size: [i32; 3],
+    pub port_sizes: PortSizes,
     /// "pending" | "confirmed" | "cancelled" | "replaced"
     pub status: String,
     /// Unix time in milliseconds
@@ -46,6 +50,31 @@ pub struct AmalgamationBrainRegion {
     pub outputs: Vec<String>,
     pub designated_inputs: Vec<String>,
     pub designated_outputs: Vec<String>,
+    /// What each port carries, by area ID
+    pub port_encoding: BTreeMap<String, PortEncodingEntry>,
+}
+
+/// Why a waiting amalgamation was not placed. Written by hand, as some carry words
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum CreateAmalgamationDestinationFeagiRequestMessageError {
+    #[error("This isn't available yet")]
+    NotImplemented,
+    #[error("No circuit is waiting to be added. The brain is unchanged")]
+    NoAmalgamationPending,
+    #[error("{0}")]
+    AmalgamationIdMismatch(ErrorWords),
+    /// Refused before anything was done
+    #[error("{0}")]
+    Refused(ErrorWords),
+    /// The block failed after it was confirmed. The words say if the brain is as before
+    #[error("{0}")]
+    Failed(ErrorWords),
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError
+    for CreateAmalgamationDestinationFeagiRequestMessageError
+{
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
 /// An IO data type supported by a cortical template subunit
@@ -86,11 +115,66 @@ pub struct CorticalTemplate {
 
 use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 
+/// What replaying a change did
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeApplyStatus {
+    Applied,
+    /// A change of this ID is held, so nothing was done
+    AlreadyApplied,
+}
+
+/// Why a change was not replayed, or not all of it
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum ApplyChangeError {
+    #[error("This isn't available yet")]
+    NotImplemented,
+    #[error("This change history entry can't be repeated, because something it needs is not in this brain. The brain is unchanged")]
+    NotFound,
+    #[error("This change history entry can't be repeated, because this brain already has something with the same name or ID. The brain is unchanged")]
+    Taken,
+    #[error("This change history entry can't be repeated in this brain. The brain is unchanged")]
+    Refused,
+    /// As an edit of the area is refused
+    #[error("These can't be changed by editing an area, or are not known: {0}")]
+    FieldsNotSupported(FieldNames),
+    #[error("This change history entry changes nothing in this brain. The brain is unchanged")]
+    NothingToChange,
+    #[error("This change history entry was only partly repeated. Look at the brain to see what changed. If it doesn't run, load it again")]
+    PartlyMade,
+    /// The connectome did not take it, so it isn't known what was changed
+    #[error("This change history entry could not be repeated. Look at the brain to see whether anything changed. If it doesn't run, load it again")]
+    EngineFailed,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ApplyChangeError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 define_request_message_category! {
     category_name: "Genome",
     base_path: "v1/genome",
     category_description: "Loading, saving, inspecting and amalgamating genomes",
     read: {
+        "Changes": {
+            path: "changes",
+            description: "Show the brain's change history after a given point, oldest first",
+            alloc_only: true,
+            payload: {
+                since: u32, "The number of the newest change history entry you have already read. Use 0 to get all of them",
+                limit: Option<u32>, "The most change history entries to return, from 1 to 10000. The default is 10000",
+            },
+            response: {
+                changes: Vec<GenomeChange>,
+                latest_sequence: Option<u32>, "The number of the newest change history entry, or 0 if there is none",
+                oldest_available_sequence: Option<u32>, "The number of the oldest change history entry FEAGI still has",
+                gap: bool, "True if part of the change history after `since` is no longer there. Then get the whole brain from FEAGI again",
+                has_more: bool, "True if the change history has more entries after these",
+            },
+            error: {
+                InvalidLimit: "Ask for between 1 and 10000 entries of the change history at a time",
+            },
+        },
         "FileName": {
             path: "file_name",
             description: "Get the current genome file name",
@@ -175,16 +259,25 @@ define_request_message_category! {
                 genome: serde_json::Value, "Region genome JSON",
             },
         },
-        "Diff": {
-            path: "diff",
-            description: "Always empty, as in the old interface",
-            alloc_only: true,
-            response: {
-                differences: Vec<String>,
-            },
-        },
     },
     create: {
+        "ChangesApply": {
+            path: "changes/apply",
+            description: "Repeat an entry of another brain's change history in this brain, under the same IDs",
+            alloc_only: true,
+            payload: {
+                change_id: GenomeChangeID, "ID of the change history entry. If this brain already has the entry, nothing changes",
+                group_id: GenomeChangeID, "The same ID for all entries made by one request",
+                time: SystemTime, "When the entry was made",
+                operation: GenomeChangeOperation, "What was done",
+                after: Option<ChangeSnapshot>, "The settings after the change, if `operation` doesn't include them",
+            },
+            response: {
+                status: ChangeApplyStatus, "`applied` or `already_applied`",
+                sequence: Option<u32>, "The number of the new change history entry in this brain, if one was made",
+            },
+            error: ApplyChangeError,
+        },
         "AmalgamationDestination": {
             path: "amalgamation_destination",
             description: "Confirm the pending amalgamation by placing it into a new brain region at the given origin",
@@ -194,7 +287,6 @@ define_request_message_category! {
                 circuit_origin_x: i32,
                 circuit_origin_y: i32,
                 circuit_origin_z: i32,
-                rewire_mode: Option<String>, "Defaults to 'rewire_all'",
                 brain_region_id: String, "Parent brain region for the new region",
             },
             response: {
@@ -210,11 +302,11 @@ define_request_message_category! {
                 skipped_morphology_existing_count: u64,
                 post_merge_brain_region_count: u64,
                 post_merge_cortical_area_total: u64,
+                created_sub_region_count: u32,
+                modulator_notices: Vec<String>,
+                imported_modulator_count: u32,
             },
-            error: {
-                NoAmalgamationPending: "No amalgamation is pending",
-                AmalgamationIdMismatch: "The amalgamation ID does not match the pending amalgamation",
-            },
+            error: CreateAmalgamationDestinationFeagiRequestMessageError,
         },
         "UploadBarebones": {
             path: "upload/barebones",
@@ -256,124 +348,6 @@ define_request_message_category! {
                 file_path: String, "Where the genome was written",
             },
         },
-        "Upload": {
-            path: "upload",
-            description: "Upload and load a genome from a JSON payload",
-            alloc_only: true,
-            payload: {
-                genome: serde_json::Value, "Full genome JSON",
-            },
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
-            },
-        },
-        "Clone": {
-            path: "clone",
-            description: "Clone the current genome with a new name, creating an independent copy",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Reset": {
-            path: "reset",
-            description: "Reset the genome to its default state, clearing all cortical areas and brain regions",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-            error: {
-                TransitionInProgress: "Another genome transition is in progress",
-            },
-        },
-        "AmalgamationByFilename": {
-            path: "amalgamation_by_filename",
-            description: "Queue an amalgamation of an embedded default genome by name",
-            alloc_only: true,
-            payload: {
-                file_name: String, "One of barebones, essential, test, vision",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-            error: {
-                UnsupportedFileName: "Not an embedded genome; use AmalgamationByPayload instead",
-            },
-        },
-        "AmalgamationByPayload": {
-            path: "amalgamation_by_payload",
-            description: "Queue an amalgamation of a genome given as JSON",
-            alloc_only: true,
-            payload: {
-                genome: serde_json::Value, "Full genome JSON",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-        },
-        "AmalgamationByUpload": {
-            path: "amalgamation_by_upload",
-            description: "Queue an amalgamation of an uploaded genome file",
-            alloc_only: true,
-            payload: {
-                file: String, "Genome file contents (UTF-8 JSON)",
-            },
-            response: {
-                message: String,
-                amalgamation_id: String,
-            },
-        },
-        "AppendFile": {
-            path: "append-file",
-            description: "Append structures to the genome from a file",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "UploadFile": {
-            path: "upload/file",
-            description: "Upload and load a genome from a file",
-            alloc_only: true,
-            payload: {
-                file: String, "Genome file contents (UTF-8 JSON)",
-            },
-            response: {
-                success: bool,
-                message: String,
-                cortical_area_count: u64,
-                brain_region_count: u64,
-            },
-        },
-        "Transform": {
-            path: "transform",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "Merge": {
-            path: "merge",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
-        "ExportFormat": {
-            path: "export_format",
-            description: "Does nothing, as in the old interface",
-            alloc_only: true,
-            response: {
-                message: String,
-            },
-        },
     },
     delete: {
         "AmalgamationCancellation": {
@@ -390,16 +364,13 @@ define_request_message_category! {
 // NOTES:
 // - Wrapped bare responses: Circuits (Vec), Name (String), Timestamp (i64), GenomeNumber (i32), DefaultsFiles (Vec), AmalgamationHistory (Vec), CorticalTemplate (map).
 // - Download / DownloadRegion returned the genome JSON directly; wrapped as `genome: serde_json::Value`.
-// - Upload / Validate / AmalgamationByPayload took the whole genome JSON as body; wrapped as `genome: serde_json::Value`.
+// - Validate took the whole genome JSON as body; wrapped as `genome: serde_json::Value`.
 // - UploadString took a bare JSON string body; wrapped as `genome_json`.
 // - Properties / Metadata were stubs returning an empty untyped map; wrapped as `properties: HashMap<String, Value>`.
 // - AmalgamationDestination mixed query params (origin, amalgamation_id, rewire_mode) and body (brain_region_id); merged into one payload.
 // - AmalgamationBrainRegion coordinate and inputs/outputs types guessed (old code built them from untyped region properties).
 // - AmalgamationByFilename also accepted `filename` / `genome_file_name` as aliases for `file_name`.
-// - Multipart uploads (AmalgamationByUpload, AppendFile, UploadFile, UploadFileEdit) modeled as `file: String` contents.
-// - Transform / Merge payloads were untyped maps never read (stubs); payload omitted.
-// - Clone `name` and ExportFormat `format` payload fields are guessed (old code took an unread HashMap<String, String>).
-// - Diff returned `differences: []` stub; element type unknown, kept as serde_json::Value.
+// - Multipart uploads (AmalgamationByUpload, UploadFile, UploadFileEdit) modeled as `file: String` contents.
 // - CorticalTemplate counts/config_value types inferred from the genomic context crate (usize -> u32, bitmask u16).
 // - Skipped POST /v1/feagi/genome/append: outside the genome base path and unimplemented (always errored).
 

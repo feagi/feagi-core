@@ -1,13 +1,15 @@
 //! Converts old areas by their id. All settings of custom areas are written out, as the cores' defaults differ.
 
 use crate::constants::*;
+use crate::skip_reason::SkipReason;
 use crate::input::{AreaV7, Lenient, read, read_text};
 use crate::io_ids::{IdLayout, LegacyIdError, unit_area_from_id};
 use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
 use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use feagi_io_units::{UnitArea, UnitAreaRole};
 use crate::leak::{ConvertedLeak, convert_leak};
-use feagi_connectome::connectome_basis::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use core::num::{NonZeroU16, NonZeroU32};
 use feagi_basis::neurons::CorticalAreaNeuronCount;
 use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
@@ -79,7 +81,7 @@ impl AreaKind {
     }
 
     /// Why this kind is not converted, if it is not
-    pub fn skip_reason(self) -> Option<&'static str> {
+    pub fn skip_reason(self) -> Option<SkipReason> {
         match self {
             AreaKind::Custom
             | AreaKind::Power
@@ -88,9 +90,9 @@ impl AreaKind {
             | AreaKind::Sensor
             | AreaKind::Motor
             | AreaKind::Modulator => None,
-            AreaKind::OtherCore => Some(SKIP_AREA_CORE),
-            AreaKind::Unknown => Some(SKIP_AREA_UNKNOWN_KIND),
-            AreaKind::BadId => Some(SKIP_AREA_BAD_ID),
+            AreaKind::OtherCore => Some(SkipReason::AreaCore),
+            AreaKind::Unknown => Some(SkipReason::AreaUnknownKind),
+            AreaKind::BadId => Some(SkipReason::AreaBadId),
         }
     }
 }
@@ -150,7 +152,7 @@ pub struct AreaSettings {
     pub unit_area: Option<UnitArea>,
     /// The leak besides the leak share of the model
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub leak: Option<LeakRegulationSettings>,
+    pub leak: Option<LeakRegulationSettings<NMFeagiLegacyQuantStandard32Bit>>,
     /// The rest is the legacy neuron model, which Power does not have
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelSettings>,
@@ -230,7 +232,7 @@ pub struct OwnDriverTiming {
 
 /// An old area as the new one, or the reason it is skipped. `io_layout` is the layout of the
 /// genome's sensor and motor ids (`io_layout::find_layout`)
-pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayout) -> Result<BuiltArea, &'static str> {
+pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayout) -> Result<BuiltArea, SkipReason> {
     if let Some(reason) = kind.skip_reason() {
         return Err(reason);
     }
@@ -255,20 +257,20 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
     };
 
     let [x, y, z] = size_of(raw)?;
-    let density = whole_number(raw.per_voxel_neuron_cnt.unwrap_or(DEFAULT_NEURONS_PER_VOXEL), 1.0).ok_or(SKIP_AREA_DENSITY)?;
+    let density = whole_number(raw.per_voxel_neuron_cnt.unwrap_or(DEFAULT_NEURONS_PER_VOXEL), 1.0).ok_or(SkipReason::AreaDensity)?;
     let is_power = kind == AreaKind::Power;
     if is_power && (x, y, z, density) != (1, 1, 1, 1) {
-        return Err(SKIP_POWER_SIZE);
+        return Err(SkipReason::PowerSize);
     }
     if kind == AreaKind::Modulator && (x, y, z, density) != (1, 1, 1, 1) {
-        return Err(SKIP_AREA_MODULATOR_SIZE);
+        return Err(SkipReason::AreaModulatorSize);
     }
     let signal = match kind {
         AreaKind::CoreSignal(signal) => Some(signal),
         _ => None,
     };
     if signal.is_some() && (x, y, z, density) != (1, 1, 1, 1) {
-        return Err(SKIP_SIGNAL_SIZE);
+        return Err(SkipReason::SignalSize);
     }
     let layout = make_layout([x, y, z, density])?;
 
@@ -346,7 +348,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
             excitability,
             consecutive_fire_count_max: whole_number(raw.consecutive_fire_cnt_max.unwrap_or(DEFAULT_CONSECUTIVE_FIRE_MAX), 0.0)
                 .map(|limit| if limit == OLD_NO_FIRE_LIMIT { 0 } else { limit })
-                .ok_or(SKIP_AREA_SETTING)?,
+                .ok_or(SkipReason::AreaSetting)?,
             snooze_period: period(raw.snooze_length, DEFAULT_SNOOZE_LENGTH)?,
             is_accumulating_charge: raw.mp_charge_accumulation.unwrap_or(DEFAULT_CHARGE_ACCUMULATION),
         };
@@ -377,6 +379,8 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
                 consecutive_fire_count_max: model.consecutive_fire_count_max,
                 snooze_period: Period::new(model.snooze_period),
                 is_accumulating_charge: model.is_accumulating_charge,
+                constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+                homeostat: None,
             },
             cortical_internal: Default::default(),
             cortical_variance: NMFeagiLegacyDataCorticalVariance {
@@ -384,9 +388,7 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
                 firing_threshold_increment_y: CorticalAreaNeuronPotential::new(model.firing_threshold_increment[1]),
                 firing_threshold_increment_z: CorticalAreaNeuronPotential::new(model.firing_threshold_increment[2]),
             },
-            neuron_internal: NMFeagiLegacyDataNeuronInternal {
-                refractory_countdown: Period::new(START_REFRACTORY_COUNTDOWN),
-            },
+            neuron_internal: NMFeagiLegacyDataNeuronInternal::new(Period::new(START_REFRACTORY_COUNTDOWN)),
         };
         let settings = AreaSettings {
             cortical_level_psp: psp,
@@ -432,21 +434,21 @@ pub fn build_area(old_id: &str, raw: &AreaV7, kind: AreaKind, io_layout: IdLayou
 }
 
 /// A memory area read as the old core does; unsupported settings skip it. Its 1x1x1 layout is made up and never read.
-fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static str> {
+fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, SkipReason> {
     if read_text(&raw.mp_change_mode).is_some_and(|mode| mode != MP_CHANGE_MODE_NONE) {
-        return Err(SKIP_AREA_MEMORY_CHANGE_MODE);
+        return Err(SkipReason::AreaMemoryChangeMode);
     }
     if raw.mp_learning_enabled.as_ref().and_then(Lenient::get) == Some(&true) {
-        return Err(SKIP_AREA_MEMORY_MP_LEARNING);
+        return Err(SkipReason::AreaMemoryMpLearning);
     }
     if read_text(&raw.replay_trigger).is_some_and(|trigger| trigger != REPLAY_TRIGGER_ANY_FIRE) {
-        return Err(SKIP_AREA_MEMORY_REPLAY_TRIGGER);
+        return Err(SkipReason::AreaMemoryReplayTrigger);
     }
     if raw.mp_driven_psp == Some(true) {
-        return Err(SKIP_AREA_MEMORY_DRIVEN_PSP);
+        return Err(SkipReason::AreaMemoryDrivenPsp);
     }
     if read(&raw.min_window_activity).is_some_and(|activity| activity > 1) {
-        return Err(SKIP_AREA_MEMORY_WINDOW_ACTIVITY);
+        return Err(SkipReason::AreaMemoryWindowActivity);
     }
 
     // A missing setting and a zero one start differently (`MEMORY_WHEN_MISSING`, `MEMORY_WHEN_ZERO`)
@@ -456,7 +458,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         Some(value) => value,
     };
     let depth = read(&raw.temporal_depth).unwrap_or(0).max(1);
-    let temporal_depth = u16::try_from(depth).ok().and_then(NonZeroU16::new).ok_or(SKIP_AREA_SETTING)?;
+    let temporal_depth = u16::try_from(depth).ok().and_then(NonZeroU16::new).ok_or(SkipReason::AreaSetting)?;
     let lifespan = pick(
         read(&raw.init_lifespan),
         u64::from(MEMORY_WHEN_MISSING.initial_lifespan),
@@ -464,14 +466,14 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
     );
     // Lifespans above what memory neurons count are cut to it, not a reason to lose the area
     let most_bursts = <MemoryNeuronModel as NMFeagiLegacyMemoryTrait>::Period::MAX_CONSECUTIVE_INTEGER.quant_to_f64() as u64;
-    let initial_lifespan = u32::try_from(lifespan.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
+    let initial_lifespan = u32::try_from(lifespan.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SkipReason::AreaSetting)?;
     let growth = match read(&raw.lifespan_growth_rate) {
         None => MEMORY_WHEN_MISSING.lifespan_growth,
         Some(growth) if growth <= 0.0 => MEMORY_WHEN_ZERO.lifespan_growth,
         Some(growth) => growth,
     };
     if !growth.is_finite() {
-        return Err(SKIP_AREA_SETTING);
+        return Err(SkipReason::AreaSetting);
     }
     let lifespan_growth = growth.min(most_bursts as f64) as u32;
     let threshold = pick(
@@ -479,7 +481,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
         u64::from(MEMORY_WHEN_MISSING.longterm_threshold),
         u64::from(MEMORY_WHEN_ZERO.longterm_threshold),
     );
-    let longterm_threshold = u32::try_from(threshold.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SKIP_AREA_SETTING)?;
+    let longterm_threshold = u32::try_from(threshold.min(most_bursts)).ok().and_then(NonZeroU32::new).ok_or(SkipReason::AreaSetting)?;
     let is_lifespan_cut = lifespan > most_bursts || growth >= (most_bursts + 1) as f64 || threshold > most_bursts;
 
     // A cap is the number of slots. Without one the area has the slots of an uncapped area
@@ -487,7 +489,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
     let (slots, most_neurons) = match cap {
         0 => (MEMORIES_OF_AN_UNCAPPED_AREA, None),
         cap => {
-            let cap = u32::try_from(cap).ok().filter(|cap| *cap < u32::MAX).ok_or(SKIP_AREA_SETTING)?;
+            let cap = u32::try_from(cap).ok().filter(|cap| *cap < u32::MAX).ok_or(SkipReason::AreaSetting)?;
             (cap as usize, Some(cap))
         }
     };
@@ -499,7 +501,7 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
     let small = |value: f32| value.clamp(0.0, f32::from(u16::MAX)) as u16;
     let refractory_period = small(period(raw.refractory_period, DEFAULT_REFRACTORY_PERIOD)?);
     let snooze_period = small(period(raw.snooze_length, DEFAULT_SNOOZE_LENGTH)?);
-    let consecutive_fire_limit = u16::try_from(whole_number(raw.consecutive_fire_cnt_max.unwrap_or(DEFAULT_CONSECUTIVE_FIRE_MAX), 0.0).ok_or(SKIP_AREA_SETTING)?)
+    let consecutive_fire_limit = u16::try_from(whole_number(raw.consecutive_fire_cnt_max.unwrap_or(DEFAULT_CONSECUTIVE_FIRE_MAX), 0.0).ok_or(SkipReason::AreaSetting)?)
         .unwrap_or(u16::MAX);
 
     let mut notes: Vec<String> = note_of_leak_left_out(raw).into_iter().collect();
@@ -587,17 +589,17 @@ fn build_memory_area(old_id: &str, raw: &AreaV7) -> Result<BuiltArea, &'static s
 
 /// What a sensor or motor area is for, from its old id and the two keys that go with it. The
 /// second value is a note for the report
-fn read_unit_area(old_id: &str, raw: &AreaV7, io_layout: IdLayout) -> Result<(UnitArea, Option<String>), &'static str> {
-    let bytes = old_id_bytes(old_id).ok_or(SKIP_AREA_BAD_ID)?;
+fn read_unit_area(old_id: &str, raw: &AreaV7, io_layout: IdLayout) -> Result<(UnitArea, Option<String>), SkipReason> {
+    let bytes = old_id_bytes(old_id).ok_or(SkipReason::AreaBadId)?;
     let channels = read(&raw.dev_count)
         .and_then(|count| u16::try_from(count).ok())
         .and_then(NonZeroU16::new);
     let note = (raw.dev_count.is_some() && channels.is_none()).then(|| NOTE_IO_NO_CHANNELS.to_string());
     let unit_area = unit_area_from_id(bytes, io_layout, channels, read(&raw.sensory_hold_last_frame)).map_err(|error| match error {
-        LegacyIdError::WrongDirection(_) => SKIP_AREA_BAD_ID,
-        LegacyIdError::UnknownUnit(_) => SKIP_AREA_IO_UNIT,
-        LegacyIdError::UnknownCoding(_) => SKIP_AREA_IO_CODING,
-        LegacyIdError::NoSuchArea(_) => SKIP_AREA_IO_AREA_NUMBER,
+        LegacyIdError::WrongDirection(_) => SkipReason::AreaBadId,
+        LegacyIdError::UnknownUnit(_) => SkipReason::AreaIoUnit,
+        LegacyIdError::UnknownCoding(_) => SkipReason::AreaIoCoding,
+        LegacyIdError::NoSuchArea(_) => SkipReason::AreaIoAreaNumber,
     })?;
     Ok((unit_area, note))
 }
@@ -609,23 +611,23 @@ fn note_of_leak_left_out(raw: &AreaV7) -> Option<String> {
 }
 
 /// The 3 sizes of `block_boundaries`
-fn size_of(raw: &AreaV7) -> Result<[u32; 3], &'static str> {
-    let sizes = raw.block_boundaries.as_deref().ok_or(SKIP_AREA_NO_SIZE)?;
-    let [x, y, z] = <[i64; 3]>::try_from(sizes).map_err(|_| SKIP_AREA_NO_SIZE)?;
+fn size_of(raw: &AreaV7) -> Result<[u32; 3], SkipReason> {
+    let sizes = raw.block_boundaries.as_deref().ok_or(SkipReason::AreaNoSize)?;
+    let [x, y, z] = <[i64; 3]>::try_from(sizes).map_err(|_| SkipReason::AreaNoSize)?;
     let mut out = [0u32; 3];
     for (slot, size) in out.iter_mut().zip([x, y, z]) {
-        *slot = u32::try_from(size).ok().filter(|size| *size > 0).ok_or(SKIP_AREA_NO_SIZE)?;
+        *slot = u32::try_from(size).ok().filter(|size| *size > 0).ok_or(SkipReason::AreaNoSize)?;
     }
     Ok(out)
 }
 
 /// The layout of the area. Fails if the neurons do not fit the index size
-pub fn make_layout([x, y, z, density]: [u32; 4]) -> Result<NeuronLayoutVoxel<Fiq>, &'static str> {
+pub fn make_layout([x, y, z, density]: [u32; 4]) -> Result<NeuronLayoutVoxel<Fiq>, SkipReason> {
     [x, y, z, density]
         .iter()
         .try_fold(1u64, |total, size| total.checked_mul(u64::from(*size)))
         .filter(|total| *total <= u64::from(u32::MAX))
-        .ok_or(SKIP_AREA_TOO_BIG)?;
+        .ok_or(SkipReason::AreaTooBig)?;
     let dimensions = DimensionalCorticalAreaDimensions::<u32>::new_from_usizes_unchecked([x as usize, y as usize, z as usize, density as usize]);
     Ok(NeuronLayoutVoxel::<Fiq>::new_with_writer::<SpatialIndexerWriterIncrementing>(dimensions))
 }
@@ -649,15 +651,15 @@ pub fn triple_or_zero(values: Option<&[i64]>) -> [i64; 3] {
 }
 
 /// A setting as a finite f32, or its default
-fn setting(value: Option<f64>, default: f64) -> Result<f32, &'static str> {
+fn setting(value: Option<f64>, default: f64) -> Result<f32, SkipReason> {
     let value = value.unwrap_or(default) as f32;
-    value.is_finite().then_some(value).ok_or(SKIP_AREA_SETTING)
+    value.is_finite().then_some(value).ok_or(SkipReason::AreaSetting)
 }
 
 /// A period in bursts: a finite number that is not negative
-fn period(value: Option<f64>, default: f64) -> Result<f32, &'static str> {
+fn period(value: Option<f64>, default: f64) -> Result<f32, SkipReason> {
     let value = setting(value, default)?;
-    (value >= 0.0).then_some(value).ok_or(SKIP_AREA_SETTING)
+    (value >= 0.0).then_some(value).ok_or(SkipReason::AreaSetting)
 }
 
 /// A whole number of at least `min` that fits 32 bits

@@ -150,6 +150,7 @@ fn add_accumulating(brain: &mut Brain, id: usize, neurons: usize) {
         kind: Kind::Relay,
         psp: 1.0,
         leak: 0.0,
+        homeostat: None,
     });
 }
 

@@ -1,5 +1,6 @@
 #![cfg(feature = "burst-cpu")]
 
+use connectome_basis::modulation::ModulatorListIndex;
 use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::NeuronModel;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -11,7 +12,9 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
 };
 use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use connectome_basis::spike_train::SpikeTrain;
+use connectome_burst::burst_cpu::modulator_dynamics::ModulationLevels;
 use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy::spike_train_bursts;
+use connectome_burst::burst_cpu::neuron_model_dynamics::feagi_legacy::FeagiLegacyAreaState;
 use connectome_burst::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
 use connectome_burst::burst_cpu::shared_structs::{NeuronRandom, SeededRandom};
 use connectome_burst::burst_cpu::spike_train::fires_in_a_row;
@@ -44,14 +47,19 @@ fn properties() -> Properties {
         consecutive_fire_count_max: 0,
         snooze_period: Period::QUANT_ZERO,
         is_accumulating_charge: true,
+        constant_leak: CorticalAreaNeuronPotential::QUANT_ZERO,
+        homeostat: None,
     }
 }
 
-/// The cortical scratch of an area with these properties, as the engine fills it
-fn cortical_scratch(properties: &Properties) -> NMFeagiLegacyDataCorticalScratch<NM> {
+/// The cortical scratch of an area with these properties and no modulators, and what the engine keeps of it, as the engine fills them
+/// before the neurons run
+fn cortical_state(layout: &NeuronLayoutVoxel<FIQ>, properties: &Properties) -> (NMFeagiLegacyDataCorticalScratch<NM>, FeagiLegacyAreaState<NM>) {
     let mut scratch = Default::default();
-    <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_cortical_area_properties(properties, &mut scratch);
-    scratch
+    let no_modulators = ModulationLevels::new(&[], &[0, 0], &[]).list(ModulatorListIndex::NONE);
+    let mut area_state = Default::default();
+    <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_cortical_area_dynamics(layout, no_modulators, properties, &mut Default::default(), &mut scratch, &mut area_state);
+    (scratch, area_state)
 }
 
 /// Bursts a neuron of these tests keeps of what it did. Enough for every fire limit here
@@ -86,7 +94,7 @@ impl Neuron {
             layout,
             index,
             variance,
-            internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ZERO },
+            internal: NMFeagiLegacyDataNeuronInternal::new(Period::QUANT_ZERO),
             scratch: Default::default(),
             train: [0; TRAIN_WORDS],
             charge: potential(0.0),
@@ -96,14 +104,16 @@ impl Neuron {
 
     /// Runs a burst. A burst with input 0 is one without input, which goes through its own function
     fn burst(&mut self, properties: &Properties, input: f32) -> bool {
-        let cortical_scratch = cortical_scratch(properties);
+        let (cortical_scratch, area_state) = cortical_state(&self.layout, properties);
         let is_firing = if input == 0.0 {
             <Dynamics as NeuronCPUParallelDynamics<FIQ, NM>>::process_model_neuron_without_input(
                 &mut self.charge,
                 properties,
                 &cortical_scratch,
+                &area_state,
                 &mut self.internal,
                 &mut self.scratch,
+                SpikeTrain::new(&self.train),
             );
             false
         } else {
@@ -116,6 +126,7 @@ impl Neuron {
                 properties,
                 &Default::default(),
                 &cortical_scratch,
+                &area_state,
                 &mut self.internal,
                 &mut self.scratch,
                 &mut self.variance,
