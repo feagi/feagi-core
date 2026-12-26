@@ -84,7 +84,8 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
         AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
         NetworkRequestCategory::EMPTY_CONFIGURABLES.unwrap(),
     );
-    let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup, Forms>::new(address)
+    let (mut rest_server, ()) = StdRestServerBuilder::<RestGroup>::new(address)
+        .with_forms(Forms::new(agent_question_requesters.0.clone()))
         .with_refusals(BrainRefusals::new(state_listener))
         .build_worker(&spawner, ((old_call_requesters, (genome_file_requester, upload_requester), genome_manager_requesters, system_requester, agent_question_requesters, registration_requester, network_requester), configurables))
         .unwrap();

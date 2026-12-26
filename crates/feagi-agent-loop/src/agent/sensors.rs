@@ -1,7 +1,7 @@
 //! The sensor side of [`FeagiAgent`]: keeping new values and sending them
 
 use super::state::{Confirmation, Outcome};
-use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, TooOldData, UnitState, POLL_INTERVAL};
+use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, SensorName, TooOldData, UnitState, POLL_INTERVAL};
 use crate::frames::{max_data_age_ms, place_of, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use core::future::Future;
 use core::ops::ControlFlow;
@@ -19,6 +19,10 @@ pub enum ValueShape {
         signed: bool,
     },
     Servo {
+        channels: u16,
+    },
+    /// Three axes per channel
+    Pointer {
         channels: u16,
     },
     /// A grid per channel of width, height and depth, its values X slowest, then Y, then Z
@@ -349,12 +353,12 @@ impl FeagiAgent {
         let end = Instant::now() + timeout;
         let first = self.send();
         let mut confirmation = Confirmation::new(first);
-        // The sensor with the oldest value of the frame waited for
-        let mut sensor = first.and_then(|sequence| self.state.oldest_of(sequence));
+        // The sensor with the oldest value of the frame waited for, as it was named when the frame went
+        let mut sensor = first.and_then(|sequence| self.sensor_of(sequence));
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(self.unanswered(sensor));
+                return Err(self.unanswered(sensor.take()));
             }
             let event = self.next_event(remaining);
             match confirmation.take(event) {
@@ -362,12 +366,12 @@ impl FeagiAgent {
                 ControlFlow::Continue(true) => match self.send_again() {
                     Some(sent) => {
                         confirmation.sent = Some(sent);
-                        sensor = self.state.oldest_of(sent);
+                        sensor = self.sensor_of(sent);
                     }
                     // The values wait for the brain's time
                     None if self.has_new() => {}
                     // What was sent has become too old to send again
-                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor)),
+                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor.take())),
                     None => confirmation.sent = None,
                 },
                 ControlFlow::Continue(false) => {}
@@ -385,12 +389,12 @@ impl FeagiAgent {
         let end = Instant::now() + timeout;
         let first = self.send_async(&mut sleep).await;
         let mut confirmation = Confirmation::new(first);
-        // The sensor with the oldest value of the frame waited for
-        let mut sensor = first.and_then(|sequence| self.state.oldest_of(sequence));
+        // The sensor with the oldest value of the frame waited for, as it was named when the frame went
+        let mut sensor = first.and_then(|sequence| self.sensor_of(sequence));
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(self.unanswered(sensor));
+                return Err(self.unanswered(sensor.take()));
             }
             let event = self.next_event_async(remaining, &mut sleep).await;
             match confirmation.take(event) {
@@ -398,12 +402,12 @@ impl FeagiAgent {
                 ControlFlow::Continue(true) => match self.send_again() {
                     Some(sent) => {
                         confirmation.sent = Some(sent);
-                        sensor = self.state.oldest_of(sent);
+                        sensor = self.sensor_of(sent);
                     }
                     // The values wait for the brain's time
                     None if self.has_new() => {}
                     // What was sent has become too old to send again
-                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor)),
+                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor.take())),
                     None => confirmation.sent = None,
                 },
                 ControlFlow::Continue(false) => {}
@@ -419,9 +423,13 @@ impl FeagiAgent {
         }
     }
 
+    fn sensor_of(&self, sequence: u32) -> Option<SensorName> {
+        self.state.oldest_of(sequence).and_then(|unit| self.state.sensor_name(unit))
+    }
+
     /// Why a wait ends without an answer. `sensor` is of the frame that was sent, if one was
-    fn unanswered(&self, sensor: Option<u8>) -> NotConfirmed {
-        match sensor.or_else(|| self.oldest_waiting()).and_then(|unit| self.state.sensor_name(unit)) {
+    fn unanswered(&self, sensor: Option<SensorName>) -> NotConfirmed {
+        match sensor.or_else(|| self.oldest_waiting().and_then(|unit| self.state.sensor_name(unit))) {
             Some(sensor) => NotConfirmed::TimedOut { sensor },
             None => NotConfirmed::NothingNew,
         }
@@ -458,6 +466,12 @@ impl FeagiAgent {
 mod picture_tests {
     use super::*;
     use crate::agent::{SensorName, TooOldData};
+    use crate::description::{DescriptionRecord, UnitDescription};
+    use crate::connection::Registered;
+    use crate::keys::sensor_key;
+    use crate::registration::AcceptedRegistration;
+    use feagi_io_units::GivenName;
+    use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
@@ -522,14 +536,53 @@ mod picture_tests {
              data frame. Send new values for all its sensors"
         );
         let several = TooOldData {
-            sensor: SensorName { kind: "Simple Vision", is_one_of_several: true },
+            sensor: SensorName { kind: "Simple Vision", name: None, is_one_of_several: true },
             limit_ms: 1099,
         };
         assert_eq!(
             several.to_string(),
             "The value of one of the \"Simple Vision\" sensors was older than 1.099 seconds, so FEAGI didn't use any value \
-             in the data frame. Send new values for all its sensors"
+             in the data frame. Send new values for all its sensors. Give your sensors names to see which one it was"
         );
+        let named = SensorName { name: GivenName::new("Front camera").ok(), ..several.sensor.clone() };
+        assert_eq!(
+            NotConfirmed::TimedOut { sensor: named.clone() }.to_string().split(", so").next(),
+            Some("FEAGI didn't confirm the data frame with the value of the sensor \"Front camera\" (Simple Vision) in time")
+        );
+        assert_eq!(named.hint(), "");
+        assert!(NotConfirmed::TooOld(Some(several)).to_string().ends_with("check for a slow connection. Give your sensors names to see which one it was"));
+    }
+
+    /// As when the brain accepts the registration
+    fn register(agent: &mut FeagiAgent) {
+        let node = FeagiNodeID::new_random();
+        let registration = AcceptedRegistration {
+            session: core::num::NonZeroU32::MIN,
+            time_ms: 0,
+            areas: Default::default(),
+            stimulated_areas: Default::default(),
+            has_death_signal: false,
+            created: Default::default(),
+            skipped_kinds: 0,
+        };
+        agent.finish_attempt(Ok(Registered { sensor_key: sensor_key(node, node), registration }));
+    }
+
+    #[test]
+    fn a_name_is_said_from_the_registration_it_went_with() {
+        let mut agent = agent();
+        let named = |name| [DescriptionRecord::Unit(UnitDescription { unit: 0, name: Some(name), step: None })];
+        let said = |agent: &FeagiAgent| agent.state.sensor_name(0).expect("a sensor").name;
+        agent.describe(&named("Left eye")).expect("can be written");
+        assert_eq!(said(&agent), None, "not registered with it yet");
+        register(&mut agent);
+        agent.state.frame_sent(3, 0);
+        agent.describe(&named("Right eye")).expect("can be written");
+        assert_eq!(said(&agent), GivenName::new("Left eye").ok());
+        assert_eq!(agent.state.oldest_of(3), Some(0));
+        register(&mut agent);
+        assert_eq!(said(&agent), GivenName::new("Right eye").ok());
+        assert_eq!(agent.state.oldest_of(3), None, "sent under the other name");
     }
 
     #[test]

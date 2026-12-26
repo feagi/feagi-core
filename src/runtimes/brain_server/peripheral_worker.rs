@@ -2,6 +2,7 @@
 
 use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
+use super::agent_unit::described_units;
 use super::motor_repeats::{KeptMotors, Repeat};
 use super::request_agents::{
     AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, ReadAllCapabilitiesFeagiRequestMessage,
@@ -20,6 +21,7 @@ use feagi_agent_loop::frames::{
 use feagi_agent_loop::motor_units::{is_in_steps, moves};
 use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
 use feagi_agent_loop::registration::{
+    FeagiAgentIdentifier,
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
     MAX_REGISTRATION_BYTES, MAX_VOXELS_OF_AGENT,
 };
@@ -51,6 +53,7 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
 };
 use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Unit, UnitArea, UnitAreaRole};
 use feagi_io_units::{AreaCoder, UnitCoder};
+use feagi_basis::feagi_warn;
 use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer,
@@ -61,6 +64,8 @@ use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, Zeno
 use feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
 };
+use feagi_io_units::GivenName;
+use feagi_agent_loop::description::{Description, DescriptionRecord, ReadDescriptionError, UnitDescription, UnreadablePart};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Instant, SystemTime};
 
@@ -181,6 +186,9 @@ struct WaitingRegistration {
     since: Instant,
     query: ZenohIncomingQuery,
     request: AgentRegistrationRequest,
+    /// What came after the request, checked
+    description: Vec<u8>,
+    skipped_kinds: u32,
 }
 
 /// How many registrations over REST can wait to be kept. One is asked for at a time
@@ -487,7 +495,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
             RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
                 RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
-                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()),
+                    units: stored.find(&asked.agent_id).map(|agent| described_units(&agent.units, &agent.description)),
                     agent_id: asked.agent_id.clone(),
                 }))
             }
@@ -574,8 +582,18 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             let Ok(item) = self.registrations.try_recv() else { break };
             busy = true;
             let Some(query) = item.into_inner() else { continue };
-            let request = match AgentRegistrationRequest::read(&query.payload()) {
-                Ok(request) => request,
+            let payload = query.payload();
+            let read = AgentRegistrationRequest::read(&payload).and_then(|(request, rest)| {
+                let description = Description::read(rest, payload.len() - rest.len(), &request.units);
+                let read = description.map(|description| (unit_names(&request, &description), description.skipped_kinds()));
+                let (unit_names, skipped_kinds) = read.map_err(|error| {
+                    log_unread_description(request.agent_id.as_ref(), &error);
+                    RegistrationRefusal::Description(error)
+                })?;
+                Ok((request, rest.to_vec(), unit_names, skipped_kinds))
+            });
+            let (request, description, unit_names, skipped_kinds) = match read {
+                Ok(read) => read,
                 Err(refusal) => {
                     reply(&query, &AgentRegistrationReply::Refused(refusal));
                     continue;
@@ -611,6 +629,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 number: session.get(),
                 kind: UnitAreasQuestionKind::Find,
                 units: request.units.to_vec(),
+                unit_names,
                 stimulated_areas: request.stimulated_areas.to_vec(),
                 creation,
             };
@@ -623,6 +642,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 since: Instant::now(),
                 query,
                 request,
+                description,
+                skipped_kinds,
             });
         }
         busy
@@ -653,7 +674,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             else {
                 continue;
             };
-            let WaitingRegistration { session, query, request, .. } = self.waiting_registrations.remove(index);
+            let WaitingRegistration {
+                session,
+                query,
+                request,
+                description,
+                skipped_kinds,
+                ..
+            } = self.waiting_registrations.remove(index);
             let outcome = match answer.refused {
                 Some(error) => {
                     // Nothing was noted as used, so there is nothing to release
@@ -670,7 +698,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                         error => refusal_of(error, &answer.size_conflicts),
                     })
                 }
-                None => self.register(session, request, answer),
+                None => self.register(session, request, description, skipped_kinds, answer),
             };
             reply(
                 &query,
@@ -736,6 +764,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         &mut self,
         session: NonZeroU32,
         request: AgentRegistrationRequest,
+        description: Vec<u8>,
+        skipped_kinds: u32,
         answer: UnitAreasAnswer<FIQ>,
     ) -> Result<AcceptedRegistration, RegistrationRefusal> {
         let UnitAreasAnswer {
@@ -805,6 +835,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
             units: request.units.to_vec(),
+            description,
         };
         let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
@@ -853,6 +884,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             areas,
             stimulated_areas,
             has_death_signal,
+            skipped_kinds,
         })
     }
 
@@ -1300,6 +1332,31 @@ fn fired_areas<FIQ: FeagiIndexQuantization>(
     })
 }
 
+/// The name of each unit, for the areas that are made
+fn unit_names(request: &AgentRegistrationRequest, description: &Description<'_>) -> Vec<Option<GivenName>> {
+    let mut names = vec![None; request.units.len()];
+    for record in description.records() {
+        if let DescriptionRecord::Unit(UnitDescription { unit, name: Some(name), .. }) = record {
+            names[usize::from(unit)] = GivenName::new(name).ok();
+        }
+    }
+    names
+}
+
+/// The text the agent gets doesn't say which part it is, as only a developer could use that
+fn log_unread_description(agent: Option<&FeagiAgentIdentifier>, error: &ReadDescriptionError) {
+    let agent = agent.map(FeagiAgentIdentifier::as_str);
+    match error {
+        ReadDescriptionError::Unreadable(UnreadablePart { kind, place, at }) => {
+            feagi_warn!(component::GENOME, "Can't read the description of agent {agent:?}: kind {kind:?}, {place:?}, at byte {at} of the message");
+        }
+        ReadDescriptionError::NeedsNewerFeagi { kind } => {
+            feagi_warn!(component::GENOME, "The description of agent {agent:?} has a part of the unknown kind {kind}, which can't be left out");
+        }
+        ReadDescriptionError::Refused(_) | ReadDescriptionError::TooLarge => {}
+    }
+}
+
 /// Of the connected agents and what they registered. An agent that left counts no more, though its registration can still
 /// be read
 fn agent_hash<Link>(there: &[RegisteredAgent<Link>], stored: &AgentStore) -> u64 {
@@ -1328,7 +1385,7 @@ fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessag
         agent_name: agent.name.clone(),
         has_sensors,
         has_motors,
-        units: (asked.include_units == Some(true)).then(|| agent.units.clone()),
+        units: (asked.include_units == Some(true)).then(|| described_units(&agent.units, &agent.description)),
     })
 }
 

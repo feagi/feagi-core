@@ -7,6 +7,9 @@ mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::agent_loop::{BurstReport, LostReason};
+use feagi_io_units::coders::servo::DEFAULT_STEP;
+use feagi_io_units::GivenName;
+use crate::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
 use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::MotorGate;
@@ -21,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PointerLayout, PointerState, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -67,34 +70,40 @@ pub enum FeagiAgentError {
 }
 
 /// Why a value that had to arrive did not
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotConfirmed {
     #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
     Lost(LostReason),
     /// No answer in time. `sensor` has the oldest value of the data frame that was waited for
     #[error(
         "FEAGI didn't confirm the data frame with the value of {sensor} in time, so its values may not have been used. \
-         FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them"
+         FEAGI may be paused, or the connection may be slow. Check both, then set new values and send them{}",
+        .sensor.hint()
     )]
     TimedOut { sensor: SensorName },
     /// FEAGI refused the data frame for its age. None when the sensor with its oldest value isn't known any more
-    #[error("{}", RefusedWhenWaited(*.0))]
+    #[error("{}", RefusedWhenWaited(.0.clone()))]
     TooOld(Option<TooOldData>),
     #[error("There is no new sensor value to send. Set one after the program is connected to FEAGI")]
     NothingNew,
 }
 
-/// How a sensor is named to a person: by its kind, as a program's number for it says nothing
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a sensor is named to a person: by the name the agent gave it, else by its kind, as a program's number for it says
+/// nothing
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SensorName {
     pub kind: &'static str,
+    /// From [`FeagiAgent::describe`], as it was when the agent registered
+    pub name: Option<GivenName>,
     /// The agent has more than one sensor of this kind
     pub is_one_of_several: bool,
 }
 
 impl core::fmt::Display for SensorName {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        if self.is_one_of_several {
+        if let Some(name) = &self.name {
+            write!(formatter, "the sensor \"{}\" ({})", name.as_str(), self.kind)
+        } else if self.is_one_of_several {
             write!(formatter, "one of the \"{}\" sensors", self.kind)
         } else {
             write!(formatter, "the \"{}\" sensor", self.kind)
@@ -102,8 +111,19 @@ impl core::fmt::Display for SensorName {
     }
 }
 
+impl SensorName {
+    /// Said after a message about this sensor, where the message can't tell which one it was
+    fn hint(&self) -> &'static str {
+        if self.is_one_of_several && self.name.is_none() {
+            ". Give your sensors names to see which one it was"
+        } else {
+            ""
+        }
+    }
+}
+
 /// A data frame that was refused for its age: the sensor with its oldest value, and the limit
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TooOldData {
     pub sensor: SensorName,
     pub limit_ms: u32,
@@ -114,9 +134,10 @@ impl core::fmt::Display for TooOldData {
         write!(
             formatter,
             "The value of {} was older than {} seconds, so FEAGI didn't use any value in the data frame. Send new values \
-             for all its sensors",
+             for all its sensors{}",
             self.sensor,
-            Seconds(self.limit_ms)
+            Seconds(self.limit_ms),
+            self.sensor.hint()
         )
     }
 }
@@ -140,14 +161,15 @@ struct RefusedWhenWaited(Option<TooOldData>);
 
 impl core::fmt::Display for RefusedWhenWaited {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let Some(TooOldData { sensor, limit_ms }) = self.0 else {
+        let Some(TooOldData { sensor, limit_ms }) = &self.0 else {
             return FrameError::TooOld.fmt(formatter);
         };
         write!(
             formatter,
             "The value of {sensor} was older than {} seconds when it reached FEAGI, so FEAGI didn't use any value in the \
-             data frame. Set new values and send them. If this happens again, check for a slow connection",
-            Seconds(limit_ms)
+             data frame. Set new values and send them. If this happens again, check for a slow connection{}",
+            Seconds(*limit_ms),
+            sensor.hint()
         )
     }
 }
@@ -160,6 +182,8 @@ enum UnitState {
     Sensor {
         /// As users see it
         kind: &'static str,
+        /// Of the registration in force
+        name: Option<GivenName>,
         areas: Vec<SensorArea>,
         has_new: bool,
         /// If any channel ever got a value
@@ -184,6 +208,22 @@ enum UnitState {
         areas: Vec<MotorArea>,
         layout: ServoLayout,
         states: Vec<ServoState>,
+        /// In the last burst
+        fired: Vec<bool>,
+        changed: Vec<bool>,
+        scratch: Vec<Column>,
+    },
+    /// Three axes per channel, each with a slot of the gate
+    Pointer {
+        /// The low end of an axis: -1 for angles, else 0. The high end is 1
+        lowest: i8,
+        /// If the brain pushes the axes instead of naming a place
+        in_steps: bool,
+        areas: Vec<MotorArea>,
+        layout: PointerLayout,
+        states: Vec<PointerState>,
+        /// In the last burst
+        fired: Vec<bool>,
         changed: Vec<bool>,
         scratch: Vec<Column>,
     },
@@ -232,6 +272,7 @@ impl UnitState {
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Sensor {
                     kind: request.unit().definition().name,
+                    name: None,
                     areas,
                     has_new: false,
                     was_set: false,
@@ -279,6 +320,18 @@ impl UnitState {
                 areas: motor_areas(),
                 layout,
                 states: vec![ServoState::new(); channels],
+                fired: vec![false; channels],
+                changed: vec![false; channels],
+                scratch,
+            }),
+            // One column per channel is a speed, not a place, which an agent can't read yet
+            (Unit::Motor(motor), UnitCoder::Pointer(layout)) if layout.scratch_columns() > channels => Ok(Self::Pointer {
+                lowest: if motor == MotorUnit::AngularPointer { -1 } else { 0 },
+                in_steps: checked.areas(0).any(|area| is_in_steps(area.unit_area().coding())),
+                areas: motor_areas(),
+                layout,
+                states: vec![PointerState::default(); channels],
+                fired: vec![false; channels],
                 changed: vec![false; channels],
                 scratch,
             }),
@@ -286,12 +339,12 @@ impl UnitState {
         }
     }
 
-    /// If it can move something, so that it needs the permission. Servos always do
+    /// If it can move something, so that it needs the permission. Servos and pointers always do
     fn is_movable(&self) -> bool {
         match self {
             Self::Sensor { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
-            Self::Servo { .. } => true,
+            Self::Servo { .. } | Self::Pointer { .. } => true,
         }
     }
 
@@ -299,7 +352,10 @@ impl UnitState {
         let area = usize::from(area);
         let slot = match self {
             Self::Sensor { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
-            Self::Percentages { areas, .. } | Self::Grids { areas, .. } | Self::Servo { areas, .. } => {
+            Self::Percentages { areas, .. }
+            | Self::Grids { areas, .. }
+            | Self::Servo { areas, .. }
+            | Self::Pointer { areas, .. } => {
                 areas.get_mut(area).map(|area| &mut area.number)
             }
         };
@@ -342,6 +398,8 @@ pub struct FeagiAgent {
     stale_time: bool,
     /// When the newest sensor frame went
     last_sent: Option<Instant>,
+    /// Written for the registration
+    description: Vec<u8>,
 }
 
 impl FeagiAgent {
@@ -373,6 +431,7 @@ impl FeagiAgent {
             death_unsaid: false,
             stale_time: false,
             last_sent: None,
+            description: Vec::new(),
         })
     }
 
@@ -391,6 +450,17 @@ impl FeagiAgent {
     /// more. On a slower brain only a frame after every burst keeps it
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.state.link.set_motor_rate(motor_rate_hz);
+    }
+
+    /// Says what the units and channels are called and what their values mean, from the next registration on. Takes the place
+    /// of what was said before
+    pub fn describe(&mut self, records: &[DescriptionRecord<'_>]) -> Result<(), WriteDescriptionError> {
+        let mut description = vec![0; MAX_DESCRIBED_REGISTRATION_BYTES];
+        let length = write_description(&mut description, 0, &self.requests, records)?;
+        description.truncate(length);
+        description.shrink_to_fit();
+        self.description = description;
+        Ok(())
     }
 
     /// Connects to the network now, if the agent isn't on it, and waits for that. It doesn't look for a brain.
@@ -595,6 +665,7 @@ impl FeagiAgent {
             &self.requests,
             &StimulatedAreas::new(),
             self.state.link.motor_rate(),
+            &self.description,
         )
         .await
     }
@@ -603,6 +674,7 @@ impl FeagiAgent {
         match outcome {
             Ok(registered) => {
                 self.state.registered(registered, Instant::now());
+                self.take_description();
                 AgentEvent::Connected
             }
             Err(error) => {
@@ -613,6 +685,23 @@ impl FeagiAgent {
                 self.not_connected(error)
             }
         }
+    }
+
+    /// The names and servo steps that went with the registration. What [`Self::describe`] says later waits for the next one
+    fn take_description(&mut self) {
+        let mut names: Vec<Option<GivenName>> = vec![None; self.requests.len()];
+        let mut steps = vec![DEFAULT_STEP; self.requests.len()];
+        // Nothing is read only if nothing was said: what `describe` wrote can be read
+        if let Ok(description) = Description::read(&self.description, 0, &self.requests) {
+            for record in description.records() {
+                if let DescriptionRecord::Unit(UnitDescription { unit, name, step }) = record {
+                    names[usize::from(unit)] = name.and_then(|name| GivenName::new(name).ok());
+                    steps[usize::from(unit)] = step.map_or(DEFAULT_STEP, |step| step.get());
+                }
+            }
+        }
+        self.state.set_names(names);
+        self.state.set_steps(&steps);
     }
 
     fn not_connected(&mut self, error: ConnectionError) -> AgentEvent {
@@ -645,7 +734,7 @@ mod tests {
     use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
     use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
-    use feagi_io_units::{MotorUnit, SensorUnit};
+    use feagi_io_units::{MotorUnit, SensorUnit, Frames};
 
     #[test]
     fn a_death_in_a_burst_that_a_pause_covers_is_said_with_the_next() {
@@ -743,6 +832,16 @@ mod tests {
         assert!(matches!(agent.motor_shape(1, 0), Some(ValueShape::Servo { channels: 1 })));
         assert_eq!(agent.motor_shape(1, agent.area_count(1).unwrap()), None);
         assert_eq!(agent.sensor_shape(1, 0), None);
+    }
+
+    /// The pointer form with one column names a speed. It must not be read as a place
+    #[test]
+    fn a_pointer_is_taken_with_three_places_or_pushes_and_not_with_one_column() {
+        let pointer = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SpatialPointer));
+        assert!(UnitState::new(0, &pointer).is_ok());
+        assert!(UnitState::new(0, &pointer.with_frames(Frames::Incremental)).is_ok());
+        let narrow = pointer.with_channel_size(0, [1, 1, 10]).expect("an area");
+        assert!(matches!(UnitState::new(0, &narrow), Err(FeagiAgentError::NotSupportedYet { unit: 0 })));
     }
 
     /// The areas of a unit share one list of the channels that fired. With a second area, the silent one would pass

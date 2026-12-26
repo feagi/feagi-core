@@ -31,7 +31,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_lega
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInputArea, NeuronSignal};
-use feagi_io_units::CoderRule;
+use feagi_io_units::{CoderRule, GivenName};
 
 /// How many questions can wait
 const QUESTION_SLOTS: usize = 4;
@@ -61,6 +61,8 @@ pub struct UnitAreasQuestion {
     pub kind: UnitAreasQuestionKind,
     /// Only for `Find`
     pub units: Vec<CorticalUnitSpawnRequest>,
+    /// Only for `Find`. In the order of `units`, for the names of areas that are made. Units past the end have no name
+    pub unit_names: Vec<Option<GivenName>>,
     /// Only for `Find`. The IDs of areas of any kind that will get extra charge
     pub stimulated_areas: Vec<[u8; 8]>,
     /// Only for `Find`. Areas of the units that the genome doesn't have are made, all of them or none
@@ -228,6 +230,7 @@ impl Recyclable for UnitAreasQuestion {
 
     fn recycle_self(&mut self) {
         self.units.clear();
+        self.unit_names.clear();
         self.stimulated_areas.clear();
         self.creation = None;
     }
@@ -479,7 +482,8 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
                 return Err(*error);
             }
         }
-        genome.create_missing_unit_areas(&question.units, is_supported).await.map_err(|not_made| {
+        let made = genome.create_missing_unit_areas(&question.units, &question.unit_names, is_supported).await;
+        made.map_err(|not_made| {
             let error = UnitAreasError::from(not_made);
             if matches!(error, UnitAreasError::NotCreated { reason: CreationFailure::NotEnoughMemory { .. }, .. }) {
                 self.refused_for_memory = Some((question.units.clone(), genome.structure_version(), error));

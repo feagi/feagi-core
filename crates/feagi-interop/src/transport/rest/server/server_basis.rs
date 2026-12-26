@@ -121,7 +121,8 @@ pub enum RestReply<Response> {
 
 /// How the calls of a category are read and written
 pub trait RestForm<Category: FeagiRequestCategory> {
-    fn read(call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>>;
+    /// May wait, for what the call leaves out and FEAGI has to be asked for
+    async fn read(&self, call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>>;
     fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum>;
 
     /// For a call whose body is a file: the longest one taken, in place of the server's limit, and the JSON body that
@@ -135,7 +136,7 @@ pub trait RestForm<Category: FeagiRequestCategory> {
 pub struct AsMessages;
 
 impl<Category: FeagiRequestCategory> RestForm<Category> for AsMessages {
-    fn read(call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
+    async fn read(&self, call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
         Category::decode_request(call, sent).ok_or(ReadError::Unreadable)
     }
 
@@ -230,12 +231,13 @@ where
 /// document served at `OPEN_API_JSON_PATH`, built with `feagi_open_api_json!`. Without one, that
 /// path is answered with 404
 pub(crate) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRoutes<Forms, Refusals>>(
+    forms: Forms,
     routes: Routes,
     refusals: Refusals,
     max_body_len: Option<usize>,
     #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
-    let router = picoserve::Router::from_service(FeagiRestGroupRouter::<Routes, Forms, Refusals>::new(routes, refusals, max_body_len));
+    let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(forms, routes, refusals, max_body_len));
 
     // OpenAPI / Swagger
     #[cfg(feature = "open_api_endpoint")]
@@ -324,7 +326,6 @@ pub mod routing {
     use picoserve::ResponseSent;
     use super::{AsMessages, MessageRefusals, NothingRefused, ReadError, Refusal, RestForm, RestRefusals, RestReply, SentRequest};
     use core::cell::Cell;
-    use core::marker::PhantomData;
     /// Most segments a request path may have. Longer paths are answered with 404
     pub const MAX_PATH_SEGMENTS: usize = 16;
     /// Longest a decoded path segment may be. Paths with longer segments are answered with 404
@@ -385,7 +386,7 @@ pub mod routing {
 
     /// The `PathRouterService` serving every message of every category of a group
     pub struct FeagiRestGroupRouter<Routes, Forms = AsMessages, Refusals = NothingRefused> {
-        forms: PhantomData<fn() -> Forms>,
+        forms: Forms,
         routes: Routes,
         refusals: Refusals,
         max_body_len: Option<usize>,
@@ -396,8 +397,8 @@ pub mod routing {
     impl<Forms, Refusals, Routes: RestCategoryRoutes<Forms, Refusals>> FeagiRestGroupRouter<Routes, Forms, Refusals> {
         /// `max_body_len` is the longest body that is taken, in bytes. With none, a body has to fit the
         /// request buffer, as it always has to without an allocator
-        pub fn new(routes: Routes, refusals: Refusals, max_body_len: Option<usize>) -> Self {
-            FeagiRestGroupRouter { forms: PhantomData, routes, refusals, max_body_len, slow_requests: Cell::new(0) }
+        pub fn new(forms: Forms, routes: Routes, refusals: Refusals, max_body_len: Option<usize>) -> Self {
+            FeagiRestGroupRouter { forms, routes, refusals, max_body_len, slow_requests: Cell::new(0) }
         }
     }
 
@@ -425,7 +426,7 @@ pub mod routing {
             let segments: heapless::Vec<&str, MAX_PATH_SEGMENTS> = decoded_segments.iter().map(|segment| segment.as_str()).collect();
 
             let method = message_method(request.parts.method());
-            match self.routes.try_handle(&segments, method, &self.refusals, self.max_body_len, &self.slow_requests, request, response_writer).await {
+            match self.routes.try_handle(&self.forms, &segments, method, &self.refusals, self.max_body_len, &self.slow_requests, request, response_writer).await {
                 RouteOutcome::Handled(result) => result,
                 // Only on a miss: was it the method, or the path
                 RouteOutcome::NotHandled { request, response_writer } if self.routes.any_path_matches(&segments) => {
@@ -449,6 +450,7 @@ pub mod routing {
         /// message
         async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
+            forms: &Forms,
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
             refusals: &Refusals,
@@ -465,6 +467,7 @@ pub mod routing {
     impl<Forms, Refusals> RestCategoryRoutes<Forms, Refusals> for NNull {
         async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
+            _forms: &Forms,
             _segments: &[&str],
             _method: Option<FeagiMessageEnum>,
             _refusals: &Refusals,
@@ -493,6 +496,7 @@ pub mod routing {
     {
         async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
             &self,
+            forms: &Forms,
             segments: &[&str],
             method: Option<FeagiMessageEnum>,
             refusals: &Refusals,
@@ -504,10 +508,10 @@ pub mod routing {
             let path_match = method.and_then(|method| Category::match_message_path(self.head.configurables, method, segments));
             match (path_match, method) {
                 (Some(path_match), Some(method)) => {
-                    RouteOutcome::Handled(respond_to_message::<Category, Channels, Forms, Refusals, R, W>(&self.head.requester, path_match, method, refusals, max_body_len, slow_requests, request, response_writer).await)
+                    RouteOutcome::Handled(respond_to_message(forms, &self.head.requester, path_match, method, refusals, max_body_len, slow_requests, request, response_writer).await)
                 }
                 // Categories may share a base path, so the rest are still tried
-                _ => self.tail.try_handle(segments, method, refusals, max_body_len, slow_requests, request, response_writer).await,
+                _ => self.tail.try_handle(forms, segments, method, refusals, max_body_len, slow_requests, request, response_writer).await,
             }
         }
 
@@ -523,6 +527,7 @@ pub mod routing {
     /// Decodes the matched message's payload from the request, sends the request through the
     /// category channel, and writes back the response
     async fn respond_to_message<Category, Channels, Forms, Refusals, R, W>(
+        forms: &Forms,
         requester: &FeagiCategoryRequester<Category, Channels>,
         path_match: Category::PathMatch,
         method: FeagiMessageEnum,
@@ -575,7 +580,7 @@ pub mod routing {
             },
         };
         let read = if method == FeagiMessageEnum::Read || request.body_connection.content_length() == 0 {
-            Some(Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None, content_type: None }))
+            Some(forms.read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None, content_type: None }).await)
         } else {
             // A body too long for the request buffer is read into this. It is freed once the message is made from it
             #[cfg(feature = "alloc")]
@@ -598,8 +603,10 @@ pub mod routing {
             };
             #[cfg(not(feature = "alloc"))]
             let body = body.read_all().await.ok().map(|body| &*body);
-            let read = body.map(|body| Forms::read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body), content_type }));
-            read
+            match body {
+                Some(body) => Some(forms.read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body), content_type }).await),
+                None => None,
+            }
         };
         // Asked here, after a body that may have taken long, so that what refuses is what holds now
         let refused = match &read {

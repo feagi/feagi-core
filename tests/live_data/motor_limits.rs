@@ -167,6 +167,50 @@ fn nothing_old_comes_back_after_a_lost_link() {
 }
 
 #[test]
+fn a_pointer_moves_from_its_reported_position_only_once_a_brain_commands_it() {
+    const POINTER: usize = 1;
+    let units = [
+        proximity().with_channels(NonZeroU16::new(3).unwrap()),
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SpatialPointer))
+            .with_channel_size(0, [3, 1, DEPTH])
+            .expect("a pointer has an area 0"),
+    ];
+    let brain = Brain::start_with_genome(connected_genome(BURSTS_PER_SECOND, &units, &[(0, 1)]));
+    let mut agent = FeagiAgent::new(network(brain.zenoh), id("pointer"), &units, SafeStop::LeftToController).unwrap();
+    allowed_burst(&mut agent);
+    // After the connect, which clears every position
+    for axis in 0..3 {
+        agent.report_pointer_position(POINTER, 0, axis, 0.5).unwrap();
+    }
+    for _ in 0..5 {
+        next_burst(&mut agent);
+        assert_eq!([0, 1, 2].map(|axis| agent.read_pointer(POINTER, 0, axis)), [None; 3], "no command yet");
+    }
+    assert_eq!(agent.motor_values(POINTER, 0), None, "a place is only given by the gate");
+
+    let places: [f32; 3] = [1.0, 0.25, 1.0];
+    let start = Instant::now();
+    let mut before = [0.5; 3];
+    while before.iter().zip(places).any(|(before, place)| (before - place).abs() > 0.06) {
+        for (channel, value) in places.into_iter().enumerate() {
+            agent.set_sensor(0, 0, channel as u16, &[value]).unwrap();
+        }
+        agent.send();
+        next_burst(&mut agent);
+        for (axis, before) in before.iter_mut().enumerate() {
+            let Some(now) = agent.read_pointer(POINTER, 0, axis as u8) else { continue };
+            assert!((now - *before).abs() <= 0.1001, "{before} to {now}");
+            *before = now;
+        }
+        assert!(start.elapsed() < LIMIT, "still at {before:?}");
+    }
+    // Half of the range at a third of it a second
+    assert!(start.elapsed() > Duration::from_millis(1100), "{:?}", start.elapsed());
+    agent.disconnect();
+    brain.stop();
+}
+
+#[test]
 fn a_far_target_is_reached_step_by_step() {
     let mut body = Body::new();
     assert!(drive(&mut body.agent, TARGET, 0, 5).iter().all(Option::is_none), "no position is known");

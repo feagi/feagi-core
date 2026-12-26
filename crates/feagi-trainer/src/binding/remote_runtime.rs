@@ -735,6 +735,7 @@ mod tests {
                 has_death_signal: false,
                 time_ms: 0,
                 created: Default::default(),
+                skipped_kinds: 0,
             },
         }
     }

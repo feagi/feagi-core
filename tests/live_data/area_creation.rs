@@ -2,7 +2,9 @@
 
 use super::*;
 use feagi_core::runtimes::brain_server::old_formats::registration::LegacyRegistration;
+use feagi_core::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
+use feagi_agent_loop::description::{ChannelDescription, CommandStep, DescriptionRecord, PhysicalRange, UnitDescription};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -120,8 +122,8 @@ fn as_written(devices: &Value) -> LegacyRegistration {
     let registration: LegacyRegistration = serde_json::from_value(devices.clone()).unwrap();
     let import = registration.units();
     assert!(import.refused.is_empty(), "{:?}", import.refused);
-    let units: Vec<CorticalUnitSpawnRequest> = import.units.into_iter().map(|unit| unit.request).collect();
-    LegacyRegistration::from_requests(&units)
+    let units: Vec<AgentUnit> = import.units.into_iter().map(|read| read.unit).collect();
+    LegacyRegistration::from_units(&units)
 }
 
 fn area_count(address: SocketAddr) -> usize {
@@ -139,6 +141,20 @@ fn assert_kept(address: SocketAddr, agent: &str, devices: &Value) {
             return;
         }
         assert!(start.elapsed() < LIMIT, "{status} {body}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Both reads give the same
+fn assert_read_back(address: SocketAddr, agent: &str, devices: &Value) {
+    let start = Instant::now();
+    loop {
+        let (_, one) = call(address, "GET", &format!("/v1/agent/{agent}/device_registrations"), None);
+        let (_, all) = call(address, "GET", "/v1/agent/capabilities/all?include_device_registrations=true", None);
+        if one["device_registrations"] == *devices && all[agent]["device_registrations"] == *devices {
+            return;
+        }
+        assert!(start.elapsed() < LIMIT, "{one} {all}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -172,6 +188,38 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
     assert_eq!(area_count(rest), before + made + made_again);
     assert_kept(rest, "rest-agent", &second);
 
+    // What programs use of the old form comes back, also after being edited and saved again. As a window saves it, for
+    // an agent that is connected, which capabilities/all lists
+    let wired = connection(zenoh, "wired", &[proximity()]).unwrap();
+    let mut named = second.clone();
+    let unit = &mut named["input_units_and_encoder_properties"]["Infrared"][0];
+    unit[0]["friendly_name"] = json!("Range");
+    unit[0]["device_grouping"][0]["friendly_name"] = json!("Left");
+    unit[0]["device_grouping"][0]["device_properties"] = json!({
+        "joint_name": {"type": "String", "value": "neck"}, "source_entity": {"type": "String", "value": "eye"},
+        "actuator_name": {"type": "String", "value": "tendon"}
+    });
+    unit[0]["device_grouping"][0]["physical_range"] = json!({"value_at_0": 0.02, "value_at_1": 1.5, "unit": "m"});
+    // Every key that FEAGI writes, as it writes it
+    unit[0]["io_configuration_flags"]["sensory_hold_last_frame"] = json!(true);
+    named["feedbacks"] = json!({"registered_feedbacks": []});
+    for edit in ["Left", "Right"] {
+        named["input_units_and_encoder_properties"]["Infrared"][0][0]["device_grouping"][0]["friendly_name"] = json!(edit);
+        // What it doesn't know is left out, and refuses nothing
+        let mut sent = named.clone();
+        sent["a_key_nobody_knows"] = json!([2.5, null]);
+        sent["input_units_and_encoder_properties"]["Infrared"][0][0]["device_grouping"][0]["device_properties"]["mount"] = json!("front");
+        let (status, reply) = call(rest, "POST", "/v1/agent/wired/device_registrations", Some(&json!({"device_registrations": sent})));
+        assert_eq!(status, 200, "{reply}");
+        assert_read_back(rest, "wired", &named);
+        // What the window sends is what it read
+        let (_, read) = call(rest, "GET", "/v1/agent/wired/device_registrations", None);
+        named = read["device_registrations"].clone();
+    }
+    wired.close();
+    // The other agent's is as it was
+    assert_kept(rest, "rest-agent", &second);
+
     // The first sensor has another size than its area, and the second one has no area
     let wrong = old_devices(&[("Infrared", 3, 20), ("Shock", 1, 10)]);
     let body = json!({"device_registrations": wrong});
@@ -180,6 +228,90 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
     assert!(!reply["error_data"].as_array().unwrap().is_empty(), "{reply}");
     assert_eq!(area_count(rest), before + made + made_again);
     assert_kept(rest, "rest-agent", &second);
+    stop_brain(worker);
+}
+
+#[test]
+fn areas_made_over_rest_are_called_as_the_program_named_the_unit() {
+    let (_, rest, worker) = start_rest_brain();
+    let register = |group, name| {
+        let mut devices = old_devices(&[("Infrared", group, 10)]);
+        devices["input_units_and_encoder_properties"]["Infrared"][0][0]["friendly_name"] = json!(name);
+        let body = json!({"agent_id": "names", "capabilities": {"device_registrations": devices}});
+        let (status, reply) = call(rest, "POST", "/v1/agent/register", Some(&body));
+        assert_eq!(status, 200, "{reply}");
+        reply["created"][0]["name"].clone()
+    };
+    assert_eq!(register(3, "Front eye"), json!("Front eye"));
+    // One that can't be used is left out
+    assert_eq!(register(4, "Front\neye"), json!("Infrared Sensor-4-0"));
+    stop_brain(worker);
+}
+
+#[test]
+fn what_an_agent_says_about_its_units_names_new_areas_and_is_read_over_rest() {
+    let (zenoh, rest, worker) = start_rest_brain();
+    let arm = servo().with_group(7).with_channels(2.try_into().unwrap());
+    let unit = |name| {
+        DescriptionRecord::Unit(UnitDescription {
+            unit: 1,
+            name: Some(name),
+            step: Some(CommandStep::new(0.05).unwrap()),
+        })
+    };
+    let elbow = DescriptionRecord::Channel(ChannelDescription {
+        unit: 1,
+        channel: 1,
+        joint: Some("elbow"),
+        range: Some(PhysicalRange::new(-0.05, 1.5, "rad").unwrap()),
+        ..ChannelDescription::default()
+    });
+    let mut agent = FeagiAgent::new(network(zenoh), id("arm"), &[proximity(), arm], SafeStop::LeftToController).unwrap();
+    assert!(agent.describe(&[unit("Left\narm")]).is_err());
+    agent.describe(&[elbow, unit("Left arm")]).unwrap();
+    next_burst(&mut agent);
+    let (_, names) = call(rest, "GET", "/v1/cortical_area/cortical_id_name_mapping", None);
+    let names: Vec<_> = names.as_object().unwrap().values().filter_map(Value::as_str).collect();
+    assert!(["Left arm-0", "Left arm-1", "Left arm Speed"].iter().all(|name| names.contains(name)), "{names:?}");
+    let (_, read) = call(rest, "GET", "/v1/agent/arm/device_registrations", None);
+    let arm = &read["device_registrations"]["output_units_and_decoder_properties"]["PositionalServo"][0];
+    assert_eq!((&arm[0]["friendly_name"], &arm[1]["PositionalServoTargetSpeed"][3]), (&json!("Left arm"), &json!(0.05)));
+    let elbow = &arm[0]["device_grouping"][1];
+    assert_eq!(elbow["device_properties"]["joint_name"]["value"], json!("elbow"));
+    assert_eq!(elbow["physical_range"], json!({"value_at_0": -0.05, "value_at_1": 1.5, "unit": "rad"}));
+    agent.disconnect();
+
+    let units = heapless::Vec::from_slice(&[proximity()]).unwrap();
+    let open = |description: &[u8]| Connection::open_described(network(zenoh), &id("parts"), &units, &heapless::Vec::new(), None, description);
+    // A kind, its length and what it holds. The first may be left out, the second not, and the third is a unit cut off
+    let skipped = open(&[5, 1, 0]).unwrap();
+    assert_eq!(skipped.registration().skipped_kinds, 1 << 5);
+    skipped.close();
+    let refused = |description| open(description).err().unwrap().to_string();
+    assert!(refused(&[32, 1, 0]).starts_with("This agent can't connect to FEAGI, because it needs something"));
+    assert!(refused(&[0, 1, 0]).starts_with("This agent can't connect to FEAGI, because part of its description can't be read"));
+    stop_brain(worker);
+}
+
+/// The old settings say neither the planes of a gaze nor the depth of a rotary motor
+#[test]
+fn a_saved_agent_keeps_the_sizes_the_old_form_cannot_say() {
+    let (zenoh, rest, worker) = start_rest_brain();
+    let motor = |motor, area, size| CorticalUnitSpawnRequest::new(Unit::Motor(motor)).with_channel_size(area, size).unwrap();
+    let units = [motor(MotorUnit::Gaze, 0, [16, 16, 1]), motor(MotorUnit::RotaryMotor, 0, [1, 1, 20])];
+    let wired = connection(zenoh, "wired", &units).unwrap();
+    let path = "/v1/agent/wired/device_registrations";
+    let before = area_count(rest);
+    let (_, read) = call(rest, "GET", path, None);
+    let mut devices = read["device_registrations"].clone();
+    let (status, reply) = call(rest, "POST", path, Some(&json!({ "device_registrations": devices })));
+    assert_eq!((status, area_count(rest)), (200, before), "{reply}");
+    // The depth of its second area can be said, so a change counts
+    devices["output_units_and_decoder_properties"]["Gaze"][0][1]["GazeProperties"][1]["value"] = json!(5);
+    let (status, reply) = call(rest, "POST", path, Some(&json!({ "device_registrations": devices })));
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error_data"].as_array().unwrap().len(), 1, "{reply}");
+    wired.close();
     stop_brain(worker);
 }
 

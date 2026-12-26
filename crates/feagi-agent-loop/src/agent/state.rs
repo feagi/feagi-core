@@ -1,6 +1,7 @@
 //! What the computer's agent holds around [`crate::agent_loop::AgentLoop`]: the values of its units, the sensor frames
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
+use feagi_io_units::GivenName;
 use super::{AgentEvent, BurstReport, SensorName, TooOldData, UnitState};
 use crate::frames::AreaSet;
 use crate::agent_loop::{AgentLoop, LoopEvent};
@@ -64,15 +65,37 @@ impl AgentState {
         (of == sequence && sequence != 0).then_some(unit)
     }
 
+    /// The names of a new registration. Frames of an earlier one with other names can't be named any more
+    pub(super) fn set_names(&mut self, names: Vec<Option<GivenName>>) {
+        for (unit, new) in self.units.iter_mut().zip(names) {
+            if let UnitState::Sensor { name, .. } = unit {
+                if *name != new {
+                    *name = new;
+                    self.oldest_of_frame = [(0, 0); FRAMES_REMEMBERED];
+                }
+            }
+        }
+    }
+
+    /// How far one full push moves each servo, by unit
+    pub(super) fn set_steps(&mut self, steps: &[f32]) {
+        for (unit, step) in self.units.iter_mut().zip(steps) {
+            if let UnitState::Servo { layout, .. } = unit {
+                *layout = layout.with_step(*step).expect("a described step is above 0 and at most 1");
+            }
+        }
+    }
+
     /// The one place that turns a program's number for a sensor into words for a person
     pub(super) fn sensor_name(&self, unit: u8) -> Option<SensorName> {
         let kind_of = |unit: &UnitState| match unit {
             UnitState::Sensor { kind, .. } => Some(*kind),
             _ => None,
         };
-        let kind = kind_of(self.units.get(usize::from(unit))?)?;
+        let UnitState::Sensor { kind, name, .. } = self.units.get(usize::from(unit))? else { return None };
+        let kind = *kind;
         let of_this_kind = self.units.iter().filter(|unit| kind_of(unit) == Some(kind)).count();
-        Some(SensorName { kind, is_one_of_several: of_this_kind > 1 })
+        Some(SensorName { kind, name: name.clone(), is_one_of_several: of_this_kind > 1 })
     }
 
     /// What can be said about a frame refused for its age
@@ -252,7 +275,13 @@ mod tests {
     use crate::keys::sensor_key;
     use crate::registration::{AcceptedRegistration, RegisteredArea};
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
-    use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, Unit};
+    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
+    use crate::motor_gate::MotorGateError;
+    use crate::description::{CommandStep, DescriptionRecord, UnitDescription};
+    use crate::registration::FeagiAgentIdentifier;
+    use crate::safe_stop::SafeStop;
+    use super::super::FeagiAgent;
+    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 
     fn burst(newest_sensor_frame: Option<u32>) -> AgentEvent {
         AgentEvent::Burst(BurstReport {
@@ -307,8 +336,13 @@ mod tests {
 
     impl Moving {
         fn new(burst: u32) -> Self {
-            let requests = [MotorUnit::RotaryMotor, MotorUnit::PositionalServo]
-                .map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
+            Self::with(
+                &[MotorUnit::RotaryMotor, MotorUnit::PositionalServo].map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor))),
+                burst,
+            )
+        }
+
+        fn with(requests: &[CorticalUnitSpawnRequest], burst: u32) -> Self {
             let areas: Vec<RegisteredArea> = requests
                 .iter()
                 .enumerate()
@@ -330,6 +364,7 @@ mod tests {
             let now = Instant::now();
             let mut state = AgentState::new(units, MotorGate::new(slots), motor_slots, 1024, now);
             let registration = AcceptedRegistration {
+                skipped_kinds: 0,
                 session: core::num::NonZeroU32::MIN,
                 time_ms: 0,
                 areas: areas.iter().copied().collect(),
@@ -364,6 +399,15 @@ mod tests {
 
         /// `fired`: area, age, column, and if its value is the highest or else the lowest
         fn send(&mut self, state: BrainState, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, bool)]) -> Option<AgentEvent> {
+            let fired: Vec<(u16, u8, u32, u32)> = fired
+                .iter()
+                .map(|(area, age, x, is_high)| (*area, *age, *x, if *is_high { 0 } else { self.sizes[usize::from(*area)][2] - 1 }))
+                .collect();
+            self.send_voxels(state, burst, has_motor_values, &fired)
+        }
+
+        /// `fired`: area, age, column and depth
+        fn send_voxels(&mut self, state: BrainState, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, u32)]) -> Option<AgentEvent> {
             let header = BrainHeader {
                 state,
                 session: 1,
@@ -376,11 +420,14 @@ mod tests {
             };
             let mut buffer = [0; 1024];
             let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
-            for (area, age, x, is_high) in fired {
+            let mut last_area = None;
+            for (area, age, x, z) in fired {
                 let size = self.sizes[usize::from(*area)];
-                let z = if *is_high { 0 } else { size[2] - 1 };
-                writer.start_repeated_area(*area, *age).expect("room");
-                writer.write_voxel(place_of([*x, 0, z], size).expect("in the area"), 1.0).expect("room");
+                if last_area != Some((*area, *age)) {
+                    writer.start_repeated_area(*area, *age).expect("room");
+                    last_area = Some((*area, *age));
+                }
+                writer.write_voxel(place_of([*x, 0, *z], size).expect("in the area"), 1.0).expect("room");
             }
             let length = writer.finish().len();
             self.state.on_frame(&buffer[..length], self.now)
@@ -398,6 +445,305 @@ mod tests {
             let now = self.state.time(self.now + Duration::from_secs(1));
             self.state.link.gate.read(0, now).expect("a position")
         }
+    }
+
+    /// Units 0 and 1: a spatial and an angular pointer that name places. 2 and 3: the same that push. Each has one area
+    const PUSHED: [usize; 2] = [2, 3];
+    const LOWEST: [f32; 2] = [0.0, -1.0];
+
+    fn pointers() -> Moving {
+        let kinds = [MotorUnit::SpatialPointer, MotorUnit::AngularPointer];
+        let named = kinds.map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
+        let pushed = named.map(|request| request.with_frames(Frames::Incremental));
+        Moving::with(&[named[0], named[1], pushed[0], pushed[1]], 100)
+    }
+
+    impl Moving {
+        /// The brain's next burst 50 ms later, with what fired in it, by area, column and depth
+        fn tick(&mut self, fired: &[(u16, u32, u32)]) {
+            self.now += Duration::from_millis(50);
+            self.used += 1;
+            self.state.motion.sent(self.used, self.state.time(self.now));
+            let fired: Vec<_> = fired.iter().map(|(area, x, z)| (*area, 0, *x, *z)).collect();
+            self.send_voxels(BrainState::Running, 300 + self.used, true, &fired);
+        }
+
+        fn axes(&mut self, unit: usize) -> [Option<f32>; 3] {
+            [0, 1, 2].map(|axis| self.state.read_pointer(unit, 0, axis, self.now))
+        }
+
+        fn report(&mut self, unit: usize, position: f32) {
+            for axis in 0..3 {
+                self.state.report_pointer_position(unit, 0, axis, position, self.now).expect("an axis");
+            }
+        }
+    }
+
+    fn close(values: [Option<f32>; 3], expected: [f32; 3]) -> bool {
+        values.iter().zip(expected).all(|(value, expected)| value.is_some_and(|value| (value - expected).abs() < 1e-5))
+    }
+
+    /// Spatial places are 0 to 1 and angles -1 to 1, from depth 0 down, as the pointer coder reads them
+    #[test]
+    fn a_pointer_waits_for_a_command_and_moves_from_the_reported_position_to_the_decoded_one() {
+        let mut agent = pointers();
+        for (unit, lowest) in LOWEST.into_iter().enumerate() {
+            let last = agent.sizes[unit][2] - 1;
+            let fourth = 4.0 / last as f32;
+            agent.report(unit, 0.0);
+            agent.tick(&[]);
+            assert_eq!(agent.axes(unit), [None; 3], "a position, but no command");
+            // Moved by hand before the first command
+            agent.report(unit, 0.5);
+            agent.tick(&[(unit as u16, 0, 0), (unit as u16, 1, last), (unit as u16, 2, 4)]);
+            // One read's move of a range: 0.10 in a quarter second
+            let step = (1.0 - lowest) / 60.0;
+            let expected = [1.0, lowest, 1.0 - fourth * (1.0 - lowest)];
+            let first = expected.map(|end: f32| 0.5 + step.copysign(end - 0.5));
+            assert!(close(agent.axes(unit), first), "from the newest report");
+            let mut before = agent.axes(unit);
+            for _ in 0..150 {
+                agent.tick(&[]);
+                let now = agent.axes(unit);
+                for (now, before) in now.iter().zip(before) {
+                    assert!((now.unwrap() - before.unwrap()).abs() <= (1.0 - lowest) / 60.0 + 1e-5);
+                }
+                before = now;
+            }
+            assert!(close(before, expected), "{before:?}, not {expected:?}");
+        }
+        assert_eq!(agent.state.read_pointer(0, 1, 0, agent.now), None, "no such channel");
+        assert_eq!(agent.state.read_pointer(0, 0, 3, agent.now), None, "no such axis");
+        assert_eq!(
+            agent.state.report_pointer_position(0, 0, 0, -0.5, agent.now),
+            Err(MotorGateError::NotAPointerPosition { lowest: 0 })
+        );
+    }
+
+    #[test]
+    fn pushes_of_a_pointer_pass_the_gate() {
+        let mut agent = pointers();
+        for (unit, lowest) in PUSHED.into_iter().zip(LOWEST) {
+            let area = unit as u16;
+            // The first axis up and the second down. The third isn't pushed
+            let push = [(area, 0, 0), (area, 3, 0)];
+            agent.tick(&push);
+            assert_eq!(agent.axes(unit), [None; 3], "no position");
+            agent.report(unit, 0.5);
+            assert_eq!(agent.axes(unit), [None; 3], "a position, but no command");
+            agent.tick(&push);
+            let step = 0.002 * (1.0 - lowest);
+            let [first, second, third] = agent.axes(unit);
+            assert!((first.unwrap() - (0.5 + step)).abs() < 1e-5, "{first:?}");
+            assert!((second.unwrap() - (0.5 - step)).abs() < 1e-5, "{second:?}");
+            assert_eq!(third, None);
+        }
+    }
+
+    fn changed(agent: &Moving, unit: usize) -> &[bool] {
+        match &agent.state.units[unit] {
+            UnitState::Pointer { changed, .. } => changed,
+            _ => panic!("a pointer"),
+        }
+    }
+
+    #[test]
+    fn pushes_that_cancel_out_are_no_command() {
+        let mut agent = pointers();
+        let area = PUSHED[0] as u16;
+        agent.report(PUSHED[0], 0.5);
+        agent.tick(&[(area, 0, 0), (area, 1, 0)]);
+        assert_eq!(agent.axes(PUSHED[0]), [None; 3]);
+        assert_eq!(changed(&agent, PUSHED[0]), [false]);
+        agent.tick(&[(area, 0, 0)]);
+        assert_eq!(changed(&agent, PUSHED[0]), [true]);
+    }
+
+    /// The calls a program makes, on the state of a connected agent
+    fn as_program<R>(moving: &mut Moving, call: impl FnOnce(&mut FeagiAgent) -> R) -> R {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target("127.0.0.1:1".parse().unwrap()); // Never connected to
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
+        let id = FeagiAgentIdentifier::try_new("calls").unwrap();
+        let mut agent = FeagiAgent::new(network.build().unwrap(), id, &requests, SafeStop::LeftToController).unwrap();
+        core::mem::swap(&mut agent.state, &mut moving.state);
+        let result = call(&mut agent);
+        core::mem::swap(&mut agent.state, &mut moving.state);
+        result
+    }
+
+    #[test]
+    fn the_first_command_starts_from_a_start_position_and_a_top_speed_limits_one_read() {
+        const ANGULAR: usize = 1;
+        let mut agent = pointers();
+        as_program(&mut agent, |program| {
+            for axis in 0..3 {
+                program.set_pointer_start_position(ANGULAR, 0, axis, -0.5).unwrap();
+            }
+            // A fifth of the range per second is 0.05 of it in a quarter second
+            assert!((program.set_pointer_top_speed(ANGULAR, 0, 0, 0.2).unwrap() - 0.05).abs() < 1e-6);
+            assert_eq!(
+                program.set_pointer_start_position(ANGULAR, 0, 0, -1.5),
+                Err(MotorGateError::NotAPointerPosition { lowest: -1 })
+            );
+            assert_eq!(program.set_pointer_start_position(ANGULAR, 0, 3, 0.0), Err(MotorGateError::NoSuchPointerAxis));
+            assert_eq!(program.set_pointer_top_speed(ANGULAR, 1, 0, 0.2), Err(MotorGateError::NoSuchPointerAxis));
+        });
+        agent.tick(&[]);
+        assert_eq!(agent.axes(ANGULAR), [None; 3]);
+        agent.tick(&[(1, 0, 0), (1, 1, 0), (1, 2, 0)]);
+        // In -1 to 1 one read is a sixth of the quarter second's move, twice over
+        let (limited, usual) = (-0.5 + 2.0 * 0.05 / 6.0, -0.5 + 2.0 * 0.1 / 6.0);
+        assert!(close(agent.axes(ANGULAR), [limited, usual, usual]));
+    }
+
+    #[test]
+    fn two_pointer_channels_and_a_servo_move_only_their_own_axes() {
+        let pointer = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SpatialPointer))
+            .with_channels(core::num::NonZeroU16::new(2).unwrap());
+        let mut agent = Moving::with(&[CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)), pointer], 100);
+        let (servo_area, pointer_area) = (0, 3);
+        agent.state.link.gate.set_start_position(0, 0.5).unwrap();
+        for channel in 0..2 {
+            for axis in 0..3 {
+                agent.state.report_pointer_position(1, channel, axis, 0.5, agent.now).unwrap();
+            }
+        }
+        let axes = |agent: &mut Moving, channel| [0, 1, 2].map(|axis| agent.state.read_pointer(1, channel, axis, agent.now));
+        let servo = |agent: &mut Moving| agent.state.link.gate.read(0, agent.state.time(agent.now));
+        let last = agent.sizes[usize::from(pointer_area)][2] - 1;
+        let step = 0.1 / 6.0;
+
+        agent.tick(&[(pointer_area, 3, last), (pointer_area, 4, 0), (pointer_area, 5, last)]);
+        assert_eq!(axes(&mut agent, 0), [None; 3]);
+        assert!(close(axes(&mut agent, 1), [0.5 - step, 0.5 + step, 0.5 - step]));
+        assert_eq!(servo(&mut agent), None);
+
+        agent.tick(&[(servo_area, 0, 0)]);
+        assert_eq!(axes(&mut agent, 0), [None; 3]);
+        assert!(servo(&mut agent).unwrap() > 0.5);
+
+        agent.tick(&[(pointer_area, 0, 0), (pointer_area, 1, last), (pointer_area, 2, 0)]);
+        assert!(close(axes(&mut agent, 0), [0.5 + step, 0.5 - step, 0.5 + step]));
+    }
+
+    #[test]
+    fn a_described_step_is_how_far_a_full_push_moves_a_servo_from_the_next_registration_on() {
+        let mut agent = Moving::with(&[CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))], 100);
+        agent.state.link.gate.set_start_position(0, 0.5).unwrap();
+        let pushed = |agent: &mut Moving, step: Option<f32>, is_registered: bool| {
+            as_program(agent, |program| {
+                let step = step.map(|step| CommandStep::new(step).unwrap());
+                program.describe(&[DescriptionRecord::Unit(UnitDescription { unit: 0, name: Some("Arm"), step })]).unwrap();
+                if is_registered {
+                    program.take_description();
+                }
+            });
+            let before = agent.state.link.gate.read(0, agent.state.time(agent.now)).unwrap_or(0.5);
+            agent.tick(&[(1, 0, 0)]);
+            agent.state.link.gate.read(0, agent.state.time(agent.now)).expect("commanded") - before
+        };
+        assert!((pushed(&mut agent, Some(0.01), false) - 0.002).abs() < 1e-5);
+        assert!((pushed(&mut agent, Some(0.01), true) - 0.01).abs() < 1e-5);
+        // What is said takes the place of what was said before
+        assert!((pushed(&mut agent, None, true) - 0.002).abs() < 1e-5);
+    }
+
+    /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
+    #[test]
+    fn a_servo_gives_nothing_without_a_command_since_motion_was_allowed() {
+        let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));
+        let mut agent = Moving::with(&[servo], 100);
+        let read = |agent: &mut Moving| agent.state.link.gate.read(0, agent.state.time(agent.now));
+        let changed = |agent: &Moving| match &agent.state.units[0] {
+            UnitState::Servo { changed, .. } => changed[0],
+            _ => panic!("a servo"),
+        };
+        let (to_the_top, up, equal_pushes) = ([(0, 0, 0)], [(1, 0, 0)], [(1, 0, 0), (1, 1, 0)]);
+        agent.state.link.gate.set_start_position(0, 0.5).unwrap();
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "a position, but no command");
+        agent.tick(&equal_pushes);
+        assert_eq!((read(&mut agent), changed(&agent)), (None, false));
+        agent.tick(&up);
+        assert!(read(&mut agent).is_some_and(|value| (value - 0.502).abs() < 1e-5));
+        assert!(changed(&agent));
+
+        agent.send(BrainState::Paused, 200, false, &[]);
+        assert_eq!(read(&mut agent), None, "a pause");
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "allowed again after a pause");
+        agent.tick(&to_the_top);
+        assert!(read(&mut agent).is_some_and(|value| value > 0.502 && value <= 0.502 + 0.1 / 6.0 + 1e-5));
+
+        agent.now += Duration::from_secs(1);
+        agent.tick(&[]);
+        assert!(agent.allow(), "it had ended");
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "allowed again after it ran out");
+        agent.tick(&up);
+        assert!(read(&mut agent).is_some());
+
+        // As if registered again after a lost link
+        let time = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, time, &mut agent.state.motion);
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.state.link.gate.report_position(0, 0.5, agent.state.time(agent.now)).unwrap();
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "after a lost link");
+    }
+
+    #[test]
+    fn a_pointer_waits_again_after_the_permission_ran_out() {
+        let mut agent = pointers();
+        let command = [(0, 0, 0), (0, 1, 0), (0, 2, 0)];
+        agent.report(0, 0.5);
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
+
+        // No frame for a second
+        agent.now += Duration::from_secs(1);
+        assert_eq!(agent.axes(0), [None; 3]);
+        assert!(!agent.allow());
+        agent.tick(&[]);
+        assert!(agent.allow(), "it had ended");
+        agent.tick(&[]);
+        assert_eq!(agent.axes(0), [None; 3], "allowed again, but no new command");
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_pointer_waits_again_after_a_pause_and_after_a_lost_link() {
+        let mut agent = pointers();
+        let command = [(0, 0, 0), (0, 1, 0), (0, 2, 0)];
+        agent.report(0, 0.5);
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
+
+        agent.send(BrainState::Paused, 200, false, &[]);
+        assert_eq!(agent.axes(0), [None; 3]);
+        agent.used += 1;
+        agent.state.motion.sent(agent.used, agent.state.time(agent.now));
+        agent.frame(201, true, &[]);
+        assert!(agent.allow());
+        agent.report(0, 0.5);
+        agent.tick(&[]);
+        assert_eq!(agent.axes(0), [None; 3], "allowed again, but no new command");
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
+
+        // As if registered again after a lost link
+        let time = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, time, &mut agent.state.motion);
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.report(0, 0.5);
+        agent.tick(&[]);
+        assert_eq!(agent.axes(0), [None; 3]);
     }
 
     /// Bad Wi-Fi: the large frames get lost and the short ones arrive. They must not move the agent's floor

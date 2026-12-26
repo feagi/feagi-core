@@ -60,8 +60,8 @@ use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohWorkerBuilder, 
 use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohQueryReply;
 use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_agent_loop::connection::{Connection, ConnectionError};
-use feagi_agent_loop::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
-use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
+use feagi_agent_loop::frames::{FrameError, FrameWriter, SensorHeader};
+use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
 use feagi_agent_loop::frames::is_newer;
 use feagi_agent_loop::safe_stop::SafeStop;
 use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
@@ -359,20 +359,28 @@ fn values_that_come_faster_than_bursts_do_not_pile_up() {
             }
             if let AgentEvent::Burst(report) = agent.next_event(Duration::from_micros(200)) {
                 assert_eq!(report.refused, None);
-                used.push((report.burst, report.newest_sensor_frame, motor_value(&agent, MOTOR), Instant::now()));
+                let is_moved = agent.changed_channels(MOTOR).unwrap()[0];
+                used.push((report.burst, report.newest_sensor_frame, motor_value(&agent, MOTOR), Instant::now(), is_moved));
             }
         }
 
         let find = |frame: Option<u32>| sent.iter().find(|(sequence, ..)| Some(*sequence) == frame);
         let mut ages: Vec<Duration> = used
             .iter()
-            .filter_map(|(_, frame, _, at)| Some(at.saturating_duration_since(find(*frame)?.1)))
+            .filter_map(|(_, frame, _, at, _)| Some(at.saturating_duration_since(find(*frame)?.1)))
             .collect();
+        // The brain frames lost in a gap may have had the motor value of the sensor frame named after it
+        let mut after_gap = used.first().map(|(_, frame, ..)| *frame);
         for pair in used.windows(2) {
-            let [(burst, frame, ..), (next_burst, _, motor, _)] = pair else {
+            let [(burst, frame, ..), (next_burst, next_frame, motor, _, is_moved)] = pair else {
                 unreachable!()
             };
-            if let (Some((_, _, expected)), true) = (find(*frame), *next_burst == burst + DELAY) {
+            if *next_burst != burst + DELAY {
+                after_gap = Some(*next_frame);
+                continue;
+            }
+            let may_be_lost = !is_moved && after_gap == Some(*frame);
+            if let (Some((_, _, expected)), false) = (find(*frame), may_be_lost) {
                 assert_eq!(motor, expected, "the motor value belongs to the newest sensor value");
             }
         }
@@ -615,7 +623,7 @@ fn a_value_is_confirmed_without_blocking() {
             agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).expect("a value");
             let report = agent.send_confirmed_async(LIMIT, tokio::time::sleep).await;
             assert!(
-                report.is_ok_and(|report| report.newest_sensor_frame.is_some()),
+                report.as_ref().is_ok_and(|report| report.newest_sensor_frame.is_some()),
                 "round {round}: {report:?}"
             );
         }
@@ -733,7 +741,7 @@ fn wrong_messages_are_refused_and_harm_nothing() {
             let mut answers = vec![];
             for key in &registration_keys {
                 let replies = foreign
-                    .query(key.as_str().to_owned(), vec![FRAME_VERSION; size], Duration::from_secs(5), 4)
+                    .query(key.as_str().to_owned(), vec![REGISTRATION_VERSION; size], Duration::from_secs(5), 4)
                     .await
                     .unwrap();
                 while let Ok(item) = FeagiChannelReceiver::async_recv(&replies).await {

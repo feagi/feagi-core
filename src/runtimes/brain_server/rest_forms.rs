@@ -6,7 +6,7 @@ use core::future::pending;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_network::NetworkRequestCategory;
 use crate::runtimes::brain_server::request_system::SystemRequestCategory;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
 use feagi_basis::feagi_message::request::feagi_request_message_grouping::NNull;
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use feagi_genome::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
@@ -44,6 +44,13 @@ impl OldCallsWork {
 /// The current forms of the brain server
 pub struct CurrentForms;
 
+impl CurrentForms {
+    /// As the old forms are made. Nothing is left out of a current call, so FEAGI is not asked for anything
+    pub fn new(_agents: FeagiCategoryRequester<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>) -> Self {
+        Self
+    }
+}
+
 /// How the calls of a category are read
 pub trait CurrentCalls: FeagiRequestCategory {
     fn read(call: Self::PathMatch, sent: SentRequest<'_>) -> Result<Self::RequestEnum, ReadError<Self::ResponseEnum>> {
@@ -56,7 +63,7 @@ pub trait CurrentCalls: FeagiRequestCategory {
 }
 
 impl<Category: CurrentCalls> RestForm<Category> for CurrentForms {
-    fn read(call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
+    async fn read(&self, call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
         <Category as CurrentCalls>::read(call, sent)
     }
 

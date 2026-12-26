@@ -4,7 +4,8 @@ use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
-use feagi_io_units::{GridLayout, PercentageLayout, ServoState, Voxel};
+use feagi_io_units::coders::servo::DEFAULT_STEP;
+use feagi_io_units::{GridLayout, PercentageLayout, PointerState, ServoState, Voxel};
 use std::time::Instant;
 
 pub(super) struct MotorArea {
@@ -38,8 +39,18 @@ impl UnitState {
                 motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
                 changed.fill(false);
             }
-            Self::Servo { states, changed, .. } => {
+            Self::Servo {
+                states, fired, changed, ..
+            } => {
                 states.fill(ServoState::new());
+                fired.fill(false);
+                changed.fill(false);
+            }
+            Self::Pointer {
+                states, fired, changed, ..
+            } => {
+                states.fill(PointerState::default());
+                fired.fill(false);
                 changed.fill(false);
             }
         }
@@ -95,6 +106,7 @@ impl UnitState {
                 areas,
                 layout,
                 states,
+                fired,
                 changed,
                 scratch,
             } => {
@@ -102,10 +114,41 @@ impl UnitState {
                 if is_first {
                     changed.fill(false);
                 }
+                fired.fill(false);
                 let voxels = |area: usize| areas.get(area).map_or(&[][..], |area| &area.voxels).iter();
                 layout
-                    .decode(voxels(0), voxels(1), voxels(2), scratch, states, changed)
+                    .decode(voxels(0), voxels(1), voxels(2), scratch, states, fired)
                     .expect("the buffers were made for this layout");
+                for ((flag, now), state) in changed.iter_mut().zip(fired).zip(states.iter()) {
+                    // Pushes that cancel out ask for nothing
+                    let cancelled = state.incremental_fired() && state.step() == 0.0;
+                    *flag |= *now && !(cancelled && !state.absolute_fired() && !state.speed_fired());
+                }
+            }
+            Self::Pointer {
+                areas,
+                layout,
+                states,
+                fired,
+                changed,
+                scratch,
+                in_steps,
+                ..
+            } => {
+                read_voxels(areas);
+                if is_first {
+                    changed.fill(false);
+                }
+                fired.fill(false);
+                let voxels = areas.first().map_or(&[][..], |area| &area.voxels).iter();
+                layout
+                    .decode(voxels, scratch, states, fired)
+                    .expect("the buffers were made for this layout");
+                for ((flag, now), state) in changed.iter_mut().zip(fired).zip(states.iter()) {
+                    // Pushes that cancel out on every axis ask for nothing
+                    *now &= !*in_steps || state.values() != [0.0; 3];
+                    *flag |= *now;
+                }
             }
         }
     }
@@ -122,6 +165,9 @@ impl FeagiAgent {
             UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
                 channels: layout.channels().get(),
             }),
+            UnitState::Pointer { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Pointer {
+                channels: layout.channels().get(),
+            }),
             UnitState::Sensor { .. } => None,
         }
     }
@@ -130,7 +176,10 @@ impl FeagiAgent {
     pub fn area_count(&self, unit: usize) -> Option<usize> {
         Some(match self.state.units.get(unit)? {
             UnitState::Sensor { areas, .. } => areas.len(),
-            UnitState::Percentages { areas, .. } | UnitState::Grids { areas, .. } | UnitState::Servo { areas, .. } => areas.len(),
+            UnitState::Percentages { areas, .. }
+            | UnitState::Grids { areas, .. }
+            | UnitState::Servo { areas, .. }
+            | UnitState::Pointer { areas, .. } => areas.len(),
         })
     }
 
@@ -140,7 +189,7 @@ impl FeagiAgent {
         (!found.is_movable() || self.may_move()).then_some(found)
     }
 
-    /// The values of all channels of an area, if the unit is a motor other than a servo and doesn't move in steps.
+    /// The values of all channels of an area, if the unit is a motor other than a servo or pointer and doesn't move in steps.
     /// An agent can't read a motor that moves in steps yet.
     /// While the link is down they stay those of the last burst, until a new connection
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
@@ -153,9 +202,9 @@ impl FeagiAgent {
 
     // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
 
-    /// The servo's position to move to, at most as fast as the speed limit. None until its position is given. While
-    /// it is held as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times
-    /// a second. None as well while the link is down: the position has to be given again
+    /// The servo's position to move to, at most as fast as the speed limit. None until its position is given and the brain
+    /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
+    /// as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times a second
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
@@ -180,6 +229,36 @@ impl FeagiAgent {
         self.state.link.gate.set_top_speed(slot, per_second)
     }
 
+    /// Where axis 0, 1 or 2 of a pointer is to move to: 0 to 1, or -1 to 1 for angles. As [`Self::read_servo`], but None
+    /// until the brain commands an axis whose position is known, also after a pause or a lost permission or link
+    pub fn read_pointer(&mut self, unit: usize, channel: u16, axis: u8) -> Option<f32> {
+        self.state.read_pointer(unit, channel, axis, Instant::now())
+    }
+
+    /// Where the axis of a pointer is, at any time, in the range of [`Self::read_pointer`]
+    pub fn report_pointer_position(&mut self, unit: usize, channel: u16, axis: u8, position: f32) -> Result<(), MotorGateError> {
+        self.state.report_pointer_position(unit, channel, axis, position, Instant::now())
+    }
+
+    /// As [`Self::set_start_position`]. The axis still gives nothing until the brain commands it
+    pub fn set_pointer_start_position(&mut self, unit: usize, channel: u16, axis: u8, position: f32) -> Result<(), MotorGateError> {
+        let (slot, lowest) = self.state.pointer_slot(unit, channel, axis).ok_or(MotorGateError::NoSuchPointerAxis)?;
+        let refused = |_| MotorGateError::NotAPointerPosition { lowest };
+        self.state.link.gate.set_start_position(slot, to_gate(position, lowest)).map_err(refused)
+    }
+
+    /// As [`Self::set_top_speed`], for an axis of a pointer
+    pub fn set_pointer_top_speed(
+        &mut self,
+        unit: usize,
+        channel: u16,
+        axis: u8,
+        per_second: impl Into<Option<f32>>,
+    ) -> Result<f32, MotorGateError> {
+        let (slot, _) = self.state.pointer_slot(unit, channel, axis).ok_or(MotorGateError::NoSuchPointerAxis)?;
+        self.state.link.gate.set_top_speed(slot, per_second)
+    }
+
     fn servo_slot(&self, unit: usize, channel: u16) -> Option<usize> {
         match self.state.units.get(unit)? {
             UnitState::Servo { states, .. } if usize::from(channel) < states.len() => {
@@ -193,7 +272,10 @@ impl FeagiAgent {
     /// burst, until a new connection
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
         match self.open_unit(unit)? {
-            UnitState::Percentages { changed, .. } | UnitState::Grids { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
+            UnitState::Percentages { changed, .. }
+            | UnitState::Grids { changed, .. }
+            | UnitState::Servo { changed, .. }
+            | UnitState::Pointer { changed, .. } => Some(changed),
             UnitState::Sensor { .. } => None,
         }
     }
@@ -201,7 +283,45 @@ impl FeagiAgent {
     //endregion
 }
 
+/// The gate counts every range from 0 to 1
+fn to_gate(value: f32, lowest: i8) -> f32 {
+    (value - f32::from(lowest)) / (1.0 - f32::from(lowest))
+}
+
 impl AgentState {
+    /// The slot of an axis of a pointer, and the low end of its range
+    pub(super) fn pointer_slot(&self, unit: usize, channel: u16, axis: u8) -> Option<(usize, i8)> {
+        match self.units.get(unit)? {
+            UnitState::Pointer { states, lowest, .. } if usize::from(channel) < states.len() && axis < 3 => {
+                let first = self.motor_slots.get(unit)?.first()?;
+                Some((first + usize::from(channel) * 3 + usize::from(axis), *lowest))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn report_pointer_position(
+        &mut self,
+        unit: usize,
+        channel: u16,
+        axis: u8,
+        position: f32,
+        now: Instant,
+    ) -> Result<(), MotorGateError> {
+        let (slot, lowest) = self.pointer_slot(unit, channel, axis).ok_or(MotorGateError::NoSuchPointerAxis)?;
+        let refused = |_| MotorGateError::NotAPointerPosition { lowest };
+        self.link.gate.report_position(slot, to_gate(position, lowest), self.time(now)).map_err(refused)
+    }
+
+    pub(super) fn read_pointer(&mut self, unit: usize, channel: u16, axis: u8, now: Instant) -> Option<f32> {
+        if !self.may_move(now) {
+            return None;
+        }
+        let (slot, lowest) = self.pointer_slot(unit, channel, axis)?;
+        let value = self.link.gate.read(slot, self.time(now))?;
+        Some(f32::from(lowest) + value * (1.0 - f32::from(lowest)))
+    }
+
     /// Gives the gate what the burst just decoded
     pub(super) fn pass_gate(&mut self) {
         for (unit, areas) in self.units.iter().zip(&self.motor_slots) {
@@ -216,13 +336,33 @@ impl AgentState {
                         }
                     }
                 }
+                UnitState::Pointer {
+                    states,
+                    fired,
+                    lowest,
+                    in_steps,
+                    ..
+                } => {
+                    let Some(first) = areas.first() else { continue };
+                    let fired = states.iter().zip(fired).enumerate().filter(|(_, (_, fired))| **fired);
+                    for (channel, (state, _)) in fired {
+                        for (axis, value) in state.values().into_iter().enumerate() {
+                            let command = if *in_steps {
+                                Command::Step(value * DEFAULT_STEP)
+                            } else {
+                                Command::Absolute(to_gate(value, *lowest))
+                            };
+                            self.link.gate.add(first + channel * 3 + axis, command);
+                        }
+                    }
+                }
                 UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => {}
             }
         }
     }
 }
 
-/// One slot per servo, and where each servo unit's slots begin
+/// One slot per servo and per axis of a pointer, and where each unit's slots begin
 pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
     let mut slots = Vec::new();
     let mut starts = Vec::new();
@@ -234,6 +374,7 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
         };
         starts.push(match unit {
             UnitState::Servo { states, .. } => vec![add(states.len())],
+            UnitState::Pointer { states, .. } => vec![add(states.len() * 3)],
             UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => Vec::new(),
         });
     }

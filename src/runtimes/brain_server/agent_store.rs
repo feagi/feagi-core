@@ -35,6 +35,8 @@ pub(super) struct StoredAgent {
     pub(super) key: AgentKey,
     pub(super) name: Option<String>,
     pub(super) units: Vec<CorticalUnitSpawnRequest>,
+    /// What it says about them, checked, and written as for the network. At most 64 KiB
+    pub(super) description: Vec<u8>,
 }
 
 struct Kept {
@@ -45,7 +47,7 @@ struct Kept {
 
 fn hash_of(agent: &StoredAgent) -> u64 {
     let mut hash = PartHash::default();
-    hash.add(&(agent.key.as_str(), &agent.name, &agent.units));
+    hash.add(&(agent.key.as_str(), &agent.name, &agent.units, &agent.description));
     hash.finish()
 }
 
@@ -98,6 +100,7 @@ mod tests {
             key: AgentKey(key.to_string()),
             name: Some(key.to_string()),
             units: Vec::new(),
+            description: Vec::new(),
         }
     }
 

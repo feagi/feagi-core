@@ -72,11 +72,12 @@ pub struct StdRestServerBuilder<Group, Forms = AsMessages, Refusals = NothingRef
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
     pub open_api_json: Option<&'static str>,
+    forms: Forms,
     refusals: Refusals,
-    _group: PhantomData<fn() -> (Group, Forms)>,
+    _group: PhantomData<fn() -> Group>,
 }
 
-impl<Group, Forms> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group, Forms> {
+impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group> {
     fn new(socket_address: core::net::SocketAddr) -> Self {
         StdRestServerBuilder {
             socket_address,
@@ -85,15 +86,16 @@ impl<Group, Forms> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBack
             max_body_len: None,
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
+            forms: AsMessages,
             refusals: NothingRefused,
             _group: PhantomData,
         }
     }
 }
 
-impl<Group, Forms> StdRestServerBuilder<Group, Forms> {
-    /// Refuses what `refusals` says, which keeps the server's other settings
-    pub fn with_refusals<Refusals>(self, refusals: Refusals) -> StdRestServerBuilder<Group, Forms, Refusals> {
+impl<Group, Refusals> StdRestServerBuilder<Group, AsMessages, Refusals> {
+    /// Reads requests and writes replies as `forms` does, which keeps the server's other settings
+    pub fn with_forms<Forms>(self, forms: Forms) -> StdRestServerBuilder<Group, Forms, Refusals> {
         StdRestServerBuilder {
             socket_address: self.socket_address,
             accept_poll_interval: self.accept_poll_interval,
@@ -101,13 +103,31 @@ impl<Group, Forms> StdRestServerBuilder<Group, Forms> {
             max_body_len: self.max_body_len,
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: self.open_api_json,
+            forms,
+            refusals: self.refusals,
+            _group: PhantomData,
+        }
+    }
+}
+
+impl<Group, Forms, Refusals> StdRestServerBuilder<Group, Forms, Refusals> {
+    /// Refuses what `refusals` says, which keeps the server's other settings
+    pub fn with_refusals<NewRefusals>(self, refusals: NewRefusals) -> StdRestServerBuilder<Group, Forms, NewRefusals> {
+        StdRestServerBuilder {
+            socket_address: self.socket_address,
+            accept_poll_interval: self.accept_poll_interval,
+            web_page_access: self.web_page_access,
+            max_body_len: self.max_body_len,
+            #[cfg(feature = "open_api_endpoint")]
+            open_api_json: self.open_api_json,
+            forms: self.forms,
             refusals,
             _group: PhantomData,
         }
     }
 }
 
-impl<Group, Forms: 'static, Refusals: Send + 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner>
+impl<Group, Forms: Send + 'static, Refusals: Send + 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner>
     for StdRestServerBuilder<Group, Forms, Refusals>
 where
     Group: FeagiRequestCategoryGroup<FeagiRequestResponseChannelsAllocBackend>,
@@ -138,11 +158,13 @@ where
         let accept_poll_interval = self.accept_poll_interval;
         let web_page_access = self.web_page_access;
         let max_body_len = self.max_body_len;
+        let forms = self.forms;
         let refusals = self.refusals;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
-            let router = build_router_with_routes::<Forms, _, _>(
+            let router = build_router_with_routes(
+                forms,
                 routes,
                 refusals,
                 max_body_len,

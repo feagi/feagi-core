@@ -267,7 +267,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             NetworkRequestCategory::EMPTY_CONFIGURABLES.expect("the network category declares no configurables"),
         );
         #[allow(unused_mut)]
-        let mut rest_server_builder = StdRestServerBuilder::<RestGroup, Forms>::new(self.rest_server_socket);
+        let mut rest_server_builder = StdRestServerBuilder::<RestGroup>::new(self.rest_server_socket).with_forms(Forms::new(agent_question_requesters.0.clone()));
         rest_server_builder.web_page_access = self.rest_web_page_access;
         rest_server_builder.max_body_len = Some(REST_MAX_BODY_LEN);
         #[cfg(feature = "rest_open_api")]

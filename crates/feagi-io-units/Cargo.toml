@@ -13,6 +13,7 @@ publish = false
 
 [dependencies]
 feagi-basis = { path = "../feagi-basis", default-features = false }
+heapless = { workspace = true }
 serde = { workspace = true, default-features = false, features = ["derive"] }
 
 [dev-dependencies]

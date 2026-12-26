@@ -62,9 +62,9 @@ pub enum LoopEvent<'a> {
     Lost(LostReason),
 }
 
-/// The state of one agent's link to a brain. `S` holds the slots of the speed gate, one per servo or step motor
+/// The state of one agent's link to a brain. `S` holds the slots of the speed gate, one per servo, pointer axis or step motor
 pub struct AgentLoop<S> {
-    /// Only servos pass it. Temporary, see [`crate::motor_gate`]
+    /// Only servos and pointers pass it. Temporary, see [`crate::motor_gate`]
     pub gate: MotorGate<S>,
     /// Without a registration: when to try next, or never
     next_attempt: Option<Duration>,

@@ -2803,6 +2803,7 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
         number: 1,
         kind: UnitAreasQuestionKind::Find,
         units: units.iter().map(|unit| unit.with_channels(2.try_into().unwrap())).collect(),
+        unit_names: Vec::new(),
         stimulated_areas: Vec::new(),
         creation: None,
     };

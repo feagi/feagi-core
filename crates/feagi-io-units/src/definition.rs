@@ -85,6 +85,8 @@ pub enum AreaNameRule {
     Fixed(&'static str),
     /// The name of the unit, this title and the group
     Titled(&'static str),
+    /// The name of the unit and this ending, without the group
+    Ending(&'static str),
 }
 
 /// The coding before a request has chosen frames and placement.
@@ -197,6 +199,14 @@ impl AreaDefinition {
     pub const fn named(self, name: &'static str) -> Self {
         Self {
             name: AreaNameRule::Fixed(name),
+            ..self
+        }
+    }
+
+    /// The same area with an ending after the name of its unit.
+    pub const fn with_ending(self, ending: &'static str) -> Self {
+        Self {
+            name: AreaNameRule::Ending(ending),
             ..self
         }
     }

@@ -29,13 +29,24 @@ pub(crate) use own_calls::create_old_calls_to;
 #[cfg(test)]
 pub use area_edits::{EditCorticalAreaFeagiRequestMessage as OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
 
+use super::request_agents::RegisteredAgentsRequestCategory;
 use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};
+use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory, FeagiRequestPayloadDecoder};
+use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_interop::transport::rest::server::server_basis::{ReadError, RestForm, RestReply, SentRequest};
 use serde::de::DeserializeOwned;
 
 /// The old forms of the REST server
-pub struct OldFormats;
+pub struct OldFormats {
+    /// Asked for what an old call leaves out
+    agents: FeagiCategoryRequester<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+}
+
+impl OldFormats {
+    pub fn new(agents: FeagiCategoryRequester<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>) -> Self {
+        Self { agents }
+    }
+}
 
 pub(crate) use genome_upload::OldUploads;
 
@@ -44,6 +55,15 @@ pub(crate) use genome_upload::OldUploads;
 pub trait OldCalls: FeagiRequestCategory {
     fn read(call: Self::PathMatch, sent: SentRequest<'_>) -> Result<Self::RequestEnum, ReadError<Self::ResponseEnum>> {
         as_sent::<Self>(call, sent)
+    }
+
+    /// `read`, for a category that has to ask FEAGI for what its old calls leave out
+    async fn read_asking(
+        _forms: &OldFormats,
+        call: Self::PathMatch,
+        sent: SentRequest<'_>,
+    ) -> Result<Self::RequestEnum, ReadError<Self::ResponseEnum>> {
+        Self::read(call, sent)
     }
 
     fn write(response: Self::ResponseEnum) -> RestReply<Self::ResponseEnum> {
@@ -56,8 +76,8 @@ pub trait OldCalls: FeagiRequestCategory {
 }
 
 impl<Category: OldCalls> RestForm<Category> for OldFormats {
-    fn read(call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
-        <Category as OldCalls>::read(call, sent)
+    async fn read(&self, call: Category::PathMatch, sent: SentRequest<'_>) -> Result<Category::RequestEnum, ReadError<Category::ResponseEnum>> {
+        <Category as OldCalls>::read_asking(self, call, sent).await
     }
 
     fn write(response: Category::ResponseEnum) -> RestReply<Category::ResponseEnum> {
