@@ -249,6 +249,7 @@ impl UnitState {
                             dates: vec![None; channels],
                             is_new: vec![false; channels],
                             spare: Vec::new(),
+                            bytes: Vec::new(),
                             number: None,
                         })
                     })
