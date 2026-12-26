@@ -258,7 +258,7 @@ fn nothing_from_before_a_pause_or_a_new_agent_is_repeated() {
     std::thread::sleep(Duration::from_millis(600));
     for _ in 0..2 {
         brain.run(BurstLoopState::Running, &rotary);
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(40));
     }
     assert_eq!(brain.burst(&[]), [], "what was held back");
     brain.stop();

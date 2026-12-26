@@ -62,7 +62,7 @@ use feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
 };
 use std::collections::{BTreeMap, VecDeque};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 /// Of every voxel that fired in an area that only cares if one did
 const STRENGTH: f32 = 1.0;
@@ -120,6 +120,12 @@ impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
         let [x, y, z, _] = coordinates.as_slice().map(|axis| axis.quant_to_usize() as u32);
         place_of([x, y, z], size)
     }
+}
+
+/// If the burst loop stood still between two bursts. The worker's clock doesn't count a computer's sleep, the wall clock
+/// does
+fn stood_still(steady: Duration, wall: Option<Duration>, limit: Duration) -> bool {
+    steady > limit || wall.is_some_and(|wall| wall > limit)
 }
 
 /// The Death area of an agent: it can fire once, so a burst whose areas aren't sent must not lose it
@@ -290,8 +296,13 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     started: Instant,
     /// The bursts from now on whose motor values are not passed on, as they may come of old input
     stale_bursts: u8,
-    /// When the last burst was said, by the worker's clock
-    last_burst_ms: Option<u32>,
+    /// When the last burst was said, by the worker's clock and by the wall clock
+    last_burst_at: Option<(u32, SystemTime)>,
+    /// After a standstill: motor values are also held back until this long after it was noticed
+    held_after_standstill: Option<(u32, u32)>,
+    /// The outputs since the standstill still follow each other at once: they waited for the worker, and don't count as
+    /// bursts after it
+    is_reading_waiting: bool,
     /// What the burst loop last said, for the frames in between
     last_burst: u32,
     last_state: BrainState,
@@ -351,7 +362,9 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         time_between_bursts: Duration::ZERO,
         started: Instant::now(),
         stale_bursts: 0,
-        last_burst_ms: None,
+        last_burst_at: None,
+        held_after_standstill: None,
+        is_reading_waiting: false,
         last_burst: 0,
         last_state: BrainState::Running,
         kept_motors: KeptMotors::default(),
@@ -1012,16 +1025,42 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.last_state = state;
             // What was on its way through the brain when it stood still comes out after it, as old as the standstill. A
             // pause that the burst loop says is none: what a person does in it has to be seen in the bursts after it
+            let mut did_wait = false;
             if state == BrainState::Running {
                 let limit = max_data_age_ms(longest_period.as_micros().try_into().unwrap_or(u32::MAX));
-                if self.last_burst_ms.replace(now_ms).is_some_and(|last| now_ms.wrapping_sub(last) > limit) {
+                let wall_now = SystemTime::now();
+                let last = self.last_burst_at.replace((now_ms, wall_now));
+                let gap = last.map(|(last_ms, _)| Duration::from_millis(now_ms.wrapping_sub(last_ms).into()));
+                let stood = last.is_some_and(|(last_ms, last_wall)| {
+                    // None if the wall clock was set back, which says nothing about a standstill
+                    let wall = wall_now.duration_since(last_wall).ok();
+                    stood_still(Duration::from_millis(now_ms.wrapping_sub(last_ms).into()), wall, Duration::from_millis(limit.into()))
+                });
+                if stood {
                     self.stale_bursts = 2;
+                    // Outputs that already waited use up the two bursts at once, so it holds for two periods as well
+                    let two_periods = u32::try_from(longest_period.saturating_mul(2).as_millis()).unwrap_or(u32::MAX);
+                    self.held_after_standstill = Some((now_ms, two_periods));
+                    self.is_reading_waiting = true;
+                } else if self.is_reading_waiting {
+                    // Only the first ones: later on, outputs that come close together are bursts all the same
+                    self.is_reading_waiting = gap.is_some_and(|gap| gap < longest_period / 4);
+                    if self.is_reading_waiting {
+                        self.stale_bursts = 2;
+                        did_wait = true;
+                    }
                 }
             } else {
-                self.last_burst_ms = None;
+                self.last_burst_at = None;
+                self.held_after_standstill = None;
+                self.is_reading_waiting = false;
             }
-            let has_motor_values = self.stale_bursts == 0 && state != BrainState::Busy;
-            self.stale_bursts = self.stale_bursts.saturating_sub(1);
+            self.held_after_standstill = self.held_after_standstill.filter(|(since, time)| now_ms.wrapping_sub(*since) < *time);
+            let is_held_back = self.stale_bursts > 0 || self.held_after_standstill.is_some();
+            let has_motor_values = !is_held_back && state != BrainState::Busy;
+            if !did_wait {
+                self.stale_bursts = self.stale_bursts.saturating_sub(1);
+            }
             // Before any agent's frame is left out. What is held back now must not come back later
             if state == BrainState::Running && has_motor_values && !self.is_held {
                 keep_motors(&mut self.kept_motors, self.agents.agents(), &output, now_ms);
@@ -1442,6 +1481,16 @@ pub enum PeripheralWorkerStartError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_standstill_is_seen_by_either_clock_and_not_in_a_wall_clock_set_back() {
+        let (short, long, limit) = (Duration::from_millis(33), Duration::from_secs(60), Duration::from_millis(450));
+        assert!(!stood_still(short, Some(short), limit));
+        assert!(stood_still(long, Some(long), limit));
+        assert!(stood_still(short, Some(long), limit), "the computer slept");
+        assert!(!stood_still(short, None, limit), "set back");
+        assert!(stood_still(long, None, limit));
+    }
 
     #[test]
     fn what_a_stalled_burst_loop_used_is_late_also_over_the_wrap_of_the_clock() {
