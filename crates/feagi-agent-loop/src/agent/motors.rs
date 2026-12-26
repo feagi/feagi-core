@@ -400,7 +400,8 @@ impl FeagiAgent {
     /// The servo's position to move to, at most as fast as its [`SpeedLimit`] allows. None until its position is given and the brain
     /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
     /// as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
-    /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps
+    /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps.
+    /// With [`SpeedLimit::ByController`] a pause or a changed limit forgets the position: report it again, also if unchanged
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;

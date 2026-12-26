@@ -42,7 +42,8 @@ pub enum SpeedLimit {
     /// A read gives the brain's whole target at once, and no joint is held as stuck. The program limits the speed and
     /// stops the hardware itself when reads give None. Steps go at most 0.10 of the range beyond the last reported
     /// position, so a program that never reports positions gets steps only up to 0.10 from the start position: it has
-    /// to report where its own movement is. The last position told counts, by a report or as a start position
+    /// to report where its own movement is. The last position told counts, by a report or as a start position. A report
+    /// leaves a command made of steps no further from a joint that is pushed away than 0.10, or than it was before
     ByController,
 }
 
@@ -201,6 +202,14 @@ impl Slot {
         next
     }
 
+    /// Keeps a command made of steps near a joint reported at `known`, which was at `before`
+    fn follow(&mut self, before: Option<f32>, known: f32) {
+        let Some(position) = self.position else { return };
+        let reach = before.map_or(STEPS_BEYOND, |before| (position - before).abs().max(STEPS_BEYOND));
+        let near = position.clamp(known - reach, known + reach);
+        (self.position, self.given) = (Some(near), Some(near));
+    }
+
     fn set_position(&mut self, position: f32) {
         (self.position, self.given) = (Some(position), Some(position));
         (self.target, self.progress, self.changed_at, self.held_since, self.rest) = (None, None, None, None, None);
@@ -305,7 +314,10 @@ where
         }
         let slot = self.servo(slot)?;
         if slot.speed_limit == SpeedLimit::ByController {
-            slot.known = Some(position);
+            let before = slot.known.replace(position);
+            if slot.commanded && slot.target.is_none() {
+                slot.follow(before, position);
+            }
         }
         if slot.position.is_none() {
             if slot.held_since.is_none_or(|at| now.saturating_sub(at) >= HELD_FOR) {
@@ -1102,6 +1114,70 @@ mod tests {
             let mut gate = gate_with(limit);
             gate.clear();
             assert_eq!(gate.slots[0].speed_limit, limit);
+        }
+    }
+
+    /// A gate by controller with a joint at 0.5, stepped as far as steps go
+    fn stepped_from_the_middle(step: f32) -> Gate {
+        let mut gate = gate_with(SpeedLimit::ByController);
+        gate.add(0, Command::Step(step));
+        value(&mut gate, 0, 10);
+        gate
+    }
+
+    #[test]
+    fn steps_follow_a_joint_that_is_pushed_back() {
+        let mut gate = stepped_from_the_middle(0.5);
+        gate.report_position(0, 0.2, ms(20)).unwrap();
+        assert!(close(value(&mut gate, 0, 30), 0.3));
+        gate.add(0, Command::Step(-0.03));
+        assert!(close(value(&mut gate, 0, 40), 0.27));
+    }
+
+    #[test]
+    fn steps_follow_a_joint_that_is_pushed_up() {
+        let mut gate = stepped_from_the_middle(-0.5);
+        gate.report_position(0, 0.8, ms(20)).unwrap();
+        assert!(close(value(&mut gate, 0, 30), 0.7));
+        gate.add(0, Command::Step(0.03));
+        assert!(close(value(&mut gate, 0, 40), 0.73));
+    }
+
+    #[test]
+    fn a_pushed_joint_that_travels_back_gets_nothing_further() {
+        let mut gate = stepped_from_the_middle(0.5);
+        for (at, joint) in [(20, 0.2), (30, 0.25), (40, 0.3)] {
+            gate.report_position(0, joint, ms(at)).unwrap();
+            assert!(close(value(&mut gate, 0, at + 1), 0.3), "{joint}");
+        }
+    }
+
+    #[test]
+    fn steps_follow_several_pushes_in_a_row() {
+        let mut gate = stepped_from_the_middle(0.5);
+        for (at, joint) in [(20, 0.3), (30, 0.2), (40, 0.05)] {
+            gate.report_position(0, joint, ms(at)).unwrap();
+            assert!(close(value(&mut gate, 0, at + 1), joint + STEPS_BEYOND), "{joint}");
+        }
+    }
+
+    #[test]
+    fn reports_leave_a_whole_target_alone() {
+        let mut gate = sent_by_controller();
+        for (at, joint) in [(10, 0.2), (30, 0.0)] {
+            gate.report_position(0, joint, ms(at)).unwrap();
+            assert_eq!(value(&mut gate, 0, at + 1), Some(1.0));
+        }
+    }
+
+    #[test]
+    fn a_small_step_after_a_whole_target_stays_while_the_joint_approaches() {
+        let mut gate = sent_by_controller();
+        value(&mut gate, 0, 10);
+        gate.add(0, Command::Step(-0.03));
+        for (at, joint) in [(20, 0.55), (30, 0.7), (40, 0.95)] {
+            gate.report_position(0, joint, ms(at)).unwrap();
+            assert!(close(value(&mut gate, 0, at + 1), 0.97), "{joint}");
         }
     }
 }

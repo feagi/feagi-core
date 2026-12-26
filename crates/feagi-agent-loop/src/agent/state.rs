@@ -637,6 +637,7 @@ mod tests {
             agent.tick(&[(SERVO, 0, 0)]);
         }
         assert!(agent.allow());
+        assert_eq!(as_program(&mut agent, |program| program.read_servo(1, 0)), None);
         agent.tick(&[(SERVO, 0, 0)]);
         assert_eq!(as_program(&mut agent, |program| program.read_servo(1, 0)), Some(1.0));
     }
@@ -656,6 +657,7 @@ mod tests {
             agent.tick(&command);
         }
         assert!(agent.allow());
+        assert_eq!(agent.axes(ANGULAR), [None; 3]);
         agent.tick(&command);
         assert_eq!(agent.axes(ANGULAR), [Some(1.0), None, None]);
     }

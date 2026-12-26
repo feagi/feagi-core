@@ -185,9 +185,9 @@ pub mod pns {
         pub use feagi_agent_loop::safe_stop::SafeStop;
     }
 
-    /// Who limits a joint, for [`agent::FeagiAgent::set_speed_limit`]
+    /// Who limits a joint, for [`agent::FeagiAgent::set_speed_limit`], and why a motor call is refused
     pub mod motor_gate {
-        pub use feagi_agent_loop::motor_gate::SpeedLimit;
+        pub use feagi_agent_loop::motor_gate::{MotorGateError, SpeedLimit};
     }
 }
 
