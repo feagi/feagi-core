@@ -141,6 +141,11 @@ impl UnitArea {
         self.coding
     }
 
+    /// Whether the values say what changed since the last frame, so that two of them add up.
+    pub const fn is_change(&self) -> bool {
+        self.coding.is_change()
+    }
+
     /// Whether this area keeps its last frame. Always false for motors.
     pub const fn hold_last_frame(&self) -> bool {
         match self.role {

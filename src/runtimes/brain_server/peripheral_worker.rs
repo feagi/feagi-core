@@ -102,6 +102,8 @@ struct AreaLink<FIQ: FeagiIndexQuantization> {
     engine_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     layout: NeuronLayoutVoxel<FIQ>,
     is_held_for_a_burst: bool,
+    /// If its values say what changed, which must add up and not replace each other
+    is_change: bool,
     /// If its agent gets the charge every neuron fired with, and not only that it fired
     has_strengths: bool,
     /// What of a motor's values goes into later frames
@@ -821,6 +823,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     engine_index: area.engine_index,
                     layout: area.layout,
                     is_held_for_a_burst: area.unit_area.hold_last_frame(),
+                    is_change: area.unit_area.is_change(),
                     has_strengths: has_strengths(&area.unit_area),
                     repeat,
                 },
@@ -930,6 +933,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 let Some(session) = NonZeroU32::new(header.session) else { return };
                 let from = (session, header.sequence);
                 match area.direction {
+                    AreaDirection::Sensor if link.is_change => waiting_input.add_change(link.engine_index, from, header.echo_ms, signals),
                     AreaDirection::Sensor => waiting_input.set_sensor(link.engine_index, link.is_held_for_a_burst, from, header.echo_ms, signals),
                     AreaDirection::Stimulated => waiting_input.stimulate_from(link.engine_index, from, header.echo_ms, signals),
                     // Such a frame is refused
@@ -988,6 +992,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             // A newer frame of the agent that still waits can't count as used either, as that says all before it were
             let newer = self.waiting_frames.iter().position(|(of_session, _)| *of_session == session);
             let sequence = newer.map_or(sequence, |index| self.waiting_frames.swap_remove(index).1);
+            self.agents.refuse_old(session, sequence);
+        }
+        for (session, sequence) in written.too_old_changes {
+            forget_expired(&mut self.waiting_frames, session, sequence);
             self.agents.refuse_old(session, sequence);
         }
         if self.agents.agents().is_empty() {
@@ -1201,6 +1209,12 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     }
 }
 
+/// A frame whose changes were dropped for their age can't count as used, unless a newer one of the agent waits, which
+/// stands for it
+fn forget_expired(waiting: &mut Vec<(NonZeroU32, u32)>, session: NonZeroU32, sequence: u32) {
+    waiting.retain(|(of, newest)| *of != session || is_newer(*newest, sequence));
+}
+
 /// A brain frame without motor values: that the brain is there, at which burst it is, and what it refused for its age
 fn send_short_frame<Link>(
     sender: &ZenohSender,
@@ -1235,6 +1249,7 @@ fn stimulated_link<FIQ: FeagiIndexQuantization>(area: FoundStimulatedArea<FIQ>) 
             engine_index: area.engine_index,
             layout: area.layout,
             is_held_for_a_burst: false,
+            is_change: false,
             has_strengths: false,
             repeat: Repeat::Never,
         },
@@ -1554,6 +1569,16 @@ pub enum PeripheralWorkerStartError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_frame_with_dropped_changes_is_not_waited_for() {
+        let [one, two] = [1, 2].map(|session| core::num::NonZeroU32::new(session).expect("not 0"));
+        let mut waiting = vec![(one, 5), (two, 5)];
+        super::forget_expired(&mut waiting, one, 4);
+        assert_eq!(waiting, [(one, 5), (two, 5)]);
+        super::forget_expired(&mut waiting, one, 5);
+        assert_eq!(waiting, [(two, 5)]);
+    }
+
     use super::*;
 
     #[test]

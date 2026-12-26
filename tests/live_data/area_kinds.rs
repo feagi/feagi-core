@@ -265,6 +265,30 @@ fn sensors_of_changes_give_each_change_once() {
     let second = once(&mut agent, 2, 1, -0.5);
     assert_eq!(second.len(), 1, "{second:?}");
     assert!(second[0].iter().all(|place| !down[0].contains(place)), "{down:?} {second:?}");
+    // Two changes sent within one burst both reach the brain
+    for _ in 0..10 {
+        while watch.read_next(|_, _| ()).expect("connected").is_some() {}
+        for value in [0.5, -0.5] {
+            agent.set_sensor(2, 0, 0, &[value]).unwrap();
+            agent.send();
+        }
+        let (mut places, mut bursts, start) = (Vec::new(), 0, Instant::now());
+        while bursts < 10 {
+            let frame = watch.read_next(|_, areas| {
+                let of_sensor = areas.filter(|area| usize::from(area.number) == 2);
+                of_sensor.flat_map(|area| area.voxels().map(|(place, _)| place)).collect::<Vec<_>>()
+            });
+            match frame.expect("connected") {
+                Some(fired) => {
+                    bursts += 1;
+                    places.extend(fired);
+                }
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+            assert!(start.elapsed() < LIMIT, "no bursts");
+        }
+        assert!(up[0].iter().chain(&down[0]).all(|place| places.contains(place)), "{up:?} {down:?} {places:?}");
+    }
     watch.close();
     agent.disconnect();
     stop_brain(brain);

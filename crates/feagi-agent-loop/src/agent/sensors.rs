@@ -209,8 +209,7 @@ impl FeagiAgent {
 
     /// Keeps the values of a channel for the next [`Self::send`]. `unit` is the place of the unit in the list the agent
     /// was made with.
-    /// Of a sensor of changes, two changes sent within one burst count as one: only the last counts, also when they are
-    /// for different channels
+    /// Of a sensor of changes, setting a channel twice before [`Self::send`] keeps only the second change
     pub fn set_sensor(&mut self, unit: usize, area: usize, channel: u16, values: &[f32]) -> Result<(), FeagiAgentError> {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Percentage(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
@@ -273,8 +272,8 @@ impl FeagiAgent {
     }
 
     /// Sends the units that got a new value since the last time, with the last values of all their channels; of a sensor of
-    /// changes, only the changes no frame carried yet. Of two changes sent within one burst only the last counts, also
-    /// for different channels. Gives the
+    /// changes, only the changes no frame carried yet. Changes of several frames within one burst add up, of at most
+    /// 8 frames: with more, the oldest are dropped. Gives the
     /// number of the frame, or None if nothing was sent. Without a connection the values are dropped, and values older
     /// than the brain takes are left out. A program that read nothing for long waits here for the brain's time, at most
     /// [`LONGEST_WAIT_FOR_TIME`]; [`Self::send_async`] waits without blocking the thread
@@ -450,8 +449,7 @@ impl FeagiAgent {
     /// none did. The motor values are those after that burst.
     /// Arrival is not certain: a value sent while the brain pauses for less than 100 ms can be lost although this says it
     /// arrived, and a sensor that sends only on change doesn't send it again.
-    /// A change is never sent again by this, so a program that sets it again may count it twice. Of two changes sent
-    /// within one burst only the last counts, also for different channels
+    /// A change is never sent again by this, so a program that sets it again may count it twice
     pub fn send_confirmed(&mut self, timeout: Duration) -> Result<BurstReport, NotConfirmed> {
         let end = Instant::now() + timeout;
         let first = self.send();

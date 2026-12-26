@@ -1,4 +1,4 @@
-//! Input waiting for the burst loop, plain data. Newer sensor values replace; a stimulus is delivered exactly once, so later ones add up here.
+//! Input waiting for the burst loop, plain data. Newer sensor values replace; a stimulus or a change is delivered exactly once, so later ones add up here.
 
 use core::num::NonZeroU32;
 use feagi_agent_loop::frames::is_newer;
@@ -10,6 +10,9 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInput, Bur
 
 /// The frame of an agent that values came in: its session and sequence number
 pub(super) type Frame = (NonZeroU32, u32);
+
+/// Data frames of changes that wait for one area. The oldest is dropped for one more
+const MAX_WAITING_CHANGES: usize = 8;
 
 type AreaIndex<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -36,6 +39,8 @@ struct Stimulus<FIQ: FeagiIndexQuantization> {
 struct StimulusPart<FIQ: FeagiIndexQuantization> {
     /// The newest frame of an agent and the oldest time one of them echoed. None if given by hand, which has no age
     from: Option<(Frame, u32)>,
+    /// The changes of one data frame of a sensor, which age on their own
+    is_change: bool,
     /// In the order of the neurons, each once
     signals: Vec<NeuronSignal<FIQ>>,
 }
@@ -45,6 +50,8 @@ struct StimulusPart<FIQ: FeagiIndexQuantization> {
 pub(super) struct Written {
     /// Left out, as they were too old
     pub(super) too_old: Vec<Frame>,
+    /// Changes left out for their age. Newer frames that wait still count
+    pub(super) too_old_changes: Vec<Frame>,
     /// The oldest time that what was written echoed
     pub(super) oldest_echo_ms: Option<u32>,
 }
@@ -123,15 +130,20 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
 
     /// Adds to what already waits for the area, by hand
     pub fn stimulate(&mut self, area: AreaIndex<FIQ>, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
-        self.add_stimulus(area, None, signals);
+        self.add_stimulus(area, None, false, signals);
     }
 
     /// Like [`Self::stimulate`], from a frame of an agent
     pub fn stimulate_from(&mut self, area: AreaIndex<FIQ>, frame: Frame, echo_ms: u32, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
-        self.add_stimulus(area, Some((frame, echo_ms)), signals);
+        self.add_stimulus(area, Some((frame, echo_ms)), false, signals);
     }
 
-    fn add_stimulus(&mut self, area: AreaIndex<FIQ>, from: Option<(Frame, u32)>, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
+    /// The changes one data frame has of a sensor of changes
+    pub fn add_change(&mut self, area: AreaIndex<FIQ>, frame: Frame, echo_ms: u32, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
+        self.add_stimulus(area, Some((frame, echo_ms)), true, signals);
+    }
+
+    fn add_stimulus(&mut self, area: AreaIndex<FIQ>, from: Option<(Frame, u32)>, is_change: bool, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
         let mut signals = signals.peekable();
         if signals.peek().is_none() {
             return;
@@ -146,8 +158,13 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         });
         let parts = &mut self.stimuli[index].parts;
         let session = |from: &Option<(Frame, u32)>| from.map(|((session, _), _)| session);
-        let part = parts.iter().position(|part| session(&part.from) == session(&from)).unwrap_or_else(|| {
-            parts.push(StimulusPart { from, signals: Vec::new() });
+        let is_same = |part: &StimulusPart<FIQ>| !is_change && !part.is_change && session(&part.from) == session(&from);
+        let part = parts.iter().position(is_same).unwrap_or_else(|| {
+            if is_change && parts.iter().filter(|part| part.is_change).count() >= MAX_WAITING_CHANGES {
+                let oldest = parts.iter().position(|part| part.is_change).expect("some were just counted");
+                parts.remove(oldest);
+            }
+            parts.push(StimulusPart { from, is_change, signals: Vec::new() });
             parts.len() - 1
         });
         // The newest frame, and the age of the oldest
@@ -197,7 +214,8 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
 
     /// If the values of this sensor wait for a stimulus of the same area
     pub fn is_sensor_waiting(&self, area: &AreaIndex<FIQ>) -> bool {
-        self.sensors.iter().any(|sensor| sensor.is_new && sensor.area == *area)
+        let has_change = |stimulus: &Stimulus<FIQ>| stimulus.area == *area && stimulus.parts.iter().any(|part| part.is_change);
+        self.sensors.iter().any(|sensor| sensor.is_new && sensor.area == *area) || self.stimuli.iter().any(has_change)
     }
 
     /// Moves all that can be passed on into this input. What is too old at `now_ms` is dropped instead
@@ -212,7 +230,8 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         for stimulus in &mut self.stimuli {
             stimulus.parts.retain(|part| {
                 let old = part.from.filter(|(_, echo_ms)| is_too_old(now_ms, *echo_ms, period_us));
-                written.too_old.extend(old.map(|(frame, _)| frame));
+                let left_out = if part.is_change { &mut written.too_old_changes } else { &mut written.too_old };
+                left_out.extend(old.map(|(frame, _)| frame));
                 old.is_none()
             });
         }
@@ -281,9 +300,14 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         });
     }
 
-    /// The burst loop is paused, and throws all input away
+    /// The burst loop is paused, and throws all input away. Changes that weren't passed on yet wait like the values of
+    /// sensors, as their data frame would otherwise count as used
     pub fn forget_stimuli(&mut self) {
-        self.stimuli.clear();
+        for stimulus in &mut self.stimuli {
+            stimulus.parts.retain(|part| part.is_change);
+            stimulus.sent_in = None;
+        }
+        self.stimuli.retain(|stimulus| !stimulus.parts.is_empty());
         for sensor in &mut self.sensors {
             sensor.sent_in = None;
         }
@@ -297,6 +321,10 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
 
     pub fn keep_sensors(&mut self, is_kept: impl Fn(&AreaIndex<FIQ>) -> bool) {
         self.sensors.retain(|sensor| is_kept(&sensor.area));
+        for stimulus in &mut self.stimuli {
+            stimulus.parts.retain(|part| !part.is_change || is_kept(&stimulus.area));
+        }
+        self.stimuli.retain(|stimulus| stimulus.sent_in.is_some() || !stimulus.parts.is_empty());
     }
 }
 
@@ -471,6 +499,47 @@ mod tests {
         assert_eq!(written.too_old, [frame(1, 7), frame(2, 3)]);
         assert_eq!(written.oldest_echo_ms, Some(u32::MAX - 100));
         assert_eq!(input.signals, [signal(0, 0.75)]);
+    }
+
+    #[test]
+    fn changes_that_wait_add_up_and_each_ages_on_its_own() {
+        let mut waiting = WaitingInput::default();
+        let change = |waiting: &mut WaitingInput<Fiq>, sequence, echo_ms, potential| {
+            waiting.add_change(area(0), frame(1, sequence), echo_ms, [signal(0, potential)].into_iter());
+        };
+        let now = 10_000;
+        change(&mut waiting, 1, 0, 8.0);
+        change(&mut waiting, 2, now, 0.5);
+        change(&mut waiting, 3, now, 0.25);
+        assert!(waiting.is_sensor_waiting(&area(0)));
+        let mut input = BurstInput::new_for_recycler();
+        let written = waiting.write_into(&mut input, now, 0);
+        assert_eq!(input.signals, [signal(0, 0.75)]);
+        assert_eq!((written.too_old, written.too_old_changes), (vec![], vec![frame(1, 1)]));
+        assert!(!waiting.is_sensor_waiting(&area(0)));
+
+        // At most a few wait while one is on its way
+        for sequence in 0..MAX_WAITING_CHANGES as u32 + 2 {
+            change(&mut waiting, sequence + 4, 0, 1.0);
+        }
+        waiting.mark_used(input.number);
+        let mut next = BurstInput::new_for_recycler();
+        waiting.write_into(&mut next, 0, 0);
+        assert_eq!(next.signals, [signal(0, MAX_WAITING_CHANGES as f32)]);
+
+        change(&mut waiting, 20, 0, 1.0);
+        waiting.keep_sensors(|_| false);
+        assert!(!waiting.is_sensor_waiting(&area(0)));
+    }
+
+    #[test]
+    fn a_pause_keeps_the_changes_that_were_not_passed_on() {
+        let mut waiting = WaitingInput::default();
+        stimulate(&mut waiting, 0, 0, 2.0);
+        waiting.add_change(area(0), frame(1, 1), 0, [signal(0, 0.5)].into_iter());
+        waiting.forget_stimuli();
+        assert!(waiting.is_sensor_waiting(&area(0)));
+        assert_eq!(send(&mut waiting, 1), [(0, vec![(0, 0.5)], false)]);
     }
 
     #[test]
