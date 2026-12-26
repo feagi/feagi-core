@@ -4,6 +4,7 @@ use super::*;
 use feagi_core::runtimes::brain_server::old_formats::registration::LegacyRegistration;
 use feagi_core::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
+use feagi_core::pns::agent::SpectrumColumn;
 use feagi_agent_loop::description::{ChannelDescription, CommandStep, DescriptionRecord, PhysicalRange, UnitDescription};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -182,6 +183,46 @@ fn areas_made_for_on_and_off_take_and_give_values() {
     while agent.read_on(1, 0) != Some(true) {
         next_burst(&mut agent);
         assert!(start.elapsed() < LIMIT, "never on");
+    }
+    agent.disconnect();
+    stop_brain(worker);
+}
+
+#[test]
+fn areas_made_for_sound_text_and_a_pose_take_and_give_values() {
+    let (zenoh, rest) = (free_address(), free_address());
+    let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
+    let areas = || call(rest, "GET", "/v1/cortical_area/cortical_area/geometry", None).1;
+    let units = [
+        Unit::Sensor(SensorUnit::AudioInput),
+        Unit::Sensor(SensorUnit::TextInput),
+        Unit::Motor(MotorUnit::AudioOutput),
+        Unit::Motor(MotorUnit::PoseEstimation),
+    ]
+    .map(CorticalUnitSpawnRequest::new);
+    let before = areas();
+    let mut agent = FeagiAgent::new(network(zenoh), id("kinds"), &units, SafeStop::LeftToController).unwrap();
+    allowed_burst(&mut agent);
+    let made: Vec<_> = areas().as_object().unwrap().clone().into_iter().filter(|(id, _)| before.get(id).is_none()).collect();
+    assert_eq!(made.len(), 4, "{made:?}");
+
+    agent.set_sensor_spectrum(0, 0, 0, &[SpectrumColumn { magnitude: 1.0, phase_step: 0 }; 513]).unwrap();
+    agent.set_sensor_token(1, 0, 0, 1).unwrap();
+    agent.send_confirmed(LIMIT).unwrap();
+
+    let clicks: serde_json::Map<_, _> =
+        made.iter().filter(|(_, area)| area["cortical_group"] == "OPU").map(|(id, _)| (id.clone(), json!([[0, 0, 0]]))).collect();
+    assert_eq!(clicks.len(), 2, "{made:?}");
+    let click = json!({"stimulation_payload": clicks});
+    let (status, reply) = call(rest, "POST", "/v1/agent/manual_stimulation", Some(&click));
+    assert_eq!((status, &reply["success"]), (200, &json!(true)), "{reply}");
+    let (mut heard, mut posed) = (false, false);
+    let start = Instant::now();
+    while !(heard && posed) {
+        next_burst(&mut agent);
+        heard |= agent.motor_spectrum(2, 0).is_some_and(|columns| columns.iter().any(|column| column.magnitude > 0.0));
+        posed |= agent.read_pose(3, 0).is_some_and(|joints| joints.iter().any(Option::is_some));
+        assert!(start.elapsed() < LIMIT, "heard {heard}, posed {posed}");
     }
     agent.disconnect();
     stop_brain(worker);
