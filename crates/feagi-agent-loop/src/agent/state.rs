@@ -299,7 +299,7 @@ mod tests {
     use crate::registration::{AcceptedRegistration, RegisteredArea};
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
-    use crate::motor_gate::MotorGateError;
+    use crate::motor_gate::{MotorGateError, SpeedLimit};
     use crate::description::{CommandStep, DescriptionRecord, UnitDescription};
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
@@ -604,24 +604,60 @@ mod tests {
         const ANGULAR: usize = 1;
         let mut agent = pointers();
         as_program(&mut agent, |program| {
+            // Before the start position, which a new limit forgets
+            program.set_pointer_speed_limit(ANGULAR, 0, 0, SpeedLimit::TopSpeed(0.2)).unwrap();
             for axis in 0..3 {
                 program.set_pointer_start_position(ANGULAR, 0, axis, -0.5).unwrap();
             }
-            // A fifth of the range per second is 0.05 of it in a quarter second
-            assert!((program.set_pointer_top_speed(ANGULAR, 0, 0, 0.2).unwrap() - 0.05).abs() < 1e-6);
             assert_eq!(
                 program.set_pointer_start_position(ANGULAR, 0, 0, -1.5),
                 Err(MotorGateError::NotAPointerPosition { lowest: -1 })
             );
             assert_eq!(program.set_pointer_start_position(ANGULAR, 0, 3, 0.0), Err(MotorGateError::NoSuchPointerAxis));
-            assert_eq!(program.set_pointer_top_speed(ANGULAR, 1, 0, 0.2), Err(MotorGateError::NoSuchPointerAxis));
+            assert_eq!(program.set_pointer_speed_limit(ANGULAR, 1, 0, SpeedLimit::TopSpeed(0.2)), Err(MotorGateError::NoSuchPointerAxis));
         });
         agent.tick(&[]);
         assert_eq!(agent.axes(ANGULAR), [None; 3]);
         agent.tick(&[(1, 0, 0), (1, 1, 0), (1, 2, 0)]);
-        // In -1 to 1 one read is a sixth of the quarter second's move, twice over
-        let (limited, usual) = (-0.5 + 2.0 * 0.05 / 6.0, -0.5 + 2.0 * 0.1 / 6.0);
+        // In -1 to 1 everything is twice over. One read is 50 ms at a fifth of the range per second, or a sixth of the
+        // cautious quarter second's move
+        let (limited, usual) = (-0.5 + 2.0 * 0.2 * 0.05, -0.5 + 2.0 * 0.1 / 6.0);
         assert!(close(agent.axes(ANGULAR), [limited, usual, usual]));
+    }
+
+    #[test]
+    fn a_start_position_by_controller_waits_for_the_permission_and_the_command() {
+        let mut agent = Moving::new(100);
+        as_program(&mut agent, |program| {
+            program.set_speed_limit(1, 0, SpeedLimit::ByController).unwrap();
+            program.set_start_position(1, 0, 0.3).unwrap();
+        });
+        agent.state.motion.block();
+        for _ in 0..3 {
+            agent.tick(&[(SERVO, 0, 0)]);
+        }
+        assert!(agent.allow());
+        agent.tick(&[(SERVO, 0, 0)]);
+        assert_eq!(as_program(&mut agent, |program| program.read_servo(1, 0)), Some(1.0));
+    }
+
+    #[test]
+    fn a_pointer_start_position_by_controller_waits_for_the_permission_and_the_command() {
+        const ANGULAR: usize = 1;
+        let mut agent = pointers();
+        as_program(&mut agent, |program| {
+            program.set_pointer_speed_limit(ANGULAR, 0, 0, SpeedLimit::ByController).unwrap();
+            program.set_pointer_start_position(ANGULAR, 0, 0, -0.5).unwrap();
+        });
+        agent.state.motion.block();
+        // A named pointer needs all three axes. Only the first has a position
+        let command = [(1, 0, 0), (1, 1, 0), (1, 2, 0)];
+        for _ in 0..3 {
+            agent.tick(&command);
+        }
+        assert!(agent.allow());
+        agent.tick(&command);
+        assert_eq!(agent.axes(ANGULAR), [Some(1.0), None, None]);
     }
 
     #[test]

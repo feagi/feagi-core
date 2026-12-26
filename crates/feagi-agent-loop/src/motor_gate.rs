@@ -1,4 +1,5 @@
-//! Limits motor commands between a burst and a read: a speed limit, and a hold for a joint that is stuck. No
+//! Limits motor commands between a burst and a read: a speed limit, and a hold for a joint that is stuck, unless
+//! the controller does both ([`SpeedLimit::ByController`]). No
 //! clock, logging or heap: the caller passes the time since any fixed start and owns one [`Slot`] per servo and per
 //! axis of a pointer
 //!
@@ -20,10 +21,30 @@ const THERE: f32 = 0.01;
 const STUCK_BEYOND: f32 = 0.10;
 /// A held servo takes a reported position after this time
 const HELD_FOR: Duration = Duration::from_millis(250);
-/// No quarter second holds more movement than the limit
+/// With [`SpeedLimit::Cautious`], no quarter second holds more movement than [`DEFAULT_MAX_MOVE`]
 const LIMIT_WINDOW: Duration = Duration::from_millis(250);
 /// The most time one read counts. A longer pause is not saved up, so the first read after it can't jump
 const COUNTED: Duration = Duration::from_millis(50);
+/// From any position to any other
+const WHOLE_RANGE: f32 = 1.0;
+/// With [`SpeedLimit::ByController`], how far steps go beyond the last known position, as a fraction of the range
+const STEPS_BEYOND: f32 = 0.10;
+
+/// Who limits how fast a joint moves
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum SpeedLimit {
+    /// The joint's speed is not known: [`DEFAULT_MAX_MOVE`] in a quarter second
+    #[default]
+    Cautious,
+    /// The joint's real top speed, in ranges per second. A read moves at most that times the time since the last
+    /// value, of which 50 ms at most count. Between two reads it is at most the speed times the time plus 50 ms
+    TopSpeed(f32),
+    /// A read gives the brain's whole target at once, and no joint is held as stuck. The program limits the speed and
+    /// stops the hardware itself when reads give None. Steps go at most 0.10 of the range beyond the last reported
+    /// position, so a program that never reports positions gets steps only up to 0.10 from the start position: it has
+    /// to report where its own movement is. The last position told counts, by a report or as a start position
+    ByController,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command {
@@ -33,7 +54,9 @@ pub enum Command {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Slot {
-    top_speed: Option<f32>,
+    speed_limit: SpeedLimit,
+    /// Only with [`SpeedLimit::ByController`]: the last position told, by a report or as a start position
+    known: Option<f32>,
     /// Where the commands have put a servo. None while it is held
     position: Option<f32>,
     /// The last value given, or the position that was set
@@ -55,7 +78,8 @@ pub struct Slot {
 impl Slot {
     pub fn new() -> Self {
         Self {
-            top_speed: None,
+            speed_limit: SpeedLimit::Cautious,
+            known: None,
             position: None,
             given: None,
             given_at: None,
@@ -68,8 +92,13 @@ impl Slot {
         }
     }
 
-    fn limit(&self, max_move: f32) -> f32 {
-        self.top_speed.map_or(max_move, |speed| speed * LIMIT_WINDOW.as_secs_f32())
+    /// No command or position stays. The speed limit and the time of the last value do
+    fn clear(&mut self) {
+        *self = Slot {
+            speed_limit: self.speed_limit,
+            given_at: self.given_at,
+            ..Slot::new()
+        };
     }
 
     fn hold(&mut self, position: f32, now: Duration) {
@@ -89,9 +118,10 @@ impl Slot {
             // A step of 0, as from two pushes that cancel out, is no command
             Command::Step(step) if step.is_finite() && step != 0.0 => {
                 if let Some(position) = self.position {
+                    let Some(next) = self.stepped(position, step) else { return };
                     // The newest command counts
                     self.target = None;
-                    self.position = Some((position + step).clamp(0.0, 1.0));
+                    self.position = Some(next.clamp(0.0, 1.0));
                     self.commanded = true;
                 }
             }
@@ -100,10 +130,32 @@ impl Slot {
         }
     }
 
-    /// How far this read may move: the time since the last value, at the limit per `LIMIT_WINDOW + COUNTED`
-    fn allowance(&self, limit: f32, now: Duration) -> f32 {
+    /// Where a step from `position` leads. None if it changes nothing: with [`SpeedLimit::ByController`], a step
+    /// further out from a command that is already as far as steps go
+    fn stepped(&self, position: f32, step: f32) -> Option<f32> {
+        let next = position + step;
+        let (SpeedLimit::ByController, Some(known)) = (self.speed_limit, self.known) else {
+            return Some(next);
+        };
+        let commanded = self.target.unwrap_or(position);
+        // Never backwards: a position already further out than steps go stays
+        if step > 0.0 {
+            let furthest = known + STEPS_BEYOND;
+            (commanded < furthest).then(|| next.min(furthest.max(position)))
+        } else {
+            let furthest = known - STEPS_BEYOND;
+            (commanded > furthest).then(|| next.max(furthest.min(position)))
+        }
+    }
+
+    /// How far this read may move, by the time since the last value
+    fn allowance(&self, now: Duration) -> f32 {
         let counted = self.given_at.map_or(COUNTED, |at| now.saturating_sub(at).min(COUNTED));
-        limit * (counted.as_secs_f32() / (LIMIT_WINDOW + COUNTED).as_secs_f32())
+        match self.speed_limit {
+            SpeedLimit::Cautious => DEFAULT_MAX_MOVE * (counted.as_secs_f32() / (LIMIT_WINDOW + COUNTED).as_secs_f32()),
+            SpeedLimit::TopSpeed(speed) => speed * counted.as_secs_f32(),
+            SpeedLimit::ByController => WHOLE_RANGE,
+        }
     }
 
     /// Whether the joint, reported at `position`, stopped on its way to the last value given
@@ -129,10 +181,10 @@ impl Slot {
     }
 
     /// The next value of a servo at `position`: towards its target, or where the steps have put it
-    fn advance(&mut self, position: f32, limit: f32, now: Duration) -> f32 {
+    fn advance(&mut self, position: f32, now: Duration) -> f32 {
         let from = self.given.unwrap_or(position);
         let goal = self.target.unwrap_or(position);
-        let next = toward(from, goal, self.allowance(limit, now));
+        let next = toward(from, goal, self.allowance(now));
         if next != from {
             // After standing still, the time the joint stood does not count against it
             if self.changed_at.is_none_or(|at| now.saturating_sub(at) >= STUCK_AFTER) {
@@ -194,19 +246,21 @@ where
         Self { slots }
     }
 
-    /// `per_second` is the joint's real top speed as a fraction of the range. The limit is then what that speed covers
-    /// in a quarter of a second, which is returned. None takes it back
-    pub fn set_top_speed(&mut self, slot: usize, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
-        let slot = self.slots.as_mut().get_mut(slot).ok_or(MotorGateError::NoSuchMotor)?;
-        let per_second = per_second.into();
+    /// A new limit ends the move, as [`Self::clear`] does: the servo needs a position and a command again. The same
+    /// limit once more changes nothing
+    pub fn set_speed_limit(&mut self, slot: usize, limit: SpeedLimit) -> Result<(), MotorGateError> {
+        let slot = self.servo(slot)?;
         // A NaN is in no range
-        if per_second.is_some_and(|speed| !(speed > 0.0 && speed <= MOST_DECLARED_SPEED)) {
+        if matches!(limit, SpeedLimit::TopSpeed(speed) if !(speed > 0.0 && speed <= MOST_DECLARED_SPEED)) {
             return Err(MotorGateError::TopSpeedRefused {
                 highest: MOST_DECLARED_SPEED,
             });
         }
-        slot.top_speed = per_second;
-        Ok(slot.limit(DEFAULT_MAX_MOVE))
+        if slot.speed_limit != limit {
+            slot.clear();
+            slot.speed_limit = limit;
+        }
+        Ok(())
     }
 
     pub fn add(&mut self, slot: usize, command: Command) {
@@ -222,9 +276,8 @@ where
         if !slot.commanded {
             return None;
         }
-        let limit = slot.limit(DEFAULT_MAX_MOVE);
         match slot.position {
-            Some(position) => Some(slot.advance(position, limit, now)),
+            Some(position) => Some(slot.advance(position, now)),
             None => slot.rest,
         }
     }
@@ -241,7 +294,8 @@ where
     /// that takes more than 0.3 s for one step of its sensor, less than that with a jittering sensor, or one that was
     /// knocked back and hasn't passed the place it had got to. How late a
     /// report finds out depends on how often reports come. A brain that goes on commanding the blocked direction
-    /// pushes again after the hold, until the joint is found stuck again
+    /// pushes again after the hold, until the joint is found stuck again. With [`SpeedLimit::ByController`] no joint
+    /// is held
     ///
     /// The controller still has to report positions, limit torque and current, and stop the hardware: the gate only
     /// limits the values it gives
@@ -250,20 +304,23 @@ where
             return Err(MotorGateError::NotAPosition);
         }
         let slot = self.servo(slot)?;
+        if slot.speed_limit == SpeedLimit::ByController {
+            slot.known = Some(position);
+        }
         if slot.position.is_none() {
             if slot.held_since.is_none_or(|at| now.saturating_sub(at) >= HELD_FOR) {
                 slot.set_position(position);
             }
         } else if !slot.commanded {
             slot.set_position(position);
-        } else if slot.is_stuck(position, now) {
+        } else if slot.speed_limit != SpeedLimit::ByController && slot.is_stuck(position, now) {
             slot.hold(position, now);
         }
         Ok(())
     }
 
     /// A start position the controller knows to be right. With the next command the servo goes on from it, also out of a
-    /// hold. It is not checked, so the speed limit counts from it: a wrong one makes the servo jump
+    /// hold. It is not checked, and a speed limit counts from it: a wrong one makes the servo jump
     pub fn set_start_position(&mut self, slot: usize, position: f32) -> Result<(), MotorGateError> {
         if !is_position(position) {
             return Err(MotorGateError::NotAPosition);
@@ -271,6 +328,9 @@ where
         let slot = self.servo(slot)?;
         slot.set_position(position);
         slot.commanded = false;
+        if slot.speed_limit == SpeedLimit::ByController {
+            slot.known = Some(position);
+        }
         Ok(())
     }
 
@@ -279,24 +339,27 @@ where
         self.slots.as_ref().get(slot).is_none_or(|slot| slot.position.is_none())
     }
 
-    /// Ends every move towards a target, where it is: for when the brain stops driving, as in a pause
+    /// Ends every move towards a target, where it is: for when the brain stops driving, as in a pause. With
+    /// [`SpeedLimit::ByController`] the position of a commanded servo is forgotten too, as the joint may be far from
+    /// the last value: it needs a report or a start position before it takes a command. A servo that got no command
+    /// keeps its position, also over repeated calls
     pub fn end_moves(&mut self) {
         for slot in self.slots.as_mut() {
-            (slot.target, slot.commanded) = (None, false);
             // Steps that no read took are dropped
-            slot.position = slot.position.and(slot.given);
+            slot.position = match slot.speed_limit {
+                SpeedLimit::ByController if slot.commanded => None,
+                SpeedLimit::ByController => slot.position,
+                SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) => slot.position.and(slot.given),
+            };
+            (slot.target, slot.commanded) = (None, false);
         }
     }
 
-    /// No command or position is carried across: after a connect or a lost link. Declared top speeds stay, and so does
-    /// the time of the last value, so that the limit also holds across a clear
+    /// No command or position is carried across: after a connect or a lost link. The speed limits stay, and so does
+    /// the time of the last value, so that a limit also holds across a clear
     pub fn clear(&mut self) {
         for slot in self.slots.as_mut() {
-            *slot = Slot {
-                top_speed: slot.top_speed,
-                given_at: slot.given_at,
-                ..Slot::new()
-            };
+            slot.clear();
         }
     }
 }
@@ -319,7 +382,12 @@ mod tests {
 
     /// The servo at 0.5, read once
     fn gate() -> Gate {
+        gate_with(SpeedLimit::Cautious)
+    }
+
+    fn gate_with(limit: SpeedLimit) -> Gate {
         let mut gate = new_gate();
+        gate.set_speed_limit(0, limit).unwrap();
         gate.set_start_position(0, 0.5).unwrap();
         gate.add(0, Command::Absolute(0.5));
         gate.read(0, ms(0));
@@ -539,8 +607,11 @@ mod tests {
     /// Runs a servo from 0.5 to the top. The joint follows the values given at `real` ranges a second from `start`
     /// ms on, and stops at `stop`. Reads every 10 ms, reports every `every` ms. Returns when the servo was held
     fn run_joint(speed: f32, real: f32, start: u64, stop: u64, every: u64, until: u64) -> Option<u64> {
-        let mut gate = gate();
-        gate.set_top_speed(0, (speed > 0.0).then_some(speed)).unwrap();
+        let mut gate = gate_with(if speed > 0.0 {
+            SpeedLimit::TopSpeed(speed)
+        } else {
+            SpeedLimit::Cautious
+        });
         gate.add(0, Command::Absolute(1.0));
         let (mut joint, mut given) = (0.5_f32, 0.5_f32);
         for at in 1..=until {
@@ -564,11 +635,8 @@ mod tests {
     fn a_joint_that_follows_at_its_speed_is_never_held() {
         for speed in [None, Some(0.08), Some(2.0), Some(10.0), Some(20.0)] {
             for every in [1, 10, 50, 200, 1000] {
-                let mut gate = gate();
-                let real = match gate.set_top_speed(0, speed) {
-                    Ok(limit) => limit * 4.0,
-                    Err(error) => panic!("{error}"),
-                };
+                let mut gate = gate_with(speed.map_or(SpeedLimit::Cautious, SpeedLimit::TopSpeed));
+                let real = speed.unwrap_or(4.0 * DEFAULT_MAX_MOVE);
                 let (mut joint, mut given) = (0.5_f32, 0.5_f32);
                 for at in 1..=12_000 {
                     // All the way up, then all the way down, and a turn on the way
@@ -678,13 +746,12 @@ mod tests {
 
     #[test]
     fn a_joint_that_stood_still_has_the_whole_time_again() {
-        let mut gate = gate();
+        let mut gate = gate_with(SpeedLimit::TopSpeed(10.0));
         // A load keeps the joint a little short, for long
         for at in (10..=2_000).step_by(10) {
             value(&mut gate, 0, at);
             gate.report_position(0, 0.47, ms(at)).unwrap();
         }
-        gate.set_top_speed(0, 10.0).unwrap();
         gate.add(0, Command::Absolute(1.0));
         for at in (2_010..=2_290).step_by(10) {
             value(&mut gate, 0, at);
@@ -705,8 +772,7 @@ mod tests {
 
     #[test]
     fn a_declared_speed_does_not_switch_the_limit_off() {
-        let mut gate = gate();
-        assert!(close(gate.set_top_speed(0, 20.0).ok(), 5.0));
+        let mut gate = gate_with(SpeedLimit::TopSpeed(20.0));
         // Far off and not coming back, at any speed
         for at in [1, 301] {
             gate.report_position(0, 0.3, ms(at)).unwrap();
@@ -714,12 +780,12 @@ mod tests {
         assert!(gate.is_held(0));
         for speed in [20.1, f32::INFINITY, f32::NAN, 0.0, -1.0] {
             assert_eq!(
-                gate.set_top_speed(0, speed),
+                gate.set_speed_limit(0, SpeedLimit::TopSpeed(speed)),
                 Err(MotorGateError::TopSpeedRefused { highest: 20.0 }),
                 "{speed}"
             );
         }
-        assert!(close(gate.set_top_speed(0, None).ok(), DEFAULT_MAX_MOVE));
+        assert_eq!(gate.set_speed_limit(0, SpeedLimit::Cautious), Ok(()));
     }
 
     /// Xorshift, so that a failure comes back
@@ -730,7 +796,7 @@ mod tests {
         *state % below
     }
 
-    /// The moves of one motor with their times. No quarter second holds more movement than the limit
+    /// The moves of one motor with their times. No quarter second holds more movement than `limit`
     fn moved(moves: &mut std::vec::Vec<(u64, f32)>, at: u64, by: f32, limit: f32) -> bool {
         moves.retain(|(then, _)| at - then <= 250);
         moves.push((at, by));
@@ -745,7 +811,10 @@ mod tests {
             let mut gate = new_gate();
             let mut limit = DEFAULT_MAX_MOVE;
             if seed % 5 != 0 {
-                limit = gate.set_top_speed(0, [0.08, 2.0, 10.0, 20.0][seed as usize % 5 - 1]).unwrap();
+                let speed = [0.08, 2.0, 10.0, 20.0][seed as usize % 5 - 1];
+                gate.set_speed_limit(0, SpeedLimit::TopSpeed(speed)).unwrap();
+                // A read also counts up to 50 ms before the quarter second
+                limit = speed * (LIMIT_WINDOW + COUNTED).as_secs_f32();
             }
             // The servo's last value, or where its joint was found since
             let mut base: Option<f32> = None;
@@ -827,5 +896,212 @@ mod tests {
     #[test]
     fn with_commands_only_up_no_value_goes_down() {
         random_sequences(true, true, true);
+    }
+
+    /// A gate that leaves the limit to the controller, read at 0.5 and then sent to the top
+    fn sent_by_controller() -> Gate {
+        let mut gate = gate_with(SpeedLimit::ByController);
+        gate.add(0, Command::Absolute(1.0));
+        gate
+    }
+
+    #[test]
+    fn by_controller_gives_the_whole_target_at_once() {
+        let mut gate = sent_by_controller();
+        assert_eq!(value(&mut gate, 0, 0), Some(1.0));
+        gate.add(0, Command::Absolute(0.0));
+        assert_eq!(value(&mut gate, 0, 0), Some(0.0));
+    }
+
+    #[test]
+    fn by_controller_never_holds_a_standing_joint() {
+        let mut gate = sent_by_controller();
+        for at in (10..=5_000).step_by(10) {
+            assert_eq!(value(&mut gate, 0, at), Some(1.0));
+            gate.report_position(0, 0.5, ms(at)).unwrap();
+            assert!(!gate.is_held(0));
+        }
+    }
+
+    #[test]
+    fn an_ended_move_by_controller_is_not_finished_by_a_step() {
+        let mut gate = sent_by_controller();
+        value(&mut gate, 0, 50);
+        gate.end_moves();
+        gate.add(0, Command::Step(-0.002));
+        assert_eq!(value(&mut gate, 0, 100), None);
+        gate.report_position(0, 0.6, ms(150)).unwrap();
+        gate.add(0, Command::Step(0.002));
+        assert!(close(value(&mut gate, 0, 200), 0.602));
+    }
+
+    #[test]
+    fn a_position_without_a_command_stays_over_ended_moves() {
+        let mut gate = gate_with(SpeedLimit::ByController);
+        gate.set_start_position(0, 0.5).unwrap();
+        for _ in 0..3 {
+            gate.end_moves();
+        }
+        gate.add(0, Command::Absolute(1.0));
+        assert_eq!(value(&mut gate, 0, 50), Some(1.0));
+    }
+
+    #[test]
+    fn a_newer_start_position_moves_the_step_cap() {
+        let mut gate = gate_with(SpeedLimit::ByController);
+        gate.report_position(0, 0.5, ms(1)).unwrap();
+        gate.set_start_position(0, 0.8).unwrap();
+        gate.add(0, Command::Step(0.5));
+        assert!(close(value(&mut gate, 0, 10), 0.9));
+    }
+
+    #[test]
+    fn a_loss_halfway_gives_nothing_until_a_report_and_a_command() {
+        let mut gate = sent_by_controller();
+        value(&mut gate, 0, 50);
+        gate.clear();
+        gate.add(0, Command::Absolute(1.0));
+        assert_eq!(value(&mut gate, 0, 100), None);
+        gate.report_position(0, 0.7, ms(150)).unwrap();
+        assert_eq!(value(&mut gate, 0, 200), None);
+        gate.add(0, Command::Absolute(0.2));
+        assert!(close(value(&mut gate, 0, 250), 0.2));
+    }
+
+    #[test]
+    fn steps_by_controller_stop_a_tenth_beyond_the_last_position() {
+        for (step, furthest) in [(0.03, 0.6), (-0.03, 0.4)] {
+            let mut gate = gate_with(SpeedLimit::ByController);
+            for at in 1..=20 {
+                gate.add(0, Command::Step(step));
+                value(&mut gate, 0, at);
+            }
+            assert!(close(value(&mut gate, 0, 21), furthest), "{step}");
+        }
+    }
+
+    #[test]
+    fn a_step_back_by_controller_always_counts() {
+        // From the furthest that steps go, and from a whole target that lies further
+        for (first, from) in [(Command::Step(0.5), 0.6), (Command::Absolute(1.0), 1.0)] {
+            let mut gate = gate_with(SpeedLimit::ByController);
+            gate.add(0, first);
+            assert!(close(value(&mut gate, 0, 10), from));
+            gate.add(0, Command::Step(-0.03));
+            assert!(close(value(&mut gate, 0, 20), from - 0.03));
+        }
+    }
+
+    #[test]
+    fn a_step_further_out_leaves_a_whole_target_alone() {
+        // Before and after a read took the target
+        for read_first in [false, true] {
+            let mut gate = sent_by_controller();
+            if read_first {
+                value(&mut gate, 0, 10);
+            }
+            gate.add(0, Command::Step(0.002));
+            assert_eq!(value(&mut gate, 0, 20), Some(1.0), "{read_first}");
+        }
+    }
+
+    #[test]
+    fn steps_by_controller_go_on_as_the_joint_moves() {
+        let mut gate = gate_with(SpeedLimit::ByController);
+        let mut joint = 0.5;
+        for at in 1..=10 {
+            gate.add(0, Command::Step(0.5));
+            let given = value(&mut gate, 0, at).unwrap();
+            assert!(close(Some(given), joint + STEPS_BEYOND), "{given} from {joint}");
+            joint += 0.02;
+            gate.report_position(0, joint, ms(at)).unwrap();
+        }
+    }
+
+    #[test]
+    fn changing_the_limit_state_ends_the_move() {
+        let states = [
+            SpeedLimit::Cautious,
+            SpeedLimit::TopSpeed(1.0),
+            SpeedLimit::TopSpeed(2.0),
+            SpeedLimit::ByController,
+        ];
+        for from in states {
+            for to in states {
+                let mut gate = gate_with(from);
+                gate.add(0, Command::Absolute(1.0));
+                gate.set_speed_limit(0, to).unwrap();
+                assert_eq!(value(&mut gate, 0, 50).is_none(), from != to, "{from:?} to {to:?}");
+                assert_eq!(gate.is_held(0), from != to, "{from:?} to {to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stated_speed_is_reached_exactly_from_20_reads_a_second_up() {
+        for every in [1, 10, 50] {
+            let mut gate = gate_with(SpeedLimit::TopSpeed(0.3));
+            gate.add(0, Command::Absolute(1.0));
+            let mut last = None;
+            for at in (every..=1_000).step_by(every as usize) {
+                last = value(&mut gate, 0, at);
+            }
+            assert!(close(last, 0.8), "every {every} ms: {last:?}");
+        }
+    }
+
+    #[test]
+    fn no_interval_holds_more_than_the_stated_speed() {
+        for seed in 1..=2_000u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let speed = [0.08, 0.5, 2.0, 20.0][seed as usize % 4];
+            let mut gate = gate_with(SpeedLimit::TopSpeed(speed));
+            let mut reads = std::vec![(0, 0.5_f32)];
+            let mut at = 0;
+            for _ in 0..60 {
+                at += random(&mut state, 120);
+                gate.add(0, Command::Absolute(random(&mut state, 2) as f32));
+                let given = value(&mut gate, 0, at).unwrap();
+                reads.push((at, given));
+                let mut moved = 0.0;
+                for pair in reads.windows(2).rev() {
+                    moved += (pair[1].1 - pair[0].1).abs();
+                    let most = speed * (ms(at - pair[0].0) + COUNTED).as_secs_f32();
+                    assert!(moved <= most + 1e-4, "seed {seed} at {at} ms: {moved} of {most}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_joint_that_follows_at_exactly_its_speed_is_never_held() {
+        for speed in [0.08, 0.5, 2.0, 20.0] {
+            for every in [1, 10, 50] {
+                let mut gate = gate_with(SpeedLimit::TopSpeed(speed));
+                let (mut joint, mut given) = (0.5_f32, 0.5_f32);
+                for at in 1..=12_000 {
+                    if at % 3000 == 1 {
+                        gate.add(0, Command::Absolute(if at % 6000 == 1 { 1.0 } else { 0.0 }));
+                    }
+                    if at % every == 0 {
+                        given = value(&mut gate, 0, at).unwrap();
+                    }
+                    joint += (given - joint).clamp(-speed / 1000.0, speed / 1000.0);
+                    if at % 5 == 0 {
+                        gate.report_position(0, joint.clamp(0.0, 1.0), ms(at)).unwrap();
+                        assert!(!gate.is_held(0), "speed {speed}, every {every} ms, at {at} ms");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_clear_keeps_all_three_states() {
+        for limit in [SpeedLimit::Cautious, SpeedLimit::TopSpeed(2.0), SpeedLimit::ByController] {
+            let mut gate = gate_with(limit);
+            gate.clear();
+            assert_eq!(gate.slots[0].speed_limit, limit);
+        }
     }
 }

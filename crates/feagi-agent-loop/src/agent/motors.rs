@@ -3,7 +3,7 @@
 use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
-use crate::motor_gate::{Command, MotorGateError, Slot};
+use crate::motor_gate::{Command, MotorGateError, Slot, SpeedLimit};
 use feagi_io_units::coders::servo::DEFAULT_STEP;
 use feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
 use std::time::Instant;
@@ -397,10 +397,10 @@ impl FeagiAgent {
 
     // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
 
-    /// The servo's position to move to, at most as fast as the speed limit. None until its position is given and the brain
+    /// The servo's position to move to, at most as fast as its [`SpeedLimit`] allows. None until its position is given and the brain
     /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
-    /// as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times a second.
-    /// A full push moves the described step size (0.002 of the range without one), and the speed limit cuts larger steps
+    /// as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
+    /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
@@ -426,15 +426,15 @@ impl FeagiAgent {
         self.state.link.gate.set_start_position(slot, position)
     }
 
-    /// The servo's top speed as a fraction of its range per second, which sets how far one read may move it. None takes it back
-    pub fn set_top_speed(&mut self, unit: usize, channel: u16, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
+    /// See [`crate::motor_gate::MotorGate::set_speed_limit`]: a new limit ends the servo's move and forgets its position
+    pub fn set_speed_limit(&mut self, unit: usize, channel: u16, limit: SpeedLimit) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
-        self.state.link.gate.set_top_speed(slot, per_second)
+        self.state.link.gate.set_speed_limit(slot, limit)
     }
 
     /// Where axis 0, 1 or 2 of a pointer is to move to: 0 to 1, or -1 to 1 for angles. As [`Self::read_servo`], but None
     /// until the brain commands an axis whose position is known, also after a pause or a lost permission or link.
-    /// A full push moves an axis 0.002 of its range, and the speed limit cuts larger steps
+    /// A full push moves an axis 0.002 of its range, and a speed limit cuts larger steps
     pub fn read_pointer(&mut self, unit: usize, channel: u16, axis: u8) -> Option<f32> {
         self.state.read_pointer(unit, channel, axis, Instant::now())
     }
@@ -451,10 +451,10 @@ impl FeagiAgent {
         self.state.link.gate.set_start_position(slot, to_gate(position, lowest)).map_err(refused)
     }
 
-    /// As [`Self::set_top_speed`], for an axis of a pointer
-    pub fn set_pointer_top_speed(&mut self, unit: usize, channel: u16, axis: u8, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
+    /// As [`Self::set_speed_limit`], for an axis of a pointer
+    pub fn set_pointer_speed_limit(&mut self, unit: usize, channel: u16, axis: u8, limit: SpeedLimit) -> Result<(), MotorGateError> {
         let (slot, _) = self.state.pointer_slot(unit, channel, axis).ok_or(MotorGateError::NoSuchPointerAxis)?;
-        self.state.link.gate.set_top_speed(slot, per_second)
+        self.state.link.gate.set_speed_limit(slot, limit)
     }
 
     fn servo_slot(&self, unit: usize, channel: u16) -> Option<usize> {

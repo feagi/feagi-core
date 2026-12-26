@@ -6,6 +6,7 @@ use core::time::Duration;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
 use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
 use feagi_agent_loop::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
+use feagi_agent_loop::motor_gate::SpeedLimit;
 use feagi_agent_loop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
 use feagi_agent_loop::safe_stop::SafeStop;
 
@@ -50,7 +51,9 @@ fn main() -> Result<(), ExampleError> {
     )?;
 
     // How fast the joint really moves, as a part of its range per second. The servo is then never given more
-    agent.set_top_speed(SERVO, 0, 0.25).expect("0.25 is a top speed of this servo");
+    agent
+        .set_speed_limit(SERVO, 0, SpeedLimit::TopSpeed(0.25))
+        .expect("0.25 is a top speed of this servo");
 
     let mut step = 0u32;
     loop {

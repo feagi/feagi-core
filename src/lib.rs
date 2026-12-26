@@ -184,6 +184,11 @@ pub mod pns {
     pub mod safe_stop {
         pub use feagi_agent_loop::safe_stop::SafeStop;
     }
+
+    /// Who limits a joint, for [`agent::FeagiAgent::set_speed_limit`]
+    pub mod motor_gate {
+        pub use feagi_agent_loop::motor_gate::SpeedLimit;
+    }
 }
 
 /*
