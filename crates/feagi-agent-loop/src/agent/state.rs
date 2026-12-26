@@ -1,6 +1,7 @@
 //! What the computer's agent holds around [`crate::agent_loop::AgentLoop`]: the values of its units, the sensor frames
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
+use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohSample;
 use feagi_io_units::GivenName;
 use super::{AgentEvent, BurstReport, SensorName, TooOldData, UnitState};
 use crate::frames::AreaSet;
@@ -151,6 +152,11 @@ impl AgentState {
             self.time(now),
             &mut self.motion,
         );
+    }
+
+    /// A brain frame as it waited since the network gave it
+    pub(super) fn on_sample(&mut self, sample: &ZenohSample, now: Instant) -> Option<AgentEvent> {
+        self.on_frame(&sample.payload, sample.came, now)
     }
 
     /// Takes a brain frame, which counts from when it `came`. None if it says nothing to the program
@@ -420,6 +426,11 @@ mod tests {
 
         /// `fired`: area, age, column and depth
         fn send_voxels(&mut self, state: BrainState, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, u32)]) -> Option<AgentEvent> {
+            let frame = self.frame_bytes(state, burst, has_motor_values, fired);
+            self.state.on_frame(&frame, self.now, self.now)
+        }
+
+        fn frame_bytes(&self, state: BrainState, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, u32)]) -> Vec<u8> {
             let header = BrainHeader {
                 state,
                 session: 1,
@@ -441,8 +452,7 @@ mod tests {
                 }
                 writer.write_voxel(place_of([*x, 0, *z], size).expect("in the area"), 1.0).expect("room");
             }
-            let length = writer.finish().len();
-            self.state.on_frame(&buffer[..length], self.now, self.now)
+            writer.finish().to_vec()
         }
 
         fn rotary(&self) -> (f32, bool) {
@@ -755,6 +765,24 @@ mod tests {
     }
 
     /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
+    #[test]
+    fn a_queued_sample_counts_from_when_it_came() {
+        let mut agent = Moving::new(100);
+        let start = agent.now;
+        let at = |milliseconds| start + Duration::from_millis(milliseconds);
+        agent.used = 2;
+        let sample = ZenohSample {
+            key: Default::default(),
+            payload: agent.frame_bytes(BrainState::Running, 200, true, &[]),
+            came: at(10),
+        };
+        // Sent late enough that only the age of the burst can end the permission here
+        agent.state.motion.sent(2, agent.state.time(at(100)));
+        agent.state.on_sample(&sample, at(300));
+        assert!(agent.state.may_move(at(440)));
+        assert!(!agent.state.may_move(at(480)));
+    }
+
     #[test]
     fn a_servo_gives_nothing_without_a_command_since_motion_was_allowed() {
         let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));

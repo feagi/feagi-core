@@ -54,7 +54,7 @@ pub enum LostReason {
 pub enum LoopEvent<'a> {
     /// A burst ran. Its areas are for the caller to read, and to give to the gate: age by age in the order of
     /// [`FrameAreas::ages`], as they also have what fired in bursts whose frames didn't come. Those that can move are only
-    /// there while the brain may move the body
+    /// there if the brain could move the body when the data frame came, so a direct caller must check `may_move(now)`
     Burst(BurstReport, FrameAreas<'a>),
     /// No bursts run. Given once
     Paused,
@@ -626,6 +626,15 @@ mod tests {
         assert_eq!(agent.gate.read(0, START + Duration::from_millis(401)), None, "the old move ended");
         assert!(motion.allow(START + Duration::from_millis(402)));
         assert!(motion.may_move(START + Duration::from_millis(402)));
+    }
+
+    #[test]
+    fn asking_to_allow_a_permission_that_ran_out_ends_it() {
+        let (mut agent, mut motion) = moving();
+        assert!(!motion.allow(START + Duration::from_millis(400)));
+        // Came just before, and read after
+        read(&mut agent, &mut motion, 2, 390, 401);
+        assert!(!motion.may_move(START + Duration::from_millis(401)));
     }
 
     #[test]

@@ -648,7 +648,7 @@ impl FeagiAgent {
                     if let Poll::Ready(received) = frame.as_mut().poll(context) {
                         // A closed channel is seen at the next look
                         let event = match &received {
-                            Ok(item) => item.0.as_ref().and_then(|sample| state.on_frame(&sample.payload, sample.came, Instant::now())),
+                            Ok(item) => item.0.as_ref().and_then(|sample| state.on_sample(sample, Instant::now())),
                             Err(_) => None,
                         };
                         return Poll::Ready(event);
@@ -678,7 +678,7 @@ impl FeagiAgent {
                 Ok(item) => {
                     taken += 1;
                     let Some(sample) = &item.0 else { continue };
-                    self.state.on_frame(&sample.payload, sample.came, Instant::now())
+                    self.state.on_sample(sample, Instant::now())
                 }
                 Err(error) => {
                     is_closed = matches!(error, FeagiChannelReceiveError::ChannelClosed);

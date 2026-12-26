@@ -88,6 +88,8 @@ impl Motion {
     pub fn allow(&mut self, now: Duration) -> bool {
         let is_there = self.is_proven(now);
         let found = self.found_run_out.get_mut();
+        // A permission that ran out stays ended, also before a look found it
+        *found |= self.allowed && !is_there;
         self.allowed &= !*found;
         self.allowed_anew |= is_there && !self.allowed;
         self.allowed |= is_there;
