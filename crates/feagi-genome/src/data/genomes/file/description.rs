@@ -4,6 +4,7 @@
 use super::*;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier as RuleId;
+use crate::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
 use crate::data::containers::modulator::ModulatorContainer;
 use crate::data::genomes::designer::ports::RegionPortView;
 use crate::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
@@ -347,7 +348,8 @@ pub fn describe_genome_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result
     })
 }
 
-/// SHA-256 of the areas, rules, connections and modulators as saved, with names, texts, places and drawing left out
+/// SHA-256 of the areas, rules, connections and modulators as saved, with names, texts, places, drawing and entry IDs
+/// left out. The refresh rate is left out too: it says how fast a brain runs, not what it is made of
 fn structure_hash<FIQ: FeagiIndexQuantization>(mut saved: GenomeStorageSaved<FIQ>) -> Result<StructureHash, DescribeGenomeFileError> {
     // Regions only group areas, so neither they nor which of them an area is in count
     let root = saved.root_region.id;
@@ -365,10 +367,22 @@ fn structure_hash<FIQ: FeagiIndexQuantization>(mut saved: GenomeStorageSaved<FIQ
         area.visible = true;
         area.sub_group = None;
     }
+    for rule in saved.rules.iter_mut() {
+        if let Some(metadata) = rule.container.edit_metadata() {
+            *metadata = GenomeObjectMetadata::new(String::new(), String::new());
+        }
+    }
+    // Entry IDs are random, so entries are told apart and ordered by what they hold
+    let mut mappings = Vec::with_capacity(saved.mappings.len());
+    for mapping in saved.mappings.iter_mut() {
+        mapping.entry = MappingEntryID::from_id_bytes([0; 8]);
+        mappings.push(postcard::to_allocvec(mapping).map_err(DescribeGenomeFileError::Encode)?);
+    }
+    mappings.sort_unstable();
     let content = postcard::to_allocvec(&(
         &saved.areas,
         &saved.rules,
-        &saved.mappings,
+        &mappings,
         &saved.memory_inputs,
         &saved.learned_mappings,
         &saved.modulators,
@@ -466,8 +480,20 @@ mod tests {
             saved.areas[0].visible = !saved.areas[0].visible;
             saved.modulators[0].name = "Another".to_string();
             saved.root_region.metadata.name = "Another".to_string();
+            for rule in saved.rules.iter_mut() {
+                if let Some(metadata) = rule.container.edit_metadata() {
+                    metadata.name = "Another".to_string();
+                }
+            }
         });
         assert_eq!(original, hash(renamed));
+        let other_entry_ids = changed(|saved| {
+            for (number, mapping) in saved.mappings.iter_mut().rev().enumerate() {
+                mapping.entry = MappingEntryID::from_id_bytes([number as u8 + 1; 8]);
+            }
+            saved.mappings.reverse();
+        });
+        assert_eq!(original, hash(other_entry_ids));
         assert_ne!(original, hash(changed(|saved| saved.mappings[0].delay = SynapticDelay::new(9).unwrap())));
         assert_ne!(original, hash(changed(|saved| _ = saved.areas.pop())));
     }
