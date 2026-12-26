@@ -648,7 +648,7 @@ impl FeagiAgent {
                     if let Poll::Ready(received) = frame.as_mut().poll(context) {
                         // A closed channel is seen at the next look
                         let event = match &received {
-                            Ok(item) => item.0.as_ref().and_then(|sample| state.on_frame(&sample.payload, Instant::now())),
+                            Ok(item) => item.0.as_ref().and_then(|sample| state.on_frame(&sample.payload, sample.came, Instant::now())),
                             Err(_) => None,
                         };
                         return Poll::Ready(event);
@@ -678,7 +678,7 @@ impl FeagiAgent {
                 Ok(item) => {
                     taken += 1;
                     let Some(sample) = &item.0 else { continue };
-                    self.state.on_frame(&sample.payload, Instant::now())
+                    self.state.on_frame(&sample.payload, sample.came, Instant::now())
                 }
                 Err(error) => {
                     is_closed = matches!(error, FeagiChannelReceiveError::ChannelClosed);
@@ -858,6 +858,7 @@ mod tests {
             let send = || {
                 let sample = ZenohSample {
                     key: String::new(),
+                    came: std::time::Instant::now(),
                     payload: vec![u8::from(sent_before_the_drop)],
                 };
                 FeagiChannelTransmitter::try_send(&frames, ZenohItem(Some(sample))).ok().expect("room");

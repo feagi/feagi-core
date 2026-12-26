@@ -71,6 +71,8 @@ impl ZenohSender {
 pub struct ZenohSample {
     pub key: String,
     pub payload: Vec<u8>,
+    /// When it was taken from the network, however late it is read
+    pub came: std::time::Instant,
 }
 
 /// A reply to a query

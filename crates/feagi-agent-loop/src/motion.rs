@@ -6,6 +6,7 @@
 //! of the permission by itself
 
 use crate::frames::is_newer;
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
 use crate::frames::BURSTS_AFTER_PAUSE;
@@ -24,9 +25,13 @@ struct Pause {
     last_burst: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub struct Motion {
     allowed: bool,
+    /// A look found the permission run out. It stays ended, also if a frame that came before is read later
+    found_run_out: AtomicBool,
+    /// The last look at what arrived
+    looked: Option<Duration>,
     /// The permission was given again since [`Self::take_allowed_anew`]
     allowed_anew: bool,
     /// Until when the brain has shown that it runs
@@ -55,6 +60,8 @@ impl Motion {
     pub const fn new() -> Self {
         Self {
             allowed: false,
+            found_run_out: AtomicBool::new(false),
+            looked: None,
             allowed_anew: false,
             runs_until: None,
             answers_until: None,
@@ -80,8 +87,12 @@ impl Motion {
     /// Lets the brain move the body from now on. False, and nothing changes, while no brain is there to do it
     pub fn allow(&mut self, now: Duration) -> bool {
         let is_there = self.is_proven(now);
+        let found = self.found_run_out.get_mut();
+        self.allowed &= !*found;
         self.allowed_anew |= is_there && !self.allowed;
         self.allowed |= is_there;
+        *found &= !is_there;
+        self.looked = Some(now);
         is_there
     }
 
@@ -90,8 +101,19 @@ impl Motion {
         core::mem::take(&mut self.allowed_anew)
     }
 
+    /// Once false because the permission ran out, it stays false until [`Self::allow`]
     pub fn may_move(&self, now: Duration) -> bool {
-        self.allowed && self.is_proven(now)
+        if self.allowed && !self.is_proven(now) {
+            self.found_run_out.store(true, Ordering::Relaxed);
+        }
+        self.allowed && !self.found_run_out.load(Ordering::Relaxed)
+    }
+
+    /// What arrived is looked at. A program that didn't look for longer than `lasts`, which is how long a proof lasts,
+    /// loses the permission, whatever waits to be read
+    pub fn look(&mut self, now: Duration, lasts: Duration) {
+        self.allowed &= self.looked.is_none_or(|at| now.saturating_sub(at) <= lasts);
+        self.looked = Some(now);
     }
 
     fn is_proven(&self, now: Duration) -> bool {
@@ -100,7 +122,7 @@ impl Motion {
 
     /// The permission that ran out stays ended, whatever comes now
     fn end_if_run_out(&mut self, now: Duration) {
-        self.allowed &= self.is_proven(now);
+        self.allowed &= !*self.found_run_out.get_mut() && self.is_proven(now);
     }
 
     /// The brain showed a burst, which holds until `until`

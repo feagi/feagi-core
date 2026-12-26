@@ -153,11 +153,11 @@ impl AgentState {
         );
     }
 
-    /// Takes a brain frame. None if it says nothing to the program
-    pub(super) fn on_frame(&mut self, payload: &[u8], now: Instant) -> Option<AgentEvent> {
-        let now = self.time(now);
-        let event = self.link.on_frame(payload, now, &mut self.motion);
-        let may_move = self.motion.may_move(now);
+    /// Takes a brain frame, which counts from when it `came`. None if it says nothing to the program
+    pub(super) fn on_frame(&mut self, payload: &[u8], came: Instant, now: Instant) -> Option<AgentEvent> {
+        let (came, now) = (self.time(came), self.time(now));
+        let event = self.link.on_frame(payload, came, now, &mut self.motion);
+        let may_move = self.motion.may_move(came);
         if !may_move {
             self.forget_movable();
         }
@@ -442,7 +442,7 @@ mod tests {
                 writer.write_voxel(place_of([*x, 0, *z], size).expect("in the area"), 1.0).expect("room");
             }
             let length = writer.finish().len();
-            self.state.on_frame(&buffer[..length], self.now)
+            self.state.on_frame(&buffer[..length], self.now, self.now)
         }
 
         fn rotary(&self) -> (f32, bool) {

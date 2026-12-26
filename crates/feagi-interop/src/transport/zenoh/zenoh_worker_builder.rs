@@ -221,6 +221,7 @@ fn to_sample(sample: &zenoh::sample::Sample) -> ZenohSample {
     ZenohSample {
         key: sample.key_expr().as_str().to_string(),
         payload: sample.payload().to_bytes().into_owned(),
+        came: std::time::Instant::now(),
     }
 }
 

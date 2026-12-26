@@ -225,16 +225,18 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
     }
 
     /// Takes a brain frame. None if it isn't one of this registration, or says nothing new
-    /// `motion` is told what the frame proves, and what ends it. While the brain may not move the body, the gate's moves end
-    pub fn on_frame<'a>(&mut self, payload: &'a [u8], now: Duration, motion: &mut Motion) -> Option<LoopEvent<'a>> {
-        let event = self.take_frame(payload, now, motion);
-        if !motion.may_move(now) {
+    /// `motion` is told what the frame proves, and what ends it. While the brain may not move the body, the gate's moves end.
+    /// For the permission to move, the frame counts from when it `came`, which is `now` for a caller that reads it at once
+    pub fn on_frame<'a>(&mut self, payload: &'a [u8], came: Duration, now: Duration, motion: &mut Motion) -> Option<LoopEvent<'a>> {
+        motion.look(now, proof_limit(self.burst_period_us()));
+        let event = self.take_frame(payload, came, now, motion);
+        if !motion.may_move(came) {
             self.gate.end_moves();
         }
         event
     }
 
-    fn take_frame<'a>(&mut self, payload: &'a [u8], now: Duration, motion: &mut Motion) -> Option<LoopEvent<'a>> {
+    fn take_frame<'a>(&mut self, payload: &'a [u8], came: Duration, now: Duration, motion: &mut Motion) -> Option<LoopEvent<'a>> {
         let link = self.link.as_mut()?;
         let (header, areas) = read_brain_frame(payload).ok().filter(|(header, _)| header.session == link.session)?;
         link.brain_time_ms = header.time_ms;
@@ -247,12 +249,12 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             link.last_advance_ms = header.time_ms;
             link.silent_after = silence_of(header.microseconds_between_bursts);
             if header.state == BrainState::Running {
-                motion.runs(link.silent_at(link.silent_after), now);
+                motion.runs(link.silent_from(came, link.silent_after), came);
                 // A short frame only says that the brain runs: the values a program holds could be old at a low motor rate
                 let limit = proof_limit(header.microseconds_between_bursts);
                 match header.sensor_note {
-                    SensorNote::Used(used) if header.has_motor_values => motion.used(used, limit, now),
-                    SensorNote::Received(received) => motion.received(received, limit, Some(header.burst), now),
+                    SensorNote::Used(used) if header.has_motor_values => motion.used(used, limit, came),
+                    SensorNote::Received(received) => motion.received(received, limit, Some(header.burst), came),
                     SensorNote::Used(_) | SensorNote::Nothing => {}
                 }
             }
@@ -303,7 +305,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                     _ => 0,
                 };
                 // Areas that didn't fire are not in a frame
-                let areas = if motion.may_move(now) { areas } else { areas.without(link.movable) };
+                let areas = if motion.may_move(came) { areas } else { areas.without(link.movable) };
                 let areas = areas.up_to_age(oldest);
                 let report = BurstReport {
                     burst: header.burst,
@@ -322,7 +324,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 link.was_busy = true;
                 link.new_only = true;
                 if let SensorNote::Received(received) = header.sensor_note {
-                    motion.received(received, proof_limit(header.microseconds_between_bursts), None, now);
+                    motion.received(received, proof_limit(header.microseconds_between_bursts), None, came);
                 }
                 None
             }
@@ -338,6 +340,11 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
 
     /// What time alone does: a connection falls silent, and is given up later
     pub fn on_time(&mut self, now: Duration, motion: &mut Motion) -> Option<LostReason> {
+        motion.look(now, proof_limit(self.burst_period_us()));
+        // All that waited was read, so a permission that ran out is over
+        if !motion.may_move(now) {
+            self.gate.end_moves();
+        }
         let link = self.link.as_mut()?;
         if link.told != Told::Silent && now >= link.silent_at(link.silent_after) {
             link.told = Told::Silent;
@@ -376,10 +383,15 @@ impl Link {
     /// When `after` has passed since the newest burst that was shown. Its age is what the brain's clock said at the newest
     /// frame read, and the time since then: a frame read late doesn't look new
     fn silent_at(&self, after: Duration) -> Duration {
+        self.silent_from(self.last_read, after)
+    }
+
+    /// As [`Self::silent_at`], with the age counted from `read`
+    fn silent_from(&self, read: Duration, after: Duration) -> Duration {
         let at_read = self.brain_time_ms.wrapping_sub(self.last_advance_ms);
         // Ahead of the newest frame, as after a frame out of order
         let at_read = if at_read < 1 << 31 { at_read } else { 0 };
-        self.last_read + after.saturating_sub(Duration::from_millis(u64::from(at_read)))
+        read + after.saturating_sub(Duration::from_millis(u64::from(at_read)))
     }
 }
 
@@ -434,7 +446,7 @@ mod tests {
         let mut agent = registered();
         let mut buffer = [0; 64];
         assert!(matches!(
-            agent.on_frame(frame(&mut buffer, BrainState::Running), START, &mut Motion::new()),
+            agent.on_frame(frame(&mut buffer, BrainState::Running), START, START, &mut Motion::new()),
             Some(LoopEvent::Burst(..))
         ));
         let silent = START + SILENCE;
@@ -473,7 +485,7 @@ mod tests {
             for burst in 1..=20 {
                 frozen = START + period * burst;
                 motion.sent(burst, frozen - period);
-                agent.on_frame(&send(burst, true, frozen)[..32], frozen, &mut motion);
+                agent.on_frame(&send(burst, true, frozen)[..32], frozen, frozen, &mut motion);
                 motion.allow(frozen);
             }
             assert!(motion.may_move(frozen), "at {rate} Hz");
@@ -482,7 +494,7 @@ mod tests {
                 now += Duration::from_millis(1);
                 if (now - frozen).as_millis() % 100 == 0 {
                     motion.sent(21, now);
-                    agent.on_frame(&send(20, false, now)[..32], now, &mut motion);
+                    agent.on_frame(&send(20, false, now)[..32], now, now, &mut motion);
                 }
                 agent.on_time(now, &mut motion);
             }
@@ -517,7 +529,7 @@ mod tests {
                 writer.write_voxel(0, 1.0).expect("room");
             }
             let length = writer.finish().len();
-            let Some(LoopEvent::Burst(_, areas)) = agent.on_frame(&buffer[..length], START, motion) else {
+            let Some(LoopEvent::Burst(_, areas)) = agent.on_frame(&buffer[..length], START, START, motion) else {
                 panic!("a burst");
             };
             areas.map(|area| area.number).sum::<u16>()
@@ -548,7 +560,7 @@ mod tests {
                 time_ms: (now - START).as_millis() as u32,
             };
             let bytes = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
-            agent.on_frame(bytes, now, motion);
+            agent.on_frame(bytes, now, now, motion);
         };
         frame(&mut agent, &mut motion, 1, START);
         assert!(motion.allow(START));
@@ -563,6 +575,78 @@ mod tests {
         assert_eq!(agent.gate.read(0, later), None);
         agent.gate.add(0, Command::Absolute(1.0));
         assert!(agent.gate.read(0, later).is_some_and(|value| value > 0.5));
+    }
+
+    /// Reads at `now` the frame of a burst that came at `came` and used what was sent then
+    fn read(agent: &mut AgentLoop<[Slot; 2]>, motion: &mut Motion, burst: u32, came: u64, now: u64) {
+        let at = |milliseconds| START + Duration::from_millis(milliseconds);
+        let mut buffer = [0; 64];
+        motion.sent(burst, at(came));
+        let header = BrainHeader {
+            state: BrainState::Running,
+            session: 7,
+            burst,
+            sensor_note: SensorNote::Used(burst),
+            refused: None,
+            microseconds_between_bursts: 10_000,
+            has_motor_values: true,
+            time_ms: came as u32,
+        };
+        let bytes = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
+        agent.on_frame(bytes, at(came), at(now), motion);
+    }
+
+    /// Allowed at 0 ms, with the servo on its way
+    fn moving() -> (AgentLoop<[Slot; 2]>, Motion) {
+        let (mut agent, mut motion) = (registered(), Motion::new());
+        read(&mut agent, &mut motion, 1, 0, 0);
+        assert!(motion.allow(START));
+        agent.gate.set_start_position(0, 0.5).expect("a position");
+        agent.gate.add(0, Command::Absolute(1.0));
+        (agent, motion)
+    }
+
+    #[test]
+    fn a_frame_counts_from_when_it_came() {
+        let (mut agent, mut motion) = moving();
+        read(&mut agent, &mut motion, 2, 200, 200);
+        // The proof holds until 600 ms. The next frame came in time, and is read after it
+        agent.on_time(START + Duration::from_millis(500), &mut motion);
+        read(&mut agent, &mut motion, 3, 400, 610);
+        assert!(motion.may_move(START + Duration::from_millis(610)));
+        assert!(!motion.may_move(START + Duration::from_millis(800)), "no longer than from when it came");
+    }
+
+    #[test]
+    fn what_a_look_found_run_out_stays_ended() {
+        let (mut agent, mut motion) = moving();
+        assert!(!motion.may_move(START + Duration::from_millis(400)));
+        read(&mut agent, &mut motion, 2, 300, 401);
+        assert!(!motion.may_move(START + Duration::from_millis(401)));
+        assert_eq!(agent.gate.read(0, START + Duration::from_millis(401)), None, "the old move ended");
+        assert!(motion.allow(START + Duration::from_millis(402)));
+        assert!(motion.may_move(START + Duration::from_millis(402)));
+    }
+
+    #[test]
+    fn not_looking_for_longer_than_a_proof_lasts_loses_it() {
+        let (mut agent, mut motion) = moving();
+        for (burst, came) in [(2, 200), (3, 400), (4, 600)] {
+            read(&mut agent, &mut motion, burst, came, 610);
+        }
+        assert!(!motion.may_move(START + Duration::from_millis(610)));
+    }
+
+    #[test]
+    fn waiting_frames_do_not_bridge_a_gap() {
+        let (mut agent, mut motion) = moving();
+        read(&mut agent, &mut motion, 2, 200, 200);
+        // Nothing came between 200 ms and 650 ms, though the program looked
+        agent.on_time(START + Duration::from_millis(400), &mut motion);
+        read(&mut agent, &mut motion, 3, 650, 700);
+        assert!(!motion.may_move(START + Duration::from_millis(700)));
+        assert!(motion.allow(START + Duration::from_millis(700)));
+        assert_eq!(agent.gate.read(0, START + Duration::from_millis(700)), None);
     }
 
     #[test]
@@ -580,8 +664,8 @@ mod tests {
             time_ms: 450,
         };
         let short = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
-        agent.on_frame(frame(&mut [0; 64], BrainState::Running), START, &mut Motion::new());
-        assert!(agent.on_frame(short, START + SILENCE, &mut Motion::new()).is_none());
+        agent.on_frame(frame(&mut [0; 64], BrainState::Running), START, START, &mut Motion::new());
+        assert!(agent.on_frame(short, START + SILENCE, START + SILENCE, &mut Motion::new()).is_none());
         assert_eq!(agent.brain_time_ms(), Some(450));
         assert_eq!(agent.on_time(START + SILENCE, &mut Motion::new()), Some(LostReason::Silence));
     }
@@ -608,7 +692,7 @@ mod tests {
                 time_ms: (now - START).as_millis() as u32,
             };
             let bytes = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
-            agent.on_frame(bytes, now, &mut motion);
+            agent.on_frame(bytes, now, now, &mut motion);
             motion.allow(now);
             if burst <= 10 {
                 assert!(motion.may_move(now));
@@ -643,7 +727,7 @@ mod tests {
                 writer.start_area(0).expect("room");
                 writer.write_voxel(0, 1.0).expect("room");
             }
-            match agent.on_frame(writer.finish(), START, &mut Motion::new()) {
+            match agent.on_frame(writer.finish(), START, START, &mut Motion::new()) {
                 Some(LoopEvent::Burst(report, _)) => Some((report.is_dead, report.refused)),
                 _ => None,
             }
@@ -670,11 +754,11 @@ mod tests {
             time_ms: 0,
         };
         let refused = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
-        agent.on_frame(refused, START, &mut Motion::new());
+        agent.on_frame(refused, START, START, &mut Motion::new());
         assert!(agent.resend_is_due());
         agent.resent(4);
         // The brain repeats it until a newer value comes
-        agent.on_frame(refused, START, &mut Motion::new());
+        agent.on_frame(refused, START, START, &mut Motion::new());
         assert!(!agent.resend_is_due());
     }
 
@@ -683,13 +767,13 @@ mod tests {
         let mut agent = registered();
         let mut buffer = [0; 64];
         assert!(matches!(
-            agent.on_frame(frame(&mut buffer, BrainState::Paused), START, &mut Motion::new()),
+            agent.on_frame(frame(&mut buffer, BrainState::Paused), START, START, &mut Motion::new()),
             Some(LoopEvent::Paused)
         ));
         assert!(agent
-            .on_frame(frame(&mut buffer, BrainState::Paused), START, &mut Motion::new())
+            .on_frame(frame(&mut buffer, BrainState::Paused), START, START, &mut Motion::new())
             .is_none());
-        let replaced = agent.on_frame(frame(&mut buffer, BrainState::Replaced), START, &mut Motion::new());
+        let replaced = agent.on_frame(frame(&mut buffer, BrainState::Replaced), START, START, &mut Motion::new());
         assert!(matches!(replaced, Some(LoopEvent::Lost(LostReason::Replaced))));
         assert_eq!(agent.wake_at(), None);
     }
