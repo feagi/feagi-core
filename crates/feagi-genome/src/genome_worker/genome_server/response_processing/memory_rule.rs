@@ -9,7 +9,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 
 /// The rule of a memory input, and of the playback from the memory area to its twin
-pub(crate) const MEMORY_INPUT_RULE: &str = "episodic_memory";
+pub(super) const MEMORY_INPUT_RULE: &str = "episodic_memory";
 
 /// The only strength the rule is given and accepted with, as it has no effect
 const NO_EFFECT_MULTIPLIER: f32 = 1.0;

@@ -10,7 +10,7 @@ pub mod genome;
 pub(crate) mod learned_rule;
 mod learning;
 mod memory_inspection;
-pub(crate) mod memory_rule;
+mod memory_rule;
 pub mod modulator;
 pub mod morphology;
 mod recording;

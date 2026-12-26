@@ -32,6 +32,8 @@ pub enum DescribeGenomeFileError {
     TooLarge,
     #[error("The file holds more neurons than can be counted")]
     TooManyNeurons,
+    #[error("The genome has no cortical areas, only brain regions. A brain needs at least one area")]
+    NoCorticalAreas,
     #[error("The content of the file cannot be described: {0}")]
     Encode(postcard::Error),
     #[error(transparent)]
@@ -157,7 +159,10 @@ pub fn check_genome_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<()
     if bytes.len() > MAX_GENOME_FILE_BYTES {
         return Err(DescribeGenomeFileError::TooLarge);
     }
-    GenomeStorageLiteOrFull::<FIQ>::from_file_bytes(bytes)?;
+    let genome = GenomeStorageLiteOrFull::<FIQ>::from_file_bytes(bytes)?;
+    if !genome.has_cortical_areas() {
+        return Err(DescribeGenomeFileError::NoCorticalAreas);
+    }
     Ok(())
 }
 
@@ -539,6 +544,29 @@ mod tests {
         bytes.resize(MAX_GENOME_FILE_BYTES + 1, 0);
         assert!(matches!(describe_genome_file::<Fiq>(&bytes), Err(DescribeGenomeFileError::TooLarge)));
         assert!(matches!(check_genome_file::<Fiq>(&bytes), Err(DescribeGenomeFileError::TooLarge)));
+    }
+
+    #[test]
+    fn a_file_with_only_regions_is_refused_by_the_check_and_still_described() {
+        let mut builder = GenomeBuilder::<Fiq>::init_void(
+            GenomeObjectMetadata::new("Root".to_string(), String::new()),
+            TargetFrequency::new_from_frequency(1.0).unwrap(),
+            BrainRegionIDBuilder::default(),
+        );
+        let root = *builder.get_root_region_id();
+        builder
+            .add_brain_region(
+                GenomeObjectMetadata::new("Inner".to_string(), String::new()),
+                GenomeObjectPositioning::default(),
+                root,
+                BrainRegionIDBuilder::default(),
+            )
+            .unwrap();
+        let bytes = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+            .to_file_bytes()
+            .unwrap();
+        assert!(matches!(check_genome_file::<Fiq>(&bytes), Err(DescribeGenomeFileError::NoCorticalAreas)));
+        assert_eq!(describe_genome_file::<Fiq>(&bytes).unwrap().counts.regions, 2);
     }
 }
 
