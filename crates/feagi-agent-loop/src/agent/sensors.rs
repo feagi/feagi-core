@@ -2,8 +2,9 @@
 
 use super::state::{Confirmation, Outcome};
 use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, SensorName, TooOldData, UnitState, POLL_INTERVAL};
-use crate::frames::{max_data_age_ms, place_of, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
+use crate::frames::{max_data_age_ms, place_of, BufferFull, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use core::future::Future;
+use core::num::NonZeroU8;
 use core::ops::ControlFlow;
 use core::time::Duration;
 use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, ValueCount, Voxel};
@@ -100,10 +101,33 @@ pub(super) struct SensorArea {
     /// Where the next value of a channel is written. It and the channel's buffer change places, so that no value
     /// needs new memory
     pub(super) spare: Vec<Voxel>,
+    /// Of a sensor of pictures: the byte of every voxel of the area, filled for each data frame
+    pub(super) bytes: Vec<u8>,
     pub(super) number: Option<u16>,
 }
 
 impl SensorArea {
+    /// The values of all channels into a data frame. A picture goes in the shortest encoding
+    fn write(&mut self, number: u16, writer: &mut FrameWriter<'_>) -> Result<(), BufferFull> {
+        let size = self.size;
+        let place = |voxel: &Voxel| place_of(voxel.xyz(), size).expect("coders stay inside of their area");
+        if !matches!(self.layout, SensorLayout::Picture(_)) {
+            writer.start_area(number)?;
+            for voxel in self.channels.iter().flatten() {
+                writer.write_voxel(place(voxel), voxel.strength_value())?;
+            }
+            return Ok(());
+        }
+        self.bytes.clear();
+        self.bytes.resize(size.iter().map(|side| *side as usize).product(), 0);
+        for voxel in self.channels.iter().flatten() {
+            // The picture coder gives the bytes of the picture as strengths, so nothing is lost
+            self.bytes[place(voxel) as usize] = voxel.strength_value() as u8;
+        }
+        let bytes = &self.bytes;
+        writer.byte_area(number, size, |at| NonZeroU8::new(bytes[place_of(at, size)? as usize]))
+    }
+
     /// Replaces the voxels of a channel by those `encode` writes. After an error the channel keeps what it had
     fn keep(&mut self, channel: u16, date: Instant, encode: impl FnOnce(&mut Vec<Voxel>) -> Result<(), CoderError>) -> Result<(), FeagiAgentError> {
         let voxels = self.channels.get_mut(usize::from(channel)).ok_or(FeagiAgentError::NoSuchSensor)?;
@@ -245,16 +269,11 @@ impl FeagiAgent {
         let sequence = self.state.last_sequence.checked_add(1).unwrap_or(1);
         let header = SensorHeader { session, sequence, echo_ms };
         let mut writer = FrameWriter::new_sensor(&mut self.state.frame_buffer, header).expect("the buffer fits all areas");
-        let is_sent = |unit: &&UnitState| matches!(unit, UnitState::Sensor { has_new: true, .. });
-        for unit in self.state.units.iter().filter(is_sent) {
-            let UnitState::Sensor { areas, .. } = unit else { continue };
+        for unit in &mut self.state.units {
+            let UnitState::Sensor { areas, has_new: true, .. } = unit else { continue };
             for area in areas {
                 let Some(number) = area.number else { continue };
-                writer.start_area(number).expect("the buffer fits all areas");
-                for voxel in area.channels.iter().flatten() {
-                    let place = place_of(voxel.xyz(), area.size).expect("coders stay inside of their area");
-                    writer.write_voxel(place, voxel.strength_value()).expect("the buffer fits all areas");
-                }
+                area.write(number, &mut writer).expect("the buffer fits all areas");
             }
         }
         node.send(sensor_key, writer.finish());
@@ -596,6 +615,39 @@ mod picture_tests {
         assert_eq!(kept(&agent), [([0, 1, 0], 200.0), ([3, 0, 2], 2.0)]);
         assert_eq!(agent.set_sensor_picture(0, 0, 0, &[0; 24]), Ok(()));
         assert_eq!(kept(&agent), []);
+    }
+
+    /// The area of the picture sensor as it goes into a data frame
+    fn written(agent: &mut FeagiAgent) -> Vec<u8> {
+        let UnitState::Sensor { areas, .. } = &mut agent.state.units[0] else {
+            panic!("a sensor")
+        };
+        let mut buffer = [0; 256];
+        let header = SensorHeader { session: 1, sequence: 1, echo_ms: 0 };
+        let mut writer = FrameWriter::new_sensor(&mut buffer, header).expect("room");
+        areas[0].write(0, &mut writer).expect("room");
+        writer.finish()[SENSOR_HEADER_BYTES..].to_vec()
+    }
+
+    #[test]
+    fn a_picture_goes_in_the_shortest_encoding_as_a_chip_would_write_it() {
+        let mut agent = agent();
+        let mut picture = [9; 24];
+        for (lit, encoding) in [(24, 2), (2, 3), (1, 0), (0, 0)] {
+            picture[lit..].fill(0);
+            agent.set_sensor_picture(0, 0, 0, &picture).expect("a picture");
+            let area = written(&mut agent);
+            assert_eq!(area[2], encoding, "{lit} lit");
+
+            // Without the kept voxels: the picture read where it lies, rows from the top and colours in turn
+            let mut buffer = [0; 256];
+            let header = SensorHeader { session: 1, sequence: 1, echo_ms: 0 };
+            let mut writer = FrameWriter::new_sensor(&mut buffer, header).expect("room");
+            writer
+                .byte_area(0, [4, 2, 3], |[x, y, z]| NonZeroU8::new(picture[((1 - y) * 4 * 3 + x * 3 + z) as usize]))
+                .expect("room");
+            assert_eq!(writer.finish()[SENSOR_HEADER_BYTES..], area, "{lit} lit");
+        }
     }
 
     #[test]
