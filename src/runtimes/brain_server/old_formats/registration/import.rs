@@ -1,37 +1,40 @@
-//! From the old JSON to requests for units, with the sizes the old core gave their areas and the names of the units
+//! From the old JSON to requests for units, with the sizes the old core gave their areas and what they say about them
 
 use super::format::{
-    known, Coder, Entry, Field, FrameName, Item, LegacyRegistration, Loose, PositioningName, ServoBlock, TaggedCoder, UnitDefinition, Units,
+    known, Coder, Entry, Field, FrameName, Item, LegacyRegistration, Loose, PositioningName, Properties, ServoBlock, TaggedCoder, TextProperty,
+    UnitDefinition, Units,
 };
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
+use crate::runtimes::brain_server::agent_unit::{description_of, AgentChannel, AgentRange, AgentUnit};
 use core::num::NonZeroU16;
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
-use feagi_io_units::{GivenName, GivenNameError};
+use feagi_io_units::GivenName;
+use feagi_agent_loop::description::{DescribedText, DescriptionFault, DescriptionRefused, WriteDescriptionError};
+use std::collections::BTreeSet;
 
 /// What the units of a registration ask for: first the motors, then the sensors, as the old core made them
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LegacyImport {
     pub units: Vec<LegacyUnitAreas>,
     pub refused: Vec<LegacyRefusedUnit>,
-    /// The units are taken without these
     pub left_out: Vec<LegacyLeftOut>,
 }
 
-/// A name of a unit that can't be used
+/// Something a program said about a unit that can't be used. The unit registers without it, as in the old core
 #[derive(Clone, Debug, PartialEq)]
 pub struct LegacyLeftOut {
     /// What the JSON calls the kind
     pub key: String,
     pub group: u16,
-    pub fault: GivenNameError,
+    /// None for what was said about the whole unit
+    pub channel: Option<u16>,
+    pub fault: DescriptionFault,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LegacyUnitAreas {
-    /// Passed `check`
-    pub request: CorticalUnitSpawnRequest,
-    /// For the names of its areas
-    pub name: Option<GivenName>,
+    /// Its request passed `check`
+    pub unit: AgentUnit,
     /// Of each area: which sides the JSON doesn't say, so that they are only a default
     pub default_sides: Vec<[bool; 3]>,
 }
@@ -61,8 +64,19 @@ pub enum LegacyRefusal {
     /// The old core gave all channels of this kind of sensor the columns of one
     #[error("Several channels of this sensor would share the columns of one")]
     SharedColumns,
+    #[error("a channel number is not valid for this unit. {}", numbers_to_use(*channels))]
+    ChannelNumber { channels: u16 },
+    #[error("two channels have the number {channel}. Give each channel its own number. A channel without one takes its place in the list, counted from 0")]
+    SameChannelNumber { channel: u16 },
     #[error(transparent)]
     Request(#[from] RequestError),
+}
+
+fn numbers_to_use(channels: u16) -> String {
+    match channels {
+        1 => "It has only one channel, so use 0".to_owned(),
+        _ => format!("Use a whole number from 0 to {}", channels - 1),
+    }
 }
 
 impl LegacyRegistration {
@@ -118,10 +132,15 @@ fn read_entries(import: &mut LegacyImport, units: Option<&Units>, unit_of: impl 
                 continue;
             };
             match read_unit(unit, group, definition, coder) {
-                Ok((unit, fault)) => {
+                Ok((unit, left_out)) => {
                     import.units.push(unit);
-                    let key = key.clone();
-                    import.left_out.extend(fault.map(|fault| LegacyLeftOut { key, group, fault }));
+                    let left_out = left_out.into_iter().map(|(channel, fault)| LegacyLeftOut {
+                        key: key.clone(),
+                        group,
+                        channel,
+                        fault,
+                    });
+                    import.left_out.extend(left_out);
                 }
                 Err(reason) => refuse(Some(group), reason),
             }
@@ -129,7 +148,7 @@ fn read_entries(import: &mut LegacyImport, units: Option<&Units>, unit_of: impl 
     }
 }
 
-fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<&Coder>) -> Result<(LegacyUnitAreas, Option<GivenNameError>), LegacyRefusal> {
+fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<&Coder>) -> Result<(LegacyUnitAreas, Vec<LeftOut>), LegacyRefusal> {
     let flags = known(&definition.io_configuration_flags);
     let frames = match flags
         .and_then(|flags| known(&flags.frame_change_handling))
@@ -187,16 +206,52 @@ fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<
         default_sides.push(are_default);
     }
     request.check()?;
-    let (name, fault) = match given_name(unit, definition) {
-        Ok(name) => (name, None),
-        Err(fault) => (None, Some(fault)),
+    let (described_channels, mut left_out) = described_channels(definition, channels.get())?;
+    let mut unit = AgentUnit {
+        name: given_name(unit, definition),
+        step: step(coder),
+        described_channels,
+        ..AgentUnit::new(request)
     };
-    let unit = LegacyUnitAreas {
-        request,
-        name,
-        default_sides,
+    leave_out_unusable(&mut unit, &mut left_out);
+    Ok((LegacyUnitAreas { unit, default_sides }, left_out))
+}
+
+/// The channel it was said about, and what is wrong with it
+type LeftOut = (Option<u16>, DescriptionFault);
+
+/// Leaves only what can be used. What all units say together may still be too much
+fn leave_out_unusable(unit: &mut AgentUnit, left_out: &mut Vec<LeftOut>) {
+    while let Err(WriteDescriptionError::Refused(DescriptionRefused { place, fault })) = description_of(core::slice::from_ref(unit)) {
+        let said = unit.described_channels.iter_mut().find(|said| Some(said.channel) == place.channel);
+        match (fault, said) {
+            (DescriptionFault::Text(DescribedText::UnitName, _), _) => unit.name = None,
+            (DescriptionFault::StepOutOfRange | DescriptionFault::StepNotForThisUnit, _) => unit.step = None,
+            (DescriptionFault::Text(DescribedText::ChannelName, _), Some(said)) => said.name = None,
+            (DescriptionFault::Text(DescribedText::JointName, _), Some(said)) => said.joint = None,
+            (DescriptionFault::Text(DescribedText::SourceName, _), Some(said)) => said.source = None,
+            (DescriptionFault::Text(DescribedText::ActuatorName, _), Some(said)) => said.actuator = None,
+            (
+                DescriptionFault::Text(DescribedText::UnitOfMeasure, _)
+                | DescriptionFault::RangeNotFinite
+                | DescriptionFault::RangeEndsEqual
+                | DescriptionFault::UnitOfMeasureLength,
+                Some(said),
+            ) => said.range = None,
+            // The numbers of the channels were checked. Anything else is refused when it is registered
+            _ => break,
+        }
+        left_out.push((place.channel, fault));
+    }
+    unit.described_channels.retain(says_something);
+}
+
+fn says_something(said: &AgentChannel) -> bool {
+    let nothing = AgentChannel {
+        channel: said.channel,
+        ..AgentChannel::default()
     };
-    Ok((unit, fault))
+    *said != nothing
 }
 
 /// A pointer that gives a position or an attitude is one device, however many axes the channels name
@@ -394,24 +449,83 @@ fn text(field: &Field<String>) -> Option<&str> {
 }
 
 /// The name a program gave the unit: of the unit, else of its bundle, else of its first channel
-fn given_name(unit: Unit, definition: &UnitDefinition) -> Result<Option<GivenName>, GivenNameError> {
+fn given_name(unit: Unit, definition: &UnitDefinition) -> Option<String> {
     let own = text(&definition.friendly_name);
     if matches!(
         unit,
         Unit::Sensor(SensorUnit::CartesianPosition) | Unit::Motor(MotorUnit::SpatialPointer | MotorUnit::AngularPointer)
     ) {
-        return own.filter(|name| !is_generated_name(name)).map(GivenName::new).transpose();
+        return own.filter(|name| !is_generated_name(name)).map(str::to_owned);
     }
     if let Some(own) = own {
-        return GivenName::new(own).map(Some);
+        return Some(own.to_owned());
     }
     let channels = known(&definition.device_grouping).map_or(&[][..], Vec::as_slice);
     let bundle = channels
         .iter()
         .find_map(|channel| known(&channel.device_properties).and_then(|properties| text(&properties.bundle_id)));
     let other = bundle.or_else(|| channels.first().and_then(|channel| text(&channel.friendly_name)));
-    // The program didn't mean these for the unit, so one that can't be used isn't worth a word
-    Ok(other.and_then(|name| GivenName::new(name).ok()))
+    // The program didn't mean these for the unit, so one that can't be used is no reason to refuse it
+    other.filter(|name| GivenName::new(name).is_ok()).map(str::to_owned)
+}
+
+/// The step of a servo that is moved in steps comes after the speeds
+fn step(coder: Option<&Coder>) -> Option<f32> {
+    let TaggedCoder::PositionalServoTargetSpeed(ServoBlock::List(items)) = tagged(coder)? else {
+        return None;
+    };
+    match items.get(3)? {
+        Item::Number(step) => Some(*step),
+        Item::Depth(whole) => Some(whole.get() as f32),
+        _ => None,
+    }
+}
+
+/// What the program said about the channels, by their numbers. Those of pointers past the only channel are left out.
+/// A wrong number is refused, as what is said would be about another joint
+fn described_channels(definition: &UnitDefinition, channels: u16) -> Result<(Vec<AgentChannel>, Vec<LeftOut>), LegacyRefusal> {
+    let grouped = known(&definition.device_grouping).map_or(&[][..], Vec::as_slice);
+    let mut numbers = BTreeSet::new();
+    let mut described = Vec::new();
+    let mut left_out = Vec::new();
+    for (sent, place) in grouped.iter().zip(0..channels) {
+        let channel = match sent.channel_index_override.as_ref().and_then(Option::as_ref) {
+            None => place,
+            Some(Loose::Known(number)) => *number,
+            Some(Loose::Unknown(_)) => channels,
+        };
+        if channel >= channels {
+            return Err(LegacyRefusal::ChannelNumber { channels });
+        }
+        if !numbers.insert(channel) {
+            return Err(LegacyRefusal::SameChannelNumber { channel });
+        }
+        let property = |field: fn(&Properties) -> &Field<TextProperty>| {
+            let text = known(field(known(&sent.device_properties)?))?.get().trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        let range = match sent.physical_range.as_ref().and_then(Option::as_ref) {
+            None => None,
+            Some(Loose::Known(range)) => Some(AgentRange {
+                value_at_0: range.value_at_0,
+                value_at_1: range.value_at_1,
+                unit_of_measure: range.unit.trim().to_owned(),
+            }),
+            Some(Loose::Unknown(_)) => {
+                left_out.push((Some(channel), DescriptionFault::RangeNotFinite));
+                None
+            }
+        };
+        described.push(AgentChannel {
+            channel,
+            name: text(&sent.friendly_name).map(str::to_owned),
+            joint: property(|properties| &properties.joint_name),
+            source: property(|properties| &properties.source_entity),
+            actuator: property(|properties| &properties.actuator_name),
+            range,
+        });
+    }
+    Ok((described, left_out))
 }
 
 /// Names that programs make up for pointers and positions, which say less than the names of the old core

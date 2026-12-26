@@ -2,26 +2,27 @@
 #![cfg(feature = "std")]
 
 use core::num::NonZeroU16;
+use feagi_core::runtimes::brain_server::agent_unit::{AgentChannel, AgentRange, AgentUnit};
 use feagi_core::runtimes::brain_server::old_formats::registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas};
-use feagi_core::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
-use feagi_io_units::NewArea;
+use feagi_io_units::{GivenName, NewArea};
 use serde_json::{json, Value};
 
 fn read(blob: &Value) -> LegacyImport {
-    let registration: LegacyRegistration = serde_json::from_value(blob.clone()).unwrap();
-    assert_eq!(&serde_json::to_value(&registration).unwrap(), blob, "writing out gives what was read");
-    registration.units()
+    serde_json::from_value::<LegacyRegistration>(blob.clone()).unwrap().units()
 }
 
 fn sizes(unit: &LegacyUnitAreas) -> Vec<[u32; 3]> {
-    unit.request.check().unwrap().areas(0).map(|area| area.size()).collect()
+    unit.unit.request.check().unwrap().areas(0).map(|area| area.size()).collect()
 }
 
 /// What new areas of the unit are called
 fn names(unit: &LegacyUnitAreas) -> Vec<String> {
-    let areas = unit.request.check().unwrap().areas(0).collect::<Vec<_>>();
-    let name = |area: &NewArea| unit.name.as_ref().map_or(area.name(), |given| area.name_from(given)).to_string();
+    let areas = unit.unit.request.check().unwrap().areas(0).collect::<Vec<_>>();
+    let name = |area: &NewArea| match &unit.unit.name {
+        Some(given) => area.name_from(&GivenName::new(given).unwrap()).to_string(),
+        None => area.name().to_string(),
+    };
     areas.iter().map(name).collect()
 }
 
@@ -78,10 +79,10 @@ fn vision_and_segmented_vision() {
     let [segmented, vision] = import.units.as_slice() else {
         panic!("two units, got {:?}", import.units)
     };
-    assert_eq!(vision.request.unit(), Unit::Sensor(SensorUnit::SimpleVision));
+    assert_eq!(vision.unit.request.unit(), Unit::Sensor(SensorUnit::SimpleVision));
     assert_eq!(sizes(vision), [[64, 48, 3]]);
     assert_eq!(names(vision), ["head_camera"]);
-    assert_eq!(segmented.request.group(), 1);
+    assert_eq!(segmented.unit.request.group(), 1);
     let parts = sizes(segmented);
     assert_eq!((parts.len(), parts[0], parts[4]), (9, [32, 32, 1], [128, 128, 3]));
     assert_eq!(names(segmented)[4], "rear_camera-4");
@@ -103,7 +104,7 @@ fn servos_sensors_and_motors() {
         "output_units_and_decoder_properties": {
             "PositionalServo": [[
                 {"friendly_name": "left_leg", "cortical_unit_index": 0, "frame_change_handling": "Absolute", "device_grouping": channels(3)},
-                {"PositionalServoTargetSpeed": [{"value": 40}, "Linear", [0.5, 0.5, 0.5], 0.1]}
+                {"PositionalServoTargetSpeed": [{"value": 40}, "Linear", [0.5, 0.5, 0.5], 0.125]}
             ]],
             "RotaryMotor": [[
                 {"cortical_unit_index": 1, "frame_change_handling": "Incremental", "percentage_neuron_positioning": "Linear",
@@ -123,11 +124,11 @@ fn servos_sensors_and_motors() {
     };
     assert_eq!(sizes(misc), [[8, 2, 3]]);
     assert_eq!(names(misc), ["Miscellaneous Output-0-0"]);
-    assert_eq!(servo.request.unit(), Unit::Motor(MotorUnit::PositionalServo));
+    assert_eq!(servo.unit.request.unit(), Unit::Motor(MotorUnit::PositionalServo));
     assert_eq!(sizes(servo), [[3, 1, 40], [6, 1, 40], [3, 1, 40]]);
     assert_eq!(names(servo), ["left_leg-0", "left_leg-1", "left_leg Speed"]);
-    assert_eq!(rotary.request.frames(), Frames::Incremental);
-    assert_eq!(rotary.request.placement(), Placement::Linear);
+    assert_eq!(rotary.unit.request.frames(), Frames::Incremental);
+    assert_eq!(rotary.unit.request.placement(), Placement::Linear);
     assert_eq!(sizes(rotary), [[2, 1, 9]]);
     assert_eq!(names(rotary), ["wheels"]);
     assert_eq!(sizes(imu), [[6, 1, 10]; 3]);
@@ -137,7 +138,7 @@ fn servos_sensors_and_motors() {
 }
 
 #[test]
-fn what_cannot_be_asked_for_is_listed_and_kept() {
+fn what_cannot_be_asked_for_is_listed() {
     let unit =
         |index: u16, count: usize| json!({"cortical_unit_index": index, "frame_change_handling": "Absolute", "device_grouping": channels(count)});
     let import = read(&json!({
@@ -190,11 +191,11 @@ fn requests_written_out_are_read_back() {
     assert_eq!(import.refused, vec![]);
     assert_eq!(import.units.len(), requests.len());
     for unit in &import.units {
-        let original = requests.iter().find(|request| request.unit() == unit.request.unit()).unwrap();
+        let original = requests.iter().find(|request| request.unit() == unit.unit.request.unit()).unwrap();
         assert!(
-            original.check().unwrap().areas(0).eq(unit.request.check().unwrap().areas(0)),
+            original.check().unwrap().areas(0).eq(unit.unit.request.check().unwrap().areas(0)),
             "{:?}",
-            unit.request
+            unit.unit.request
         );
     }
 }
@@ -207,7 +208,7 @@ fn there_and_back(request: CorticalUnitSpawnRequest) -> CorticalUnitSpawnRequest
     let [unit] = import.units.as_slice() else {
         panic!("one unit, got {:?}", import.units)
     };
-    unit.request
+    unit.unit.request
 }
 
 /// The same request with every size the old settings can say changed by one
@@ -306,14 +307,120 @@ fn the_name_of_a_unit_comes_from_what_the_program_named() {
         let unit = json!({"friendly_name": unit_name, "cortical_unit_index": 0, "frame_change_handling": "Absolute", "device_grouping": channel});
         read(&json!({"output_units_and_decoder_properties": {kind: [[unit, {}]]}}))
     };
-    let name = |import: LegacyImport| import.units[0].name.as_ref().map(|name| name.as_str().to_string());
+    let name = |import: LegacyImport| import.units[0].unit.name.clone();
     let long = json!("a".repeat(97));
-    assert_eq!(name(read_with("Muscle", json!(" Arm "), json!("hand"), json!("Left"))).as_deref(), Some("Arm"));
-    assert_eq!(name(read_with("Muscle", json!(" "), json!("hand"), json!("Left"))).as_deref(), Some("hand"));
-    assert_eq!(name(read_with("Muscle", Value::Null, Value::Null, json!("Left"))).as_deref(), Some("Left"));
+    assert_eq!(
+        name(read_with("Muscle", json!(" Arm "), json!("hand"), json!("Left"))).as_deref(),
+        Some("Arm")
+    );
+    assert_eq!(
+        name(read_with("Muscle", json!(" "), json!("hand"), json!("Left"))).as_deref(),
+        Some("hand")
+    );
+    assert_eq!(
+        name(read_with("Muscle", Value::Null, Value::Null, json!("Left"))).as_deref(),
+        Some("Left")
+    );
     assert_eq!(name(read_with("Muscle", Value::Null, long.clone(), Value::Null)), None);
-    assert_eq!(name(read_with("SpatialPointer", json!("SpatialPointer_abs_0"), json!("hand"), Value::Null)), None);
+    assert_eq!(
+        name(read_with("SpatialPointer", json!("SpatialPointer_abs_0"), json!("hand"), Value::Null)),
+        None
+    );
     let import = read_with("Muscle", long, Value::Null, Value::Null);
-    assert!(import.left_out[0].fault.to_string().starts_with("is too long. Use at most 96 plain letters."));
-    assert_eq!((import.refused.len(), name(import)), (0, None));
+    let left_out = &import.left_out[0];
+    assert!(left_out.fault.to_string().starts_with("the unit's name is too long. Use at most 96 plain letters."));
+    assert_eq!((left_out.channel, name(import)), (None, None));
+}
+
+fn text(text: &str) -> Option<String> {
+    Some(text.to_owned())
+}
+
+#[test]
+fn what_an_agent_says_is_the_same_after_writing_and_reading() {
+    let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)).with_channels(3.try_into().unwrap());
+    let range = AgentRange {
+        value_at_0: -0.05,
+        value_at_1: 1.5,
+        unit_of_measure: "rad".to_owned(),
+    };
+    let unit = AgentUnit {
+        name: text("Left arm"),
+        step: Some(0.05),
+        described_channels: vec![AgentChannel {
+            channel: 2,
+            name: text("Wrist"),
+            joint: text("wrist_joint"),
+            source: text("wrist_sensor"),
+            actuator: text("tendon"),
+            range: Some(range),
+        }],
+        ..AgentUnit::new(servo)
+    };
+    let written = serde_json::to_string(&LegacyRegistration::from_units(core::slice::from_ref(&unit))).unwrap();
+    let blob: Value = serde_json::from_str(&written).unwrap();
+    let entry = &blob["output_units_and_decoder_properties"]["PositionalServo"][0];
+    let coder = &entry[1]["PositionalServoTargetSpeed"];
+    assert_eq!((&coder[2], &coder[3]), (&json!([]), &json!(0.05)));
+    let last = &entry[0]["device_grouping"][2];
+    assert_eq!(last["device_properties"]["joint_name"], json!({"type": "String", "value": "wrist_joint"}));
+    assert_eq!(last["physical_range"], json!({"value_at_0": -0.05, "value_at_1": 1.5, "unit": "rad"}));
+    assert_eq!(last["channel_index_override"], Value::Null);
+    let import = serde_json::from_str::<LegacyRegistration>(&written).unwrap().units();
+    let read = AgentUnit {
+        request: unit.request,
+        ..import.units[0].unit.clone()
+    };
+    assert_eq!(read, unit);
+}
+
+#[test]
+fn a_channel_is_the_one_whose_number_the_program_gave() {
+    let read_with = |numbers: &[Value]| {
+        let mut list = channels(numbers.len());
+        for (place, number) in numbers.iter().enumerate() {
+            list[place]["channel_index_override"] = number.clone();
+            list[place]["friendly_name"] = json!(place.to_string());
+        }
+        let unit = json!({"cortical_unit_index": 0, "frame_change_handling": "Absolute", "device_grouping": list});
+        read(&json!({"output_units_and_decoder_properties": {"Muscle": [[unit, {}]]}}))
+    };
+    let import = read_with(&[json!(2), json!(0), json!(1)]);
+    let numbers: Vec<_> = import.units[0]
+        .unit
+        .described_channels
+        .iter()
+        .map(|said| (said.channel, said.name.clone()))
+        .collect();
+    assert_eq!(numbers, [(2, text("0")), (0, text("1")), (1, text("2"))]);
+    let refused = |numbers: &[Value]| read_with(numbers).refused[0].reason.to_string();
+    for wrong in [json!(2), json!(-1), json!("first")] {
+        let text = refused(&[wrong, Value::Null]);
+        assert_eq!(text, "a channel number is not valid for this unit. Use a whole number from 0 to 1");
+    }
+    assert!(refused(&[json!(1)]).ends_with("It has only one channel, so use 0"));
+    assert!(refused(&[json!(1), Value::Null]).starts_with("two channels have the number 1. Give each channel its own number."));
+}
+
+#[test]
+fn what_cannot_be_used_is_left_out_and_the_rest_registers() {
+    let same = json!({"value_at_0": 1.0, "value_at_1": 1.0, "unit": "rad"});
+    let mut list = channels(3);
+    list[0]["physical_range"] = json!("wide");
+    list[1] = json!({"friendly_name": "Elbow", "device_properties": {"joint_name": "x".repeat(97), "actuator_name": "motor"}, "physical_range": same});
+    list[2]["friendly_name"] = json!("two\nlines");
+    let unit = json!({"cortical_unit_index": 4, "frame_change_handling": "Absolute", "friendly_name": "Arm", "device_grouping": list});
+    let import = read(&json!({"output_units_and_decoder_properties": {"Muscle": [[unit, {}]]}}));
+    assert_eq!(import.refused, []);
+    let read = &import.units[0].unit;
+    let elbow = AgentChannel {
+        channel: 1,
+        name: text("Elbow"),
+        actuator: text("motor"),
+        ..AgentChannel::default()
+    };
+    assert_eq!((read.name.as_deref(), &read.described_channels), (Some("Arm"), &vec![elbow]));
+    let mut left_out: Vec<_> = import.left_out.iter().map(|left_out| (left_out.group, left_out.channel)).collect();
+    left_out.sort_unstable();
+    assert_eq!(left_out, [(4, Some(0)), (4, Some(1)), (4, Some(1)), (4, Some(2))]);
 }
