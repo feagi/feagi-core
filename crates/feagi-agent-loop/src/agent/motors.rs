@@ -5,7 +5,7 @@ use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
 use feagi_io_units::coders::servo::DEFAULT_STEP;
-use feagi_io_units::{GridLayout, Joint, PercentageLayout, PointerState, ServoState, SpectrumColumn, Voxel};
+use feagi_io_units::{GridLayout, Joint, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
 use std::time::Instant;
 
 pub(super) struct MotorArea {
@@ -81,6 +81,7 @@ impl UnitState {
                 fired.fill(false);
                 changed.fill(false);
             }
+            Self::Sliders { start, state, .. } => *state = *start,
         }
     }
 
@@ -89,6 +90,13 @@ impl UnitState {
         if let Self::Spectra { columns, changed, .. } = self {
             columns.fill(SpectrumColumn::default());
             changed.fill(true);
+        }
+    }
+
+    /// Sliders keep their values, and forget which of them were commanded
+    pub(super) fn forget_commands(&mut self) {
+        if let Self::Sliders { state, .. } = self {
+            state.take();
         }
     }
 
@@ -249,6 +257,20 @@ impl UnitState {
                     *flag |= *now;
                 }
             }
+            Self::Sliders {
+                areas,
+                layout,
+                state,
+                scratch,
+                ..
+            } => {
+                read_voxels(areas);
+                for area in areas {
+                    layout
+                        .decode(area.voxels.iter(), scratch, state)
+                        .expect("the buffers were made for this layout");
+                }
+            }
         }
     }
 }
@@ -278,7 +300,7 @@ impl FeagiAgent {
             UnitState::Pointer { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Pointer {
                 channels: layout.channels().get(),
             }),
-            UnitState::Sensor { .. } => None,
+            UnitState::Sensor { .. } | UnitState::Sliders { .. } => None,
         }
     }
 
@@ -293,7 +315,8 @@ impl FeagiAgent {
             | UnitState::Poses { areas, .. }
             | UnitState::Spectra { areas, .. }
             | UnitState::Servo { areas, .. }
-            | UnitState::Pointer { areas, .. } => areas.len(),
+            | UnitState::Pointer { areas, .. }
+            | UnitState::Sliders { areas, .. } => areas.len(),
         })
     }
 
@@ -443,8 +466,32 @@ impl FeagiAgent {
             | UnitState::Spectra { changed, .. }
             | UnitState::Servo { changed, .. }
             | UnitState::Pointer { changed, .. } => Some(changed),
-            UnitState::Sensor { .. } => None,
+            UnitState::Sensor { .. } | UnitState::Sliders { .. } => None,
         }
+    }
+
+    /// The image sliders of a unit, with which of them got a command since the last take: apply only those. Only received
+    /// commands count: bursts that were missed or left out by a motor rate aren't replayed. None while the brain is lost,
+    /// and for another kind of unit
+    pub fn take_sliders(&mut self, unit: usize) -> Option<SlidersState> {
+        if !self.state.link.is_connected() {
+            return None;
+        }
+        match self.state.units.get_mut(unit)? {
+            UnitState::Sliders { state, .. } => Some(state.take()),
+            _ => None,
+        }
+    }
+
+    /// Where the sliders stand now and after every new registration, so that the brain's steps go on from there.
+    /// Commands not yet taken are discarded. False, and nothing changes, for another kind of unit
+    pub fn set_sliders_start(&mut self, unit: usize, mut at: SlidersState) -> bool {
+        let Some(UnitState::Sliders { start, state, .. }) = self.state.units.get_mut(unit) else {
+            return false;
+        };
+        at.take();
+        (*start, *state) = (at, at);
+        true
     }
 
     //endregion
@@ -526,7 +573,8 @@ impl AgentState {
                 UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Pictures { .. }
             | UnitState::Switches { .. }
             | UnitState::Poses { .. }
-                | UnitState::Spectra { .. } => {}
+                | UnitState::Spectra { .. }
+                | UnitState::Sliders { .. } => {}
             }
         }
     }
@@ -551,8 +599,161 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
             | UnitState::Pictures { .. }
             | UnitState::Switches { .. }
             | UnitState::Poses { .. }
-            | UnitState::Spectra { .. } => Vec::new(),
+            | UnitState::Spectra { .. }
+            | UnitState::Sliders { .. } => Vec::new(),
         });
     }
     (slots, starts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{AgentEvent, FeagiAgentError, LostReason};
+    use super::*;
+    use crate::connection::Registered;
+    use crate::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
+    use crate::keys::{brain_frame_keys, sensor_key};
+    use crate::registration::{AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea};
+    use crate::safe_stop::SafeStop;
+    use core::net::{Ipv4Addr, SocketAddr};
+    use core::time::Duration;
+    use feagi_interop::node::feagi_node_id::FeagiNodeID;
+    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, Unit};
+
+    const SIZE: [u32; 3] = [3, 1, 10];
+
+    fn request() -> CorticalUnitSpawnRequest {
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::ImageEnhancements))
+    }
+
+    fn agent_of(request: CorticalUnitSpawnRequest) -> Result<FeagiAgent, FeagiAgentError> {
+        let mut network = ZenohConfigurationBuilder::new();
+        // Never opened. Port 0 leaves the choice to the system
+        network.set_ws_server_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        FeagiAgent::new(
+            network.build().unwrap(),
+            None::<FeagiAgentIdentifier>,
+            &[request],
+            SafeStop::LeftToController,
+        )
+    }
+
+    fn register(agent: &mut FeagiAgent) {
+        let node = FeagiNodeID::new_random();
+        let registration = AcceptedRegistration {
+            skipped_kinds: 0,
+            session: core::num::NonZeroU32::MIN,
+            time_ms: 0,
+            areas: [RegisteredArea {
+                unit: 0,
+                area: 0,
+                size: SIZE,
+            }]
+            .into_iter()
+            .collect(),
+            stimulated_areas: Default::default(),
+            has_death_signal: false,
+            created: Default::default(),
+        };
+        let registered = Registered {
+            sensor_key: sensor_key(node, node),
+            brain_keys: brain_frame_keys(node, node),
+            registration,
+        };
+        agent.state.registered(registered, Instant::now());
+    }
+
+    /// `fired`: age and column, each at the highest value
+    fn frame(agent: &mut FeagiAgent, state: BrainState, burst: u32, fired: &[(u8, u32)]) -> Option<AgentEvent> {
+        let header = BrainHeader {
+            state,
+            session: 1,
+            burst,
+            sensor_note: SensorNote::Nothing,
+            refused: None,
+            microseconds_between_bursts: 10_000,
+            has_motor_values: true,
+            time_ms: 0,
+        };
+        let mut buffer = [0; 256];
+        let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
+        for (age, x) in fired {
+            writer.start_repeated_area(0, *age).expect("room");
+            writer.write_voxel(place_of([*x, 0, 0], SIZE).expect("in the area"), 1.0).expect("room");
+        }
+        let length = writer.finish().len();
+        let came = Instant::now();
+        agent.state.on_frame(&buffer[..length], came, came)
+    }
+
+    /// Difference, brightness and contrast: their values and which were commanded
+    fn take(agent: &mut FeagiAgent) -> ([f32; 3], [bool; 3]) {
+        let sliders = agent.take_sliders(0).expect("sliders");
+        (
+            [sliders.difference(), sliders.brightness(), sliders.contrast()],
+            [sliders.difference_fired(), sliders.brightness_fired(), sliders.contrast_fired()],
+        )
+    }
+
+    #[test]
+    fn commands_add_up_until_taken_and_are_given_once() {
+        let mut agent = agent_of(request()).unwrap();
+        assert_eq!(agent.take_sliders(0), None, "no brain yet");
+        register(&mut agent);
+        frame(&mut agent, BrainState::Running, 100, &[]);
+        // Two bursts in one frame, then a second frame before the take
+        frame(&mut agent, BrainState::Running, 103, &[(0, 0), (2, 1)]);
+        frame(&mut agent, BrainState::Running, 104, &[(0, 2)]);
+        assert_eq!(take(&mut agent), ([1.0; 3], [true; 3]));
+        // A double frame, and a silent burst
+        assert!(frame(&mut agent, BrainState::Running, 104, &[(0, 2)]).is_none());
+        assert_eq!(take(&mut agent), ([1.0; 3], [false; 3]));
+        frame(&mut agent, BrainState::Running, 105, &[]);
+        assert_eq!(take(&mut agent), ([1.0; 3], [false; 3]));
+        assert_eq!(agent.motor_values(0, 0), None);
+        assert_eq!(agent.changed_channels(0), None);
+    }
+
+    #[test]
+    fn values_hold_through_a_pause_and_a_loss_drops_the_commands() {
+        let mut agent = agent_of(request()).unwrap();
+        register(&mut agent);
+        frame(&mut agent, BrainState::Running, 100, &[(0, 0)]);
+        assert!(matches!(frame(&mut agent, BrainState::Paused, 100, &[]), Some(AgentEvent::Paused)));
+        assert_eq!(take(&mut agent), ([1.0, 0.5, 0.5], [true, false, false]));
+        // What fired before the pause ended isn't taken
+        frame(&mut agent, BrainState::Running, 110, &[(3, 1)]);
+        assert_eq!(take(&mut agent), ([1.0, 0.5, 0.5], [false; 3]));
+
+        frame(&mut agent, BrainState::Running, 111, &[(0, 1)]);
+        let lost = agent.state.on_time(Instant::now() + Duration::from_secs(1)).expect("silent");
+        assert!(matches!(lost, AgentEvent::Lost(LostReason::Silence)));
+        agent.keep(lost);
+        assert_eq!(agent.take_sliders(0), None);
+        // The same registration goes on
+        frame(&mut agent, BrainState::Running, 112, &[]);
+        assert_eq!(take(&mut agent), ([1.0, 1.0, 0.5], [false; 3]));
+    }
+
+    #[test]
+    fn a_new_registration_starts_at_the_given_values() {
+        let mut agent = agent_of(request()).unwrap();
+        let start = SlidersState::try_new(0.1, 0.2, 0.3, 0.4).unwrap();
+        assert!(agent.set_sliders_start(0, start));
+        assert!(!agent.set_sliders_start(1, start));
+        for _ in 0..2 {
+            register(&mut agent);
+            assert_eq!(agent.take_sliders(0), Some(start));
+            frame(&mut agent, BrainState::Running, 100, &[(0, 1)]);
+            assert_eq!(take(&mut agent), ([0.1, 1.0, 0.4], [false, true, false]));
+            frame(&mut agent, BrainState::Running, 101, &[(0, 2)]);
+        }
+    }
+
+    #[test]
+    fn a_second_channel_is_refused() {
+        let two = request().with_channels(2.try_into().unwrap());
+        assert_eq!(agent_of(two).err(), Some(FeagiAgentError::NotSupportedYet { unit: 0 }));
+    }
 }

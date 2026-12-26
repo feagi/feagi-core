@@ -24,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -261,6 +261,14 @@ enum UnitState {
         changed: Vec<bool>,
         scratch: Vec<Column>,
     },
+    Sliders {
+        areas: Vec<MotorArea>,
+        layout: SlidersLayout,
+        /// Where they stand at each new registration
+        start: SlidersState,
+        state: SlidersState,
+        scratch: Vec<Column>,
+    },
 }
 
 impl UnitState {
@@ -421,6 +429,14 @@ impl UnitState {
                 changed: vec![false; channels],
                 scratch,
             }),
+            // An area of sliders has no columns for a second channel
+            (Unit::Motor(_), UnitCoder::Sliders(layout)) if channels == 1 => Ok(Self::Sliders {
+                areas: motor_areas(),
+                layout,
+                start: SlidersState::new(),
+                state: SlidersState::new(),
+                scratch,
+            }),
             _ => Err(not_supported),
         }
     }
@@ -428,7 +444,7 @@ impl UnitState {
     /// If it can move something, so that it needs the permission. On/off outputs, poses, servos and pointers always do
     fn is_movable(&self) -> bool {
         match self {
-            Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } => false,
+            Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } | Self::Sliders { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
             Self::Switches { .. } | Self::Poses { .. } | Self::Servo { .. } | Self::Pointer { .. } => true,
         }
@@ -445,9 +461,8 @@ impl UnitState {
             | Self::Poses { areas, .. }
             | Self::Spectra { areas, .. }
             | Self::Servo { areas, .. }
-            | Self::Pointer { areas, .. } => {
-                areas.get_mut(area).map(|area| &mut area.number)
-            }
+            | Self::Pointer { areas, .. }
+            | Self::Sliders { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
         };
         if let Some(slot) = slot {
             *slot = Some(number);
@@ -709,6 +724,10 @@ impl FeagiAgent {
 
     /// Adds an event to what waits to be given. A death is never lost on the way
     fn keep(&mut self, event: AgentEvent) {
+        // What a lost brain commanded is stale, also when the same registration goes on after a silence
+        if matches!(event, AgentEvent::Lost(_)) {
+            self.state.units.iter_mut().for_each(UnitState::forget_commands);
+        }
         let is_death = |event: &AgentEvent| matches!(event, AgentEvent::Burst(report) if report.is_dead);
         let has_death = self.pending.as_ref().is_some_and(is_death) || is_death(&event);
         let mut kept = merge(self.pending.take(), event);

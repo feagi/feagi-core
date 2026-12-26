@@ -142,8 +142,8 @@ pub mod interop {
 #[cfg(feature = "feagi-io-units")]
 pub mod io_units {
     pub use feagi_io_units::{
-        AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement,
-        RequestError, SensorUnit, SinkFull, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
+        AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError,
+        SensorUnit, SinkFull, SlidersState, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
     };
 }
 
