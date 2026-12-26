@@ -32,6 +32,8 @@ pub struct LegacyUnitAreas {
     pub request: CorticalUnitSpawnRequest,
     /// For the names of its areas
     pub name: Option<GivenName>,
+    /// Of each area: which sides the JSON doesn't say, so that they are only a default
+    pub default_sides: Vec<[bool; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,19 +177,26 @@ fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<
         }
     }
     let areas = unit.definition().areas.len();
+    let mut default_sides = Vec::new();
     for area in 0..areas {
-        let size = match unit {
+        let (size, are_default) = match unit {
             Unit::Sensor(sensor) => sensor_size(sensor, area, coder),
             Unit::Motor(motor) => motor_size(motor, area, frames, coder),
         };
         request = request.with_channel_size(area as u8, size)?;
+        default_sides.push(are_default);
     }
     request.check()?;
     let (name, fault) = match given_name(unit, definition) {
         Ok(name) => (name, None),
         Err(fault) => (None, Some(fault)),
     };
-    Ok((LegacyUnitAreas { request, name }, fault))
+    let unit = LegacyUnitAreas {
+        request,
+        name,
+        default_sides,
+    };
+    Ok((unit, fault))
 }
 
 /// A pointer that gives a position or an attitude is one device, however many axes the channels name
@@ -221,6 +230,11 @@ fn within_limits(unit: Unit, area: usize, size: [u32; 3]) -> [u32; 3] {
     core::array::from_fn(|axis| size[axis].clamp(limits.size_smallest[axis].max(1), limits.size_largest[axis].max(1)))
 }
 
+/// A size, and which of its sides the settings don't say
+type ReadSize = ([u32; 3], [bool; 3]);
+
+const ONLY_DEPTH_SAID: [bool; 3] = [true, true, false];
+
 fn non_zero(size: [u32; 3]) -> Option<[u32; 3]> {
     Some(size).filter(|size| !size.contains(&0))
 }
@@ -244,33 +258,33 @@ fn depth_at(items: &[Item], place: usize) -> Option<u32> {
 }
 
 /// None if the settings give no size for MIDI, or only for the other direction
-fn midi_size(unit: Unit, area: usize, coder: Option<&Coder>) -> Option<[u32; 3]> {
+fn midi_size(unit: Unit, area: usize, coder: Option<&Coder>) -> Option<ReadSize> {
     let items = match (unit, tagged(coder)?) {
         (Unit::Sensor(_), TaggedCoder::MidiInput(items)) | (Unit::Motor(_), TaggedCoder::MidiOutput(items)) => items,
         _ => return None,
     };
     let Some(Item::Midi(midi)) = items.first() else { return None };
     non_zero([midi.note_columns, 1, midi.expression_depth])?;
-    let size = if area == 0 {
-        [midi.note_columns, 1, 1]
+    let (size, are_default) = if area == 0 {
+        ([midi.note_columns, 1, 1], [false, true, true])
     } else {
-        [template(unit, area)[0], 1, midi.expression_depth]
+        ([template(unit, area)[0], 1, midi.expression_depth], ONLY_DEPTH_SAID)
     };
-    Some(within_limits(unit, area, size))
+    Some((within_limits(unit, area, size), are_default))
 }
 
-fn sensor_size(sensor: SensorUnit, area: usize, coder: Option<&Coder>) -> [u32; 3] {
+fn sensor_size(sensor: SensorUnit, area: usize, coder: Option<&Coder>) -> ReadSize {
     let unit = Unit::Sensor(sensor);
     let template = template(unit, area);
     if sensor == SensorUnit::MidiInput {
-        return midi_size(unit, area, coder).unwrap_or(template);
+        return midi_size(unit, area, coder).unwrap_or((template, [true; 3]));
     }
-    let mut size = encoder_size(area, coder, template).unwrap_or(template);
+    let (mut size, are_default) = encoder_size(area, coder, template).unwrap_or((template, [true; 3]));
     // A servo is read in one column, however many the encoder writes
     if sensor == SensorUnit::ServoEncoder {
         size[0] = template[0];
     }
-    size
+    (size, are_default)
 }
 
 fn picture_size(coder: Option<&Coder>) -> Option<[u32; 3]> {
@@ -281,15 +295,17 @@ fn picture_size(coder: Option<&Coder>) -> Option<[u32; 3]> {
     non_zero([resolution.width, resolution.height, block.color_channel_layout.count()?])
 }
 
-fn encoder_size(area: usize, coder: Option<&Coder>, template: [u32; 3]) -> Option<[u32; 3]> {
+fn encoder_size(area: usize, coder: Option<&Coder>, template: [u32; 3]) -> Option<ReadSize> {
+    let said = |size| Some((size, [false; 3]));
     let segments = match coder? {
-        Coder::Picture(_) | Coder::Tagged(TaggedCoder::CartesianPlane(_)) => return picture_size(coder),
+        Coder::Picture(_) | Coder::Tagged(TaggedCoder::CartesianPlane(_)) => return said(picture_size(coder)?),
         Coder::Segments(block) | Coder::Tagged(TaggedCoder::SegmentedImageFrame(block)) => block,
-        Coder::Tagged(TaggedCoder::AudioSpectrum(block)) => return non_zero([block.bin_count, block.phase_steps, 1]),
-        Coder::Tagged(TaggedCoder::MiscData(block)) => return non_zero([block.width, block.height, block.depth]),
+        Coder::Tagged(TaggedCoder::AudioSpectrum(block)) => return said(non_zero([block.bin_count, block.phase_steps, 1])?),
+        Coder::Tagged(TaggedCoder::MiscData(block)) => return said(non_zero([block.width, block.height, block.depth])?),
         Coder::Tagged(TaggedCoder::Percentage(items)) => {
             let depth = first_depth(items)?;
-            return Some([signed_width(items).unwrap_or(template[0]), template[1], depth]);
+            let width = signed_width(items);
+            return Some(([width.unwrap_or(template[0]), template[1], depth], [width.is_none(), true, false]));
         }
         _ => return None,
     };
@@ -299,7 +315,7 @@ fn encoder_size(area: usize, coder: Option<&Coder>, template: [u32; 3]) -> Optio
     } else {
         &segments.peripheral_color_channels
     };
-    non_zero([resolution.width, resolution.height, colors.count()?])
+    said(non_zero([resolution.width, resolution.height, colors.count()?])?)
 }
 
 /// A signed value has a column up and one down per part, except a single value placed linearly
@@ -326,12 +342,12 @@ fn pointer_width(coder: Option<&Coder>) -> Option<u32> {
 
 /// Only the decoder settings that fit the kind of motor count. As in the old core, that of rotary motors doesn't:
 /// programs send 10 for areas that are 9 deep
-fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Coder>) -> [u32; 3] {
+fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Coder>) -> ReadSize {
     let unit = Unit::Motor(motor);
     let template = template(unit, area);
     let [width, height, _] = template;
-    let with_depth = |depth: Option<u32>| depth.map(|depth| within_limits(unit, area, [width, height, depth]));
-    let dimensions = |size: [u32; 3]| non_zero(size).map(|size| within_limits(unit, area, size));
+    let with_depth = |depth: Option<u32>| depth.map(|depth| (within_limits(unit, area, [width, height, depth]), ONLY_DEPTH_SAID));
+    let dimensions = |size: [u32; 3]| non_zero(size).map(|size| (within_limits(unit, area, size), [false; 3]));
     let size = match (motor, tagged(coder)) {
         (MotorUnit::MidiOutput, _) => midi_size(unit, area, coder),
         (MotorUnit::AudioOutput, Some(TaggedCoder::AudioSpectrum(block))) => dimensions([block.bin_count, block.phase_steps, 1]),
@@ -343,9 +359,10 @@ fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Code
         | (MotorUnit::PoseEstimation, Some(TaggedCoder::PoseEstimation(block))) => dimensions([block.width, block.height, block.depth]),
         (MotorUnit::SpatialPointer | MotorUnit::AngularPointer, Some(TaggedCoder::SpatialPointer(block) | TaggedCoder::AngularPointer(block))) => {
             (block.depth > 0).then(|| {
-                let asked = pointer_width(coder).unwrap_or(width);
+                let asked = pointer_width(coder);
                 let smallest_height = unit.definition().areas[area].size_smallest[1];
-                within_limits(unit, area, [asked, smallest_height, block.depth])
+                let size = [asked.unwrap_or(width), smallest_height, block.depth];
+                (within_limits(unit, area, size), [asked.is_none(), true, false])
             })
         }
         (MotorUnit::PositionalServo, Some(TaggedCoder::PositionalServo(block) | TaggedCoder::PositionalServoTargetSpeed(block))) => {
@@ -356,7 +373,7 @@ fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Code
         }
         _ => None,
     };
-    let mut size = size.unwrap_or(template);
+    let (mut size, mut are_default) = size.unwrap_or((template, [true; 3]));
     if motor == MotorUnit::ImageEnhancements {
         size[0] = match frames {
             Frames::Absolute => 3,
@@ -365,10 +382,11 @@ fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Code
         if let Some(TaggedCoder::ImageFilteringSettings(items)) = tagged(coder) {
             if let Some(depth) = first_depth(items) {
                 size[2] = within_limits(unit, area, [size[0], size[1], depth])[2];
+                are_default[2] = false;
             }
         }
     }
-    size
+    (size, are_default)
 }
 
 fn text(field: &Field<String>) -> Option<&str> {

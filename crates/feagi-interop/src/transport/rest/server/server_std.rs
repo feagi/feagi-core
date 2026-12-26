@@ -72,10 +72,11 @@ pub struct StdRestServerBuilder<Group, Forms = AsMessages> {
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "open_api_endpoint")]
     pub open_api_json: Option<&'static str>,
-    _group: PhantomData<fn() -> (Group, Forms)>,
+    forms: Forms,
+    _group: PhantomData<fn() -> Group>,
 }
 
-impl<Group, Forms> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group, Forms> {
+impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> for StdRestServerBuilder<Group> {
     fn new(socket_address: core::net::SocketAddr) -> Self {
         StdRestServerBuilder {
             socket_address,
@@ -84,12 +85,29 @@ impl<Group, Forms> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBack
             max_body_len: None,
             #[cfg(feature = "open_api_endpoint")]
             open_api_json: None,
+            forms: AsMessages,
             _group: PhantomData,
         }
     }
 }
 
-impl<Group, Forms: 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Forms>
+impl<Group> StdRestServerBuilder<Group> {
+    /// Reads requests and writes replies as `forms` does
+    pub fn with_forms<Forms>(self, forms: Forms) -> StdRestServerBuilder<Group, Forms> {
+        StdRestServerBuilder {
+            socket_address: self.socket_address,
+            accept_poll_interval: self.accept_poll_interval,
+            web_page_access: self.web_page_access,
+            max_body_len: self.max_body_len,
+            #[cfg(feature = "open_api_endpoint")]
+            open_api_json: self.open_api_json,
+            forms,
+            _group: PhantomData,
+        }
+    }
+}
+
+impl<Group, Forms: Send + 'static> FeagiWorkerBuilder<FeagiStdThreadSpawner> for StdRestServerBuilder<Group, Forms>
 where
     Group: FeagiRequestCategoryGroup<FeagiRequestResponseChannelsAllocBackend>,
     GroupRestRoutes<Group, FeagiRequestResponseChannelsAllocBackend>: RestCategoryRoutes<Forms> + Send + 'static,
@@ -119,10 +137,12 @@ where
         let accept_poll_interval = self.accept_poll_interval;
         let web_page_access = self.web_page_access;
         let max_body_len = self.max_body_len;
+        let forms = self.forms;
         #[cfg(feature = "open_api_endpoint")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
-            let router = build_router_with_routes::<Forms, _>(
+            let router = build_router_with_routes(
+                forms,
                 routes,
                 max_body_len,
                 #[cfg(feature = "open_api_endpoint")]
