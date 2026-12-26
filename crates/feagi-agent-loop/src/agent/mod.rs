@@ -63,7 +63,7 @@ pub enum FeagiAgentError {
     NotSupportedYet { unit: u8 },
     #[error("The agent has no such sensor")]
     NoSuchSensor,
-    #[error("This sensor takes another kind of value. Use `set_sensor` for numbers, `set_sensor_picture` for pictures and `set_sensor_spectrum` for sound")]
+    #[error("This sensor takes another kind of value. Use `set_sensor` for numbers, `set_sensor_picture` for pictures, `set_sensor_spectrum` for sound and `set_sensor_token` for text")]
     OtherKindOfSensor,
     #[error("The value can't be sent: {0}")]
     Value(CoderError),
@@ -283,6 +283,7 @@ impl UnitState {
                             AreaCoder::Grid(layout) => SensorLayout::Grid(*layout),
                             AreaCoder::Picture(layout) => SensorLayout::Picture(*layout),
                             AreaCoder::Spectrum(layout) => SensorLayout::Spectrum(*layout),
+                            AreaCoder::Text(layout) => SensorLayout::Text(*layout),
                             _ => return Err(not_supported),
                         };
                         Ok(SensorArea {
@@ -924,6 +925,20 @@ mod tests {
     fn sent_voxels(agent: &FeagiAgent) -> Vec<([u32; 3], f32)> {
         let UnitState::Sensor { areas, .. } = &agent.state.units[0] else { panic!("a sensor") };
         areas[0].channels[0].iter().map(|voxel| (voxel.xyz(), voxel.strength_value())).collect()
+    }
+
+    #[test]
+    fn a_text_sensor_takes_a_token_that_fits() {
+        let text = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::TextInput))
+            .with_channel_size(0, [1, 1, 4])
+            .expect("an area");
+        let mut agent = sensor_agent(text);
+        assert_eq!(agent.sensor_shape(0, 0), Some(ValueShape::Token { channels: 1, depth: 4 }));
+        agent.set_sensor_token(0, 0, 0, 4).unwrap();
+        assert_eq!(sent_voxels(&agent), [([0, 0, 1], 1.0), ([0, 0, 3], 1.0)]);
+        assert!(matches!(agent.set_sensor_token(0, 0, 0, 15), Err(FeagiAgentError::Value(_))));
+        assert_eq!(sent_voxels(&agent).len(), 2);
+        assert_eq!(agent.set_sensor(0, 0, 0, &[0.5]), Err(FeagiAgentError::OtherKindOfSensor));
     }
 
     /// The pointer form with one column names a speed. It must not be read as a place

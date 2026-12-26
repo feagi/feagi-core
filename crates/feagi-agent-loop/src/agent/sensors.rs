@@ -6,7 +6,7 @@ use crate::frames::{max_data_age_ms, place_of, FrameError, FrameWriter, SensorHe
 use core::future::Future;
 use core::ops::ControlFlow;
 use core::time::Duration;
-use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, ValueCount, Voxel};
+use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, TextLayout, ValueCount, Voxel};
 use std::time::Instant;
 
 /// The values of one area
@@ -42,6 +42,11 @@ pub enum ValueShape {
         width: u32,
         height: u32,
         joints: u32,
+    },
+    /// A token per channel: the number that stands for a piece of text, with up to `depth` bits
+    Token {
+        channels: u16,
+        depth: u32,
     },
     /// A picture per channel, given as bytes: rows from the top, then columns, then colours
     Picture {
@@ -99,6 +104,7 @@ pub(super) enum SensorLayout {
     Grid(GridLayout),
     Picture(PictureLayout),
     Spectrum(SpectrumLayout),
+    Text(TextLayout),
 }
 
 /// Takes what a coder writes into a buffer, which has no end
@@ -158,6 +164,10 @@ impl FeagiAgent {
                 SensorLayout::Grid(layout) => ValueShape::of_grid(layout),
                 SensorLayout::Picture(layout) => ValueShape::of_picture(layout),
                 SensorLayout::Spectrum(layout) => ValueShape::of_spectrum(layout),
+                SensorLayout::Text(layout) => ValueShape::Token {
+                    channels: layout.channels().get(),
+                    depth: layout.depth(),
+                },
             }),
             _ => None,
         }
@@ -169,7 +179,7 @@ impl FeagiAgent {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Percentage(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
             SensorLayout::Grid(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
-            SensorLayout::Picture(_) | SensorLayout::Spectrum(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Picture(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 
@@ -178,7 +188,7 @@ impl FeagiAgent {
     pub fn set_sensor_picture(&mut self, unit: usize, area: usize, channel: u16, picture: &[u8]) -> Result<(), FeagiAgentError> {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Picture(layout) => area.keep(channel, date, |voxels| layout.encode(channel, picture, push(voxels))),
-            SensorLayout::Percentage(_) | SensorLayout::Grid(_) | SensorLayout::Spectrum(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Percentage(_) | SensorLayout::Grid(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 
@@ -189,6 +199,14 @@ impl FeagiAgent {
                 Err(FeagiAgentError::Value(CoderError::TargetOutOfRange))
             }
             SensorLayout::Spectrum(layout) => area.keep(channel, date, |voxels| layout.encode(channel, spectrum, push(voxels))),
+            _ => Err(FeagiAgentError::OtherKindOfSensor),
+        })
+    }
+
+    /// Like [`Self::set_sensor`], for a sensor of text. The program turns its text into tokens
+    pub fn set_sensor_token(&mut self, unit: usize, area: usize, channel: u16, token: u32) -> Result<(), FeagiAgentError> {
+        self.set_area(unit, area, |area, date| match area.layout {
+            SensorLayout::Text(layout) => area.keep(channel, date, |voxels| layout.encode(channel, token, push(voxels))),
             _ => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
