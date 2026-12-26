@@ -1,6 +1,7 @@
 //! What the computer's agent holds around [`crate::agent_loop::AgentLoop`]: the values of its units, the sensor frames
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
+use feagi_io_units::GivenName;
 use super::{AgentEvent, BurstReport, SensorName, TooOldData, UnitState};
 use crate::frames::AreaSet;
 use crate::agent_loop::{AgentLoop, LoopEvent};
@@ -64,15 +65,28 @@ impl AgentState {
         (of == sequence && sequence != 0).then_some(unit)
     }
 
+    /// The names of a new registration. Frames of an earlier one with other names can't be named any more
+    pub(super) fn set_names(&mut self, names: Vec<Option<GivenName>>) {
+        for (unit, new) in self.units.iter_mut().zip(names) {
+            if let UnitState::Sensor { name, .. } = unit {
+                if *name != new {
+                    *name = new;
+                    self.oldest_of_frame = [(0, 0); FRAMES_REMEMBERED];
+                }
+            }
+        }
+    }
+
     /// The one place that turns a program's number for a sensor into words for a person
     pub(super) fn sensor_name(&self, unit: u8) -> Option<SensorName> {
         let kind_of = |unit: &UnitState| match unit {
             UnitState::Sensor { kind, .. } => Some(*kind),
             _ => None,
         };
-        let kind = kind_of(self.units.get(usize::from(unit))?)?;
+        let UnitState::Sensor { kind, name, .. } = self.units.get(usize::from(unit))? else { return None };
+        let kind = *kind;
         let of_this_kind = self.units.iter().filter(|unit| kind_of(unit) == Some(kind)).count();
-        Some(SensorName { kind, is_one_of_several: of_this_kind > 1 })
+        Some(SensorName { kind, name: name.clone(), is_one_of_several: of_this_kind > 1 })
     }
 
     /// What can be said about a frame refused for its age

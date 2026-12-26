@@ -616,7 +616,7 @@ fn a_value_is_confirmed_without_blocking() {
             agent.set_sensor(PROXIMITY, 0, 0, &[0.5]).expect("a value");
             let report = agent.send_confirmed_async(LIMIT, tokio::time::sleep).await;
             assert!(
-                report.is_ok_and(|report| report.newest_sensor_frame.is_some()),
+                report.as_ref().is_ok_and(|report| report.newest_sensor_frame.is_some()),
                 "round {round}: {report:?}"
             );
         }
