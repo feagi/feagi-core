@@ -116,6 +116,16 @@ impl<FIQ: FeagiIndexQuantization> AreaLink<FIQ> {
     }
 }
 
+/// The Death area of an agent: it can fire once, so a burst whose areas aren't sent must not lose it
+struct Death<FIQ: FeagiIndexQuantization> {
+    session: NonZeroU32,
+    area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    /// In the agent's frames
+    number: u16,
+    /// It fired in a burst whose areas weren't sent
+    is_due: bool,
+}
+
 /// Spreads the brain frames of an agent that wants fewer than one per burst
 struct MotorGate {
     session: NonZeroU32,
@@ -251,6 +261,7 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     waiting_registrations: Vec<WaitingRegistration>,
     /// Of the agents with a motor rate
     motor_gates: Vec<MotorGate>,
+    deaths: Vec<Death<FIQ>>,
     /// The sessions of registrations that ended, or never began, whose areas the genome manager still has to release
     ended_sessions: Vec<NonZeroU32>,
 
@@ -273,6 +284,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     started: Instant,
     /// The bursts from now on whose motor values are not passed on, as they may come of old input
     stale_bursts: u8,
+    /// When the last burst was said, by the worker's clock
+    last_burst_ms: Option<u32>,
     /// What the burst loop last said, for the frames in between
     last_burst: u32,
     last_state: BrainState,
@@ -317,6 +330,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         stored_agents: AgentStore::default(),
         waiting_registrations: Vec::new(),
         motor_gates: Vec::new(),
+        deaths: Vec::new(),
         ended_sessions: Vec::new(),
         waiting_input: WaitingInput::default(),
         waiting_frames: Vec::new(),
@@ -329,6 +343,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         time_between_bursts: Duration::ZERO,
         started: Instant::now(),
         stale_bursts: 0,
+        last_burst_ms: None,
         last_burst: 0,
         last_state: BrainState::Running,
         is_held: false,
@@ -480,6 +495,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         self.outputs_changed = true;
         let ended = &self.ended_sessions;
         self.motor_gates.retain(|gate| !ended.contains(&gate.session));
+        self.deaths.retain(|death| !ended.contains(&death.session));
         // The area may be gone when this would be passed on
         let agents = self.agents.agents();
         self.waiting_input.keep_sensors(|sensor| {
@@ -743,7 +759,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             })
             .chain(stimulated_links)
             .chain(death_link)
-            .collect();
+            .collect::<Vec<_>>();
+        // The last one, if there is a Death area
+        let death = links.iter().enumerate().next_back().filter(|_| has_death_signal);
+        let death = death.map(|(number, area)| (number as u16, area.link.engine_index));
         let kept = StoredAgent {
             key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
@@ -769,6 +788,9 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 rate_hz: rate.into(),
                 credit: 1.0,
             });
+        }
+        if let Some((number, area)) = death {
+            self.deaths.push(Death { session, area, number, is_due: false });
         }
         let mut created = heapless::Vec::new();
         for (place, id) in made_places {
@@ -927,6 +949,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let mut busy = false;
         while let Ok(output) = self.neuron_io.output.try_recv_ref() {
             busy = true;
+            // The longer one, so that a change to a faster rate is no standstill
+            let longest_period = self.time_between_bursts.max(output.time_between_bursts);
             self.time_between_bursts = output.time_between_bursts;
             let now_ms = CLOCK_START_MS.wrapping_add(self.started.elapsed().as_millis() as u32);
             let period_ms = u32::try_from(output.time_between_bursts.as_millis()).unwrap_or(u32::MAX);
@@ -967,16 +991,33 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             };
             self.last_burst = output.burst;
             self.last_state = state;
+            // What was on its way through the brain when it stood still comes out after it, as old as the standstill. A
+            // pause that the burst loop says is none: what a person does in it has to be seen in the bursts after it
+            if state == BrainState::Running {
+                let limit = max_data_age_ms(longest_period.as_micros().try_into().unwrap_or(u32::MAX));
+                if self.last_burst_ms.replace(now_ms).is_some_and(|last| now_ms.wrapping_sub(last) > limit) {
+                    self.stale_bursts = 2;
+                }
+            } else {
+                self.last_burst_ms = None;
+            }
             let has_motor_values = self.stale_bursts == 0 && state != BrainState::Busy;
             self.stale_bursts = self.stale_bursts.saturating_sub(1);
             for agent in self.agents.agents_mut() {
                 if state == BrainState::Busy {
                     agent.paused_by_itself();
                 }
+                let mut death = self.deaths.iter_mut().find(|death| death.session == agent.session());
+                let died = death.as_ref().is_some_and(|death| {
+                    output.areas.iter().any(|fired| fired.area == death.area && usize::try_from(fired.number_fired).is_ok_and(|number| number > 0))
+                });
                 // Only bursts are skipped. That the brain paused is always said
                 if state == BrainState::Running {
                     let gate = self.motor_gates.iter_mut().find(|gate| gate.session == agent.session());
                     if gate.is_some_and(|gate| !gate.is_due(output.time_between_bursts)) {
+                        if let Some(death) = &mut death {
+                            death.is_due |= died;
+                        }
                         // The agent still hears that a burst ran
                         send_short_frame(&self.sender, self.node_id, agent, state, output.burst, output.time_between_bursts, now_ms);
                         agent.burst_ran();
@@ -993,8 +1034,15 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     has_motor_values,
                     time_ms: now_ms,
                 };
+                let has_areas = has_motor_values && state == BrainState::Running;
+                // A Death of this burst is among the areas
+                let due = death.and_then(|death| {
+                    let was_due = death.is_due;
+                    death.is_due = !has_areas && (was_due || died);
+                    (has_areas && was_due && !died).then_some(death.number)
+                });
                 let areas = if has_motor_values { agent.areas() } else { &[] };
-                let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output);
+                let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output, due);
                 // Only fails once the network worker stopped
                 let _ = self.sender.send(&motor_key(self.node_id, agent.node_id()), frame.to_vec());
                 if state == BrainState::Running {
@@ -1136,6 +1184,8 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
     header: BrainHeader,
     areas: &[AgentArea<AreaLink<FIQ>>],
     output: &BurstOutput<FIQ>,
+    // The Death area, if it fired in an earlier burst whose areas weren't sent
+    died_before: Option<u16>,
 ) -> &'a [u8] {
     let number_voxels = |area: &AgentArea<AreaLink<FIQ>>| {
         output
@@ -1146,6 +1196,7 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
             .sum::<usize>()
     };
     let max_bytes = BRAIN_HEADER_BYTES
+        + died_before.map_or(0, |_| AREA_HEADER_BYTES)
         + areas
             .iter()
             .map(|area| AREA_HEADER_BYTES + number_voxels(area) * VOXEL_BYTES)
@@ -1184,6 +1235,10 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
                 }
             }
         }
+    }
+    if let Some(number) = died_before {
+        // That it is there says that it fired
+        writer.start_area(number).expect(FITS);
     }
     writer.finish()
 }
