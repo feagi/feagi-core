@@ -60,7 +60,7 @@ fn receive(registry: &mut AgentRegistry<()>, bytes: &[u8]) -> Result<u32, FrameE
 fn the_bytes_of_a_frame_are_as_documented() {
     #[rustfmt::skip]
     assert_eq!(sensor_frame(SESSION, 0x0807_0605, &[(0x0102, &[(0x0D0C_0B0A, 1.0)])]), [
-        0xA1, 2, 1, 0,  1, 2, 3, 4,  5, 6, 7, 8,
+        0xA1, 3, 1, 0,  1, 2, 3, 4,  5, 6, 7, 8,
         2, 1, 0, 0,  1, 0, 0, 0,
         0x0A, 0x0B, 0x0C, 0x0D,  0, 0, 0x80, 0x3F,
     ]);
@@ -77,7 +77,7 @@ fn the_bytes_of_a_frame_are_as_documented() {
     let frame = FrameWriter::new_brain(&mut buffer, header).unwrap().finish();
     #[rustfmt::skip]
     assert_eq!(frame, [
-        0xB1, 2, 1, 8,  1, 0, 0, 0,  2, 0, 0, 0,  3, 0, 0, 0,  4, 0, 0, 0,  5, 0, 0, 0,  0, 0, 0, 0,
+        0xB1, 3, 1, 8,  1, 0, 0, 0,  2, 0, 0, 0,  3, 0, 0, 0,  4, 0, 0, 0,  5, 0, 0, 0,  0, 0, 0, 0,
     ]);
     let (read, areas) = read_brain_frame(frame).unwrap();
     assert_eq!(read, header);
@@ -130,7 +130,7 @@ fn every_wrong_frame_is_refused_for_the_right_reason() {
         (longer, FrameError::TooLong),
         (vec![0; 10_000], FrameError::TooLong),
         (change(0, 0xB1), FrameError::WrongKind),
-        (change(1, 3), FrameError::WrongVersion),
+        (change(1, FRAME_VERSION + 1), FrameError::WrongVersion),
         (sensor_frame(SESSION + 1, 1, &[(0, one)]), FrameError::WrongSession),
         (sensor_frame(SESSION, 0, &[(0, one)]), FrameError::OldSequence),
         (sensor_frame(SESSION, 1, &[(3, one)]), FrameError::UnknownArea),
@@ -328,6 +328,7 @@ fn the_largest_registration_fits_and_is_read_back() {
         areas: heapless::Vec::from_slice(&[area; MAX_AREAS_OF_AGENT]).unwrap(),
         stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),
         has_death_signal: true,
+        created: Default::default(),
     };
     let first = MAX_AREAS_OF_AGENT as u16;
     assert_eq!(accepted.number_of_stimulated_area(0), Some(first));

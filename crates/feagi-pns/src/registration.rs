@@ -4,7 +4,7 @@ use crate::frames::{areas_bytes, FRAME_VERSION};
 use core::num::NonZeroU32;
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
 pub use feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
-use feagi_io_units::{CorticalUnitSpawnRequest, RequestError, MAX_AREAS};
+use feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_UNITS_OF_AGENT: usize = 32;
@@ -154,6 +154,8 @@ pub struct AcceptedRegistration {
     pub stimulated_areas: heapless::Vec<[u32; 3], MAX_STIMULATED_AREAS_OF_AGENT>,
     /// If brain frames say when the Death area fires. So for an agent with a motor, if the brain has that area
     pub has_death_signal: bool,
+    /// The areas the brain made for this registration: the place of each in `areas`, and its ID
+    pub created: heapless::Vec<(u8, CorticalIdBytes), MAX_AREAS_OF_AGENT>,
 }
 
 impl AcceptedRegistration {
@@ -257,4 +259,7 @@ pub enum RegistrationRefusal {
     StimulatedAreaMissing { place: u8 },
     #[error("Stimulated area {place} is of a kind that can't be stimulated")]
     StimulatedAreaNotSupported { place: u8 },
+    /// Nothing was made
+    #[error("The brain has no area {area} of unit {unit} and could not make it: {reason}")]
+    CreationRefused { unit: u8, area: u8, reason: CreationFailure },
 }

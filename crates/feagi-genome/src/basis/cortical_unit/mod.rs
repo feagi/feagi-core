@@ -9,7 +9,7 @@ use feagi_io_units::AllowedFrames;
 use serde::{Deserialize, Serialize};
 
 pub use feagi_io_units::{
-    AreaCoding, AreaName, CheckedUnit, CorticalUnitSpawnRequest, Frames, MotorUnit, NewArea, Placement, RequestError, SensorUnit, Unit, UnitArea,
+    AreaCoding, AreaName, CheckedUnit, CorticalUnitSpawnRequest, CreationFailure, Frames, MotorUnit, NewArea, Placement, RequestError, SensorUnit, Unit, UnitArea,
     UnitAreaError, UnitAreaRole, ValueCount, MAX_AREAS,
 };
 

@@ -18,7 +18,7 @@ use feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
 use feagi_interop::transport::rest::server::web_page_access::{WebPageAccess, WebPageOrigins};
 
 /// A route added by the server itself, outside the message categories
-const STARTUP_ROUTE: &str = "/v1/agent/capabilities/all";
+const STARTUP_ROUTE: &str = "/v1/cortical_area/classifiers";
 
 /// What the server answered
 struct Answer {
@@ -189,7 +189,7 @@ fn routes_added_at_startup_are_guarded_too() {
         assert!(!refused.has_cross_origin_headers());
 
         let allowed = get(18746, STARTUP_ROUTE, Some("desktop-app://localhost"));
-        assert_eq!((allowed.status, allowed.body.as_str()), (200, "{}"));
+        assert_eq!((allowed.status, allowed.body.as_str()), (200, "[]"));
         assert_eq!(allowed.header("Access-Control-Allow-Origin"), Some("desktop-app://localhost"));
 
         let no_origin = get(18746, STARTUP_ROUTE, None);

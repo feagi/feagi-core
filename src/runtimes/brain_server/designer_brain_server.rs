@@ -102,6 +102,8 @@ pub struct DesignerBrainServerWorkerBuilder {
     pub rest_server_socket: core::net::SocketAddr,
     /// Which web pages may use the REST server. Pages that are not allowed are refused
     pub rest_web_page_access: WebPageAccess,
+    /// Whether an agent that registers gets the areas the genome lacks. On unless turned off
+    pub auto_create_missing_cortical_areas: bool,
     pub zenoh_configuration: ZenohConfiguration,
     /// The genome the genome manager starts with
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
@@ -196,7 +198,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             .build_worker(spawner, Some(visualization_stream))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
-        let peripherals = block_on_thread(start_peripheral_worker(spawner, &mut zenoh, node_id, peripheral_neuron_io, unit_areas_requester, agent_questions))
+        let peripherals = block_on_thread(start_peripheral_worker(spawner, &mut zenoh, node_id, peripheral_neuron_io, unit_areas_requester, agent_questions, self.auto_create_missing_cortical_areas))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         let (command_requester, command_responder) = ChannelBackend::create_channels(COMMAND_QUEUE_LENGTH);

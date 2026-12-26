@@ -2,7 +2,7 @@
 #![cfg(feature = "std")]
 
 use core::num::NonZeroU16;
-use feagi_core::runtimes::brain_server::legacy_registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas, UnwrittenReason};
+use feagi_core::runtimes::brain_server::old_formats::registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas, UnwrittenReason};
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 use serde_json::{json, Value};
 

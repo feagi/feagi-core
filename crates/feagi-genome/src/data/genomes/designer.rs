@@ -52,6 +52,7 @@ mod mapping_edit;
 mod memory_edit;
 mod modulators;
 mod memory_inspection;
+mod missing_units;
 mod move_groups;
 mod placement;
 mod ports;
@@ -76,6 +77,7 @@ pub(crate) use ports::{EditRegionPortsError, RegionPortView, RegionPortsEdit};
 pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
 pub(crate) use regions::MoveReport;
 pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeNeeded, ResizedForMemories};
+pub(crate) use missing_units::NotMade;
 pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
@@ -376,6 +378,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     #[cfg(test)]
     pub fn is_engine_damaged(&self) -> bool {
         self.is_engine_damaged
+    }
+
+    /// Another one after areas were added, deleted or resized
+    pub(crate) fn structure_version(&self) -> VisualizationStructureChangeCounter {
+        self.visualization_change_counter
     }
 
     /// Notes the areas found for the question of this number, for as long as they are used

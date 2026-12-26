@@ -3,6 +3,7 @@
 
 mod body_and_query;
 mod refusals;
+pub mod registration;
 mod replies;
 mod requests;
 

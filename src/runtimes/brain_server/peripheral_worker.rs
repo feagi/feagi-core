@@ -1,7 +1,9 @@
 //! Connects bodies to the brain: registration, sensor frames in, motor frames out, and agent stimulation. Never waits on another.
 
+use super::agent_store::{AgentKey, AgentStore, StoredAgent};
 use super::request_agents::{
-    AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, ReadListFeagiRequestMessageResponse,
+    AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, ReadAllCapabilitiesFeagiRequestMessage,
+    ReadAllCapabilitiesFeagiRequestMessageResponse, ReadDeviceRegistrationsFeagiRequestMessageResponse, ReadListFeagiRequestMessageResponse,
     ReadSensorSnapshotLastFeagiRequestMessageResponse, RegisteredAgentsRequestCategory, RegisteredAgentsRequests, RegisteredAgentsResponses,
 };
 use super::waiting_input::WaitingInput;
@@ -28,9 +30,11 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
     BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
 };
-use feagi_genome::basis::cortical_unit::{AreaCoding, UnitArea, UnitAreaRole};
+use feagi_basis::feagi_info;
+use feagi_basis::observability::component;
+use feagi_genome::basis::cortical_unit::{AreaCoding, Unit, UnitArea, UnitAreaRole};
 use feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError,
+    FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, CreationLimits,
     UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -44,8 +48,8 @@ use feagi_pns::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
     MAX_REGISTRATION_BYTES, MAX_VOXELS_OF_AGENT,
 };
-use feagi_pns::registry::{is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
-use std::collections::VecDeque;
+use feagi_pns::registry::{MAX_AGENTS, is_newer, AgentArea, AgentRegistry, AreaDirection, RegisteredAgent};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
 /// Of every voxel that fired in an area that only cares if one did
@@ -146,7 +150,13 @@ pub type AgentQuestionRequesters = (
 pub fn create_agent_question_channels() -> (AgentQuestionRequesters, AgentQuestions) {
     let (list_requester, registered_agents) = RegisteredAgentsRequestCategory::spawn_alloc_requester_responser_pair(QUESTION_CAPACITY);
     let (input_requester, agent_input) = AgentInputRequestCategory::spawn_alloc_requester_responser_pair(QUESTION_CAPACITY);
-    ((list_requester, input_requester), AgentQuestions { registered_agents, agent_input })
+    (
+        (list_requester, input_requester),
+        AgentQuestions {
+            registered_agents,
+            agent_input,
+        },
+    )
 }
 
 pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
@@ -160,6 +170,10 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     questions: AgentQuestions,
 
     agents: AgentRegistry<AreaLink<FIQ>>,
+    /// What agents registered, also those that left
+    stored_agents: AgentStore,
+    /// Whether an agent that registers gets the areas the genome lacks
+    creates_missing_areas: bool,
     waiting_registrations: Vec<WaitingRegistration>,
     /// Of the agents with a motor rate
     motor_gates: Vec<MotorGate>,
@@ -192,6 +206,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
     neuron_io: PeripheralNeuronIo<FIQ>,
     unit_areas: UnitAreasRequester<FIQ>,
     questions: AgentQuestions,
+    creates_missing_areas: bool,
 ) -> Result<PeripheralWorker, PeripheralWorkerStartError> {
     // Nodes first, so that an agent that registers and leaves at once is noticed
     let node_changes = zenoh.watch_nodes(NODE_CHANGE_CAPACITY).await?;
@@ -211,7 +226,9 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         neuron_io,
         unit_areas,
         questions,
+        creates_missing_areas,
         agents: AgentRegistry::default(),
+        stored_agents: AgentStore::default(),
         waiting_registrations: Vec::new(),
         motor_gates: Vec::new(),
         ended_sessions: Vec::new(),
@@ -294,10 +311,29 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     /// Answers what programs ask about the agents. An empty or closed channel just has nothing to answer
     async fn answer_questions(&self) -> bool {
         let agents = self.agents.agents();
+        let stored = &self.stored_agents;
         let list = self.questions.registered_agents.try_process_next(async |request| match request {
             RegisteredAgentsRequests::ReadList(_) => RegisteredAgentsResponses::ReadList(Ok(ReadListFeagiRequestMessageResponse {
-                agent_ids: agents.iter().filter_map(|agent| Some(agent.id()?.as_str().to_owned())).collect(),
+                agent_ids: agents.iter().map(|agent| key_of(agent).as_str().to_owned()).collect(),
             })),
+            RegisteredAgentsRequests::ReadAllCapabilities(asked) => {
+                RegisteredAgentsResponses::ReadAllCapabilities(Ok(ReadAllCapabilitiesFeagiRequestMessageResponse {
+                    agents: agents
+                        .iter()
+                        .filter_map(|agent| {
+                            let key = key_of(agent);
+                            let summary = summary_of(stored.find(key.as_str())?, &asked)?;
+                            Some((key.as_str().to_owned(), summary))
+                        })
+                        .collect(),
+                }))
+            }
+            RegisteredAgentsRequests::ReadDeviceRegistrations(asked) => {
+                RegisteredAgentsResponses::ReadDeviceRegistrations(Ok(ReadDeviceRegistrationsFeagiRequestMessageResponse {
+                    units: stored.find(&asked.agent_id).map(|agent| agent.units.clone()),
+                    agent_id: asked.agent_id.clone(),
+                }))
+            }
             RegisteredAgentsRequests::Nothing => RegisteredAgentsRequestCategory::not_implemented_response(&request),
         });
         let has_listed = list.await.is_ok();
@@ -358,7 +394,9 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     fn receive_registrations(&mut self) -> bool {
         let mut busy = false;
-        while let Ok(item) = self.registrations.try_recv() {
+        // If areas are made, one at a time, so that none are made for an agent that one asked about at once then turns away
+        while !self.creates_missing_areas || self.waiting_registrations.is_empty() {
+            let Ok(item) = self.registrations.try_recv() else { break };
             busy = true;
             let Some(query) = item.into_inner() else { continue };
             let request = match AgentRegistrationRequest::read(&query.payload()) {
@@ -368,12 +406,33 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     continue;
                 }
             };
+            let is_replaced =
+                |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id;
+            let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent));
+            let other_agents: Vec<u32> = others.map(|agent| agent.session().get()).collect();
+            if other_agents.len() >= MAX_AGENTS {
+                reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::TooManyAgents));
+                continue;
+            }
+            let unit_voxels: u32 = request
+                .units
+                .iter()
+                .filter_map(|unit| unit.check().ok())
+                .flat_map(|unit| unit.areas(0))
+                .map(|area| area.size().iter().fold(1u32, |voxels, side| voxels.saturating_mul(*side)))
+                .fold(0, u32::saturating_add);
+            let creation = self.creates_missing_areas.then(|| CreationLimits {
+                motor_rate_hz: request.motor_rate_hz.map(f32::from),
+                max_stimulated_voxels: u32::try_from(MAX_VOXELS_OF_AGENT).unwrap_or(u32::MAX).saturating_sub(unit_voxels),
+                other_agents,
+            });
             let session = new_session();
             let question = UnitAreasQuestion {
                 number: session.get(),
                 kind: UnitAreasQuestionKind::Find,
                 units: request.units.to_vec(),
                 stimulated_areas: request.stimulated_areas.to_vec(),
+                creation,
             };
             if self.unit_areas.questions.try_send(question).is_err() {
                 reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
@@ -413,7 +472,18 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             let outcome = match answer.refused {
                 Some(error) => {
                     // Nothing was noted as used, so there is nothing to release
-                    Err(refusal_of(error, &answer.size_conflicts))
+                    Err(match error {
+                        UnitAreasError::SensorInUse { unit, area, agent } => {
+                            let used_by = self.agents.agents().iter().find(|other| other.session().get() == agent);
+                            // Gone in the meantime. It asks again
+                            used_by.map_or(RegistrationRefusal::BrainNotReady, |other| RegistrationRefusal::SensorInUse {
+                                unit,
+                                area,
+                                used_by: other.id().cloned(),
+                            })
+                        }
+                        error => refusal_of(error, &answer.size_conflicts),
+                    })
                 }
                 None => self.register(session, request, answer),
             };
@@ -472,6 +542,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             stimulated_areas: stimulated,
             death_signal,
             bursts_per_second,
+            created: made_places,
             ..
         } = answer;
         // A burst rate is not exact as a float
@@ -526,6 +597,12 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             .chain(stimulated_links)
             .chain(death_link)
             .collect();
+        let kept = StoredAgent {
+            key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
+            name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
+            units: request.units.to_vec(),
+        };
+        let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
             self.ended_sessions.push(session);
             return Err(RegistrationRefusal::TooManyAgents);
@@ -534,6 +611,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.send_last_frame(agent, BrainState::Replaced);
         }
         self.forget(&replaced);
+        let agents = self.agents.agents();
+        self.stored_agents.keep(kept, |key| agents.iter().any(|agent| key_of(agent) == *key));
         if let Some(rate) = request.motor_rate_hz {
             self.motor_gates.push(MotorGate {
                 session,
@@ -541,7 +620,20 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 credit: 1.0,
             });
         }
+        let mut created = heapless::Vec::new();
+        for (place, id) in made_places {
+            if let Some(registered) = areas.get(usize::from(place)) {
+                let RegisteredArea { unit, area, size } = registered;
+                let id_text = id.to_base_64();
+                let id_text = id_text.as_str();
+                let name = &kept_name;
+                feagi_info!(component::GENOME, "Made area {area} of unit {unit} with {size:?} voxels for agent {name:?}: {id_text}");
+                // As long as the list of areas
+                let _ = created.push((place, id.to_bytes()));
+            }
+        }
         Ok(AcceptedRegistration {
+            created,
             session,
             areas,
             stimulated_areas,
@@ -743,6 +835,26 @@ fn has_strengths(unit_area: &UnitArea) -> bool {
     }
 }
 
+/// The key an agent is listed and stored under
+fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
+    AgentKey::new(agent.id(), agent.node_id())
+}
+
+/// None if the question leaves this agent out
+fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessage) -> Option<AgentSummary> {
+    let has_sensors = agent.units.iter().any(|unit| matches!(unit.unit(), Unit::Sensor(_)));
+    let has_motors = agent.units.iter().any(|unit| matches!(unit.unit(), Unit::Motor(_)));
+    if asked.only.is_some_and(|only| !(only.sensors && has_sensors || only.motors && has_motors)) {
+        return None;
+    }
+    Some(AgentSummary {
+        agent_name: agent.name.clone(),
+        has_sensors,
+        has_motors,
+        units: (asked.include_units == Some(true)).then(|| agent.units.clone()),
+    })
+}
+
 /// Collects the motor areas of all agents, each once
 fn watch_motors<FIQ: FeagiIndexQuantization>(agents: &[RegisteredAgent<AreaLink<FIQ>>], watched: &mut Vec<WatchedArea<FIQ>>) {
     let areas = agents.iter().flat_map(|agent| agent.areas());
@@ -844,6 +956,11 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
         UnitAreasError::NotSupportedYet { unit, area } => RegistrationRefusal::NotSupportedYet { unit, area },
         UnitAreasError::StimulatedAreaMissing { place } => RegistrationRefusal::StimulatedAreaMissing { place },
         UnitAreasError::StimulatedAreaNotSupported { place } => RegistrationRefusal::StimulatedAreaNotSupported { place },
+        UnitAreasError::NotCreated { unit, area, reason } => RegistrationRefusal::CreationRefused { unit, area, reason },
+        UnitAreasError::MotorRateRefused => RegistrationRefusal::MotorRateRefused,
+        UnitAreasError::TooManyVoxels => RegistrationRefusal::TooManyVoxels,
+        // Turned into one with the name of the agent before
+        UnitAreasError::SensorInUse { .. } => RegistrationRefusal::BrainNotReady,
     }
 }
 

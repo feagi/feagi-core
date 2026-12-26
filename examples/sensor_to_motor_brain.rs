@@ -43,6 +43,7 @@ fn main() -> Result<(), ExampleError> {
     let builder = DesignerBrainServerWorkerBuilder {
         rest_server_socket: "127.0.0.1:8000".parse()?,
         rest_web_page_access: WebPageAccess::default(),
+        auto_create_missing_cortical_areas: true,
         zenoh_configuration: zenoh_configuration.build()?,
         initial_genome: genome,
         run_seed: 0,

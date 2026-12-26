@@ -50,6 +50,7 @@ impl Stand {
             peripheral,
             unit_areas,
             create_agent_question_channels().1,
+            false,
         ))
         .unwrap();
         Self {
@@ -155,6 +156,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
         bursts_per_second: 1000.0,
         refused: None,
         size_conflicts: Vec::new(),
+        created: Vec::new(),
         stimuli: Stimuli::default(),
     };
     let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()], SafeStop::LeftToController).unwrap();
