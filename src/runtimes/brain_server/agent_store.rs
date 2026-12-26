@@ -2,6 +2,7 @@
 
 use feagi_basis::feagi_id::base_64::FeagiIDBase64;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
 use feagi_pns::registration::FeagiAgentIdentifier;
 
@@ -36,10 +37,22 @@ pub(super) struct StoredAgent {
     pub(super) units: Vec<CorticalUnitSpawnRequest>,
 }
 
+struct Kept {
+    agent: StoredAgent,
+    /// Of what is kept of the agent, so that the health check only adds these up
+    hash: u64,
+}
+
+fn hash_of(agent: &StoredAgent) -> u64 {
+    let mut hash = PartHash::default();
+    hash.add(&(agent.key.as_str(), &agent.name, &agent.units));
+    hash.finish()
+}
+
 /// Oldest first
 #[derive(Default)]
 pub(super) struct AgentStore {
-    agents: Vec<StoredAgent>,
+    agents: Vec<Kept>,
 }
 
 impl AgentStore {
@@ -49,17 +62,29 @@ impl AgentStore {
         if agent.name.is_none() {
             agent.name = self.find(agent.key.as_str()).and_then(|kept| kept.name.clone());
         }
-        self.agents.retain(|kept| kept.key != agent.key);
+        self.agents.retain(|kept| kept.agent.key != agent.key);
         if self.agents.len() >= MAX_STORED_AGENTS {
-            if let Some(oldest) = self.agents.iter().position(|kept| !is_there(&kept.key)) {
+            if let Some(oldest) = self.agents.iter().position(|kept| !is_there(&kept.agent.key)) {
                 self.agents.remove(oldest);
             }
         }
-        self.agents.push(agent);
+        self.agents.push(Kept {
+            hash: hash_of(&agent),
+            agent,
+        });
+    }
+
+    pub(super) fn all(&self) -> impl Iterator<Item = &StoredAgent> {
+        self.agents.iter().map(|kept| &kept.agent)
+    }
+
+    /// Each agent's key with the hash of what is kept of it
+    pub(super) fn hashes(&self) -> impl Iterator<Item = (&AgentKey, u64)> {
+        self.agents.iter().map(|kept| (&kept.agent.key, kept.hash))
     }
 
     pub(super) fn find(&self, key: &str) -> Option<&StoredAgent> {
-        self.agents.iter().find(|agent| agent.key.as_str() == key)
+        self.all().find(|agent| agent.key.as_str() == key)
     }
 }
 

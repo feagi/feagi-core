@@ -231,6 +231,28 @@ fn registrations_over_rest_that_come_together_are_all_answered() {
     stop_brain(worker);
 }
 
+/// The server closes its open connections when it stops, so the health check may be cut off. The brain stops either way
+#[test]
+fn a_brain_stops_while_a_health_check_waits_for_a_busy_genome_manager() {
+    let (zenoh, rest) = (free_address(), free_address());
+    // Slow, as making areas waits for a burst, and the genome manager with it
+    let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(2.0), true);
+    let mut agent = new_agent(zenoh, "flows");
+    next_burst(&mut agent);
+    // Right after a burst, so that the next one is a whole period away
+    while !matches!(agent.next_event(Duration::ZERO), AgentEvent::Nothing) {}
+    next_burst(&mut agent);
+    std::thread::spawn(move || connection(zenoh, "makes", &[infrared()]).map(Connection::close));
+    std::thread::sleep(Duration::from_millis(50));
+
+    let health = std::thread::spawn(move || call(rest, "GET", "/v1/system/health_check", None));
+    std::thread::sleep(Duration::from_millis(20));
+    let start = Instant::now();
+    stop_brain(worker);
+    let _ = health.join();
+    assert!(start.elapsed() < LIMIT, "stopping took {:?}", start.elapsed());
+}
+
 /// Whether it is answered or cut off depends on how far it got. The brain stops either way
 #[test]
 fn a_brain_stops_while_a_registration_over_rest_waits() {

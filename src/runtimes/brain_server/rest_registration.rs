@@ -1,4 +1,4 @@
-//! Registering over REST, as the old interface did: makes the areas the units lack and has the registration kept. No agent is
+//! Registering over REST: makes the areas the units lack and has the registration kept. No agent is
 //! connected by this. The brain server worker answers these calls, one at a time, beside its other work
 
 use super::agent_store::{AgentKey, StoredAgent};
