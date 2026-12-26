@@ -160,6 +160,34 @@ fn assert_read_back(address: SocketAddr, agent: &str, devices: &Value) {
 }
 
 #[test]
+fn areas_made_for_on_and_off_take_and_give_values() {
+    let (zenoh, rest) = (free_address(), free_address());
+    let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
+    let areas = || call(rest, "GET", "/v1/cortical_area/cortical_area/geometry", None).1;
+    let units = [Unit::Sensor(SensorUnit::DigitalGpio), Unit::Motor(MotorUnit::DigitalGpioOutput)].map(CorticalUnitSpawnRequest::new);
+    let before = areas();
+    let mut agent = FeagiAgent::new(network(zenoh), id("switches"), &units, SafeStop::LeftToController).unwrap();
+    allowed_burst(&mut agent);
+    let made: Vec<_> = areas().as_object().unwrap().clone().into_iter().filter(|(id, _)| before.get(id).is_none()).collect();
+    assert_eq!(made.len(), 2, "{made:?}");
+    let (output, _) = made.iter().find(|(_, area)| area["cortical_group"] == "OPU").expect("an output");
+
+    agent.set_sensor_on(0, 0, 0, true).unwrap();
+    agent.send_confirmed(LIMIT).unwrap();
+
+    let click = json!({"stimulation_payload": {output: [[0, 0, 0]]}});
+    let (status, reply) = call(rest, "POST", "/v1/agent/manual_stimulation", Some(&click));
+    assert_eq!((status, &reply["success"]), (200, &json!(true)), "{reply}");
+    let start = Instant::now();
+    while agent.read_on(1, 0) != Some(true) {
+        next_burst(&mut agent);
+        assert!(start.elapsed() < LIMIT, "never on");
+    }
+    agent.disconnect();
+    stop_brain(worker);
+}
+
+#[test]
 fn old_registrations_over_rest_make_areas_and_are_kept() {
     let (zenoh, rest) = (free_address(), free_address());
     let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);

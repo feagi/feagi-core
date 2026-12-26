@@ -24,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, Column, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -268,6 +268,10 @@ impl UnitState {
         let not_supported = FeagiAgentError::NotSupportedYet { unit };
         let checked = request.check().map_err(|reason| UnitsError::Unit { unit, reason })?;
         let coder = checked.coder().map_err(|_| not_supported)?;
+        // On/off has no form for changes
+        if request.unit().definition().coder == CoderRule::Boolean && request.frames() == Frames::Incremental {
+            return Err(not_supported);
+        }
         let sizes: Vec<[u32; 3]> = checked.areas(0).map(|area| area.size()).collect();
         let channels = usize::from(request.channels().get());
         let motor_areas = || {
@@ -818,7 +822,7 @@ mod tests {
     use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
     use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
-    use feagi_io_units::{MotorUnit, SensorUnit, Frames};
+    use feagi_io_units::{MotorUnit, SensorUnit};
 
     #[test]
     fn a_death_in_a_burst_that_a_pause_covers_is_said_with_the_next() {
@@ -971,6 +975,12 @@ mod tests {
             assert_eq!(sent_voxels(&agent), [([0, 0, 0], strength)]);
         }
         assert_eq!(agent.set_sensor(0, 0, 0, &[0.5]), Err(FeagiAgentError::OtherKindOfSensor));
+    }
+
+    #[test]
+    fn an_on_off_sensor_of_changes_is_not_taken() {
+        let changes = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::DigitalGpio)).with_frames(Frames::Incremental);
+        assert!(matches!(UnitState::new(0, &changes), Err(FeagiAgentError::NotSupportedYet { unit: 0 })));
     }
 
     /// The pointer form with one column names a speed. It must not be read as a place

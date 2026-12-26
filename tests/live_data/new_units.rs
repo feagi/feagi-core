@@ -29,9 +29,18 @@ fn each_new_unit_is_sent_and_read_once() {
     ]
     .map(|(unit, size)| CorticalUnitSpawnRequest::new(unit).with_channel_size(0, size).expect("an area"));
     let connections = [(0, 5), (1, 6), (2, 7), (3, 8), (4, 9)];
-    let brain = Brain::start_with_genome(connected_genome(BURSTS_PER_SECOND, &units, &connections));
+    // As a brain that was saved to a file and loaded again
+    let saved = connected_genome(BURSTS_PER_SECOND, &units, &connections).to_file_bytes().expect("saved");
+    let brain = Brain::start_with_genome(GenomeStorageLiteOrFull::from_file_bytes(&saved).expect("loaded"));
     let mut agent = FeagiAgent::new(network(brain.zenoh), id("new units"), &units, SafeStop::LeftToController).unwrap();
-    allowed_burst(&mut agent);
+    let nothing = |agent: &mut FeagiAgent| {
+        for _ in 0..5 {
+            next_burst(agent);
+            assert!(agent.read_pose(7, 0).is_none() && agent.read_on(8, 0).is_none());
+        }
+    };
+    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected));
+    nothing(&mut agent);
 
     let mut picture = [0; 4 * 2 * 3];
     picture[0] = 255;
@@ -39,6 +48,20 @@ fn each_new_unit_is_sent_and_read_once() {
     // Joint 1 at the far end of the width
     let mut joints = [0.0; 4 * 2];
     joints[7] = 1.0;
+    // The brain commands both, but may not move the body
+    agent.set_sensor(2, 0, 0, &joints).unwrap();
+    agent.set_sensor_on(3, 0, 0, true).unwrap();
+    agent.send_confirmed(LIMIT).unwrap();
+    nothing(&mut agent);
+    agent.set_sensor(2, 0, 0, &[0.0; 4 * 2]).unwrap();
+    agent.set_sensor_on(3, 0, 0, false).unwrap();
+    agent.send_confirmed(LIMIT).unwrap();
+    nothing(&mut agent);
+
+    // Allowed, but no command since
+    allowed_burst(&mut agent);
+    nothing(&mut agent);
+
     let mut seen = [false; 5];
     let mut is_on = true;
     let start = Instant::now();

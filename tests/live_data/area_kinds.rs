@@ -156,6 +156,7 @@ fn units_that_can_not_be_connected_yet_are_refused() {
         of(SensorUnit::MiscInput).with_frames(Frames::Incremental),
         of(SensorUnit::SimpleVision).with_frames(Frames::Incremental),
         of(SensorUnit::MidiInput),
+        of(SensorUnit::DigitalGpio).with_frames(Frames::Incremental),
         motor(MotorUnit::MiscOutput).with_frames(Frames::Incremental),
         motor(MotorUnit::SimpleVisionOutput).with_frames(Frames::Incremental),
         motor(MotorUnit::TextOutput),

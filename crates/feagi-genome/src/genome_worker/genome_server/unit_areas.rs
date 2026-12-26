@@ -498,6 +498,10 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     for (unit, request) in units.iter().enumerate() {
         let unit = unit as u8;
         let checked = request.check().map_err(|_| UnitAreasError::UnitRefused { unit })?;
+        // An on/off area doesn't say whether changes were asked for, so only the request can
+        if request.unit().definition().coder == CoderRule::Boolean && request.frames() == Frames::Incremental {
+            return Err(UnitAreasError::NotSupportedYet { unit, area: 0 });
+        }
         // Where a new unit would go doesn't matter here
         for asked in checked.areas(0) {
             let asked_area = asked.unit_area();
