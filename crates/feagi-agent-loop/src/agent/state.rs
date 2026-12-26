@@ -2,10 +2,12 @@
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
 use super::{AgentEvent, BurstReport, SensorName, TooOldData, UnitState};
+use crate::frames::AreaSet;
 use crate::agent_loop::{AgentLoop, LoopEvent};
 use crate::connection::Registered;
 use crate::frames::{is_newer, max_data_age_ms, FrameError};
 use crate::keys::Key;
+use crate::motion::Motion;
 use crate::motor_gate::{MotorGate, Slot};
 use core::ops::ControlFlow;
 use core::time::Duration;
@@ -19,6 +21,7 @@ const FRAMES_REMEMBERED: usize = 32;
 
 pub(super) struct AgentState {
     pub(super) link: AgentLoop<Vec<Slot>>,
+    pub(super) motion: Motion,
     pub(super) units: Vec<UnitState>,
     /// Where each unit's areas begin in the gate
     pub(super) motor_slots: Vec<Vec<usize>>,
@@ -38,6 +41,7 @@ impl AgentState {
     pub(super) fn new(units: Vec<UnitState>, gate: MotorGate<Vec<Slot>>, motor_slots: Vec<Vec<usize>>, max_frame_bytes: usize, now: Instant) -> Self {
         Self {
             link: AgentLoop::new(gate, Duration::ZERO),
+            motion: Motion::new(),
             units,
             motor_slots,
             started: now,
@@ -105,9 +109,13 @@ impl AgentState {
     pub(super) fn registered(&mut self, registered: Registered, now: Instant) {
         let Registered { sensor_key, registration } = registered;
         self.units.iter_mut().for_each(UnitState::forget_values);
+        let mut movable = AreaSet::default();
         for (number, area) in registration.areas.iter().enumerate() {
             if let Some(unit) = self.units.get_mut(usize::from(area.unit)) {
                 unit.set_area_number(area.area, number as u16);
+                if unit.is_movable() {
+                    movable.insert(number as u16);
+                }
             }
         }
         self.sensor_key = Some(sensor_key);
@@ -115,17 +123,30 @@ impl AgentState {
         self.link.registered(
             registration.session.get(),
             registration.number_of_death_signal(),
+            movable,
             registration.time_ms,
             self.time(now),
+            &mut self.motion,
         );
     }
 
     /// Takes a brain frame. None if it says nothing to the program
     pub(super) fn on_frame(&mut self, payload: &[u8], now: Instant) -> Option<AgentEvent> {
         let now = self.time(now);
-        Some(match self.link.on_frame(payload, now)? {
+        let event = self.link.on_frame(payload, now, &mut self.motion);
+        let may_move = self.motion.may_move(now);
+        if !may_move {
+            self.forget_movable();
+        }
+        Some(match event? {
             LoopEvent::Burst(report, areas) => {
-                self.units.iter_mut().for_each(|unit| unit.read_burst(areas.clone()));
+                // What can move gets nothing of the brain while it may not
+                let is_read = |(_, unit): &(usize, &mut UnitState)| may_move || !unit.is_movable();
+                self.units
+                    .iter_mut()
+                    .enumerate()
+                    .filter(is_read)
+                    .for_each(|(_, unit)| unit.read_burst(areas.clone()));
                 self.pass_gate();
                 AgentEvent::Burst(report)
             }
@@ -134,19 +155,35 @@ impl AgentState {
         })
     }
 
+    pub(super) fn may_move(&self, now: Instant) -> bool {
+        self.motion.may_move(self.time(now))
+    }
+
+    pub(super) fn has_movable(&self) -> bool {
+        self.units.iter().any(UnitState::is_movable)
+    }
+
+    /// Back to what a motor holds before its first burst
+    fn forget_movable(&mut self) {
+        self.units.iter_mut().filter(|unit| unit.is_movable()).for_each(UnitState::forget_values);
+        self.link.gate.end_moves();
+    }
+
     /// What time alone does
     pub(super) fn on_time(&mut self, now: Instant) -> Option<AgentEvent> {
-        self.link.on_time(self.time(now)).map(AgentEvent::Lost)
+        let now = self.time(now);
+        self.link.on_time(now, &mut self.motion).map(AgentEvent::Lost)
     }
 
     /// The network session ended
     pub(super) fn network_ended(&mut self, now: Instant) -> Option<AgentEvent> {
-        self.link.network_ended(self.time(now)).map(AgentEvent::Lost)
+        let now = self.time(now);
+        self.link.network_ended(now, &mut self.motion).map(AgentEvent::Lost)
     }
 
     pub(super) fn disconnect(&mut self, next_attempt: Option<Instant>) {
         let next_attempt = next_attempt.map(|at| self.time(at));
-        self.link.disconnect(next_attempt);
+        self.link.disconnect(next_attempt, &mut self.motion);
     }
 }
 

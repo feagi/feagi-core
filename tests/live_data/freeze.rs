@@ -1,0 +1,248 @@
+//! How long after FEAGI freezes, or the network to it is cut, a body stops. A burst loop that hangs while the rest of
+//! FEAGI runs can't be made from here: see the tests of the agent loop
+
+use super::area_locks::Brain;
+use super::genome::connected_genome;
+use super::*;
+use std::io::{Read, Write};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+
+/// Without a freeze for this long, a body must never have to stop
+const STEADY: Duration = Duration::from_secs(2);
+
+fn body() -> [CorticalUnitSpawnRequest; 2] {
+    [proximity(), servo()]
+}
+
+fn body_genome(rate: f64) -> GenomeStorageLiteOrFull<Fiq> {
+    connected_genome(rate, &body(), &[])
+}
+
+fn body_agent(address: SocketAddr) -> FeagiAgent {
+    FeagiAgent::new(network(address), id("body"), &body(), SafeStop::LeftToController).unwrap()
+}
+
+/// The program's loop for this long, or until its body may not move. Says when that was, after the start
+fn run(agent: &mut FeagiAgent, time: Duration) -> Option<Duration> {
+    let start = Instant::now();
+    while start.elapsed() < time {
+        agent.next_event(Duration::from_millis(1));
+        if !agent.may_move() {
+            return Some(start.elapsed());
+        }
+    }
+    None
+}
+
+fn move_steadily(agent: &mut FeagiAgent, time: Duration) {
+    let start = Instant::now();
+    while !agent.allow_motion() {
+        agent.next_event(Duration::from_millis(1));
+        assert!(start.elapsed() < LIMIT, "no motion allowed");
+    }
+    let stopped = run(agent, time);
+    assert_eq!(stopped, None, "stopped although nothing froze");
+}
+
+/// How long after `freeze` the body had to stop, if it froze this long after the body started to move
+fn stops_after(agent: &mut FeagiAgent, wait: Duration, freeze: impl FnOnce()) -> Duration {
+    move_steadily(agent, wait);
+    let frozen = Instant::now();
+    freeze();
+    let asked = frozen.elapsed();
+    let stopped = run(agent, LIMIT).expect("the body stops");
+    assert!(!agent.may_move());
+    asked + stopped
+}
+
+/// The brain of [`stop_of_the_process`], in a process of its own. Does nothing in a normal run
+#[test]
+fn serve_a_body() {
+    let Ok(address) = std::env::var("FEAGI_TEST_BODY_BRAIN") else { return };
+    let (address, rate) = address.split_once(' ').expect("an address and a rate");
+    let genome = body_genome(rate.parse().expect("a rate"));
+    let _brain = start_brain_with_genome(address.parse().expect("an address"), free_address(), genome);
+    thread::sleep(Duration::from_secs(600));
+}
+
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn serve(address: SocketAddr, rate: f64) -> Process {
+    Process(
+        Command::new(std::env::current_exe().expect("this program"))
+            .args(["freeze::serve_a_body", "--exact"])
+            .env("FEAGI_TEST_BODY_BRAIN", format!("{address} {rate}"))
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("a brain"),
+    )
+}
+
+fn signal(process: &Process, name: &str) {
+    assert!(Command::new("kill").args([name, &process.0.id().to_string()]).status().expect("kill").success());
+}
+
+fn stop_of_the_process(brain: &Process, address: SocketAddr, wait: Duration) -> Duration {
+    let mut agent = body_agent(address);
+    let after = stops_after(&mut agent, wait, || signal(brain, "-STOP"));
+    signal(brain, "-CONT");
+    agent.disconnect();
+    after
+}
+
+/// Passes on what comes, until told to cut. Then it swallows everything, as a pulled cable does
+fn forward(mut from: TcpStream, mut to: TcpStream, cut: mpsc::Receiver<()>) {
+    let mut buffer = [0; 1 << 16];
+    let mut is_cut = false;
+    while let Ok(length @ 1..) = from.read(&mut buffer) {
+        is_cut |= cut.try_recv().is_ok();
+        if !is_cut && to.write_all(&buffer[..length]).is_err() {
+            break;
+        }
+    }
+}
+
+/// An address that leads to `brain`, and what cuts each direction: to the brain, and from it
+fn cable(brain: SocketAddr) -> (SocketAddr, mpsc::Sender<()>, mpsc::Sender<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = listener.local_addr().expect("an address");
+    let (cut_to_brain, to_brain_is_cut) = mpsc::channel();
+    let (cut_from_brain, from_brain_is_cut) = mpsc::channel();
+    thread::spawn(move || {
+        let (agent, _) = listener.accept().expect("the agent connects");
+        let brain = TcpStream::connect(brain).expect("the brain listens");
+        let (from_brain, to_agent) = (brain.try_clone().expect("a stream"), agent.try_clone().expect("a stream"));
+        thread::spawn(move || forward(from_brain, to_agent, from_brain_is_cut));
+        forward(agent, brain, to_brain_is_cut);
+    });
+    (address, cut_to_brain, cut_from_brain)
+}
+
+#[derive(Clone, Copy)]
+enum Cut {
+    Both,
+    ToBrain,
+    FromBrain,
+}
+
+fn cut_of_the_network(brain: SocketAddr, wait: Duration, cut: Cut) -> Duration {
+    let (address, cut_to_brain, cut_from_brain) = cable(brain);
+    let mut agent = body_agent(address);
+    let after = stops_after(&mut agent, wait, || {
+        if matches!(cut, Cut::Both | Cut::ToBrain) {
+            cut_to_brain.send(()).expect("a cable");
+        }
+        if matches!(cut, Cut::Both | Cut::FromBrain) {
+            cut_from_brain.send(()).expect("a cable");
+        }
+    });
+    agent.disconnect();
+    after
+}
+
+/// `FEAGI_FREEZE_RUNS` repeats each freeze, each time at another moment within a burst
+#[test]
+fn a_body_stops_within_half_a_second_of_any_freeze() {
+    let runs = std::env::var("FEAGI_FREEZE_RUNS").ok().and_then(|runs| runs.parse().ok()).unwrap_or(1_u32);
+    let mut late = Vec::new();
+    for rate in [6.0, 7.0, 10.0, 30.0, 100.0] {
+        let brain = Brain::start_with_genome(body_genome(rate));
+        let address = free_address();
+        let process = serve(address, rate);
+        let mut longest = [Duration::ZERO; 4];
+        for run in 0..runs {
+            let wait = Duration::from_millis(600) + Duration::from_secs_f64(f64::from(run) / f64::from(runs) / rate);
+            let times = [
+                stop_of_the_process(&process, address, wait),
+                cut_of_the_network(brain.zenoh, wait, Cut::Both),
+                cut_of_the_network(brain.zenoh, wait, Cut::FromBrain),
+                cut_of_the_network(brain.zenoh, wait, Cut::ToBrain),
+            ];
+            longest.iter_mut().zip(times).for_each(|(longest, time)| *longest = time.max(*longest));
+        }
+        let cases = ["process stops", "network cut", "cut from the brain", "cut to the brain"];
+        for (what, after) in cases.into_iter().zip(longest) {
+            println!("freeze at {rate} Hz, {what}: longest of {runs}: {} ms", after.as_millis());
+            if after > Duration::from_millis(500) {
+                late.push((rate, what, after));
+            }
+        }
+        brain.stop();
+    }
+    assert!(late.is_empty(), "{late:?}");
+}
+
+/// An edit makes FEAGI stand still for a moment by itself
+#[test]
+fn an_edit_does_not_stop_a_body() {
+    for rate in [10.0, 30.0] {
+        let brain = Brain::start_with_genome(body_genome(rate));
+        let mut agent = body_agent(brain.zenoh);
+        move_steadily(&mut agent, STEADY);
+        let area = brain.sensor();
+        let edit = serde_json::json!({ "cortical_id": area, "neuron_fire_threshold": 2.0 });
+        let (status, body) = brain.call("PUT", "/v1/cortical_area/cortical_area", &edit.to_string());
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(run(&mut agent, STEADY), None, "at {rate} Hz");
+        agent.disconnect();
+        brain.stop();
+    }
+}
+
+/// Motor values that come seldom, and a program that looks seldom: neither stops a body by itself, nor hides a freeze
+/// The lowest rates that the doc of `set_motor_rate` names
+#[test]
+fn a_body_keeps_moving_at_the_lowest_motor_rate_on_the_slowest_brain_for_it() {
+    let brain = Brain::start_with_genome(body_genome(10.0));
+    let mut agent = body_agent(brain.zenoh);
+    agent.set_motor_rate(Some(5.0));
+    move_steadily(&mut agent, STEADY * 3);
+    agent.disconnect();
+    brain.stop();
+}
+
+#[test]
+fn a_low_motor_rate_and_a_slow_program_still_stop_in_time() {
+    let brain = Brain::start_with_genome(body_genome(30.0));
+    let (address, cut_to_brain, cut_from_brain) = cable(brain.zenoh);
+    let mut agent = body_agent(address);
+    agent.set_motor_rate(Some(5.0));
+    move_steadily(&mut agent, STEADY);
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(100));
+        agent.next_event(Duration::from_millis(1));
+        assert!(agent.may_move(), "a program that looks every 100 ms");
+    }
+    cut_to_brain.send(()).expect("a cable");
+    cut_from_brain.send(()).expect("a cable");
+    thread::sleep(Duration::from_millis(500));
+    assert!(!agent.may_move(), "asked before reading anything");
+    agent.disconnect();
+    brain.stop();
+}
+
+/// A slow brain moves a body too, and takes longer to be missed
+#[test]
+fn a_slow_brain_moves_a_body_and_is_missed_after_three_bursts() {
+    for rate in [1.0, 3.0, 5.0] {
+        let brain = Brain::start_with_genome(body_genome(rate));
+        let (address, cut_to_brain, cut_from_brain) = cable(brain.zenoh);
+        let mut agent = body_agent(address);
+        let after = stops_after(&mut agent, STEADY, || {
+            cut_to_brain.send(()).expect("a cable");
+            cut_from_brain.send(()).expect("a cable");
+        });
+        println!("freeze at {rate} Hz, network cut: stop after {} ms", after.as_millis());
+        assert!(after <= Duration::from_secs_f64(3.0 / rate) + Duration::from_millis(100), "{after:?}");
+        agent.disconnect();
+        brain.stop();
+    }
+}

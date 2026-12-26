@@ -20,7 +20,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, MotorUnit, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -155,6 +155,31 @@ impl core::fmt::Display for RefusedWhenWaited {
 
 //region Units
 
+/// If what this motor gives can move something. Said for each, so that a new kind has to be decided
+fn moves(motor: MotorUnit) -> bool {
+    match motor {
+        MotorUnit::RotaryMotor
+        | MotorUnit::PositionalServo
+        | MotorUnit::Muscle
+        | MotorUnit::Gaze
+        | MotorUnit::SpatialPointer
+        | MotorUnit::AngularPointer
+        // Nothing says what hangs on these
+        | MotorUnit::MiscOutput
+        | MotorUnit::DigitalGpioOutput
+        | MotorUnit::AnalogGpioOutput => true,
+        // A count is a number for the program to read, which no body takes as a command
+        MotorUnit::CountOutput
+        | MotorUnit::ImageEnhancements
+        | MotorUnit::SimpleVisionOutput
+        | MotorUnit::TextOutput
+        | MotorUnit::ObjectSegmentationOutput
+        | MotorUnit::PoseEstimation
+        | MotorUnit::AudioOutput
+        | MotorUnit::MidiOutput => false,
+    }
+}
+
 enum UnitState {
     Sensor {
         /// As users see it
@@ -167,6 +192,7 @@ enum UnitState {
     Percentages {
         /// If its values are steps, which an agent can't read yet
         in_steps: bool,
+        is_movable: bool,
         areas: Vec<MotorArea>,
         motors: Vec<PercentageMotor>,
         changed: Vec<bool>,
@@ -176,6 +202,7 @@ enum UnitState {
         areas: Vec<MotorArea>,
         motors: Vec<GridMotor>,
         changed: Vec<bool>,
+        is_movable: bool,
     },
     Servo {
         areas: Vec<MotorArea>,
@@ -234,7 +261,7 @@ impl UnitState {
                     was_set: false,
                 })
             }
-            (Unit::Motor(_), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Grid(_))) => {
+            (Unit::Motor(motor), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Grid(_))) => {
                 let motors = coders
                     .iter()
                     .map(|coder| match coder {
@@ -246,12 +273,13 @@ impl UnitState {
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Grids {
+                    is_movable: moves(motor),
                     areas: motor_areas(),
                     motors,
                     changed: vec![false; channels],
                 })
             }
-            (Unit::Motor(_), UnitCoder::Areas(coders)) => {
+            (Unit::Motor(motor), UnitCoder::Areas(coders)) => {
                 let motors = coders
                     .iter()
                     .map(|coder| match coder {
@@ -263,6 +291,7 @@ impl UnitState {
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(Self::Percentages {
+                    is_movable: moves(motor),
                     in_steps: request.frames() == Frames::Incremental,
                     areas: motor_areas(),
                     motors,
@@ -278,6 +307,15 @@ impl UnitState {
                 scratch,
             }),
             _ => Err(not_supported),
+        }
+    }
+
+    /// If it can move something, so that it needs the permission. Servos always do
+    fn is_movable(&self) -> bool {
+        match self {
+            Self::Sensor { .. } => false,
+            Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
+            Self::Servo { .. } => true,
         }
     }
 
@@ -326,6 +364,8 @@ pub struct FeagiAgent {
     death_unsaid: bool,
     /// The frames that waited had filled their queue, so newer ones were dropped and the brain's time is behind
     stale_time: bool,
+    /// When the newest sensor frame went
+    last_sent: Option<Instant>,
 }
 
 impl FeagiAgent {
@@ -356,6 +396,7 @@ impl FeagiAgent {
             pending: None,
             death_unsaid: false,
             stale_time: false,
+            last_sent: None,
         })
     }
 
@@ -369,7 +410,9 @@ impl FeagiAgent {
     }
 
     /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
-    /// refuses more than its burst rate
+    /// refuses more than its burst rate.
+    /// A body that can move keeps [`Self::allow_motion`] with 5 a second or more on a brain of 10 bursts a second or
+    /// more. On a slower brain only a frame after every burst keeps it
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.state.link.set_motor_rate(motor_rate_hz);
     }
@@ -389,6 +432,20 @@ impl FeagiAgent {
             self.node = Some(Node::open(self.zenoh_config.clone()).await?);
         }
         Ok(())
+    }
+
+    /// Lets the brain move the body from now on. Until then, and again after every loss of the brain, a pause somebody
+    /// asked for, or a new connection, the motors that can move something give nothing. False, and nothing changes, while
+    /// no brain runs that gets what this agent sends: try again after the next burst
+    pub fn allow_motion(&mut self) -> bool {
+        self.read_waiting();
+        let now = self.state.time(Instant::now());
+        self.state.motion.allow(now)
+    }
+
+    /// If the brain may move the body now
+    pub fn may_move(&self) -> bool {
+        self.state.may_move(Instant::now())
     }
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
@@ -532,6 +589,7 @@ impl FeagiAgent {
     fn try_next_event(&mut self) -> Option<AgentEvent> {
         self.read_waiting();
         self.resend_if_due();
+        self.send_empty_if_due();
         self.pending.take()
     }
 

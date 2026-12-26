@@ -18,7 +18,7 @@ fn the_brain_fires_the_voxels_of_a_picture() {
     let address = free_address();
     let brain = start_brain_with_genome(address, free_address(), connected_genome(BURSTS_PER_SECOND, &[picture, grid], &[(0, 1)]));
     let mut agent = FeagiAgent::new(network(address), id("camera"), &[picture, grid], SafeStop::LeftToController).unwrap();
-    next_burst(&mut agent);
+    allowed_burst(&mut agent);
 
     let mut bytes = [0; BYTES];
     bytes[0] = 255; // Top left, first colour: x 0, y 1, z 0

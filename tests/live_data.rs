@@ -14,6 +14,10 @@ mod area_creation;
 mod area_locks;
 #[path = "live_data/death_and_rate.rs"]
 mod death_and_rate;
+
+#[cfg(unix)]
+#[path = "live_data/freeze.rs"]
+mod freeze;
 #[path = "live_data/genome.rs"]
 mod genome;
 #[path = "live_data/manual_stimulation.rs"]
@@ -181,6 +185,16 @@ fn next_burst(agent: &mut FeagiAgent) -> BurstReport {
             other => assert!(start.elapsed() < LIMIT, "no burst, but {other:?}"),
         }
     }
+}
+
+/// For a body that can move: allows the brain to move it, and waits for the first burst it may
+fn allowed_burst(agent: &mut FeagiAgent) -> BurstReport {
+    let start = Instant::now();
+    while !agent.allow_motion() {
+        next_burst(agent);
+        assert!(start.elapsed() < LIMIT, "no motion allowed");
+    }
+    next_burst(agent)
 }
 
 fn motor_value(agent: &FeagiAgent, unit: usize) -> f32 {

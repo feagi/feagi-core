@@ -41,7 +41,7 @@ fn no_motor_value_from_before_a_reconnect_is_given() {
     let genome = || connected_genome(BURSTS_PER_SECOND, &units(), &[(0, 2), (1, 3), (7, 4)]);
     let brain = start_brain_with_genome(zenoh, free_address(), genome());
     let mut agent = FeagiAgent::new(network(zenoh), id("old values"), &units(), SafeStop::LeftToController).unwrap();
-    next_burst(&mut agent);
+    allowed_burst(&mut agent);
     let at_the_start = motors(&mut agent);
     agent.set_start_position(SERVO_UNIT, 0, 0.5).unwrap();
 
@@ -70,6 +70,8 @@ fn no_motor_value_from_before_a_reconnect_is_given() {
     while !matches!(agent.next_event(LIMIT), AgentEvent::Connected) {
         assert!(start.elapsed() < LIMIT, "the agent does not come back");
     }
+    assert_eq!(agent.motor_values(GRID, 0), None, "not allowed to move by the new connection");
+    allowed_burst(&mut agent);
     assert_eq!(motors(&mut agent), at_the_start, "right after the reconnect");
     // Nothing was sent to the new brain, so nothing fires
     for _ in 0..5 {
