@@ -4,6 +4,7 @@ mod agent_numbers;
 mod agent_store;
 #[cfg(feature = "std")]
 pub mod agent_unit;
+#[cfg(feature = "std")]
 mod circuit_size;
 #[cfg(feature = "std")]
 pub mod designer_brain_server;

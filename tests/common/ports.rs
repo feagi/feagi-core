@@ -14,8 +14,8 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicU16, Ordering};
 
 const FIRST_PORT: u16 = 20_000;
-const PORTS_PER_PROCESS: u16 = 200;
-const PARTS: u16 = 60;
+const PORTS_PER_PROCESS: u16 = 400;
+const PARTS: u16 = 30;
 
 pub fn free_address() -> SocketAddr {
     static FIRST: AtomicU16 = AtomicU16::new(0);
