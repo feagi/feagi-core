@@ -89,6 +89,8 @@ pub enum FeagiAgentError {
     NotSupportedYet { unit: u8 },
     #[error("The agent has no such sensor")]
     NoSuchSensor,
+    #[error("The sensor takes the other kind of value: pictures as bytes, or numbers")]
+    OtherKindOfSensor,
     #[error("The value can't be sent: {0:?}")]
     Value(CoderError),
 }
@@ -162,12 +164,14 @@ impl UnitState {
                         let layout = match coder {
                             AreaCoder::Percentage(layout) => SensorLayout::Percentage(*layout),
                             AreaCoder::Grid(layout) => SensorLayout::Grid(*layout),
+                            AreaCoder::Picture(layout) => SensorLayout::Picture(*layout),
                             _ => return Err(not_supported),
                         };
                         Ok(SensorArea {
                             layout,
                             size: *size,
                             channels: vec![Vec::new(); channels],
+                            spare: Vec::new(),
                             number: None,
                         })
                     })
