@@ -332,10 +332,22 @@ fn a_brain_frame_has_no_shorter_encoding() {
     }
 }
 
+#[test]
+fn an_area_that_does_not_fit_leaves_the_areas_before_it() {
+    let mut buffer = [0; 16 + 16 + 8 + 4];
+    let header = SensorHeader { session: SESSION, sequence: 1, echo_ms: NOW };
+    let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
+    writer.start_area(2).unwrap();
+    writer.write_voxel(0, 1.0).unwrap();
+    assert_eq!(writer.byte_area(0, [2, 3, 4], |_| NonZeroU8::new(9)), Err(BufferFull));
+    let frame = writer.finish().to_vec();
+    assert_eq!(frame, sensor_frame(SESSION, 1, &[(2, &[(0, 1.0)])]));
+}
+
 /// The values change after they were counted, from none to all and back
 #[test]
 fn a_picture_that_changes_while_written_gives_a_right_frame_or_none() {
-    for (before, after) in [(0, 24), (24, 0), (2, 24), (23, 1), (1, 23)] {
+    for (before, after) in [(0, 24), (24, 0), (2, 24), (8, 0), (23, 1), (1, 23)] {
         for room in 16..=16 + 8 + 24 * 8 {
             let mut buffer = vec![0xEE; room];
             let header = SensorHeader { session: SESSION, sequence: 1, echo_ms: NOW };
@@ -350,6 +362,8 @@ fn a_picture_that_changes_while_written_gives_a_right_frame_or_none() {
             let expected = match written {
                 Ok(()) => (0..after).map(|place| (place, 9.0)).collect::<Vec<_>>(),
                 Err(BufferFull) => {
+                    // A buffer for the listed encoding is always enough
+                    assert!(room < 16 + 8 + 24 * 8);
                     assert_eq!(frame.len(), 16, "nothing of the area stays");
                     continue;
                 }
