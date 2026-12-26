@@ -11,6 +11,8 @@ pub fn moves(motor: MotorUnit) -> bool {
         | MotorUnit::Gaze
         | MotorUnit::SpatialPointer
         | MotorUnit::AngularPointer
+        // A body can take the joints as places to move to
+        | MotorUnit::PoseEstimation
         // Nothing says what hangs on these
         | MotorUnit::MiscOutput
         | MotorUnit::DigitalGpioOutput
@@ -21,7 +23,6 @@ pub fn moves(motor: MotorUnit) -> bool {
         | MotorUnit::SimpleVisionOutput
         | MotorUnit::TextOutput
         | MotorUnit::ObjectSegmentationOutput
-        | MotorUnit::PoseEstimation
         | MotorUnit::AudioOutput
         | MotorUnit::MidiOutput => false,
     }

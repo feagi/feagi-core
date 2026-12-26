@@ -24,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PictureLayout, PointerLayout, PointerState, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -218,6 +218,17 @@ enum UnitState {
         columns: Vec<SpectrumColumn>,
         changed: Vec<bool>,
     },
+    Poses {
+        areas: Vec<MotorArea>,
+        layout: PoseLayout,
+        /// Channel after channel
+        joints: Vec<Option<Joint>>,
+        /// Of one channel, while a burst is read
+        scratch: Vec<JointScratch>,
+        /// Which channels got a joint since the brain may move the body
+        commanded: Vec<bool>,
+        changed: Vec<bool>,
+    },
     Servo {
         areas: Vec<MotorArea>,
         layout: ServoLayout,
@@ -333,6 +344,17 @@ impl UnitState {
                     changed: vec![false; channels],
                 })
             }
+            (Unit::Motor(_), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Pose(_))) => {
+                let Some(AreaCoder::Pose(layout)) = coders.get(0).copied() else { return Err(not_supported) };
+                Ok(Self::Poses {
+                    areas: motor_areas(),
+                    layout,
+                    joints: vec![None; layout.joints_total()],
+                    scratch: vec![JointScratch::default(); layout.scratch_joints()],
+                    commanded: vec![false; channels],
+                    changed: vec![false; channels],
+                })
+            }
             (Unit::Motor(motor), UnitCoder::Areas(coders)) => {
                 let motors = coders
                     .iter()
@@ -376,12 +398,12 @@ impl UnitState {
         }
     }
 
-    /// If it can move something, so that it needs the permission. Servos and pointers always do
+    /// If it can move something, so that it needs the permission. Poses, servos and pointers always do
     fn is_movable(&self) -> bool {
         match self {
             Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
-            Self::Servo { .. } | Self::Pointer { .. } => true,
+            Self::Poses { .. } | Self::Servo { .. } | Self::Pointer { .. } => true,
         }
     }
 
@@ -392,6 +414,7 @@ impl UnitState {
             Self::Percentages { areas, .. }
             | Self::Grids { areas, .. }
             | Self::Pictures { areas, .. }
+            | Self::Poses { areas, .. }
             | Self::Spectra { areas, .. }
             | Self::Servo { areas, .. }
             | Self::Pointer { areas, .. } => {

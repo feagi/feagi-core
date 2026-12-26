@@ -36,6 +36,13 @@ pub enum ValueShape {
         columns: u32,
         phase_steps: u32,
     },
+    /// Joints per channel, each a place in a plane of width and height
+    Pose {
+        channels: u16,
+        width: u32,
+        height: u32,
+        joints: u32,
+    },
     /// A picture per channel, given as bytes: rows from the top, then columns, then colours
     Picture {
         channels: u16,

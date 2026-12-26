@@ -271,7 +271,7 @@ mod tests {
     use super::super::motors::gate_slots;
     use super::super::LostReason;
     use super::*;
-    use feagi_io_units::SpectrumColumn;
+    use feagi_io_units::{Joint, SpectrumColumn};
     use crate::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
     use crate::keys::sensor_key;
     use crate::registration::{AcceptedRegistration, RegisteredArea};
@@ -688,6 +688,30 @@ mod tests {
         assert_eq!(columns(&mut agent), Some(vec![SpectrumColumn::default(), heard]));
         agent.tick(&[]);
         assert_eq!(columns(&mut agent), Some(vec![SpectrumColumn::default(); 2]));
+    }
+
+    #[test]
+    fn a_pose_motor_gives_nothing_before_a_command_and_while_motion_is_not_allowed() {
+        let pose = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PoseEstimation))
+            .with_channel_size(0, [4, 1, 2])
+            .expect("an area");
+        let mut agent = Moving::with(&[pose], 100);
+        let joints = |agent: &mut Moving| as_program(agent, |program| program.read_pose(0, 0).map(<[_]>::to_vec));
+        let at_the_end = Some(vec![None, Some(Joint { x: 1.0, y: 0.0, confidence: 1.0 })]);
+        agent.tick(&[]);
+        assert_eq!(joints(&mut agent), None, "no command");
+        agent.tick(&[(0, 3, 1)]);
+        // `as_program` reads with the real clock, which the permission of the test must not have left behind
+        assert_eq!(joints(&mut agent), at_the_end);
+
+        agent.send(BrainState::Paused, 200, false, &[]);
+        assert_eq!(joints(&mut agent), None, "a pause");
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.tick(&[]);
+        assert_eq!(joints(&mut agent), None, "allowed again, but no new command");
+        agent.tick(&[(0, 3, 1)]);
+        assert_eq!(joints(&mut agent), at_the_end);
     }
 
     /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed

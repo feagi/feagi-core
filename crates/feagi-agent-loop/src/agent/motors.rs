@@ -5,7 +5,7 @@ use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
 use feagi_io_units::coders::servo::DEFAULT_STEP;
-use feagi_io_units::{GridLayout, PercentageLayout, PointerState, ServoState, SpectrumColumn, Voxel};
+use feagi_io_units::{GridLayout, Joint, PercentageLayout, PointerState, ServoState, SpectrumColumn, Voxel};
 use std::time::Instant;
 
 pub(super) struct MotorArea {
@@ -45,6 +45,13 @@ impl UnitState {
             }
             Self::Spectra { columns, changed, .. } => {
                 columns.fill(SpectrumColumn::default());
+                changed.fill(false);
+            }
+            Self::Poses {
+                joints, commanded, changed, ..
+            } => {
+                joints.fill(None);
+                commanded.fill(false);
                 changed.fill(false);
             }
             Self::Servo {
@@ -137,6 +144,26 @@ impl UnitState {
                 let voxels = areas.first().map_or(&[][..], |area| &area.voxels).iter();
                 layout.decode(voxels, columns, changed).expect("the buffers were made for this layout");
             }
+            Self::Poses {
+                areas,
+                layout,
+                joints,
+                scratch,
+                commanded,
+                changed,
+            } => {
+                read_voxels(areas);
+                if is_first {
+                    changed.fill(false);
+                }
+                let voxels = areas.first().map_or(&[][..], |area| &area.voxels).iter();
+                layout.decode(voxels, scratch, joints, changed).expect("the buffers were made for this layout");
+                let per_channel = joints.chunks(layout.scratch_joints());
+                for ((flag, was), of_channel) in changed.iter_mut().zip(commanded).zip(per_channel) {
+                    *was |= of_channel.iter().any(Option::is_some);
+                    *flag &= *was;
+                }
+            }
             Self::Servo {
                 areas,
                 layout,
@@ -199,6 +226,12 @@ impl FeagiAgent {
             UnitState::Grids { motors, .. } => Some(ValueShape::of_grid(&motors.get(area)?.layout)),
             UnitState::Pictures { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::of_picture(layout)),
             UnitState::Spectra { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::of_spectrum(layout)),
+            UnitState::Poses { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Pose {
+                channels: layout.channels().get(),
+                width: layout.width(),
+                height: layout.height(),
+                joints: layout.joints(),
+            }),
             UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
                 channels: layout.channels().get(),
             }),
@@ -216,6 +249,7 @@ impl FeagiAgent {
             UnitState::Percentages { areas, .. }
             | UnitState::Grids { areas, .. }
             | UnitState::Pictures { areas, .. }
+            | UnitState::Poses { areas, .. }
             | UnitState::Spectra { areas, .. }
             | UnitState::Servo { areas, .. }
             | UnitState::Pointer { areas, .. } => areas.len(),
@@ -253,6 +287,17 @@ impl FeagiAgent {
     pub fn motor_spectrum(&self, unit: usize, area: usize) -> Option<&[SpectrumColumn]> {
         match self.open_unit(unit)? {
             UnitState::Spectra { areas, columns, .. } if area < areas.len() => Some(columns),
+            _ => None,
+        }
+    }
+
+    /// The joints of a channel of a pose motor, None for a joint the brain doesn't show. Nothing at all until the brain
+    /// gives the channel a joint, and again after a pause or a lost permission or link. No speed limit holds them back
+    pub fn read_pose(&self, unit: usize, channel: u16) -> Option<&[Option<Joint>]> {
+        match self.open_unit(unit)? {
+            UnitState::Poses {
+                layout, joints, commanded, ..
+            } if *commanded.get(usize::from(channel))? => joints.chunks(layout.scratch_joints()).nth(usize::from(channel)),
             _ => None,
         }
     }
@@ -332,6 +377,7 @@ impl FeagiAgent {
             UnitState::Percentages { changed, .. }
             | UnitState::Grids { changed, .. }
             | UnitState::Pictures { changed, .. }
+            | UnitState::Poses { changed, .. }
             | UnitState::Spectra { changed, .. }
             | UnitState::Servo { changed, .. }
             | UnitState::Pointer { changed, .. } => Some(changed),
@@ -416,6 +462,7 @@ impl AgentState {
                     }
                 }
                 UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Pictures { .. }
+            | UnitState::Poses { .. }
                 | UnitState::Spectra { .. } => {}
             }
         }
@@ -439,6 +486,7 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
             | UnitState::Percentages { .. }
             | UnitState::Grids { .. }
             | UnitState::Pictures { .. }
+            | UnitState::Poses { .. }
             | UnitState::Spectra { .. } => Vec::new(),
         });
     }
