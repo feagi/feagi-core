@@ -7,6 +7,7 @@ mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::agent_loop::{BurstReport, LostReason};
+use feagi_io_units::coders::servo::DEFAULT_STEP;
 use feagi_io_units::GivenName;
 use crate::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
@@ -673,7 +674,7 @@ impl FeagiAgent {
         match outcome {
             Ok(registered) => {
                 self.state.registered(registered, Instant::now());
-                self.take_names();
+                self.take_description();
                 AgentEvent::Connected
             }
             Err(error) => {
@@ -686,18 +687,21 @@ impl FeagiAgent {
         }
     }
 
-    /// The names that went with the registration. What [`Self::describe`] says later waits for the next one
-    fn take_names(&mut self) {
+    /// The names and servo steps that went with the registration. What [`Self::describe`] says later waits for the next one
+    fn take_description(&mut self) {
         let mut names: Vec<Option<GivenName>> = vec![None; self.requests.len()];
+        let mut steps = vec![DEFAULT_STEP; self.requests.len()];
         // Nothing is read only if nothing was said: what `describe` wrote can be read
         if let Ok(description) = Description::read(&self.description, 0, &self.requests) {
             for record in description.records() {
-                if let DescriptionRecord::Unit(UnitDescription { unit, name: Some(name), .. }) = record {
-                    names[usize::from(unit)] = GivenName::new(name).ok();
+                if let DescriptionRecord::Unit(UnitDescription { unit, name, step }) = record {
+                    names[usize::from(unit)] = name.and_then(|name| GivenName::new(name).ok());
+                    steps[usize::from(unit)] = step.map_or(DEFAULT_STEP, |step| step.get());
                 }
             }
         }
         self.state.set_names(names);
+        self.state.set_steps(&steps);
     }
 
     fn not_connected(&mut self, error: ConnectionError) -> AgentEvent {

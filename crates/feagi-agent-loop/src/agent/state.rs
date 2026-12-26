@@ -77,6 +77,15 @@ impl AgentState {
         }
     }
 
+    /// How far one full push moves each servo, by unit
+    pub(super) fn set_steps(&mut self, steps: &[f32]) {
+        for (unit, step) in self.units.iter_mut().zip(steps) {
+            if let UnitState::Servo { layout, .. } = unit {
+                *layout = layout.with_step(*step).expect("a described step is above 0 and at most 1");
+            }
+        }
+    }
+
     /// The one place that turns a program's number for a sensor into words for a person
     pub(super) fn sensor_name(&self, unit: u8) -> Option<SensorName> {
         let kind_of = |unit: &UnitState| match unit {
@@ -268,6 +277,7 @@ mod tests {
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
     use crate::motor_gate::MotorGateError;
+    use crate::description::{CommandStep, DescriptionRecord, UnitDescription};
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
     use super::super::FeagiAgent;
@@ -615,6 +625,28 @@ mod tests {
 
         agent.tick(&[(pointer_area, 0, 0), (pointer_area, 1, last), (pointer_area, 2, 0)]);
         assert!(close(axes(&mut agent, 0), [0.5 + step, 0.5 - step, 0.5 + step]));
+    }
+
+    #[test]
+    fn a_described_step_is_how_far_a_full_push_moves_a_servo_from_the_next_registration_on() {
+        let mut agent = Moving::with(&[CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))], 100);
+        agent.state.link.gate.set_start_position(0, 0.5).unwrap();
+        let pushed = |agent: &mut Moving, step: Option<f32>, is_registered: bool| {
+            as_program(agent, |program| {
+                let step = step.map(|step| CommandStep::new(step).unwrap());
+                program.describe(&[DescriptionRecord::Unit(UnitDescription { unit: 0, name: Some("Arm"), step })]).unwrap();
+                if is_registered {
+                    program.take_description();
+                }
+            });
+            let before = agent.state.link.gate.read(0, agent.state.time(agent.now)).unwrap_or(0.5);
+            agent.tick(&[(1, 0, 0)]);
+            agent.state.link.gate.read(0, agent.state.time(agent.now)).expect("commanded") - before
+        };
+        assert!((pushed(&mut agent, Some(0.01), false) - 0.002).abs() < 1e-5);
+        assert!((pushed(&mut agent, Some(0.01), true) - 0.01).abs() < 1e-5);
+        // What is said takes the place of what was said before
+        assert!((pushed(&mut agent, None, true) - 0.002).abs() < 1e-5);
     }
 
     /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
