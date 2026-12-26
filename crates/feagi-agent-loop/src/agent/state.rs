@@ -607,7 +607,7 @@ mod tests {
         agent.tick(&[(pointer_area, 3, last), (pointer_area, 4, 0), (pointer_area, 5, last)]);
         assert_eq!(axes(&mut agent, 0), [None; 3]);
         assert!(close(axes(&mut agent, 1), [0.5 - step, 0.5 + step, 0.5 - step]));
-        assert_eq!(servo(&mut agent), Some(0.5));
+        assert_eq!(servo(&mut agent), None);
 
         agent.tick(&[(servo_area, 0, 0)]);
         assert_eq!(axes(&mut agent, 0), [None; 3]);
@@ -615,6 +615,53 @@ mod tests {
 
         agent.tick(&[(pointer_area, 0, 0), (pointer_area, 1, last), (pointer_area, 2, 0)]);
         assert!(close(axes(&mut agent, 0), [0.5 + step, 0.5 - step, 0.5 + step]));
+    }
+
+    /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
+    #[test]
+    fn a_servo_gives_nothing_without_a_command_since_motion_was_allowed() {
+        let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));
+        let mut agent = Moving::with(&[servo], 100);
+        let read = |agent: &mut Moving| agent.state.link.gate.read(0, agent.state.time(agent.now));
+        let changed = |agent: &Moving| match &agent.state.units[0] {
+            UnitState::Servo { changed, .. } => changed[0],
+            _ => panic!("a servo"),
+        };
+        let (to_the_top, up, equal_pushes) = ([(0, 0, 0)], [(1, 0, 0)], [(1, 0, 0), (1, 1, 0)]);
+        agent.state.link.gate.set_start_position(0, 0.5).unwrap();
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "a position, but no command");
+        agent.tick(&equal_pushes);
+        assert_eq!((read(&mut agent), changed(&agent)), (None, false));
+        agent.tick(&up);
+        assert!(read(&mut agent).is_some_and(|value| (value - 0.502).abs() < 1e-5));
+        assert!(changed(&agent));
+
+        agent.send(BrainState::Paused, 200, false, &[]);
+        assert_eq!(read(&mut agent), None, "a pause");
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "allowed again after a pause");
+        agent.tick(&to_the_top);
+        assert!(read(&mut agent).is_some_and(|value| value > 0.502 && value <= 0.502 + 0.1 / 6.0 + 1e-5));
+
+        agent.now += Duration::from_secs(1);
+        agent.tick(&[]);
+        assert!(agent.allow(), "it had ended");
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "allowed again after it ran out");
+        agent.tick(&up);
+        assert!(read(&mut agent).is_some());
+
+        // As if registered again after a lost link
+        let time = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, time, &mut agent.state.motion);
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.state.link.gate.report_position(0, 0.5, agent.state.time(agent.now)).unwrap();
+        agent.tick(&[]);
+        assert_eq!(read(&mut agent), None, "after a lost link");
     }
 
     #[test]

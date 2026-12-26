@@ -39,8 +39,11 @@ impl UnitState {
                 motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
                 changed.fill(false);
             }
-            Self::Servo { states, changed, .. } => {
+            Self::Servo {
+                states, fired, changed, ..
+            } => {
                 states.fill(ServoState::new());
+                fired.fill(false);
                 changed.fill(false);
             }
             Self::Pointer {
@@ -103,6 +106,7 @@ impl UnitState {
                 areas,
                 layout,
                 states,
+                fired,
                 changed,
                 scratch,
             } => {
@@ -110,10 +114,16 @@ impl UnitState {
                 if is_first {
                     changed.fill(false);
                 }
+                fired.fill(false);
                 let voxels = |area: usize| areas.get(area).map_or(&[][..], |area| &area.voxels).iter();
                 layout
-                    .decode(voxels(0), voxels(1), voxels(2), scratch, states, changed)
+                    .decode(voxels(0), voxels(1), voxels(2), scratch, states, fired)
                     .expect("the buffers were made for this layout");
+                for ((flag, now), state) in changed.iter_mut().zip(fired).zip(states.iter()) {
+                    // Pushes that cancel out ask for nothing
+                    let cancelled = state.incremental_fired() && state.step() == 0.0;
+                    *flag |= *now && !(cancelled && !state.absolute_fired() && !state.speed_fired());
+                }
             }
             Self::Pointer {
                 areas,
@@ -192,9 +202,9 @@ impl FeagiAgent {
 
     // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
 
-    /// The servo's position to move to, at most as fast as the speed limit. None until its position is given. While
-    /// it is held as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times
-    /// a second. None as well while the link is down: the position has to be given again
+    /// The servo's position to move to, at most as fast as the speed limit. None until its position is given and the brain
+    /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
+    /// as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times a second
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
@@ -337,13 +347,10 @@ impl AgentState {
                     let fired = states.iter().zip(fired).enumerate().filter(|(_, (_, fired))| **fired);
                     for (channel, (state, _)) in fired {
                         for (axis, value) in state.values().into_iter().enumerate() {
-                            let command = if !in_steps {
-                                Command::Absolute(to_gate(value, *lowest))
-                            } else if value != 0.0 {
+                            let command = if *in_steps {
                                 Command::Step(value * DEFAULT_STEP)
                             } else {
-                                // An axis that isn't pushed isn't commanded
-                                continue;
+                                Command::Absolute(to_gate(value, *lowest))
                             };
                             self.link.gate.add(first + channel * 3 + axis, command);
                         }
@@ -360,14 +367,14 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
     let mut slots = Vec::new();
     let mut starts = Vec::new();
     for unit in units {
-        let mut add = |count: usize, new: fn() -> Slot| {
+        let mut add = |count: usize| {
             let start = slots.len();
-            slots.extend((0..count).map(|_| new()));
+            slots.extend((0..count).map(|_| Slot::new()));
             start
         };
         starts.push(match unit {
-            UnitState::Servo { states, .. } => vec![add(states.len(), Slot::new)],
-            UnitState::Pointer { states, .. } => vec![add(states.len() * 3, Slot::waiting_for_commands)],
+            UnitState::Servo { states, .. } => vec![add(states.len())],
+            UnitState::Pointer { states, .. } => vec![add(states.len() * 3)],
             UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => Vec::new(),
         });
     }

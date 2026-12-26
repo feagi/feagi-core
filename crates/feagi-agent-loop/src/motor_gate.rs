@@ -47,8 +47,8 @@ pub struct Slot {
     held_since: Option<Duration>,
     /// Where a stuck joint was found: given while it is held, so that the servo is not left pushing
     rest: Option<f32>,
-    /// A read gives nothing until a command came since [`MotorGate::end_moves`], a clear or a start position
-    waits_for_command: bool,
+    /// If a command came since [`MotorGate::end_moves`], a clear or a start position. Nothing moves by itself: without
+    /// one a read gives nothing, and the position is what was reported last
     commanded: bool,
 }
 
@@ -64,22 +64,8 @@ impl Slot {
             changed_at: None,
             held_since: None,
             rest: None,
-            waits_for_command: false,
             commanded: false,
         }
-    }
-
-    /// One that gives nothing until the brain commands it, also with a position
-    pub fn waiting_for_commands() -> Self {
-        Self {
-            waits_for_command: true,
-            ..Self::new()
-        }
-    }
-
-    /// No command to move on: it goes wherever the reports say
-    fn is_waiting(&self) -> bool {
-        self.waits_for_command && !self.commanded
     }
 
     fn limit(&self, max_move: f32) -> f32 {
@@ -100,7 +86,8 @@ impl Slot {
                     self.commanded = true;
                 }
             }
-            Command::Step(step) if step.is_finite() => {
+            // A step of 0, as from two pushes that cancel out, is no command
+            Command::Step(step) if step.is_finite() && step != 0.0 => {
                 if let Some(position) = self.position {
                     // The newest command counts
                     self.target = None;
@@ -228,11 +215,11 @@ where
         }
     }
 
-    /// None if there is nothing to move to: no such slot, or a servo without a position. A servo held as stuck gives
-    /// the position its joint was found at
+    /// None if there is nothing to move to: no such slot, a servo without a position, or one that the brain hasn't
+    /// commanded. A servo held as stuck gives the position its joint was found at
     pub fn read(&mut self, slot: usize, now: Duration) -> Option<f32> {
         let slot = self.slots.as_mut().get_mut(slot)?;
-        if slot.is_waiting() {
+        if !slot.commanded {
             return None;
         }
         let limit = slot.limit(DEFAULT_MAX_MOVE);
@@ -267,7 +254,7 @@ where
             if slot.held_since.is_none_or(|at| now.saturating_sub(at) >= HELD_FOR) {
                 slot.set_position(position);
             }
-        } else if slot.is_waiting() {
+        } else if !slot.commanded {
             slot.set_position(position);
         } else if slot.is_stuck(position, now) {
             slot.hold(position, now);
@@ -275,8 +262,8 @@ where
         Ok(())
     }
 
-    /// A start position the controller knows to be right. The servo goes on from it at once, also out of a hold. It is
-    /// not checked, so the speed limit counts from it: a wrong one makes the servo jump
+    /// A start position the controller knows to be right. With the next command the servo goes on from it, also out of a
+    /// hold. It is not checked, so the speed limit counts from it: a wrong one makes the servo jump
     pub fn set_start_position(&mut self, slot: usize, position: f32) -> Result<(), MotorGateError> {
         if !is_position(position) {
             return Err(MotorGateError::NotAPosition);
@@ -295,12 +282,9 @@ where
     /// Ends every move towards a target, where it is: for when the brain stops driving, as in a pause
     pub fn end_moves(&mut self) {
         for slot in self.slots.as_mut() {
-            slot.target = None;
-            if slot.waits_for_command {
-                slot.commanded = false;
-                // Steps that no read took are dropped
-                slot.position = slot.position.and(slot.given);
-            }
+            (slot.target, slot.commanded) = (None, false);
+            // Steps that no read took are dropped
+            slot.position = slot.position.and(slot.given);
         }
     }
 
@@ -311,7 +295,6 @@ where
             *slot = Slot {
                 top_speed: slot.top_speed,
                 given_at: slot.given_at,
-                waits_for_command: slot.waits_for_command,
                 ..Slot::new()
             };
         }
@@ -338,6 +321,7 @@ mod tests {
     fn gate() -> Gate {
         let mut gate = new_gate();
         gate.set_start_position(0, 0.5).unwrap();
+        gate.add(0, Command::Absolute(0.5));
         gate.read(0, ms(0));
         gate
     }
@@ -368,14 +352,16 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_slot_gives_nothing_before_a_command_and_moves_from_the_newest_report() {
-        let mut gate: Gate = MotorGate::new([Slot::waiting_for_commands()]);
+    fn nothing_is_given_before_a_command_which_then_moves_from_the_newest_report() {
+        let mut gate: Gate = MotorGate::new([Slot::new()]);
         gate.set_start_position(0, 0.2).unwrap();
         assert_eq!(value(&mut gate, 0, 100), None);
         // Moved by hand before the first command
         gate.report_position(0, 0.5, ms(400)).unwrap();
         gate.report_position(0, 0.7, ms(800)).unwrap();
         assert_eq!(value(&mut gate, 0, 800), None);
+        gate.add(0, Command::Step(0.0));
+        assert_eq!(value(&mut gate, 0, 850), None, "pushes that cancel out");
         gate.add(0, Command::Absolute(0.0));
         assert!(close(value(&mut gate, 0, 900), 0.7 - READ));
         // A pause, or a clear after a lost link: nothing until the next command
@@ -466,7 +452,7 @@ mod tests {
         assert_eq!(value(&mut gate, 0, 100), None);
         // The first report is taken, and the earlier target was not kept
         gate.report_position(0, 0.2, ms(200)).unwrap();
-        assert!(close(value(&mut gate, 0, 600), 0.2));
+        assert_eq!(value(&mut gate, 0, 600), None);
         gate.add(0, Command::Absolute(0.9));
         assert!(close(value(&mut gate, 0, 850), 0.2 + READ));
         gate.clear();
@@ -528,9 +514,11 @@ mod tests {
     fn an_ended_move_stays_where_it_is() {
         let mut gate = gate();
         gate.add(0, Command::Absolute(1.0));
-        let reached = value(&mut gate, 0, 50);
+        let reached = value(&mut gate, 0, 50).unwrap();
         gate.end_moves();
-        assert_eq!(value(&mut gate, 0, 100), reached);
+        assert_eq!(value(&mut gate, 0, 100), None);
+        gate.add(0, Command::Step(0.002));
+        assert!(close(value(&mut gate, 0, 150), reached + 0.002));
     }
 
     /// Runs a servo from 0.5 to the top. The joint follows the values given at `real` ranges a second from `start`
@@ -772,12 +760,14 @@ mod tests {
                     6..=10 => {
                         // Only a position that was taken tells where the joint is
                         let was_held = gate.is_held(0);
+                        // Also taken: a report before the first command
+                        let waited = !gate.slots[0].commanded;
                         if turn % 2 == 0 {
                             gate.set_start_position(0, reported).unwrap();
                         } else {
                             gate.report_position(0, reported, ms(at)).unwrap();
                         }
-                        if !gate.is_held(0) && (turn % 2 == 0 || was_held) {
+                        if !gate.is_held(0) && (turn % 2 == 0 || was_held || waited) {
                             base = Some(reported);
                         }
                     }

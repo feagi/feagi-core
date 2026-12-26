@@ -207,6 +207,8 @@ enum UnitState {
         areas: Vec<MotorArea>,
         layout: ServoLayout,
         states: Vec<ServoState>,
+        /// In the last burst
+        fired: Vec<bool>,
         changed: Vec<bool>,
         scratch: Vec<Column>,
     },
@@ -317,6 +319,7 @@ impl UnitState {
                 areas: motor_areas(),
                 layout,
                 states: vec![ServoState::new(); channels],
+                fired: vec![false; channels],
                 changed: vec![false; channels],
                 scratch,
             }),
