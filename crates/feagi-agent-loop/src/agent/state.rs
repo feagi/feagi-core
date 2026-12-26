@@ -205,7 +205,6 @@ impl AgentState {
     /// Back to what a motor holds before its first burst
     fn forget_movable(&mut self) {
         self.units.iter_mut().filter(|unit| unit.is_movable()).for_each(UnitState::forget_values);
-        self.link.gate.end_moves();
     }
 
     /// What time alone does

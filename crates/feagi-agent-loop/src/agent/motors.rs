@@ -350,7 +350,8 @@ impl FeagiAgent {
 
     /// The servo's position to move to, at most as fast as the speed limit. None until its position is given and the brain
     /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
-    /// as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times a second
+    /// as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times a second.
+    /// A full push moves the described step size (0.002 of the range without one), and the speed limit cuts larger steps
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
@@ -376,7 +377,8 @@ impl FeagiAgent {
     }
 
     /// Where axis 0, 1 or 2 of a pointer is to move to: 0 to 1, or -1 to 1 for angles. As [`Self::read_servo`], but None
-    /// until the brain commands an axis whose position is known, also after a pause or a lost permission or link
+    /// until the brain commands an axis whose position is known, also after a pause or a lost permission or link.
+    /// A full push moves an axis 0.002 of its range, and the speed limit cuts larger steps
     pub fn read_pointer(&mut self, unit: usize, channel: u16, axis: u8) -> Option<f32> {
         self.state.read_pointer(unit, channel, axis, Instant::now())
     }

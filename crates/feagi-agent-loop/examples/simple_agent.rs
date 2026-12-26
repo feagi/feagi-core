@@ -73,7 +73,7 @@ fn main() -> Result<(), ExampleError> {
                 // A real controller reports what its servo says, and writes what `read_servo` gives
                 agent.report_position(SERVO, 0, 0.5).expect("0.5 is a position of this servo");
                 if step.is_multiple_of(30) {
-                    // None until the servo's position was given. A target is then approached step by step
+                    // None until the servo's position was given and the brain then commanded it. A target is then approached step by step
                     let servo = agent.read_servo(SERVO, 0);
                     println!("Burst {}: distance {distance:.2}, servo {servo:.2?}", report.burst);
                 }
