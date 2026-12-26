@@ -6,7 +6,7 @@ use crate::frames::{max_data_age_ms, place_of, FrameError, FrameWriter, SensorHe
 use core::future::Future;
 use core::ops::ControlFlow;
 use core::time::Duration;
-use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, ValueCount, Voxel};
+use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, ValueCount, Voxel};
 use std::time::Instant;
 
 /// The values of one area
@@ -30,6 +30,12 @@ pub enum ValueShape {
         channels: u16,
         size: [u32; 3],
     },
+    /// A sound spectrum per channel: a magnitude of 0 to 1 and a phase step for each column
+    Spectrum {
+        channels: u16,
+        columns: u32,
+        phase_steps: u32,
+    },
     /// A picture per channel, given as bytes: rows from the top, then columns, then colours
     Picture {
         channels: u16,
@@ -44,6 +50,14 @@ impl ValueShape {
         Self::Grid {
             channels: layout.channels().get(),
             size: [layout.width(), layout.height(), layout.depth()],
+        }
+    }
+
+    pub(super) fn of_spectrum(layout: &SpectrumLayout) -> Self {
+        Self::Spectrum {
+            channels: layout.channels().get(),
+            columns: layout.columns(),
+            phase_steps: layout.phase_steps(),
         }
     }
 
@@ -77,6 +91,7 @@ pub(super) enum SensorLayout {
     Percentage(PercentageLayout),
     Grid(GridLayout),
     Picture(PictureLayout),
+    Spectrum(SpectrumLayout),
 }
 
 /// Takes what a coder writes into a buffer, which has no end
@@ -135,6 +150,7 @@ impl FeagiAgent {
                 SensorLayout::Percentage(layout) => ValueShape::of(layout),
                 SensorLayout::Grid(layout) => ValueShape::of_grid(layout),
                 SensorLayout::Picture(layout) => ValueShape::of_picture(layout),
+                SensorLayout::Spectrum(layout) => ValueShape::of_spectrum(layout),
             }),
             _ => None,
         }
@@ -146,7 +162,7 @@ impl FeagiAgent {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Percentage(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
             SensorLayout::Grid(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
-            SensorLayout::Picture(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Picture(_) | SensorLayout::Spectrum(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 
@@ -155,7 +171,18 @@ impl FeagiAgent {
     pub fn set_sensor_picture(&mut self, unit: usize, area: usize, channel: u16, picture: &[u8]) -> Result<(), FeagiAgentError> {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Picture(layout) => area.keep(channel, date, |voxels| layout.encode(channel, picture, push(voxels))),
-            SensorLayout::Percentage(_) | SensorLayout::Grid(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Percentage(_) | SensorLayout::Grid(_) | SensorLayout::Spectrum(_) => Err(FeagiAgentError::OtherKindOfSensor),
+        })
+    }
+
+    /// Like [`Self::set_sensor`], for a sensor of sound. `spectrum` has every column of the channel
+    pub fn set_sensor_spectrum(&mut self, unit: usize, area: usize, channel: u16, spectrum: &[SpectrumColumn]) -> Result<(), FeagiAgentError> {
+        self.set_area(unit, area, |area, date| match area.layout {
+            SensorLayout::Spectrum(_) if spectrum.iter().any(|column| column.magnitude.is_nan()) => {
+                Err(FeagiAgentError::Value(CoderError::TargetOutOfRange))
+            }
+            SensorLayout::Spectrum(layout) => area.keep(channel, date, |voxels| layout.encode(channel, spectrum, push(voxels))),
+            _ => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 

@@ -5,7 +5,7 @@ use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
 use feagi_io_units::coders::servo::DEFAULT_STEP;
-use feagi_io_units::{GridLayout, PercentageLayout, PointerState, ServoState, Voxel};
+use feagi_io_units::{GridLayout, PercentageLayout, PointerState, ServoState, SpectrumColumn, Voxel};
 use std::time::Instant;
 
 pub(super) struct MotorArea {
@@ -41,6 +41,10 @@ impl UnitState {
             }
             Self::Pictures { bytes, changed, .. } => {
                 bytes.fill(0);
+                changed.fill(false);
+            }
+            Self::Spectra { columns, changed, .. } => {
+                columns.fill(SpectrumColumn::default());
                 changed.fill(false);
             }
             Self::Servo {
@@ -122,6 +126,17 @@ impl UnitState {
                     *flag |= was;
                 }
             }
+            // Each burst takes the place of the one before, a silent one too
+            Self::Spectra {
+                areas,
+                layout,
+                columns,
+                changed,
+            } => {
+                read_voxels(areas);
+                let voxels = areas.first().map_or(&[][..], |area| &area.voxels).iter();
+                layout.decode(voxels, columns, changed).expect("the buffers were made for this layout");
+            }
             Self::Servo {
                 areas,
                 layout,
@@ -183,6 +198,7 @@ impl FeagiAgent {
             UnitState::Percentages { motors, .. } => Some(ValueShape::of(&motors.get(area)?.layout)),
             UnitState::Grids { motors, .. } => Some(ValueShape::of_grid(&motors.get(area)?.layout)),
             UnitState::Pictures { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::of_picture(layout)),
+            UnitState::Spectra { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::of_spectrum(layout)),
             UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
                 channels: layout.channels().get(),
             }),
@@ -200,6 +216,7 @@ impl FeagiAgent {
             UnitState::Percentages { areas, .. }
             | UnitState::Grids { areas, .. }
             | UnitState::Pictures { areas, .. }
+            | UnitState::Spectra { areas, .. }
             | UnitState::Servo { areas, .. }
             | UnitState::Pointer { areas, .. } => areas.len(),
         })
@@ -227,6 +244,15 @@ impl FeagiAgent {
     pub fn motor_picture(&self, unit: usize, area: usize) -> Option<&[u8]> {
         match self.open_unit(unit)? {
             UnitState::Pictures { areas, bytes, .. } if area < areas.len() => Some(bytes),
+            _ => None,
+        }
+    }
+
+    /// The sound spectra of all channels of an audio motor, one channel after the other. They are those of the last
+    /// burst, so a silent one gives silence
+    pub fn motor_spectrum(&self, unit: usize, area: usize) -> Option<&[SpectrumColumn]> {
+        match self.open_unit(unit)? {
+            UnitState::Spectra { areas, columns, .. } if area < areas.len() => Some(columns),
             _ => None,
         }
     }
@@ -306,6 +332,7 @@ impl FeagiAgent {
             UnitState::Percentages { changed, .. }
             | UnitState::Grids { changed, .. }
             | UnitState::Pictures { changed, .. }
+            | UnitState::Spectra { changed, .. }
             | UnitState::Servo { changed, .. }
             | UnitState::Pointer { changed, .. } => Some(changed),
             UnitState::Sensor { .. } => None,
@@ -388,7 +415,8 @@ impl AgentState {
                         }
                     }
                 }
-                UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Pictures { .. } => {}
+                UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Pictures { .. }
+                | UnitState::Spectra { .. } => {}
             }
         }
     }
@@ -410,7 +438,8 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
             UnitState::Sensor { .. }
             | UnitState::Percentages { .. }
             | UnitState::Grids { .. }
-            | UnitState::Pictures { .. } => Vec::new(),
+            | UnitState::Pictures { .. }
+            | UnitState::Spectra { .. } => Vec::new(),
         });
     }
     (slots, starts)

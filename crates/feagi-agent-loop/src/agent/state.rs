@@ -271,6 +271,7 @@ mod tests {
     use super::super::motors::gate_slots;
     use super::super::LostReason;
     use super::*;
+    use feagi_io_units::SpectrumColumn;
     use crate::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
     use crate::keys::sensor_key;
     use crate::registration::{AcceptedRegistration, RegisteredArea};
@@ -671,6 +672,22 @@ mod tests {
     fn a_picture_of_changes_is_not_taken() {
         let changes = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SimpleVisionOutput)).with_frames(Frames::Incremental);
         assert!(UnitState::new(0, &changes).is_err());
+    }
+
+    #[test]
+    fn an_audio_motor_gives_the_spectrum_of_the_last_burst_without_the_permission() {
+        let audio = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::AudioOutput))
+            .with_channel_size(0, [2, 4, 1])
+            .expect("an area");
+        let mut agent = Moving::with(&[audio], 100);
+        let time = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, time, &mut agent.state.motion);
+        agent.tick(&[(0, 1, 0)]);
+        let columns = |agent: &mut Moving| as_program(agent, |program| program.motor_spectrum(0, 0).map(<[_]>::to_vec));
+        let heard = SpectrumColumn { magnitude: 1.0, phase_step: 0 };
+        assert_eq!(columns(&mut agent), Some(vec![SpectrumColumn::default(), heard]));
+        agent.tick(&[]);
+        assert_eq!(columns(&mut agent), Some(vec![SpectrumColumn::default(); 2]));
     }
 
     /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed

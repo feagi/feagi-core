@@ -24,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PictureLayout, PointerLayout, PointerState, ServoLayout, ServoState, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MotorUnit, PictureLayout, PointerLayout, PointerState, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -63,7 +63,7 @@ pub enum FeagiAgentError {
     NotSupportedYet { unit: u8 },
     #[error("The agent has no such sensor")]
     NoSuchSensor,
-    #[error("This sensor takes another kind of value. Use `set_sensor_picture` for pictures and `set_sensor` for numbers")]
+    #[error("This sensor takes another kind of value. Use `set_sensor` for numbers, `set_sensor_picture` for pictures and `set_sensor_spectrum` for sound")]
     OtherKindOfSensor,
     #[error("The value can't be sent: {0}")]
     Value(CoderError),
@@ -211,6 +211,13 @@ enum UnitState {
         bytes: Vec<u8>,
         changed: Vec<bool>,
     },
+    Spectra {
+        areas: Vec<MotorArea>,
+        layout: SpectrumLayout,
+        /// Channel after channel
+        columns: Vec<SpectrumColumn>,
+        changed: Vec<bool>,
+    },
     Servo {
         areas: Vec<MotorArea>,
         layout: ServoLayout,
@@ -264,6 +271,7 @@ impl UnitState {
                             AreaCoder::Percentage(layout) => SensorLayout::Percentage(*layout),
                             AreaCoder::Grid(layout) => SensorLayout::Grid(*layout),
                             AreaCoder::Picture(layout) => SensorLayout::Picture(*layout),
+                            AreaCoder::Spectrum(layout) => SensorLayout::Spectrum(*layout),
                             _ => return Err(not_supported),
                         };
                         Ok(SensorArea {
@@ -316,6 +324,15 @@ impl UnitState {
                     changed: vec![false; channels],
                 })
             }
+            (Unit::Motor(_), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Spectrum(_))) => {
+                let Some(AreaCoder::Spectrum(layout)) = coders.get(0).copied() else { return Err(not_supported) };
+                Ok(Self::Spectra {
+                    areas: motor_areas(),
+                    layout,
+                    columns: vec![SpectrumColumn::default(); layout.columns_total()],
+                    changed: vec![false; channels],
+                })
+            }
             (Unit::Motor(motor), UnitCoder::Areas(coders)) => {
                 let motors = coders
                     .iter()
@@ -362,7 +379,7 @@ impl UnitState {
     /// If it can move something, so that it needs the permission. Servos and pointers always do
     fn is_movable(&self) -> bool {
         match self {
-            Self::Sensor { .. } | Self::Pictures { .. } => false,
+            Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
             Self::Servo { .. } | Self::Pointer { .. } => true,
         }
@@ -375,6 +392,7 @@ impl UnitState {
             Self::Percentages { areas, .. }
             | Self::Grids { areas, .. }
             | Self::Pictures { areas, .. }
+            | Self::Spectra { areas, .. }
             | Self::Servo { areas, .. }
             | Self::Pointer { areas, .. } => {
                 areas.get_mut(area).map(|area| &mut area.number)
@@ -853,6 +871,36 @@ mod tests {
         assert!(matches!(agent.motor_shape(1, 0), Some(ValueShape::Servo { channels: 1 })));
         assert_eq!(agent.motor_shape(1, agent.area_count(1).unwrap()), None);
         assert_eq!(agent.sensor_shape(1, 0), None);
+    }
+
+    #[test]
+    fn a_sound_sensor_takes_a_spectrum_and_refuses_one_that_is_not_a_number() {
+        let audio = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::AudioInput))
+            .with_channel_size(0, [2, 4, 1])
+            .expect("an area");
+        let mut agent = sensor_agent(audio);
+        assert_eq!(agent.sensor_shape(0, 0), Some(ValueShape::Spectrum { channels: 1, columns: 2, phase_steps: 4 }));
+        let column = |magnitude, phase_step| SpectrumColumn { magnitude, phase_step };
+        agent.set_sensor_spectrum(0, 0, 0, &[column(0.0, 0), column(0.5, 3)]).unwrap();
+        assert_eq!(sent_voxels(&agent), [([1, 3, 0], 0.5)]);
+        for wrong in [[column(f32::NAN, 0); 2], [column(0.5, 4); 2]] {
+            assert!(matches!(agent.set_sensor_spectrum(0, 0, 0, &wrong), Err(FeagiAgentError::Value(_))));
+        }
+        assert_eq!(sent_voxels(&agent).len(), 1);
+        assert_eq!(agent.set_sensor(0, 0, 0, &[0.5]), Err(FeagiAgentError::OtherKindOfSensor));
+    }
+
+    /// An agent with one sensor that is never connected
+    fn sensor_agent(sensor: CorticalUnitSpawnRequest) -> FeagiAgent {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target("127.0.0.1:1".parse().unwrap());
+        FeagiAgent::new(network.build().unwrap(), None::<FeagiAgentIdentifier>, &[sensor], SafeStop::LeftToController).unwrap()
+    }
+
+    /// The place and strength of what channel 0 of the sensor sends
+    fn sent_voxels(agent: &FeagiAgent) -> Vec<([u32; 3], f32)> {
+        let UnitState::Sensor { areas, .. } = &agent.state.units[0] else { panic!("a sensor") };
+        areas[0].channels[0].iter().map(|voxel| (voxel.xyz(), voxel.strength_value())).collect()
     }
 
     /// The pointer form with one column names a speed. It must not be read as a place
