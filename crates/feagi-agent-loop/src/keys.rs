@@ -45,6 +45,12 @@ pub fn motor_key(brain: FeagiNodeID, agent: FeagiNodeID) -> Key {
     key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/{}/{MOTORS}", brain.as_str(), agent.as_str()))
 }
 
+/// Matches the frames any brain sends to an agent
+pub fn motor_key_of_any_brain(agent: FeagiNodeID) -> Key {
+    let agent = Base64EncodedFeagiNodeID::from(agent);
+    key(format_args!("{FEAGI_KEY_ROOT}/*/{AGENTS}/{}/{MOTORS}", agent.as_str()))
+}
+
 /// The agent a sensor key is of, or None if it is another key
 pub fn agent_of_sensor_key(key: &str) -> Option<FeagiNodeID> {
     let mut segments = key.split('/');
