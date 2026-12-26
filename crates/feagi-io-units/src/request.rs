@@ -356,6 +356,22 @@ impl CheckedUnit {
         self.group
     }
 
+    /// The columns one channel takes in an area, so that a voxel at `x` is of channel `x / width`
+    pub fn channel_width(&self, area: u8) -> u32 {
+        let definition = self.unit.definition();
+        let index = usize::from(area);
+        let size = self.channel_size(index);
+        let columns = definition.areas.get(index).map_or(0, |area| {
+            let coding = area.coding.resolve(self.frames, self.placement);
+            columns_needed(definition, index, coding, self.frames, self.channels, size)
+        });
+        // An area whose coder counts no columns gives a channel all of them
+        match columns {
+            0 => size[0],
+            columns => columns,
+        }
+    }
+
     /// The areas to create. `row` is the number of this unit among the others of its kind,
     /// and gives its place.
     pub fn areas(&self, row: u16) -> impl Iterator<Item = NewArea> {

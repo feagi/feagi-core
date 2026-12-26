@@ -18,6 +18,13 @@ pub const MAX_STIMULATED_AREAS_OF_AGENT: usize = 16;
 /// Of all areas of an agent together. Keeps a frame below 17 megabytes
 pub const MAX_VOXELS_OF_AGENT: u64 = 2_000_000;
 
+/// The same holds with the repeats of a brain frame
+const _: () = assert!(
+    crate::frames::brain_area_bytes(MAX_VOXELS_OF_AGENT as u32, u16::MAX)
+        + MAX_AREAS_OF_AGENT as u32 * crate::frames::brain_area_bytes(0, u16::MAX)
+        < 17_000_000
+);
+
 /// No request or reply is longer. A unit takes at most 170 bytes and an area at most 20
 pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
 

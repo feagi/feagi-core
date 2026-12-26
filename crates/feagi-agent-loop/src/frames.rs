@@ -13,7 +13,7 @@
 //! area                                  16  u32  the refused sensor frame
 //!  0  u16  number, from registration    20  u32  microseconds between bursts
 //!  2  u8   encoding                     24  u16  number of areas
-//!  3  u8   0                            26  u8   flags: 1 = has the motor values of this burst,
+//!  3  u8   age, see below               26  u8   flags: 1 = has the motor values of this burst,
 //!  4  u32  number of voxels                        2 = offset 12 holds a used number,
 //!  8       voxels: u32 place,                      4 = offsets 3 and 16 are set,
 //!          f32 strength                            8 = offset 12 holds an arrived number,
@@ -27,6 +27,10 @@
 //! frame its oldest new value was set after, so the brain knows how old that value is without a shared clock. A brain
 //! frame without motor values only says that the brain is there, and what it refused for its age. Unused bytes are 0
 //! and not looked at
+//!
+//! A brain frame has an area once for the voxels of its burst, and once more for each earlier burst it repeats: what a
+//! motor channel fired last, if that was shortly before. The age says how many bursts ago, 0 for the frame's own. It is
+//! 0 in sensor frames
 //!
 //! The place of a voxel is `x + X * (y + Y * z)` in an area of `X * Y * Z` voxels
 
@@ -83,6 +87,17 @@ pub const VOXEL_BYTES: usize = 8;
 
 /// Each voxel as its place and strength
 const ENCODING_PLACE_AND_STRENGTH: u8 = 0;
+
+/// The most bytes one area of a brain frame takes, with its repeats: every voxel once, and a header for each age. No
+/// more ages than channels, as each channel is in one of them
+pub const fn brain_area_bytes(voxels: u32, channels: u16) -> u32 {
+    let ages = match channels {
+        0 => 1,
+        1..=255 => channels as u32,
+        _ => u8::MAX as u32 + 1,
+    };
+    voxels.saturating_mul(VOXEL_BYTES as u32).saturating_add(ages * AREA_HEADER_BYTES as u32)
+}
 
 /// How many bytes the areas of a frame take up at most
 pub fn areas_bytes(voxels_of_areas: impl Iterator<Item = u64>) -> u64 {
@@ -320,10 +335,15 @@ impl<'a> FrameWriter<'a> {
 
     /// The voxels written from now on are of this area
     pub fn start_area(&mut self, number: u16) -> Result<(), BufferFull> {
+        self.start_repeated_area(number, 0)
+    }
+
+    /// Like [`Self::start_area`], for voxels that fired `age` bursts before the one of a brain frame
+    pub fn start_repeated_area(&mut self, number: u16, age: u8) -> Result<(), BufferFull> {
         self.end_area();
         let start = self.used;
         let [low, high] = number.to_le_bytes();
-        self.write(&[low, high, ENCODING_PLACE_AND_STRENGTH, 0, 0, 0, 0, 0])?;
+        self.write(&[low, high, ENCODING_PLACE_AND_STRENGTH, age, 0, 0, 0, 0])?;
         self.number_areas = self.number_areas.checked_add(1).ok_or(BufferFull)?;
         self.number_voxels_at = Some(start + 4);
         Ok(())
@@ -385,24 +405,49 @@ impl AreaSet {
     }
 }
 
-/// The areas of a frame whose lengths and encodings are right. Anything else about them is not checked yet
+/// The areas of a frame whose lengths and encodings are right. Anything else about them is not checked yet. Of a brain
+/// frame only those of its own burst, unless [`Self::up_to_age`] says otherwise
 #[derive(Debug, Clone)]
 pub struct FrameAreas<'a> {
     bytes: &'a [u8],
     left_out: AreaSet,
+    youngest: u8,
+    oldest: u8,
 }
 
-impl FrameAreas<'_> {
+impl<'a> FrameAreas<'a> {
     /// The same without these areas
     pub fn without(mut self, left_out: AreaSet) -> Self {
         self.left_out = left_out;
         self
+    }
+
+    /// Also the repeats of bursts up to `oldest` bursts ago. Apply them oldest first, see [`Self::ages`]
+    pub fn up_to_age(mut self, oldest: u8) -> Self {
+        (self.youngest, self.oldest) = (0, oldest);
+        self
+    }
+
+    /// Only those of one age
+    pub fn of_age(mut self, age: u8) -> Self {
+        (self.youngest, self.oldest) = (age, age);
+        self
+    }
+
+    /// The ages to read one after the other: those of the areas, oldest first, and always 0 at the end
+    pub fn ages(&self) -> impl Iterator<Item = u8> + 'a {
+        let areas = self.clone();
+        let next_below = move |below: u16| areas.clone().map(|area| area.age).filter(|age| u16::from(*age) < below).max().unwrap_or(0);
+        let oldest = next_below(u16::from(u8::MAX) + 1);
+        core::iter::successors(Some(oldest), move |&age| (age > 0).then(|| next_below(u16::from(age))))
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct FrameArea<'a> {
     pub number: u16,
+    /// How many bursts before the frame's own these fired
+    pub age: u8,
     voxels: &'a [u8],
 }
 
@@ -435,7 +480,7 @@ impl<'a> Iterator for FrameAreas<'a> {
             // Checked before, so the only error is the end
             let (area, rest) = split_area(self.bytes).ok()?;
             self.bytes = rest;
-            if !self.left_out.contains(area.number) {
+            if !self.left_out.contains(area.number) && (self.youngest..=self.oldest).contains(&area.age) {
                 return Some(area);
             }
         }
@@ -445,7 +490,8 @@ impl<'a> Iterator for FrameAreas<'a> {
 pub fn read_sensor_frame(bytes: &[u8]) -> Result<(SensorHeader, FrameAreas<'_>), FrameError> {
     check_start(bytes, KIND_SENSOR)?;
     let header = bytes.first_chunk::<SENSOR_HEADER_BYTES>().ok_or(FrameError::TooShort)?;
-    let areas = check_areas(&bytes[SENSOR_HEADER_BYTES..], u16::from_le_bytes([header[2], header[3]]))?;
+    // Every area of a sensor frame counts, whatever its age byte says
+    let areas = check_areas(&bytes[SENSOR_HEADER_BYTES..], u16::from_le_bytes([header[2], header[3]]))?.up_to_age(u8::MAX);
     Ok((
         SensorHeader {
             session: u32_at(header, 4),
@@ -506,7 +552,7 @@ fn check_areas(bytes: &[u8], number_areas: u16) -> Result<FrameAreas<'_>, FrameE
     if !rest.is_empty() {
         return Err(FrameError::TooLong);
     }
-    Ok(FrameAreas { bytes, left_out: AreaSet::default() })
+    Ok(FrameAreas { bytes, left_out: AreaSet::default(), youngest: 0, oldest: 0 })
 }
 
 fn split_area(bytes: &[u8]) -> Result<(FrameArea<'_>, &[u8]), FrameError> {
@@ -519,6 +565,7 @@ fn split_area(bytes: &[u8]) -> Result<(FrameArea<'_>, &[u8]), FrameError> {
     Ok((
         FrameArea {
             number: u16::from_le_bytes([header[0], header[1]]),
+            age: header[3],
             voxels,
         },
         rest,

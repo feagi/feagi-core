@@ -52,8 +52,9 @@ pub enum LostReason {
 
 /// What a brain frame or time alone led to
 pub enum LoopEvent<'a> {
-    /// A burst ran. Its areas are for the caller to read, and to give to the gate. Those that can move are only there
-    /// while the brain may move the body
+    /// A burst ran. Its areas are for the caller to read, and to give to the gate: age by age in the order of
+    /// [`FrameAreas::ages`], as they also have what fired in bursts whose frames didn't come. Those that can move are only
+    /// there while the brain may move the body
     Burst(BurstReport, FrameAreas<'a>),
     /// No bursts run. Given once
     Paused,
@@ -87,6 +88,13 @@ struct Link {
     /// Of the newest frame
     brain_time_ms: u32,
     last_burst: Option<u32>,
+    /// The newest burst whose motor values came. Nothing that fired in it or before is applied again
+    motor_burst: Option<u32>,
+    /// After a connect or a pause only what fires in a frame's own burst is applied
+    new_only: bool,
+    /// Of late frames, for the next report: neither is said again
+    late_death: bool,
+    late_refused: Option<(u32, FrameError)>,
     burst_period_us: u32,
     /// The brain stood still on its own since the last burst
     was_busy: bool,
@@ -207,6 +215,10 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             told: Told::Running,
             brain_time_ms,
             last_burst: None,
+            motor_burst: None,
+            new_only: true,
+            late_death: false,
+            late_refused: None,
             resend_due: false,
             answered_up_to: None,
         });
@@ -265,15 +277,31 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                     motion.refused_old();
                 }
                 link.told = Told::Running;
-                // Areas that didn't fire are not in a frame
                 let death_number = link.death_number;
                 let is_dead = areas.clone().any(|area| Some(area.number) == death_number);
+                // A late or double frame: its values were given before, or newer ones were
+                if link.motor_burst.is_some_and(|got| !is_newer(header.burst, got)) {
+                    if link.motor_burst != Some(header.burst) {
+                        link.late_death |= is_dead;
+                        // FEAGI repeats a refusal for age by itself
+                        link.late_refused = header.refused.filter(|(_, error)| *error != FrameError::TooOld).or(link.late_refused);
+                    }
+                    return None;
+                }
+                let new_only = core::mem::take(&mut link.new_only) | motion.take_allowed_anew();
+                // Repeats of the bursts after the newest whose values came
+                let oldest = match link.motor_burst.replace(header.burst) {
+                    Some(got) if !new_only => u8::try_from(header.burst.wrapping_sub(got) - 1).unwrap_or(u8::MAX),
+                    _ => 0,
+                };
+                // Areas that didn't fire are not in a frame
                 let areas = if motion.may_move(now) { areas } else { areas.without(link.movable) };
+                let areas = areas.up_to_age(oldest);
                 let report = BurstReport {
                     burst: header.burst,
                     newest_sensor_frame: header.sensor_note.used(),
-                    refused: header.refused,
-                    is_dead,
+                    refused: header.refused.or(link.late_refused.take()),
+                    is_dead: core::mem::take(&mut link.late_death) || is_dead,
                     burst_period_us: header.microseconds_between_bursts,
                 };
                 Some(LoopEvent::Burst(report, areas))
@@ -284,6 +312,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             // Nothing to say: the brain goes on by itself, and is silent if it doesn't
             BrainState::Busy => {
                 link.was_busy = true;
+                link.new_only = true;
                 if let SensorNote::Received(received) = header.sensor_note {
                     motion.received(received, proof_limit(header.microseconds_between_bursts), None, now);
                 }
@@ -292,6 +321,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             BrainState::Paused | BrainState::Unknown => {
                 // Somebody stopped the brain: that ends the permission at once
                 motion.block();
+                link.new_only = true;
                 let told = core::mem::replace(&mut link.told, Told::Paused);
                 self.gate.end_moves();
                 (told != Told::Paused).then_some(LoopEvent::Paused)
@@ -353,7 +383,8 @@ fn proof_limit(microseconds_between_bursts: u32) -> Duration {
     age.min(silence_of(microseconds_between_bursts))
 }
 
-fn silence_of(microseconds_between_bursts: u32) -> Duration {
+/// How long without a burst until a connection counts as silent, and a body has to stop
+pub fn silence_of(microseconds_between_bursts: u32) -> Duration {
     if microseconds_between_bursts <= SLOW_BRAIN_US {
         SILENCE
     } else {
@@ -545,6 +576,39 @@ mod tests {
         let stopped = START + Duration::from_millis(u64::from(stopped_at.expect("stopped")) * 33);
         assert!(stopped - tenth <= Duration::from_millis(450));
         assert!(!motion.may_move(now));
+    }
+
+    #[test]
+    fn a_late_frame_passes_on_its_death_and_refusal_with_the_next_one() {
+        let mut agent = registered();
+        agent.link.as_mut().expect("registered").death_number = Some(0);
+        let mut report = |burst, refused, dead: bool| {
+            let mut buffer = [0; 64];
+            let header = BrainHeader {
+                state: BrainState::Running,
+                session: 7,
+                burst,
+                sensor_note: SensorNote::Nothing,
+                refused,
+                microseconds_between_bursts: 33_000,
+                has_motor_values: true,
+                time_ms: burst,
+            };
+            let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("the header fits");
+            if dead {
+                writer.start_area(0).expect("room");
+                writer.write_voxel(0, 1.0).expect("room");
+            }
+            match agent.on_frame(writer.finish(), START, &mut Motion::new()) {
+                Some(LoopEvent::Burst(report, _)) => Some((report.is_dead, report.refused)),
+                _ => None,
+            }
+        };
+        let refused = Some((3, FrameError::WrongVersion));
+        assert_eq!(report(6, None, false), Some((false, None)));
+        assert_eq!(report(5, refused, true), None);
+        assert_eq!(report(7, None, false), Some((true, refused)));
+        assert_eq!(report(8, None, false), Some((false, None)));
     }
 
     #[test]

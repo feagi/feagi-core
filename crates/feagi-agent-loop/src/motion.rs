@@ -27,6 +27,8 @@ struct Pause {
 #[derive(Debug, Clone, Copy)]
 pub struct Motion {
     allowed: bool,
+    /// The permission was given again since [`Self::take_allowed_anew`]
+    allowed_anew: bool,
     /// Until when the brain has shown that it runs
     runs_until: Option<Duration>,
     /// Until when what the brain used shows that it gets what is sent
@@ -53,6 +55,7 @@ impl Motion {
     pub const fn new() -> Self {
         Self {
             allowed: false,
+            allowed_anew: false,
             runs_until: None,
             answers_until: None,
             used: None,
@@ -77,8 +80,14 @@ impl Motion {
     /// Lets the brain move the body from now on. False, and nothing changes, while no brain is there to do it
     pub fn allow(&mut self, now: Duration) -> bool {
         let is_there = self.is_proven(now);
+        self.allowed_anew |= is_there && !self.allowed;
         self.allowed |= is_there;
         is_there
+    }
+
+    /// If the permission was given since this was last asked: what fired before it must not be applied
+    pub fn take_allowed_anew(&mut self) -> bool {
+        core::mem::take(&mut self.allowed_anew)
     }
 
     pub fn may_move(&self, now: Duration) -> bool {
