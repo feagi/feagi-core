@@ -369,6 +369,58 @@ fn sliders_silence_and_short_buffers() {
     assert_eq!(SlidersLayout::new(Placement::Linear, Frames::Absolute, 0), Err(CoderError::NoDepth));
 }
 
+/// Which sliders were commanded, as difference, brightness and contrast
+fn commanded(state: &SlidersState) -> [bool; 3] {
+    [state.difference_fired(), state.brightness_fired(), state.contrast_fired()]
+}
+
+#[test]
+fn sliders_say_which_were_commanded_until_it_is_taken() {
+    let l = SlidersLayout::new(Placement::Linear, Frames::Absolute, 10).unwrap();
+    let mut state = SlidersState::try_new(0.0, 0.25, 1.0, 0.5).unwrap();
+    let mut scratch = vec![Column::default(); 3];
+    // The value the brightness already has, then the contrast alone: both count, the difference does not
+    l.decode(voxels(&[(1, 0)]).iter(), &mut scratch, &mut state).unwrap();
+    l.decode(voxels(&[(2, 0)]).iter(), &mut scratch, &mut state).unwrap();
+    l.decode(voxels(&[]).iter(), &mut scratch, &mut state).unwrap();
+    let taken = state.take();
+    assert_eq!(commanded(&taken), [false, true, true]);
+    assert_eq!((taken.difference(), taken.difference_upper(), taken.brightness()), (0.0, 0.25, 1.0));
+    assert_eq!(commanded(&state), [false; 3]);
+    assert_eq!(state.brightness(), 1.0);
+}
+
+#[test]
+fn sliders_opposing_steps_are_commands_and_missing_columns_are_not() {
+    let l = SlidersLayout::new(Placement::Linear, Frames::Incremental, 10).unwrap();
+    let mut state = SlidersState::try_new(0.0, 0.0, 0.75, 1.0).unwrap();
+    let mut scratch = vec![Column::default(); 6];
+    l.decode(voxels(&[(2, 0), (3, 0)]).iter(), &mut scratch, &mut state).unwrap();
+    assert_eq!(commanded(&state), [false, true, false]);
+    assert_eq!(state.brightness(), 0.75);
+    // Past both ends
+    l.decode(voxels(&[(1, 0), (4, 0)]).iter(), &mut scratch, &mut state).unwrap();
+    assert_eq!(commanded(&state), [true; 3]);
+    assert_eq!((state.difference(), state.difference_upper(), state.contrast()), (0.0, 1.0, 1.0));
+}
+
+#[test]
+fn sliders_refuse_values_outside_their_range() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.001, 1.001] {
+        for place in 0..4u8 {
+            let mut values = [0.5; 4];
+            values[usize::from(place)] = bad;
+            let [difference, upper, brightness, contrast] = values;
+            assert_eq!(
+                SlidersState::try_new(difference, upper, brightness, contrast),
+                Err(CoderError::ValueOutOfRange { value: place }),
+                "{bad}"
+            );
+        }
+    }
+    assert!(SlidersState::try_new(0.0, 1.0, 0.0, 1.0).is_ok());
+}
+
 //endregion
 
 //region Pointers

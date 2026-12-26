@@ -15,6 +15,10 @@ const ABSOLUTE_COLUMNS: usize = 3;
 /// Scratch columns of an incremental area: up and down for each slider.
 const INCREMENTAL_COLUMNS: usize = 6;
 
+const FIRED_DIFFERENCE: u8 = 1;
+const FIRED_BRIGHTNESS: u8 = 2;
+const FIRED_CONTRAST: u8 = 4;
+
 /// What the decoder keeps of the sliders between bursts.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct SlidersState {
@@ -22,6 +26,7 @@ pub struct SlidersState {
     difference_upper: f32,
     brightness: f32,
     contrast: f32,
+    fired: u8,
 }
 
 impl SlidersState {
@@ -31,7 +36,45 @@ impl SlidersState {
             difference_upper: START_VALUE,
             brightness: START_VALUE,
             contrast: START_VALUE,
+            fired: 0,
         }
+    }
+
+    /// Sliders that stand at these values, each from 0 to 1. The error names the first one that isn't, by its place
+    pub fn try_new(difference: f32, difference_upper: f32, brightness: f32, contrast: f32) -> Result<Self, CoderError> {
+        let values = [difference, difference_upper, brightness, contrast];
+        if let Some((value, _)) = (0u8..).zip(values).find(|(_, value)| !(0.0..=1.0).contains(value)) {
+            return Err(CoderError::ValueOutOfRange { value });
+        }
+        Ok(Self {
+            difference,
+            difference_upper,
+            brightness,
+            contrast,
+            fired: 0,
+        })
+    }
+
+    /// Voxels set or nudged the difference and its upper limit since the last [`Self::take`]
+    pub const fn difference_fired(&self) -> bool {
+        self.fired & FIRED_DIFFERENCE != 0
+    }
+
+    /// Voxels set or nudged the brightness since the last [`Self::take`]
+    pub const fn brightness_fired(&self) -> bool {
+        self.fired & FIRED_BRIGHTNESS != 0
+    }
+
+    /// Voxels set or nudged the contrast since the last [`Self::take`]
+    pub const fn contrast_fired(&self) -> bool {
+        self.fired & FIRED_CONTRAST != 0
+    }
+
+    /// A copy with what fired, which these sliders then forget. The values stay
+    pub fn take(&mut self) -> Self {
+        let taken = *self;
+        self.fired = 0;
+        taken
     }
 
     pub const fn difference(&self) -> f32 {
@@ -116,12 +159,15 @@ impl SlidersLayout {
                 if let Some(value) = read(0) {
                     state.difference = value.clamp(0.0, 1.0);
                     state.difference_upper = DIFFERENCE_UPPER;
+                    state.fired |= FIRED_DIFFERENCE;
                 }
                 if let Some(value) = read(1) {
                     state.brightness = value.clamp(0.0, 1.0);
+                    state.fired |= FIRED_BRIGHTNESS;
                 }
                 if let Some(value) = read(2) {
                     state.contrast = value.clamp(0.0, 1.0);
+                    state.fired |= FIRED_CONTRAST;
                 }
             }
             Frames::Incremental => {
@@ -136,12 +182,15 @@ impl SlidersLayout {
                 if let Some(value) = difference {
                     state.difference = value;
                     state.difference_upper = DIFFERENCE_UPPER;
+                    state.fired |= FIRED_DIFFERENCE;
                 }
                 if let Some(value) = brightness {
                     state.brightness = value;
+                    state.fired |= FIRED_BRIGHTNESS;
                 }
                 if let Some(value) = contrast {
                     state.contrast = value;
+                    state.fired |= FIRED_CONTRAST;
                 }
             }
         }

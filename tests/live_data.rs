@@ -34,6 +34,8 @@ mod old_data;
 mod old_motor_values;
 #[path = "live_data/pictures.rs"]
 mod pictures;
+#[path = "live_data/sliders.rs"]
+mod sliders;
 #[path = "live_data/slow_genome_manager.rs"]
 mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]
