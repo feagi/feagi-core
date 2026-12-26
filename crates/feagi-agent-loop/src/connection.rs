@@ -307,13 +307,17 @@ pub enum ConnectionError {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/common/ports.rs"]
+mod ports;
+
+#[cfg(test)]
 mod tests {
+    use super::ports::free_address;
     use super::*;
     use core::future::Future;
     use core::pin::pin;
     use core::task::{Context, Waker};
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use std::net::TcpListener;
     use std::time::Instant;
 
     /// How many agent nodes `observer` sees on the network
@@ -331,9 +335,7 @@ mod tests {
 
     #[test]
     fn a_dropped_opening_leaves_no_node_behind() {
-        let address = TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("a port");
+        let address = free_address();
         let mut router = ZenohConfigurationBuilder::new();
         router.set_ws_server_bind(address);
         let builder = ZenohWorkerBuilder::new(router.build().expect("settings"), FeagiNodeFlags::new());

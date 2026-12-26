@@ -60,10 +60,15 @@ fn ws_endpoint(socket: core::net::SocketAddr) -> ZenohEndpointEntry {
 }
 
 #[cfg(all(test, feature = "shared_memory"))]
+#[path = "../../../../../../tests/common/ports.rs"]
+mod ports;
+
+#[cfg(all(test, feature = "shared_memory"))]
 mod tests {
+    use super::ports::free_address;
     use super::*;
     use crate::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use std::net::{SocketAddr, TcpListener};
+    use std::net::SocketAddr;
     use std::time::Duration;
     use zenoh::Wait;
 
@@ -86,7 +91,7 @@ mod tests {
 
     /// Sends a picture from a client to a server over websocket. Returns whether it arrived in shared memory
     fn arrives_in_shared_memory(server_allows: bool, client_allows: bool) -> bool {
-        let socket = TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port");
+        let socket = free_address();
         let server = session(false, socket, server_allows);
         let subscriber = server.declare_subscriber("feagi/test/picture").wait().expect("a subscriber");
         let client = session(true, socket, client_allows);
@@ -114,7 +119,7 @@ mod tests {
     /// keeps what it got has filled the pool
     #[test]
     fn a_full_pool_falls_back_to_the_network() {
-        let socket = TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port");
+        let socket = free_address();
         let server = session(false, socket, true);
         let subscriber = server.declare_subscriber("feagi/test/picture").wait().expect("a subscriber");
         let client = session(true, socket, true);
@@ -149,7 +154,7 @@ mod tests {
     #[test]
     #[ignore = "a helper to check by hand what an ended program leaves behind"]
     fn send_until_ended() {
-        let socket = TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port");
+        let socket = free_address();
         let server = session(false, socket, true);
         let subscriber = server.declare_subscriber("feagi/test/picture").wait().expect("a subscriber");
         let client = session(true, socket, true);
@@ -173,7 +178,7 @@ mod tests {
         let setting = |name: &str, default: usize| std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(default);
         let shared_memory = setting("SHM", 1) == 1;
         let (bytes, pictures) = (setting("PICTURE", PICTURE_BYTES), setting("PICTURES", 1000));
-        let socket = TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("a free port");
+        let socket = free_address();
         let server = session(false, socket, shared_memory);
         let subscriber = server.declare_subscriber("feagi/test/picture").wait().expect("a subscriber");
         let client = session(true, socket, shared_memory);
