@@ -24,7 +24,10 @@ fn today_the_area_is_in_the_flags_and_the_group_in_two_bytes() {
     assert_eq!(area.group(), 0x0102);
     assert_eq!(area.coding(), THREE_SIGNED);
     assert_eq!(area.channels(), None);
-    assert!(area.hold_last_frame());
+    // A sensor of changes never holds, whatever is said of it
+    assert!(!area.hold_last_frame());
+    let asked = unit_area_from_id(id, IdLayout::Today, None, Some(true)).expect("reads");
+    assert!(!asked.hold_last_frame());
 }
 
 #[test]

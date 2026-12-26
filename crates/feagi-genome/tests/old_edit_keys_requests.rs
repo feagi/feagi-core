@@ -129,3 +129,19 @@ fn a_sensor_area_holds_its_last_frame_as_asked() {
     assert_eq!(brain.area_properties(&sensor)["sensory_hold_last_frame"], json!(!now));
     brain.stop();
 }
+
+#[test]
+fn a_sensor_of_changes_can_not_be_set_to_hold() {
+    let (mut brain, _) = brain();
+    // Bit 8 of the config asks for changes
+    let made = brain.create_unit(unit_message("iinf", "IPU", 1, &[(0, 1 | 1 << 8)])).unwrap();
+    let sensor = made["cortical_id"].as_str().unwrap().to_string();
+    assert_eq!(brain.area_properties(&sensor)["sensory_hold_last_frame"], json!(false));
+    assert_eq!(
+        brain.edit(&sensor, json!({"sensory_hold_last_frame": true})).unwrap_err(),
+        json!({"FieldsNotSupported": "sensory_hold_last_frame"})
+    );
+    brain.edit(&sensor, json!({"sensory_hold_last_frame": false})).unwrap();
+    assert_eq!(brain.area_properties(&sensor)["sensory_hold_last_frame"], json!(false));
+    brain.stop();
+}
