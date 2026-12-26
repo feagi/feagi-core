@@ -141,6 +141,7 @@ mod tests {
     /// A picture the pool of 16 MiB has no room for goes over the network, and so do the ones after a reader that
     /// keeps what it got has filled the pool
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "needs a limit for locked memory above 16 MiB, and is off by default on Linux")]
     fn a_full_pool_falls_back_to_the_network() {
         let socket = free_address();
         let server = session(false, socket, true);
@@ -167,10 +168,19 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "needs a limit for locked memory above 16 MiB, and is off by default on Linux")]
     fn a_picture_on_one_computer_goes_through_shared_memory_when_both_sides_allow_it() {
         assert!(arrives_in_shared_memory(true, true));
         assert!(!arrives_in_shared_memory(false, true));
         assert!(!arrives_in_shared_memory(true, false));
+    }
+
+    #[test]
+    fn shared_memory_is_off_by_default_only_on_linux() {
+        let mut configuration = ZenohConfigurationBuilder::new();
+        configuration.set_ws_server_bind(free_address());
+        let configuration = configuration.build().expect("websocket is enabled");
+        assert_eq!(configuration.shared_memory(), cfg!(not(target_os = "linux")));
     }
 
     /// Sends through shared memory until the program is ended from outside

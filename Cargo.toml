@@ -104,7 +104,7 @@ zenoh_udp = [
     "feagi-interop/transport_udp"
 ]
 
-# Shared memory between programs of one computer, on by itself where this is built in
+# Shared memory between programs of one computer, on by itself where this is built in, except on Linux
 zenoh_shm = [
     "feagi-interop?/shared_memory"
 ]

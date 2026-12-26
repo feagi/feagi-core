@@ -29,8 +29,8 @@ impl ZenohConfigurationBuilder {
         self.building_config.udp_server_bind = Some(socket)
     }
 
-    /// On by default. Large payloads then go through shared memory to a node of the same computer that allows it
-    /// too, and over the network to every other one
+    /// Large payloads go through shared memory to nodes of this computer that allow it too. Off by default on Linux:
+    /// a receiver whose limit for locked memory is under Zenoh's pool loses them without an error (Zenoh issue 2788)
     #[cfg(feature = "shared_memory")]
     pub fn set_shared_memory(&mut self, allow_shm: bool) {
         self.building_config.enable_memory_sharing = allow_shm;
@@ -56,8 +56,8 @@ impl Default for ZenohConfigurationBuilder {
 }
 
 /// A unified Zenoh configuration struct. Starts with no way of connecting enabled. Use the functions to
-/// enable them one by one. Shared memory is the one thing that starts on, where it is built in. Note that
-/// rust crate level features can disable certain functionality of zenoh and thus would be disabled here.
+/// enable them one by one. Shared memory is the one thing that starts on, where it is built in, except on Linux.
+/// Note that rust crate level features can disable certain functionality of zenoh and thus would be disabled here.
 #[derive(Clone, Debug)]
 pub struct ZenohConfiguration {
     /// TODO We are exposing the internal data structs for the future case where if we serialize
@@ -78,7 +78,7 @@ impl Default for ZenohConfiguration {
             ws_server_bind: None,
             ws_client_target: None,
             #[cfg(feature = "shared_memory")]
-            enable_memory_sharing: true,
+            enable_memory_sharing: cfg!(not(target_os = "linux")),
             #[cfg(feature = "transport_udp")]
             udp_server_bind: None,
             own_keys: None,
