@@ -1872,13 +1872,17 @@ fn requested_hold<FIQ: FeagiIndexQuantization>(
     if now == hold_last_frame {
         return Ok(None);
     }
+    let changed = UnitArea::new(UnitAreaRole::Sensor { unit, hold_last_frame }, current.area(), current.group(), current.channels(), current.coding())
+        .map_err(|_| Error::InvalidInput)?;
+    // A sensor of changes can't be set to hold
+    if changed.hold_last_frame() != hold_last_frame {
+        return Err(Error::FieldsNotSupported(field_names(&["sensory_hold_last_frame"])));
+    }
     // Whatever uses the area read this when it connected
     if graph.is_used_by_agent(cortical_id) {
         return Err(Error::AreaUsedByAgent);
     }
-    UnitArea::new(UnitAreaRole::Sensor { unit, hold_last_frame }, current.area(), current.group(), current.channels(), current.coding())
-        .map(Some)
-        .map_err(|_| Error::InvalidInput)
+    Ok(Some(changed))
 }
 
 /// The neural parameters of an area. None if it isn't of the Feagi Legacy (32 bit) neuron model

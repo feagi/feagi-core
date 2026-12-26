@@ -208,7 +208,9 @@ impl FeagiAgent {
     }
 
     /// Keeps the values of a channel for the next [`Self::send`]. `unit` is the place of the unit in the list the agent
-    /// was made with
+    /// was made with.
+    /// Of a sensor of changes, two changes sent within one burst count as one: only the last counts, also when they are
+    /// for different channels
     pub fn set_sensor(&mut self, unit: usize, area: usize, channel: u16, values: &[f32]) -> Result<(), FeagiAgentError> {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Percentage(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
@@ -270,7 +272,9 @@ impl FeagiAgent {
         Ok(())
     }
 
-    /// Sends the units that got a new value since the last time, with the last values of all their channels. Gives the
+    /// Sends the units that got a new value since the last time, with the last values of all their channels; of a sensor of
+    /// changes, only the changes no frame carried yet. Of two changes sent within one burst only the last counts, also
+    /// for different channels. Gives the
     /// number of the frame, or None if nothing was sent. Without a connection the values are dropped, and values older
     /// than the brain takes are left out. A program that read nothing for long waits here for the brain's time, at most
     /// [`LONGEST_WAIT_FOR_TIME`]; [`Self::send_async`] waits without blocking the thread
@@ -382,7 +386,7 @@ impl FeagiAgent {
     }
 
     /// Takes the mark from new values that are too old: set before this registration, or longer ago than the brain
-    /// takes. Gives the date of the oldest that stays new, and its unit
+    /// takes. Changes that old are dropped. Gives the date of the oldest that stays new, and its unit
     fn leave_old_out(&mut self) -> Option<(Instant, u8)> {
         let limit = Duration::from_millis(u64::from(max_data_age_ms(self.state.link.burst_period_us())));
         let registered_at = self.state.registered_at;
@@ -394,14 +398,18 @@ impl FeagiAgent {
             }
             *has_new = false;
             for area in areas {
-                for (is_new, date) in area.is_new.iter_mut().zip(&area.dates) {
-                    let Some(date) = date.filter(|_| *is_new) else { continue };
-                    *is_new = date >= registered_at && date.elapsed() <= limit;
+                for ((is_new, date), voxels) in area.is_new.iter_mut().zip(&mut area.dates).zip(&mut area.channels) {
+                    let Some(set_at) = date.filter(|_| *is_new) else { continue };
+                    *is_new = set_at >= registered_at && set_at.elapsed() <= limit;
                     if *is_new {
                         *has_new = true;
-                        if oldest.is_none_or(|(other, _)| date < other) {
-                            oldest = Some((date, number as u8));
+                        if oldest.is_none_or(|(other, _)| set_at < other) {
+                            oldest = Some((set_at, number as u8));
                         }
+                    } else if area.is_changes {
+                        // An old change must not go out with a new value of another channel
+                        voxels.clear();
+                        *date = None;
                     }
                 }
             }
@@ -441,7 +449,9 @@ impl FeagiAgent {
     /// Sends new values like [`Self::send`], waits until a burst used their frame or a later one, and sends them again if
     /// none did. The motor values are those after that burst.
     /// Arrival is not certain: a value sent while the brain pauses for less than 100 ms can be lost although this says it
-    /// arrived, and a sensor that sends only on change doesn't send it again
+    /// arrived, and a sensor that sends only on change doesn't send it again.
+    /// A change is never sent again by this, so a program that sets it again may count it twice. Of two changes sent
+    /// within one burst only the last counts, also for different channels
     pub fn send_confirmed(&mut self, timeout: Duration) -> Result<BurstReport, NotConfirmed> {
         let end = Instant::now() + timeout;
         let first = self.send();
@@ -568,7 +578,7 @@ mod picture_tests {
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use feagi_io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, SensorUnit, Unit};
 
     /// A 4 by 2 RGB picture sensor and a proximity sensor, never connected
     fn agent() -> FeagiAgent {
@@ -576,10 +586,14 @@ mod picture_tests {
             .with_channel_size(0, [4, 2, 3])
             .expect("a picture can have this size");
         let number = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity));
+        with_units(&[picture, number])
+    }
+
+    fn with_units(units: &[CorticalUnitSpawnRequest]) -> FeagiAgent {
         let mut config = ZenohConfigurationBuilder::new();
         config.set_ws_client_target("127.0.0.1:1".parse().expect("an address"));
         let name = FeagiAgentIdentifier::try_new("test").expect("a name");
-        FeagiAgent::new(config.build().expect("settings"), name, &[picture, number], SafeStop::LeftToController).expect("an agent")
+        FeagiAgent::new(config.build().expect("settings"), name, units, SafeStop::LeftToController).expect("an agent")
     }
 
     /// The voxels a picture unit would send, as x, y, z and strength
@@ -740,6 +754,23 @@ mod picture_tests {
             );
         }
         assert_eq!(kept(&agent), before);
+    }
+
+    #[test]
+    fn an_old_change_does_not_go_with_a_new_one() {
+        let force = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Force))
+            .with_channels(2.try_into().expect("not 0"))
+            .with_frames(Frames::Incremental);
+        let mut late = with_units(&[force]);
+        let mut only_second = with_units(&[force]);
+        register(&mut late);
+        register(&mut only_second);
+        late.set_sensor(0, 0, 0, &[0.5]).expect("a value");
+        std::thread::sleep(Duration::from_millis(u64::from(max_data_age_ms(late.state.link.burst_period_us())) + 100));
+        late.set_sensor(0, 0, 1, &[-0.5]).expect("a value");
+        only_second.set_sensor(0, 0, 1, &[-0.5]).expect("a value");
+        assert!(late.leave_old_out().is_some());
+        assert_eq!(written(&mut late), written(&mut only_second));
     }
 
     #[test]

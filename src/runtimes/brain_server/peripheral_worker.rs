@@ -51,7 +51,7 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
     BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
 };
-use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, Unit, UnitArea, UnitAreaRole};
+use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Unit, UnitArea, UnitAreaRole};
 use feagi_io_units::{AreaCoder, UnitCoder};
 use feagi_basis::feagi_warn;
 use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
@@ -820,8 +820,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 link: AreaLink {
                     engine_index: area.engine_index,
                     layout: area.layout,
-                    // A change is never given twice, whatever the area is set to
-                    is_held_for_a_burst: area.unit_area.hold_last_frame() && !is_change(&area.unit_area),
+                    is_held_for_a_burst: area.unit_area.hold_last_frame(),
                     has_strengths: has_strengths(&area.unit_area),
                     repeat,
                 },
@@ -1235,11 +1234,6 @@ fn stimulated_link<FIQ: FeagiIndexQuantization>(area: FoundStimulatedArea<FIQ>) 
             repeat: Repeat::Never,
         },
     }
-}
-
-/// If the values of the area say what changed
-fn is_change(unit_area: &UnitArea) -> bool {
-    matches!(unit_area.coding(), AreaCoding::Percentage { frames: Frames::Incremental, .. })
 }
 
 /// If the values of an area of a motor are in the charge its neurons fire with. Of the others it is only which one fired

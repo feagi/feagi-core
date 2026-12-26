@@ -2,7 +2,7 @@ use core::num::NonZeroU16;
 use feagi_io_units::request::Axis;
 use feagi_io_units::{
     AllowedFrames, AreaCoding, CorticalUnitSpawnRequest, Frames, GivenName, GivenNameError, MotorUnit, PercentageLayout, Placement,
-    RequestError, SensorUnit, Unit, UnitAreaRole, ValueCount, MAX_GIVEN_NAME_BYTES,
+    RequestError, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount, MAX_GIVEN_NAME_BYTES,
 };
 
 const INFRARED: Unit = Unit::Sensor(SensorUnit::Infrared);
@@ -262,6 +262,21 @@ fn every_unit_with_defaults_passes_and_gives_its_areas() {
 }
 
 #[test]
+fn a_sensor_of_changes_never_holds() {
+    let checked = request(Unit::Sensor(SensorUnit::RawImu))
+        .with_frames(Frames::Incremental)
+        .with_hold_last_frame(true)
+        .check()
+        .expect("passes");
+    assert!(checked.areas(0).all(|area| !area.unit_area().hold_last_frame()));
+    // As a genome file can say it
+    let area = checked.areas(0).next().expect("an area").unit_area();
+    let role = UnitAreaRole::Sensor { unit: SensorUnit::RawImu, hold_last_frame: true };
+    let loaded = UnitArea::new(role, area.area(), area.group(), area.channels(), area.coding()).expect("an area");
+    assert!(!loaded.hold_last_frame());
+}
+
+#[test]
 fn a_new_area_carries_what_the_request_said() {
     let channels = NonZeroU16::new(4).expect("not 0");
     let checked = request(Unit::Sensor(SensorUnit::RawImu))
@@ -283,7 +298,8 @@ fn a_new_area_carries_what_the_request_said() {
         second.unit_area().role(),
         UnitAreaRole::Sensor {
             unit: SensorUnit::RawImu,
-            hold_last_frame: true
+            // A sensor of changes never holds
+            hold_last_frame: false
         }
     );
     assert!(matches!(

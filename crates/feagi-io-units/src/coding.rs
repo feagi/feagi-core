@@ -73,3 +73,16 @@ pub enum AreaCoding {
         schema: PoseSchema,
     },
 }
+
+impl AreaCoding {
+    /// If the values say what changed since the last frame
+    pub(crate) const fn is_change(self) -> bool {
+        matches!(
+            self,
+            Self::Percentage { frames: Frames::Incremental, .. }
+                | Self::Picture { frames: Frames::Incremental }
+                | Self::Grid { frames: Frames::Incremental }
+                | Self::Pose { frames: Frames::Incremental, .. }
+        )
+    }
+}

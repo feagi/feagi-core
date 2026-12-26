@@ -764,7 +764,6 @@ mod tests {
         assert_eq!(is_on(&mut agent), None, "allowed again, but no new command");
     }
 
-    /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
     #[test]
     fn a_queued_sample_counts_from_when_it_came() {
         let mut agent = Moving::new(100);
@@ -783,6 +782,7 @@ mod tests {
         assert!(!agent.state.may_move(at(480)));
     }
 
+    /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
     #[test]
     fn a_servo_gives_nothing_without_a_command_since_motion_was_allowed() {
         let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));

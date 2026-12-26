@@ -92,7 +92,8 @@ impl TryFrom<UnitAreaRaw> for UnitArea {
 
 impl UnitArea {
     /// Only checks that the unit has this area. The coding is not checked against the table,
-    /// because old genomes hold codings that a unit no longer allows.
+    /// because old genomes hold codings that a unit no longer allows. A sensor of changes never
+    /// holds its last frame, whatever `role` says: old genomes hold that too.
     pub fn new(role: UnitAreaRole, area: u8, group: u16, channels: Option<NonZeroU16>, coding: AreaCoding) -> Result<Self, UnitAreaError> {
         let unit = role.unit();
         let areas = unit.definition().areas;
@@ -103,6 +104,10 @@ impl UnitArea {
                 areas_of_unit: areas.len() as u8,
             });
         }
+        let role = match role {
+            UnitAreaRole::Sensor { unit, .. } if coding.is_change() => UnitAreaRole::Sensor { unit, hold_last_frame: false },
+            role => role,
+        };
         Ok(Self {
             role,
             area,

@@ -168,7 +168,7 @@ impl CorticalUnitSpawnRequest {
         self
     }
 
-    /// Only sensors can hold their last frame.
+    /// Only sensors can hold their last frame. A sensor of changes never does, as each change is given once
     pub const fn with_hold_last_frame(mut self, hold: bool) -> Self {
         self.hold_last_frame = Some(hold);
         self
@@ -303,7 +303,7 @@ impl CorticalUnitSpawnRequest {
         let hold_last_frame = match (self.unit, self.hold_last_frame) {
             (Unit::Motor(_), Some(_)) => return Err(RequestError::HoldLastFrameOnMotor),
             (Unit::Motor(_), None) => false,
-            (Unit::Sensor(_), requested) => requested.unwrap_or(definition.holds_last_frame),
+            (Unit::Sensor(_), requested) => self.frames == Frames::Absolute && requested.unwrap_or(definition.holds_last_frame),
         };
         Ok(CheckedUnit {
             unit: self.unit,

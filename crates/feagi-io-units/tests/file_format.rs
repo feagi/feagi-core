@@ -189,13 +189,13 @@ fn a_full_unit_area_keeps_its_bytes() {
         AreaCoding::Percentage {
             values: ValueCount::Three,
             signed: true,
-            frames: Frames::Incremental,
+            frames: Frames::Absolute,
             placement: Placement::Fractional,
         },
     )
     .expect("the unit has three areas");
     // sensor role, unit 9, holds; area 2; group 0x0102 as a varint; Some(3); the coding
-    assert_eq!(bytes(&sensor), [0, 9, 1, 2, 0x82, 0x02, 1, 3, 1, 2, 1, 1, 1]);
+    assert_eq!(bytes(&sensor), [0, 9, 1, 2, 0x82, 0x02, 1, 3, 1, 2, 1, 0, 1]);
 
     let motor = UnitArea::new(
         UnitAreaRole::Motor {
