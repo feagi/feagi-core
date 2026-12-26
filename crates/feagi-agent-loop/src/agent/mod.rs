@@ -63,7 +63,7 @@ pub enum FeagiAgentError {
     NotSupportedYet { unit: u8 },
     #[error("The agent has no such sensor")]
     NoSuchSensor,
-    #[error("This sensor takes another kind of value. Use `set_sensor` for numbers, `set_sensor_picture` for pictures, `set_sensor_spectrum` for sound, `set_sensor_token` for text and `set_sensor_on` for on and off")]
+    #[error("This sensor can't take that kind of value. Send the kind it was made for: numbers, picture, sound, text or on/off.")]
     OtherKindOfSensor,
     #[error("The value can't be sent: {0}")]
     Value(CoderError),

@@ -163,9 +163,9 @@ pub enum MotorGateError {
     NoSuchMotor,
     #[error("The position must be from 0 to 1, as a part of the joint's range. It is not an angle")]
     NotAPosition,
-    #[error("There is no pointer with this unit, channel and axis number")]
+    #[error("That pointer axis doesn't exist. Check which unit, channel and axis you asked for.")]
     NoSuchPointerAxis,
-    #[error("The position of this pointer must be from {lowest} to 1 on each axis, as a part of its range. It is not a distance or an angle")]
+    #[error("A pointer axis position is out of range. Use a value from {lowest} to 1: a share of the axis range, not metres or degrees.")]
     NotAPointerPosition { lowest: i8 },
 }
 
