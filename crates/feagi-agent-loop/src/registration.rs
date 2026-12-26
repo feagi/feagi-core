@@ -91,7 +91,7 @@ impl AgentRegistrationRequest {
         }
         let (request, description) = postcard::take_from_bytes::<Self>(bytes).map_err(|_| RegistrationRefusal::Unreadable)?;
         // How fast is too fast only the brain knows
-        if request.motor_rate_hz.is_some_and(|rate| !(rate.is_finite() && rate > 0.0)) {
+        if request.motor_rate_hz.is_some_and(|rate| !is_motor_rate(rate)) {
             return Err(RegistrationRefusal::MotorRateRefused);
         }
         match check_units(&request.units) {
@@ -107,6 +107,11 @@ impl AgentRegistrationRequest {
     pub fn write<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a [u8], postcard::Error> {
         Ok(postcard::to_slice(self, buffer)?)
     }
+}
+
+/// If brain frames can be asked for this often per second. Whether a brain is fast enough only it knows
+pub fn is_motor_rate(rate_hz: f32) -> bool {
+    rate_hz.is_finite() && rate_hz > 0.0
 }
 
 /// Why units can't be registered together, whatever the brain

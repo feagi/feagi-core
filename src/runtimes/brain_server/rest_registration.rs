@@ -19,7 +19,9 @@ use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
 use feagi_agent_loop::description::WriteDescriptionError;
-use feagi_agent_loop::registration::{check_units, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
+use feagi_agent_loop::registration::{
+    check_units, is_motor_rate, RegistrationRefusal, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT,
+};
 use feagi_io_units::GivenName;
 
 /// The longest ID of an agent that registers over REST
@@ -82,6 +84,9 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
     ) -> Result<Vec<CreatedArea>, RegisterAgentError> {
         let requests: Vec<CorticalUnitSpawnRequest> = units.iter().map(|unit| unit.request).collect();
         check_size(agent_id, &requests)?;
+        if motor_rate_hz.is_some_and(|rate| !is_motor_rate(rate)) {
+            return Err(RegisterAgentError::Refused(RegistrationRefusal::MotorRateRefused.to_string()));
+        }
         let description = description_of(units).map_err(|error| match error {
             WriteDescriptionError::Refused(refused) => RegisterAgentError::DescriptionRefused(refused),
             WriteDescriptionError::TooLarge | WriteDescriptionError::BufferTooSmall => RegisterAgentError::DescriptionTooLarge,
