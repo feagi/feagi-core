@@ -834,6 +834,10 @@ mod tests {
         let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));
         let mut agent = Moving::with(&[servo], 100);
         let speed = |agent: &Moving| agent.state.servo_speed(0, 0);
+        // Frames from ahead of the real clock, so that the program's own call still finds the body allowed to move
+        agent.now += Duration::from_secs(60);
+        agent.tick(&[]);
+        assert!(agent.allow());
         agent.tick(&[(0, 0, 0)]);
         assert_eq!(speed(&agent), None, "the speed area never fired");
         agent.tick(&[(2, 0, 0)]);
@@ -842,6 +846,15 @@ mod tests {
         agent.tick(&[]);
         assert_eq!(speed(&agent), Some(said), "kept while the area is silent");
         assert_eq!(agent.state.servo_speed(0, 1), None);
+        assert_eq!(as_program(&mut agent, |program| program.read_servo_speed(0, 0)), Some(said));
+        // Nothing is forgotten yet, and the program still gets nothing
+        agent.state.disconnect(None);
+        assert_eq!(as_program(&mut agent, |program| program.read_servo_speed(0, 0)), None, "a lost link");
+        let time = agent.state.time(agent.now);
+        agent.state.link.registered(1, None, AreaSet::default(), 0, time, &mut agent.state.motion);
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.tick(&[(2, 0, 0)]);
 
         agent.send(BrainState::Paused, 200, false, &[]);
         assert_eq!(speed(&agent), None, "a pause");
