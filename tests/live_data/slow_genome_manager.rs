@@ -303,7 +303,7 @@ fn a_value_thrown_away_in_a_short_pause_is_not_reported_as_used() {
         link.send_sensor_frame(&sensor_frame(&link, 2, 0, 0));
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(500) {
-            link.read_next(|header, _| header.newest_sensor_frame).expect("open");
+            link.read_next(|header, _| header.sensor_note.used()).expect("open");
         }
         link.close();
     });

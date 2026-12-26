@@ -8,13 +8,21 @@
 use crate::frames::is_newer;
 use core::time::Duration;
 
+use crate::frames::BURSTS_AFTER_PAUSE;
+
 /// How many send times are remembered
 const SENT_REMEMBERED: usize = 16;
 /// Send times are remembered at least this far apart, so that they reach back far enough at any send rate. Further
 /// apart for a slow brain, whose used frames are older
 const BETWEEN_REMEMBERED: Duration = Duration::from_millis(50);
-/// How long after the start of the brain's own pause the time after it counts from, at most
-const PAUSE_GRACE: Duration = Duration::from_millis(50);
+
+#[derive(Debug, Clone, Copy)]
+struct Pause {
+    /// If it may show anything: something new was used since the pause before
+    counts: bool,
+    bursts_left: u8,
+    last_burst: Option<u32>,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Motion {
@@ -30,8 +38,8 @@ pub struct Motion {
     sent: [Option<(u32, Duration)>; SENT_REMEMBERED],
     oldest: usize,
     between: Duration,
-    /// When the brain's own pause began, while it lasts
-    paused_at: Option<Duration>,
+    /// The brain's own pause, from its first frame until a sensor frame is used again
+    pause: Option<Pause>,
 }
 
 impl Default for Motion {
@@ -52,7 +60,7 @@ impl Motion {
             sent: [None; SENT_REMEMBERED],
             oldest: 0,
             between: BETWEEN_REMEMBERED,
-            paused_at: None,
+            pause: None,
         }
     }
 
@@ -108,9 +116,14 @@ impl Motion {
         self.end_if_run_out(now);
         self.used_since_pause |= self.used != Some(sequence);
         self.used = Some(sequence);
+        self.pause = None;
         // Half of them reach back over the limit
         self.between = BETWEEN_REMEMBERED.max(limit / (SENT_REMEMBERED as u32 / 2));
-        // The newest remembered that isn't after it: sent no later than the frame that was used
+        self.answered(sequence, limit);
+    }
+
+    fn answered(&mut self, sequence: u32, limit: Duration) {
+        // The newest remembered that isn't after it: sent no later than that frame
         let at = self
             .sent
             .iter()
@@ -123,24 +136,32 @@ impl Motion {
         }
     }
 
-    /// The brain stands still for a moment by itself, and throws away what arrives. Until it bursts again only
-    /// [`Self::runs`] counts, which runs out if the pause is too long
-    pub fn paused_by_itself(&mut self, now: Duration) {
-        self.paused_at.get_or_insert(now);
+    /// The brain stands still by itself, or just did, and says that the sensor frame `sequence` arrived. That shows for
+    /// `limit` from when it was sent that the path to the brain holds, though nothing is used. Frames of bursts, given
+    /// with their number, count only a few times. Not two pauses in a row without something new used in between, so
+    /// that pauses can't hide that nothing is used
+    pub fn received(&mut self, sequence: u32, limit: Duration, burst: Option<u32>, now: Duration) {
         self.end_if_run_out(now);
-        if self.allowed {
-            self.answers_until = self.answers_until.max(self.runs_until);
+        let used_since_pause = &mut self.used_since_pause;
+        let pause = self.pause.get_or_insert_with(|| Pause {
+            counts: core::mem::take(used_since_pause),
+            bursts_left: BURSTS_AFTER_PAUSE,
+            last_burst: None,
+        });
+        if let Some(burst) = burst.filter(|burst| pause.last_burst != Some(*burst)) {
+            pause.last_burst = Some(burst);
+            pause.counts &= pause.bursts_left > 0;
+            pause.bursts_left = pause.bursts_left.saturating_sub(1);
+        }
+        if pause.counts {
+            self.answered(sequence, limit);
         }
     }
 
-    /// The brain bursts again after [`Self::paused_by_itself`]: what is sent now has `limit` to be used, counted from
-    /// the start of the pause at the latest, as the network may have broken in it. Not twice in a row without the brain
-    /// using anything new, so that pauses can't hide that nothing arrives
-    pub fn resumed(&mut self, limit: Duration, now: Duration) {
-        let from = self.paused_at.take().map_or(now, |at| now.min(at + PAUSE_GRACE));
-        self.end_if_run_out(now);
-        if self.allowed && core::mem::take(&mut self.used_since_pause) {
-            self.answers_until = self.answers_until.max(Some(from + limit));
+    /// A sensor frame was refused for its age: what arrived shows nothing any more
+    pub fn refused_old(&mut self) {
+        if let Some(pause) = &mut self.pause {
+            pause.counts = false;
         }
     }
 }
@@ -175,23 +196,157 @@ mod tests {
         assert!(!motion.may_move(ms(530)));
     }
 
-    /// The longest the body moves on after a cut towards FEAGI: its own pause begins just before what was used gets too
-    /// old, and it bursts again just before it would count as silent
-    #[test]
-    fn a_cut_towards_the_brain_before_its_own_pause_stops_the_body_within_850_ms() {
+    /// Allowed, with what was sent at 0 used, and a pause in which FEAGI says that frame 2 arrived
+    fn paused_at_200() -> Motion {
         let mut motion = Motion::new();
         motion.sent(1, ms(0));
-        motion.runs(ms(450), ms(0));
-        motion.used(1, ms(400), ms(0));
-        assert!(motion.allow(ms(0)));
-        // The cut is here: nothing sent from now on arrives
-        motion.runs(ms(849), ms(399));
-        motion.paused_by_itself(ms(399));
-        motion.runs(ms(1298), ms(848));
-        motion.used(1, ms(400), ms(848));
-        motion.resumed(ms(400), ms(848));
-        assert!(motion.may_move(ms(848)));
-        assert!(!motion.may_move(ms(849)));
+        motion.runs(ms(550), ms(100));
+        motion.used(1, ms(400), ms(100));
+        assert!(motion.allow(ms(100)));
+        motion.sent(2, ms(100));
+        motion.received(2, ms(400), None, ms(300));
+        motion
+    }
+
+    #[test]
+    fn what_arrived_counts_in_a_pause_but_not_twice_without_something_used() {
+        let mut motion = paused_at_200();
+        assert!(motion.may_move(ms(499)) && !motion.may_move(ms(500)), "from when frame 2 was sent");
+        // Nothing is used before the next pause
+        motion.used(1, ms(400), ms(320));
+        motion.sent(3, ms(350));
+        motion.received(3, ms(400), None, ms(400));
+        assert!(!motion.may_move(ms(500)));
+    }
+
+    #[test]
+    fn what_arrived_counts_for_three_bursts_after_a_pause_and_not_once_one_was_refused() {
+        let mut motion = paused_at_200();
+        for (burst, at) in [(8, 300), (9, 400), (10, 500)] {
+            motion.sent(burst, ms(at));
+            motion.runs(ms(at + 450), ms(at));
+            motion.received(burst, ms(400), Some(burst), ms(at));
+        }
+        motion.sent(11, ms(600));
+        motion.received(11, ms(400), Some(11), ms(600));
+        assert!(motion.may_move(ms(899)) && !motion.may_move(ms(900)), "the fourth burst gives nothing");
+        let mut motion = paused_at_200();
+        motion.refused_old();
+        motion.sent(3, ms(350));
+        motion.received(3, ms(400), None, ms(400));
+        assert!(!motion.may_move(ms(500)));
+    }
+
+    #[test]
+    fn a_hang_during_a_pause_stops_the_body_by_the_silence_rule() {
+        let mut motion = paused_at_200();
+        motion.sent(3, ms(400));
+        motion.received(3, ms(400), None, ms(450));
+        assert!(motion.may_move(ms(549)) && !motion.may_move(ms(550)), "450 ms after the last burst");
+    }
+
+    #[test]
+    fn what_arrived_does_not_bring_an_ended_permission_back() {
+        let mut motion = paused_at_200();
+        motion.sent(3, ms(550));
+        motion.received(3, ms(400), None, ms(600));
+        assert!(!motion.may_move(ms(600)));
+    }
+
+    /// FEAGI, the network and an agent that sends every 100 ms, in steps of a millisecond. A pause throws away what
+    /// arrives, says so after 100 ms and then every 100 ms, and bursts at once when it ends. Gives how long the body
+    /// could move from `cut`, the time from which nothing reaches FEAGI, or if it ever stopped
+    fn run(period: u64, motor_every: u64, phase: u64, pause: (u64, u64), cut: u64, late: u64) -> Option<u64> {
+        let limit = ms(u64::from(crate::frames::max_data_age_ms(period as u32 * 1000)).min(450));
+        let (mut motion, mut received, mut used) = (Motion::new(), 0, 0);
+        let (mut sent, mut since_resume, mut says, mut bursts) = (0, 0, 0, 0u32);
+        let mut next_burst = period;
+        let (from, to) = (pause.0, pause.0 + pause.1);
+        for now in 0..to + 900 {
+            if now % 100 == phase {
+                sent += 1;
+                motion.sent(sent, ms(now));
+                if now < cut {
+                    received = sent;
+                    if !(from..to).contains(&now) {
+                        since_resume = sent;
+                    }
+                }
+            }
+            if (from..to).contains(&now) {
+                // The first of those frames can come late
+                let first = from + 100 + late;
+                if now == first || (now > first && (now - from) % 100 == 0) {
+                    says = 3;
+                    if received > 0 {
+                        motion.received(received, limit, None, ms(now));
+                    }
+                }
+            } else if now == to || now >= next_burst {
+                next_burst = now + period;
+                bursts += 1;
+                if since_resume > used {
+                    (used, says) = (since_resume, 0);
+                }
+                motion.runs(ms(now + 450), ms(now));
+                if says > 0 {
+                    motion.received(received, limit, Some(bursts), ms(now));
+                    says -= 1;
+                } else if used > 0 && bursts as u64 % motor_every == 0 {
+                    motion.used(used, limit, ms(now));
+                }
+            }
+            if now == 1000 {
+                motion.allow(ms(now));
+            }
+            if now >= 1000 && !motion.may_move(ms(now)) {
+                return Some(now.saturating_sub(cut));
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn no_healthy_body_stops_in_a_pause_at_any_time() {
+        for (period, motor_every) in [(167, 1), (143, 1), (100, 1), (33, 1), (10, 1), (33, 6), (10, 20)] {
+            for length in [35, 60, 99, 101, 150, 217, 280] {
+                for from in 1500..1800 {
+                    for phase in (0..100).step_by(9) {
+                        let stopped = run(period, motor_every, phase, (from, length), u64::MAX, 0);
+                        assert_eq!(stopped, None, "period {period} motor {motor_every} pause {length} at {from} phase {phase}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// At 6 bursts a second 27 ms are to spare. A frame lost as a whole stops the body then, which errs to stopping
+    #[test]
+    fn a_first_pause_frame_that_is_late_by_20_ms_stops_no_body() {
+        for period in [167, 143, 100, 33, 10] {
+            for from in 1500..1800 {
+                for phase in (0..100).step_by(9) {
+                    assert_eq!(run(period, 1, phase, (from, 217), u64::MAX, 20), None, "period {period} at {from} phase {phase}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_towards_the_brain_stops_the_body_in_time_whenever_a_pause_follows() {
+        for period in [167, 143, 100, 33, 10] {
+            let mut longest = 0;
+            for length in [101, 217, 280] {
+                for after in 0..500 {
+                    for phase in (0..100).step_by(9) {
+                        let cut = 1700;
+                        let stopped = run(period, 1, phase, (cut + after, length), cut, 0);
+                        longest = longest.max(stopped.expect("it stops"));
+                    }
+                }
+            }
+            assert!(longest <= 500, "period {period}: {longest} ms");
+        }
     }
 
     /// At one burst a second, with a frame sent every 100 ms, what was used is a second old
@@ -208,27 +363,6 @@ mod tests {
             }
             assert!(step < 50 || motion.may_move(now), "at {now:?}");
         }
-    }
-
-    /// A pause of 217 ms at 10 bursts a second, with everything sent during it thrown away
-    #[test]
-    fn an_own_pause_does_not_end_the_permission_but_pauses_cannot_hide_a_lost_path() {
-        let mut motion = Motion::new();
-        motion.sent(1, ms(0));
-        motion.runs(ms(550), ms(100));
-        motion.used(1, ms(400), ms(100));
-        assert!(motion.allow(ms(100)));
-        motion.paused_by_itself(ms(200));
-        assert!(motion.may_move(ms(417)), "past the age of what was used");
-        motion.runs(ms(867), ms(417));
-        motion.used(1, ms(400), ms(417));
-        motion.resumed(ms(400), ms(417));
-        assert!(motion.may_move(ms(600)), "what was sent again is not used yet");
-        // Nothing new is used before the next pause: it gives nothing more
-        motion.paused_by_itself(ms(700));
-        motion.runs(ms(1300), ms(900));
-        motion.resumed(ms(400), ms(900));
-        assert!(!motion.may_move(ms(900)));
     }
 
     #[test]

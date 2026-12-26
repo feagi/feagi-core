@@ -85,7 +85,7 @@ pub fn fired_after(connection: &Connection, sequence: u32) -> Vec<(usize, Vec<(u
         let next = connection.read_next(|header, areas| {
             assert_eq!(header.refused, None);
             let fired = areas.map(|area| (usize::from(area.number), area.voxels().collect())).collect();
-            (header.burst, header.newest_sensor_frame, fired)
+            (header.burst, header.sensor_note.used(), fired)
         });
         match next.expect("connected") {
             Some((burst, _, fired)) if used_in.is_some_and(|used_in: u32| burst == used_in.wrapping_add(DELAY)) => return fired,

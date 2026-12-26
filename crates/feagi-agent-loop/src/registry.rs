@@ -1,6 +1,6 @@
 //! The agents a brain knows, and the checks on what they send. Plain data: no threads, no network, no clock
 
-use crate::frames::{claimed_sequence, is_newer, is_too_old, read_sensor_frame, voxel_at, FrameArea, FrameError, SensorHeader, SENSOR_HEADER_BYTES};
+use crate::frames::{claimed_sequence, is_newer, is_too_old, read_sensor_frame, voxel_at, FrameArea, FrameError, SensorHeader, SensorNote, BURSTS_AFTER_PAUSE, SENSOR_HEADER_BYTES};
 use crate::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT, MAX_STIMULATED_AREAS_OF_AGENT};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
@@ -36,6 +36,10 @@ pub struct RegisteredAgent<Link> {
     newest_received: Option<u32>,
     newest_used: Option<u32>,
     refused: Option<(u32, FrameError)>,
+    /// The newest frame that arrived and wasn't refused since
+    received: Option<u32>,
+    /// Bursts, after the brain's own pause, in which brain frames still say what arrived
+    says_received: u8,
     /// The newest frame refused for its age, and the time of the first brain frame that said so. Kept until the agent
     /// sends a value set after it read that
     too_old: Option<(u32, Option<u32>)>,
@@ -67,6 +71,27 @@ impl<Link> RegisteredAgent<Link> {
         self.newest_used
     }
 
+    /// What a brain frame says of the sensor frames
+    pub fn sensor_note(&self) -> SensorNote {
+        let received = self.received.filter(|_| self.says_received > 0);
+        match (received, self.newest_used) {
+            (Some(sequence), _) => SensorNote::Received(sequence),
+            (None, Some(sequence)) => SensorNote::Used(sequence),
+            (None, None) => SensorNote::Nothing,
+        }
+    }
+
+    /// The brain stands still by itself, and throws away what arrives. Frames say what arrived until a frame is used,
+    /// one is refused for its age, or a few bursts ran
+    pub fn paused_by_itself(&mut self) {
+        self.says_received = BURSTS_AFTER_PAUSE;
+    }
+
+    /// Called after the brain frame of a burst
+    pub fn burst_ran(&mut self) {
+        self.says_received = self.says_received.saturating_sub(1);
+    }
+
     /// What a brain frame sent at `now_ms` says was refused. A frame that was too old comes first and is given every
     /// time, the others once
     pub fn take_refused(&mut self, now_ms: u32) -> Option<(u32, FrameError)> {
@@ -84,6 +109,11 @@ impl<Link> RegisteredAgent<Link> {
     fn refuse_old(&mut self, sequence: u32) {
         let reported = self.too_old.and_then(|(_, reported)| reported);
         self.too_old = Some((sequence, reported));
+        self.says_received = 0;
+        // It and those before it never count
+        if self.received.is_some_and(|received| !is_newer(received, sequence)) {
+            self.received = None;
+        }
     }
 
     /// Checks a sensor frame whole, then gives each of its areas to `use_area`. A refused frame is remembered for the
@@ -157,6 +187,7 @@ impl<Link> RegisteredAgent<Link> {
             use_area(&self.areas[usize::from(frame_area.number)], frame_area, header);
         }
         self.newest_received = Some(header.sequence);
+        self.received = Some(header.sequence);
         self.frames_received += 1;
         Ok(header)
     }
@@ -223,6 +254,8 @@ impl<Link> AgentRegistry<Link> {
             frames_received: 0,
             newest_received: None,
             newest_used: None,
+            received: None,
+            says_received: 0,
             refused: None,
             too_old: None,
         });
@@ -263,6 +296,7 @@ impl<Link> AgentRegistry<Link> {
     pub fn mark_used(&mut self, session: NonZeroU32, sequence: u32) {
         if let Some(agent) = self.agents.iter_mut().find(|agent| agent.session == session) {
             agent.newest_used = Some(sequence);
+            agent.says_received = 0;
         }
     }
 }

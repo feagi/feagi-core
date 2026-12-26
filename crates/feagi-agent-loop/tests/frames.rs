@@ -72,7 +72,7 @@ fn the_bytes_of_a_frame_are_as_documented() {
         state: BrainState::Paused,
         session: 1,
         burst: 2,
-        newest_sensor_frame: Some(3),
+        sensor_note: SensorNote::Used(3),
         refused: Some((4, FrameError::AreaTwice)),
         has_motor_values: true,
         time_ms: 0x0102_0304,
@@ -485,4 +485,55 @@ fn old_data_is_refused_until_a_newer_value_comes() {
     // A time ahead of the brain's is too old as well
     let ahead = registry.receive(node(1), late, 0, &frame(5, late + 1), |_, _, _| {});
     assert_eq!(ahead, Err(ReceiveError::Refused(FrameError::TooOld)));
+}
+
+#[test]
+fn a_brain_frame_says_used_or_received_and_never_both() {
+    let mut buffer = [0; BRAIN_HEADER_BYTES];
+    let header = BrainHeader {
+        state: BrainState::Busy,
+        session: SESSION,
+        burst: 1,
+        sensor_note: SensorNote::Received(u32::MAX),
+        refused: None,
+        microseconds_between_bursts: 1_000,
+        has_motor_values: false,
+        time_ms: NOW,
+    };
+    FrameWriter::new_brain(&mut buffer, header).unwrap().finish();
+    let (read, _) = read_brain_frame(&buffer).unwrap();
+    assert_eq!(read.sensor_note, SensorNote::Received(u32::MAX));
+    assert_eq!(read.sensor_note.used(), None);
+    buffer[26] |= 2;
+    assert_eq!(read_brain_frame(&buffer).err(), Some(FrameError::WrongKind));
+}
+
+#[test]
+fn after_a_pause_of_its_own_the_brain_says_what_arrived_until_it_used_or_refused_a_frame() {
+    let mut registry = registry();
+    let session = NonZeroU32::new(SESSION).unwrap();
+    let note = |registry: &AgentRegistry<()>| registry.agents()[0].sensor_note();
+    let pause = |registry: &mut AgentRegistry<()>| registry.agents_mut().next().unwrap().paused_by_itself();
+    let burst = |registry: &mut AgentRegistry<()>| registry.agents_mut().next().unwrap().burst_ran();
+    assert_eq!(receive(&mut registry, &sensor_frame(SESSION, u32::MAX, &[])), Ok(u32::MAX));
+    assert_eq!(note(&registry), SensorNote::Nothing);
+    pause(&mut registry);
+    assert_eq!(note(&registry), SensorNote::Received(u32::MAX));
+    // Three bursts after the pause
+    for _ in 0..2 {
+        burst(&mut registry);
+        assert_eq!(note(&registry), SensorNote::Received(u32::MAX));
+    }
+    burst(&mut registry);
+    assert_eq!(note(&registry), SensorNote::Nothing);
+    pause(&mut registry);
+    registry.mark_used(session, u32::MAX);
+    assert_eq!(note(&registry), SensorNote::Used(u32::MAX));
+    // A frame dropped as too old after it arrived is never said, also across the end of the numbers
+    assert_eq!(receive(&mut registry, &sensor_frame(SESSION, 1, &[])), Ok(1));
+    pause(&mut registry);
+    registry.refuse_old(session, 1);
+    assert_eq!(note(&registry), SensorNote::Used(u32::MAX));
+    pause(&mut registry);
+    assert_eq!(note(&registry), SensorNote::Used(u32::MAX));
 }

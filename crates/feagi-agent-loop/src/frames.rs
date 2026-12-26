@@ -8,15 +8,19 @@
 //!  4  u32  session                       3  u8   why a sensor frame was refused
 //!  8  u32  sequence number               4  u32  session
 //! 12  u32  the brain's time, echoed      8  u32  burst
-//! 16       areas                        12  u32  newest sensor frame used
-//!                                       16  u32  the refused sensor frame
-//! area                                  20  u32  microseconds between bursts
-//!  0  u16  number, from registration    24  u16  number of areas
-//!  2  u8   encoding                     26  u8   flags: 1 = has the motor values of this burst,
-//!  3  u8   0                                      2 = offset 12 is set, 4 = offsets 3 and 16 are set
-//!  4  u32  number of voxels             27  u8   0
-//!  8       voxels: u32 place,           28  u32  the brain's time in milliseconds
-//!          f32 strength                 32       areas
+//! 16       areas                        12  u32  sensor frame number: the newest used,
+//!                                                 or with flag 8 the newest that arrived
+//! area                                  16  u32  the refused sensor frame
+//!  0  u16  number, from registration    20  u32  microseconds between bursts
+//!  2  u8   encoding                     24  u16  number of areas
+//!  3  u8   0                            26  u8   flags: 1 = has the motor values of this burst,
+//!  4  u32  number of voxels                        2 = offset 12 holds a used number,
+//!  8       voxels: u32 place,                      4 = offsets 3 and 16 are set,
+//!          f32 strength                            8 = offset 12 holds an arrived number,
+//!                                                 never together with 2
+//!                                       27  u8   0
+//!                                       28  u32  the brain's time in milliseconds
+//!                                       32       areas
 //! ```
 //!
 //! The brain's time is its own monotonic clock and wraps around. A sensor frame echoes the time of the newest brain
@@ -37,6 +41,9 @@ pub const MAX_DATA_AGE_MS: u32 = 400;
 
 /// A brain sends a frame to each agent at least this often
 pub const MAX_TIME_BETWEEN_BRAIN_FRAMES_MS: u32 = 100;
+
+/// Bursts after the brain's own pause in which brain frames still say what arrived, and in which the agent counts it
+pub const BURSTS_AFTER_PAUSE: u8 = 3;
 
 /// How old sensor data may be with this time between bursts: three bursts and the time between brain frames for a slow
 /// brain, [`MAX_DATA_AGE_MS`] otherwise. 0 for a time that isn't known yet
@@ -63,6 +70,8 @@ pub fn is_newer(number: u32, than: u32) -> bool {
 const FLAG_MOTOR_VALUES: u8 = 1;
 const FLAG_USED: u8 = 2;
 const FLAG_REFUSED: u8 = 4;
+/// The sensor frame field holds what arrived, not what was used
+const FLAG_RECEIVED: u8 = 8;
 
 const KIND_SENSOR: u8 = 0xA1;
 const KIND_BRAIN: u8 = 0xB1;
@@ -182,14 +191,32 @@ pub struct SensorHeader {
     pub echo_ms: u32,
 }
 
+/// What a brain frame says of the agent's sensor frames
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensorNote {
+    Nothing,
+    /// The newest one that was used in this burst or before
+    Used(u32),
+    /// The newest one that arrived. Only during the brain's own pause and just after it, when nothing is used
+    Received(u32),
+}
+
+impl SensorNote {
+    pub const fn used(self) -> Option<u32> {
+        match self {
+            Self::Used(sequence) => Some(sequence),
+            Self::Nothing | Self::Received(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrainHeader {
     pub state: BrainState,
     pub session: u32,
     /// Only tells bursts apart. Wraps around
     pub burst: u32,
-    /// The newest sensor frame that was used in this burst or before, if any was
-    pub newest_sensor_frame: Option<u32>,
+    pub sensor_note: SensorNote,
     /// The last sensor frame that was refused since the last brain frame
     pub refused: Option<(u32, FrameError)>,
     pub microseconds_between_bursts: u32,
@@ -252,9 +279,12 @@ impl<'a> FrameWriter<'a> {
 
     pub fn new_brain(buffer: &'a mut [u8], header: BrainHeader) -> Result<Self, BufferFull> {
         let mut flags = if header.has_motor_values { FLAG_MOTOR_VALUES } else { 0 };
-        if header.newest_sensor_frame.is_some() {
-            flags |= FLAG_USED;
-        }
+        let (note_flag, noted) = match header.sensor_note {
+            SensorNote::Nothing => (0, 0),
+            SensorNote::Used(sequence) => (FLAG_USED, sequence),
+            SensorNote::Received(sequence) => (FLAG_RECEIVED, sequence),
+        };
+        flags |= note_flag;
         if header.refused.is_some() {
             flags |= FLAG_REFUSED;
         }
@@ -265,7 +295,7 @@ impl<'a> FrameWriter<'a> {
         for number in [
             header.session,
             header.burst,
-            header.newest_sensor_frame.unwrap_or_default(),
+            noted,
             refused_sequence,
             header.microseconds_between_bursts,
         ] {
@@ -434,7 +464,12 @@ pub fn read_brain_frame(bytes: &[u8]) -> Result<(BrainHeader, FrameAreas<'_>), F
         state: BrainState::from_byte(header[2]),
         session: u32_at(header, 4),
         burst: u32_at(header, 8),
-        newest_sensor_frame: (header[26] & FLAG_USED != 0).then(|| u32_at(header, 12)),
+        sensor_note: match header[26] & (FLAG_USED | FLAG_RECEIVED) {
+            0 => SensorNote::Nothing,
+            FLAG_USED => SensorNote::Used(u32_at(header, 12)),
+            FLAG_RECEIVED => SensorNote::Received(u32_at(header, 12)),
+            _ => return Err(FrameError::WrongKind),
+        },
         refused: (header[26] & FLAG_REFUSED != 0).then(|| (u32_at(header, 16), FrameError::from_code(header[3]))),
         microseconds_between_bursts: u32_at(header, 20),
         has_motor_values: header[26] & FLAG_MOTOR_VALUES != 0,
