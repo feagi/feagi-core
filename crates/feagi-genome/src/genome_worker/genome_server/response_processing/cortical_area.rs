@@ -1919,7 +1919,8 @@ fn dimensions_and_density<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContai
 /// How many neurons a cortical area has
 pub(crate) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u64 {
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
-    dimensions.as_arr().map(u64::from).iter().product::<u64>() * u64::from(neurons_per_voxel)
+    // Saturates, as a file can name dimensions that no brain could have
+    dimensions.as_arr().map(u64::from).iter().fold(u64::from(neurons_per_voxel), |total, side| total.saturating_mul(*side))
 }
 
 /// How many neurons the area with this base 64 ID has, if there is one
@@ -1931,13 +1932,35 @@ fn neurons_in<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical
 /// here yet
 pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
     let (area, context) = graph.get_cortical_area(cortical_id)?;
+    let mut info = area_info(cortical_id, area);
+    info.cortical_idx = context.cortical_area_index.quant_to_u32_unchecked();
+    info.outgoing_synapse_count = context.outgoing_mappings.iter().map(|destination| graph.mapping_synapse_count(*cortical_id, *destination)).sum();
+    info.synapse_count = info.outgoing_synapse_count;
+    info.incoming_synapse_count = context.incoming_mappings.iter().map(|source| graph.mapping_synapse_count(*source, *cortical_id)).sum();
+    let is_memory = memory_properties(graph, cortical_id).is_some();
+    info.properties = CorticalAreaExtraProperties {
+        cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings),
+        modulators: Some(graph.modulator_names(area.get_modulators())).filter(|names| !names.is_empty()),
+        memory_twin_areas: is_memory.then(|| memory_twin_areas(graph, *cortical_id)).flatten(),
+        associative_mappings: is_memory.then(|| associative_mappings(graph, *cortical_id)).flatten(),
+    };
+    Some(info)
+}
+
+/// What [`cortical_area_info`] says of an area that needs nothing but the area itself. The synapse counts, the engine index, the
+/// mappings and the modulators are left empty
+pub(crate) fn area_info<FIQ: FeagiIndexQuantization>(cortical_id: &CorticalIdentifier, area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> CorticalAreaInfo {
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
     let dimensions = dimensions.as_arr();
     let (x, y, z) = from_coord_3d_to_bv_coord(&area.positioning.position_3d);
     let (x_2d, y_2d) = from_coord_2d_to_bv_coord(&area.positioning.position_2d);
     let (cortical_group, cortical_type) = cortical_group_and_type(cortical_id);
-    let properties = legacy_properties(graph, cortical_id);
-    let memory = memory_properties(graph, cortical_id);
+    let editable = area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>().copy_editable_cortical_properties();
+    let (properties, memory) = match editable {
+        NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) => (Some(properties), None),
+        NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(properties)) => (None, Some(properties)),
+        _ => (None, None),
+    };
     let universal = properties.as_ref().map(|p| &p.universal_properties);
     let model = properties.as_ref().map(|p| &p.cortical_properties);
     let variance = properties.as_ref().map(|p| &p.cortical_variance);
@@ -1950,16 +1973,14 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         .or(memory_universal.map(|p| (p.cortical_level_psp, p.is_psp_uniform, p.is_psp_using_neuron_potential)));
     let potential = |value: Option<CorticalAreaNeuronPotential<f32>>| value.map_or(0.0, |value| value.quant_to_f64());
 
-    let outgoing_synapse_count = context.outgoing_mappings.iter().map(|destination| graph.mapping_synapse_count(*cortical_id, *destination)).sum();
-
     let unit_area = area.get_unit_area();
     let behavior = unit_area.map(|unit_area| unit_codes::frames_of(unit_area.coding()).map_or(unit_codes::NOT_APPLICABLE, unit_codes::frames_text).to_string());
     let placement = unit_area.map(|unit_area| unit_codes::placement_of(unit_area.coding()).map_or(unit_codes::NOT_APPLICABLE, unit_codes::placement_text).to_string());
 
-    Some(CorticalAreaInfo {
+    CorticalAreaInfo {
         cortical_id: cortical_id.to_base_64(),
         cortical_id_s: cortical_id.to_string(),
-        cortical_idx: context.cortical_area_index.quant_to_u32_unchecked(),
+        cortical_idx: 0,
         cortical_name: area.metadata.name.clone(),
         cortical_dimensions: dimensions,
         coordinates_3d: [x, y, z],
@@ -1976,9 +1997,9 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         cortical_group: cortical_group.to_string(),
         cortical_type: cortical_type.to_string(),
         neuron_count: neuron_count_of(area),
-        synapse_count: outgoing_synapse_count,
-        incoming_synapse_count: context.incoming_mappings.iter().map(|source| graph.mapping_synapse_count(*source, *cortical_id)).sum(),
-        outgoing_synapse_count,
+        synapse_count: 0,
+        incoming_synapse_count: 0,
+        outgoing_synapse_count: 0,
         visible: area.visible,
         cortical_sub_group: area.sub_group.clone(),
         neurons_per_voxel,
@@ -2024,10 +2045,10 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
         mp_learning_enabled: memory_model.map(|_| false),
         mp_change_mode: memory_model.map(|_| MembraneChangeMode::Never),
         properties: CorticalAreaExtraProperties {
-            cortical_mapping_dst: rules_by_destination(graph, *cortical_id, &context.outgoing_mappings),
-            modulators: Some(graph.modulator_names(area.get_modulators())).filter(|names| !names.is_empty()),
-            memory_twin_areas: memory_model.and_then(|_| memory_twin_areas(graph, *cortical_id)),
-            associative_mappings: memory_model.and_then(|_| associative_mappings(graph, *cortical_id)),
+            cortical_mapping_dst: Default::default(),
+            modulators: None,
+            memory_twin_areas: None,
+            associative_mappings: None,
         },
         // Inputs / outputs only
         cortical_subtype: unit_area.map(|unit_area| unit_codes::unit_key(unit_area.unit()).to_string()),
@@ -2049,7 +2070,7 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
             UnitAreaRole::Sensor { hold_last_frame, .. } => Some(hold_last_frame),
             UnitAreaRole::Motor { .. } => None,
         }),
-    })
+    }
 }
 
 /// The twin of each source of a memory area, by the source. None if no source has one

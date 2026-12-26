@@ -11,7 +11,7 @@ use feagi_connectome::connectome_basis::synapse_models::plasticity::PlasticityRu
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticPropertiesError;
 
 /// The rule of a learned mapping
-pub(super) const LEARNED_RULE: &str = "associative_memory";
+pub(crate) const LEARNED_RULE: &str = "associative_memory";
 
 pub(super) fn learned_morphology() -> MorphologyDefinition {
     built_in_morphology(LEARNED_RULE)

@@ -91,7 +91,7 @@ mod memory_inspection;
 mod missing_units;
 mod move_groups;
 mod placement;
-mod ports;
+pub(crate) mod ports;
 mod regions;
 mod resize;
 #[cfg(all(test, feature = "std"))]

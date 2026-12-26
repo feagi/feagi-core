@@ -49,6 +49,7 @@ rand = {workspace = true}
 serde_json = { workspace = true, optional = true}
 postcard = { workspace = true, features = ["alloc"] }
 crc32fast = { workspace = true }
+sha2 = { version = "0.10", default-features = false }
 
 [dev-dependencies]
 # A real burst worker, for the tests of how the genome manager reads it

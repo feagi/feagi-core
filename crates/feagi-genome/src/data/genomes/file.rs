@@ -755,6 +755,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
 
     /// Reads bytes of [`Self::to_file_bytes`], checking header, checksum and contents through [`GenomeBuilder`]. Never panics.
     pub fn from_file_bytes(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
+        Ok(GenomeStorageLiteOrFull::Lite(GenomeStorageSaved::<FIQ>::read(bytes)?.into_lite()?))
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
+    /// Checks header and checksum and decodes the saved form. The objects are not checked against each other
+    fn read(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
         if bytes.len() < GENOME_FILE_HEADER_LENGTH {
             return Err(GenomeFileLoadError::TooShort { length: bytes.len() });
         }
@@ -786,15 +793,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
             return Err(GenomeFileLoadError::ChecksumMismatch { stored, computed });
         }
 
-        let (saved, left_over) = postcard::take_from_bytes::<GenomeStorageSaved<FIQ>>(content).map_err(GenomeFileLoadError::Decode)?;
+        let (saved, left_over) = postcard::take_from_bytes::<Self>(content).map_err(GenomeFileLoadError::Decode)?;
         if !left_over.is_empty() {
             return Err(GenomeFileLoadError::TrailingBytes(left_over.len()));
         }
-        Ok(GenomeStorageLiteOrFull::Lite(saved.into_lite()?))
+        Ok(saved)
     }
 }
 
 //endregion
+
+pub mod description;
 
 #[cfg(test)]
 mod tests;
