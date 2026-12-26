@@ -86,7 +86,7 @@ fn half_the_burst_rate_gives_a_frame_every_second_burst() {
     // A frame can get lost on the way, but none comes in between
     assert!(gaps.iter().all(|gap| gap % 2 == 0), "{gaps:?}");
     assert!(gaps.iter().filter(|gap| **gap == 2).count() > 30, "{gaps:?}");
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 

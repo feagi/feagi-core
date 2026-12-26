@@ -151,9 +151,9 @@ impl Slot {
 pub enum MotorGateError {
     #[error("The top speed must be more than 0 and at most {highest} times the joint's full range per second")]
     TopSpeedRefused { highest: f32 },
-    #[error("The unit has no such motor value")]
+    #[error("There is no servo with this unit and channel number")]
     NoSuchMotor,
-    #[error("A position is a number from 0 to 1")]
+    #[error("The position must be from 0 to 1, as a part of the joint's range. It is not an angle")]
     NotAPosition,
 }
 

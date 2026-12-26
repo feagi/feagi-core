@@ -57,7 +57,7 @@ impl Body {
     }
 
     fn stop(self) {
-        self.agent.stop();
+        self.agent.disconnect();
         self.brain.stop();
     }
 }
@@ -161,7 +161,7 @@ fn nothing_old_comes_back_after_a_lost_link() {
     agent.report_position(SERVO_UNIT, 0, 0.8).unwrap();
     let value = drive(&mut agent, STEPS, FORWARD, 3).last().copied().flatten().unwrap();
     assert!((value - 0.8).abs() < 0.05, "{value}");
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }
 

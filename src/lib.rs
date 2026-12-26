@@ -14,7 +14,8 @@ pub mod runtimes;
 pub extern crate feagi_basis;
 
 // What programs outside this repository use of the inner crates. A module has the name of its crate without
-// `feagi_`, keeps the paths of that crate, and holds only what a program uses today
+// `feagi_`, keeps the paths of that crate, and holds only what a program uses today.
+// `pns` is the exception: it hands out `feagi_agent_loop`, the agent that stands beside `feagi_pns`
 
 /// The number types a brain is indexed with
 #[cfg(feature = "alloc")]
@@ -71,15 +72,15 @@ pub mod migrator {
 #[cfg(feature = "std")]
 pub mod pns {
     pub mod agent {
-        pub use feagi_pns::agent::{AgentEvent, FeagiAgent};
+        pub use feagi_agent_loop::agent::{AgentEvent, FeagiAgent};
     }
 
     pub mod registration {
-        pub use feagi_pns::registration::FeagiAgentIdentifier;
+        pub use feagi_agent_loop::registration::FeagiAgentIdentifier;
     }
 
     pub mod safe_stop {
-        pub use feagi_pns::safe_stop::SafeStop;
+        pub use feagi_agent_loop::safe_stop::SafeStop;
     }
 }
 

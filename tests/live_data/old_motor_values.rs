@@ -3,7 +3,7 @@
 use super::genome::{connected_genome, servo};
 use super::*;
 use feagi_genome::basis::cortical_unit::MotorUnit;
-use feagi_pns::agent::FeagiAgent;
+use feagi_agent_loop::agent::FeagiAgent;
 
 /// The units of the body, by their places in the list the agent is made with
 const GRID: usize = 2;
@@ -76,6 +76,6 @@ fn no_motor_value_from_before_a_reconnect_is_given() {
         next_burst(&mut agent);
         assert_eq!(motors(&mut agent), at_the_start);
     }
-    agent.stop();
+    agent.disconnect();
     stop_brain(brain);
 }

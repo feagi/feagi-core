@@ -6,7 +6,7 @@ use super::genome::connected_genome;
 use super::*;
 use core::num::NonZeroU16;
 use feagi_genome::basis::cortical_unit::MotorUnit;
-use feagi_pns::agent::ValueShape;
+use feagi_agent_loop::agent::ValueShape;
 use serde_json::json;
 
 const NUMBER_CLASSES: u32 = 19;
@@ -155,6 +155,6 @@ fn an_agent_writes_and_reads_grids() {
     agent.set_sensor(0, 0, 1, &[0.0; VALUES_PER_CHANNEL]).unwrap();
     wait_for(&mut agent, [true, false]);
     assert_eq!(agent.motor_values(1, 0).unwrap(), expected);
-    agent.stop();
+    agent.disconnect();
     brain.stop();
 }

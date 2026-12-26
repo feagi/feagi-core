@@ -17,7 +17,7 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
 use feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
-use feagi_pns::registration::{check_units, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
+use feagi_agent_loop::registration::{check_units, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT};
 
 /// The longest ID of an agent that registers over REST
 const MAX_AGENT_ID_BYTES: usize = 128;
