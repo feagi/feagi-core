@@ -59,7 +59,7 @@ pub mod interop {
 /// What a sensor or motor unit is, to ask for one
 #[cfg(feature = "std")]
 pub mod io_units {
-    pub use feagi_io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+    pub use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
 }
 
 /// Converts genomes of the old FEAGI
@@ -72,7 +72,9 @@ pub mod migrator {
 #[cfg(feature = "std")]
 pub mod pns {
     pub mod agent {
-        pub use feagi_agent_loop::agent::{AgentEvent, FeagiAgent};
+        pub use feagi_agent_loop::agent::{AgentEvent, FeagiAgent, FeagiAgentError, ValueShape};
+        /// What the calls for sound and poses, and their errors, take and give
+        pub use feagi_io_units::{CoderError, Colours, Joint, SpectrumColumn, ValueCount};
     }
 
     /// What an agent can say about its units, for [`agent::FeagiAgent::describe`]

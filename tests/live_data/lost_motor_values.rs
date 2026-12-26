@@ -129,9 +129,12 @@ fn register(stand: &Stand, name: &'static str, units: &[CorticalUnitSpawnRequest
 
 impl Lockstep {
     fn new() -> Self {
+        Self::with([MotorUnit::RotaryMotor, MotorUnit::Muscle, MotorUnit::PositionalServo])
+    }
+
+    fn with(motors: [MotorUnit; 3]) -> Self {
         let stand = Stand::start(4);
-        let units = [MotorUnit::RotaryMotor, MotorUnit::Muscle, MotorUnit::PositionalServo]
-            .map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
+        let units = motors.map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
         let link = register(&stand, "all of it", &units);
         let layouts = layouts(&units);
         Self { stand, link, layouts, units, burst: 0, newest_input: 0 }
@@ -217,6 +220,15 @@ fn layouts(units: &[CorticalUnitSpawnRequest]) -> Vec<NeuronLayoutVoxel<Fiq>> {
 }
 
 const ROTARY_AND_MUSCLE: [(u32, u32, u32); 4] = [(ROTARY, 0, 0), (MUSCLE, 0, 0), (TARGET, 0, 0), (SPEED, 0, 0)];
+
+/// A pose can move a body, so it is repeated. An on/off output is off when silent, so it isn't
+#[test]
+fn a_pose_is_repeated_and_an_on_off_output_is_not() {
+    let mut brain = Lockstep::with([MotorUnit::PoseEstimation, MotorUnit::DigitalGpioOutput, MotorUnit::RotaryMotor]);
+    assert_eq!(brain.burst(&[(0, 0, 0), (1, 0, 0)]), [(0, 0), (1, 0)]);
+    assert_eq!(brain.burst(&[]), [(0, 1)]);
+    brain.stop();
+}
 
 #[test]
 fn steps_and_muscles_are_not_repeated_and_a_step_ends_the_position_before_it() {

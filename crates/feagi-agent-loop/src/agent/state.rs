@@ -177,8 +177,11 @@ impl AgentState {
                 }
                 AgentEvent::Burst(report)
             }
-            LoopEvent::Paused => AgentEvent::Paused,
-            LoopEvent::Lost(reason) => AgentEvent::Lost(reason),
+            LoopEvent::Paused => {
+                self.silence();
+                AgentEvent::Paused
+            }
+            LoopEvent::Lost(reason) => self.lost(reason),
         })
     }
 
@@ -190,6 +193,15 @@ impl AgentState {
         self.units.iter().any(UnitState::is_movable)
     }
 
+    fn silence(&mut self) {
+        self.units.iter_mut().for_each(UnitState::silence);
+    }
+
+    fn lost(&mut self, reason: super::LostReason) -> AgentEvent {
+        self.silence();
+        AgentEvent::Lost(reason)
+    }
+
     /// Back to what a motor holds before its first burst
     fn forget_movable(&mut self) {
         self.units.iter_mut().filter(|unit| unit.is_movable()).for_each(UnitState::forget_values);
@@ -199,13 +211,13 @@ impl AgentState {
     /// What time alone does
     pub(super) fn on_time(&mut self, now: Instant) -> Option<AgentEvent> {
         let now = self.time(now);
-        self.link.on_time(now, &mut self.motion).map(AgentEvent::Lost)
+        self.link.on_time(now, &mut self.motion).map(|reason| self.lost(reason))
     }
 
     /// The network session ended
     pub(super) fn network_ended(&mut self, now: Instant) -> Option<AgentEvent> {
         let now = self.time(now);
-        self.link.network_ended(now, &mut self.motion).map(AgentEvent::Lost)
+        self.link.network_ended(now, &mut self.motion).map(|reason| self.lost(reason))
     }
 
     pub(super) fn disconnect(&mut self, next_attempt: Option<Instant>) {
@@ -688,6 +700,15 @@ mod tests {
         assert_eq!(columns(&mut agent), Some(vec![SpectrumColumn::default(), heard]));
         agent.tick(&[]);
         assert_eq!(columns(&mut agent), Some(vec![SpectrumColumn::default(); 2]));
+
+        let silence = Some(vec![SpectrumColumn::default(); 2]);
+        agent.tick(&[(0, 1, 0)]);
+        agent.send(BrainState::Paused, 400, false, &[]);
+        assert_eq!(columns(&mut agent), silence, "a pause");
+        agent.tick(&[(0, 1, 0)]);
+        assert_ne!(columns(&mut agent), silence);
+        assert!(agent.state.network_ended(agent.now).is_some());
+        assert_eq!(columns(&mut agent), silence, "a lost link");
     }
 
     #[test]

@@ -28,6 +28,8 @@ mod manual_stimulation;
 mod motor_limits;
 #[path = "live_data/motor_strengths.rs"]
 mod motor_strengths;
+#[path = "live_data/new_units.rs"]
+mod new_units;
 #[path = "live_data/old_data.rs"]
 mod old_data;
 #[path = "live_data/old_motor_values.rs"]

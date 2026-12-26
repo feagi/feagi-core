@@ -76,6 +76,14 @@ impl UnitState {
         }
     }
 
+    /// A sound must not go on while nothing new comes. A picture stays
+    pub(super) fn silence(&mut self) {
+        if let Self::Spectra { columns, changed, .. } = self {
+            columns.fill(SpectrumColumn::default());
+            changed.fill(true);
+        }
+    }
+
     /// Takes over what fired in a burst. An area that isn't in the frame was silent. `changed` adds up over the bursts
     /// of one frame, from `is_first` on
     pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>, is_first: bool) {
@@ -308,7 +316,7 @@ impl FeagiAgent {
     }
 
     /// The sound spectra of all channels of an audio motor, one channel after the other. They are those of the last
-    /// burst, so a silent one gives silence
+    /// burst, so a silent one gives silence, as does a pause or a lost link
     pub fn motor_spectrum(&self, unit: usize, area: usize) -> Option<&[SpectrumColumn]> {
         match self.open_unit(unit)? {
             UnitState::Spectra { areas, columns, .. } if area < areas.len() => Some(columns),
@@ -316,8 +324,9 @@ impl FeagiAgent {
         }
     }
 
-    /// The joints of a channel of a pose motor, None for a joint the brain doesn't show. Nothing at all until the brain
-    /// gives the channel a joint, and again after a pause or a lost permission or link. No speed limit holds them back
+    /// The joints of a channel of a pose motor. A joint that is None must not be moved, and neither may any joint while
+    /// the whole answer is None: until the brain gives the channel a joint, during a pause, after a lost link and without
+    /// permission. No speed limit holds the joints back
     pub fn read_pose(&self, unit: usize, channel: u16) -> Option<&[Option<Joint>]> {
         match self.open_unit(unit)? {
             UnitState::Poses {
@@ -327,8 +336,9 @@ impl FeagiAgent {
         }
     }
 
-    /// If a channel of an on/off output is on, as of the last burst. None until the brain first turns it on, and again
-    /// after a pause or a lost permission or link
+    /// If a channel of an on/off output is on, as of the last burst. None (until the brain first turns it on, during a
+    /// pause, after a lost link and without permission) means the program must put its output into its safe state, not
+    /// leave it as it is
     pub fn read_on(&self, unit: usize, channel: u16) -> Option<bool> {
         match self.open_unit(unit)? {
             UnitState::Switches { on, commanded, .. } if *commanded.get(usize::from(channel))? => on.get(usize::from(channel)).copied(),
