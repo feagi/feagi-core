@@ -1,14 +1,13 @@
 //! The sensor side of [`FeagiAgent`]: keeping new values and sending them
 
-use super::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, UnitState};
+use super::state::Confirmation;
+use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, UnitState};
 use crate::frames::{place_of, FrameWriter, SensorHeader};
-use crate::registry::is_newer;
+use core::future::Future;
+use core::ops::ControlFlow;
 use core::time::Duration;
 use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, ValueCount, Voxel};
 use std::time::Instant;
-
-/// [`FeagiAgent::send_confirmed`] sends a value again after this many bursts without it being used
-const SEND_AGAIN_AFTER_BURSTS: u32 = 5;
 
 /// The values of one area
 #[non_exhaustive]
@@ -197,39 +196,56 @@ impl FeagiAgent {
 
     /// Sends new values like [`Self::send`], waits until a burst used them, and sends them again if none did. The motor
     /// values are those after that burst. For values of which none may be lost
+    /// Known gap: after a pause of the brain shorter than 100 ms, it can report values as arrived that were lost
     pub fn send_confirmed(&mut self, timeout: Duration) -> Result<BurstReport, NotConfirmed> {
         let end = Instant::now() + timeout;
-        let mut bursts_waited = 0;
-        let mut sent = self.send();
+        let mut confirmation = Confirmation::new(self.send());
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(NotConfirmed::TimedOut);
             }
-            match self.next_event(remaining) {
-                AgentEvent::Burst(report) => {
-                    if let (Some(sent), Some(used)) = (sent, report.newest_sensor_frame) {
-                        if used == sent || is_newer(used, sent) {
-                            return Ok(report);
-                        }
-                    }
-                    bursts_waited += 1;
-                }
-                AgentEvent::Connected => bursts_waited = SEND_AGAIN_AFTER_BURSTS,
-                AgentEvent::Lost(reason) => return Err(NotConfirmed::Lost(reason)),
-                AgentEvent::Nothing | AgentEvent::NotConnected(_) | AgentEvent::Paused => {}
-            }
-            if bursts_waited >= SEND_AGAIN_AFTER_BURSTS {
-                bursts_waited = 0;
-                for unit in &mut self.state.units {
-                    // A grid of zeros has no voxels and is still a value
-                    if let UnitState::Sensor { has_new, was_set, .. } = unit {
-                        *has_new = *was_set;
-                    }
-                }
-                sent = self.send();
+            let event = self.next_event(remaining);
+            match confirmation.take(event) {
+                ControlFlow::Break(outcome) => return outcome,
+                ControlFlow::Continue(true) => confirmation.sent = self.send_again(),
+                ControlFlow::Continue(false) => {}
             }
         }
+    }
+
+    /// Like [`Self::send_confirmed`], without blocking the thread while it waits. `sleep` is as in
+    /// [`Self::next_event_async`]. A dropped future may have sent the values, but stops sending them again
+    pub async fn send_confirmed_async<Sleep, Wait>(&mut self, timeout: Duration, mut sleep: Sleep) -> Result<BurstReport, NotConfirmed>
+    where
+        Sleep: FnMut(Duration) -> Wait,
+        Wait: Future<Output = ()>,
+    {
+        let end = Instant::now() + timeout;
+        let mut confirmation = Confirmation::new(self.send());
+        loop {
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(NotConfirmed::TimedOut);
+            }
+            let event = self.next_event_async(remaining, &mut sleep).await;
+            match confirmation.take(event) {
+                ControlFlow::Break(outcome) => return outcome,
+                ControlFlow::Continue(true) => confirmation.sent = self.send_again(),
+                ControlFlow::Continue(false) => {}
+            }
+        }
+    }
+
+    /// Sends the last values of every sensor that ever got one
+    fn send_again(&mut self) -> Option<u32> {
+        for unit in &mut self.state.units {
+            // A grid of zeros has no voxels and is still a value
+            if let UnitState::Sensor { has_new, was_set, .. } = unit {
+                *has_new = *was_set;
+            }
+        }
+        self.send()
     }
 
     //endregion
