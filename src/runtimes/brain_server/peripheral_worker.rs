@@ -3,7 +3,7 @@
 use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
 use super::request_agents::{
-    AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, ReadAllCapabilitiesFeagiRequestMessage,
+    AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, AgentUnit, ReadAllCapabilitiesFeagiRequestMessage,
     ReadAllCapabilitiesFeagiRequestMessageResponse, ReadDeviceRegistrationsFeagiRequestMessageResponse, ReadListFeagiRequestMessageResponse,
     ReadSensorSnapshotLastFeagiRequestMessageResponse, RegisteredAgentsRequestCategory, RegisteredAgentsRequests, RegisteredAgentsResponses,
 };
@@ -510,6 +510,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 number: session.get(),
                 kind: UnitAreasQuestionKind::Find,
                 units: request.units.to_vec(),
+                unit_names: Vec::new(),
                 stimulated_areas: request.stimulated_areas.to_vec(),
                 creation,
             };
@@ -676,7 +677,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let kept = StoredAgent {
             key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
-            units: request.units.to_vec(),
+            units: request.units.iter().map(|unit| AgentUnit { request: *unit, name: None }).collect(),
         };
         let kept_name = kept.name.clone();
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
@@ -930,8 +931,8 @@ fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
 
 /// None if the question leaves this agent out
 fn summary_of(agent: &StoredAgent, asked: &ReadAllCapabilitiesFeagiRequestMessage) -> Option<AgentSummary> {
-    let has_sensors = agent.units.iter().any(|unit| matches!(unit.unit(), Unit::Sensor(_)));
-    let has_motors = agent.units.iter().any(|unit| matches!(unit.unit(), Unit::Motor(_)));
+    let has_sensors = agent.units.iter().any(|unit| matches!(unit.request.unit(), Unit::Sensor(_)));
+    let has_motors = agent.units.iter().any(|unit| matches!(unit.request.unit(), Unit::Motor(_)));
     if asked.only.is_some_and(|only| !(only.sensors && has_sensors || only.motors && has_motors)) {
         return None;
     }

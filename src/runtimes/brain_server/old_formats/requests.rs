@@ -6,10 +6,11 @@ use crate::runtimes::brain_server::request_agents::{
     RegisteredAgentsResponses,
 };
 use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestPayloadDecoder;
-use super::registration::LegacyRegistration;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use feagi_basis::feagi_warn;
+use feagi_basis::observability::component;
+use super::registration::{LegacyLeftOut, LegacyRegistration};
 use crate::runtimes::brain_server::request_agents::{
-    AgentRegistrationPathMatch, AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses,
+    AgentRegistrationPathMatch, AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses, AgentUnit,
     CreateDeviceRegistrationsFeagiRequestMessage, CreateRegisterFeagiRequestMessage, RegisterAgentError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::AgentRequestCategory;
@@ -169,13 +170,20 @@ struct OldImport {
 }
 
 /// The units of an old registration, or why not all of it can be taken
-fn units_of(registration: &LegacyRegistration) -> Result<Vec<CorticalUnitSpawnRequest>, RegisterAgentError> {
+fn units_of(agent_id: &str, registration: &LegacyRegistration) -> Result<Vec<AgentUnit>, RegisterAgentError> {
     let import = registration.units();
     if let Some(refused) = import.refused.first() {
         let (key, reason) = (&refused.key, &refused.reason);
         return Err(RegisterAgentError::Refused(format!("{key}: {reason}")));
     }
-    Ok(import.units.into_iter().map(|unit| unit.request).collect())
+    for LegacyLeftOut { key, group, fault } in &import.left_out {
+        feagi_warn!(component::GENOME, "Agent {agent_id:?} registers without a part of {key} {group}: the unit's name {fault}");
+    }
+    let units = import.units.into_iter().map(|unit| AgentUnit {
+        request: unit.request,
+        name: unit.name.map(|name| name.as_str().to_owned()),
+    });
+    Ok(units.collect())
 }
 
 impl OldCalls for AgentRequestCategory {}
@@ -189,7 +197,7 @@ impl OldCalls for AgentRegistrationRequestCategory {
         match &call {
             AgentRegistrationPathMatch::CreateRegister(_) => {
                 if let Some(old) = sent.body_as::<OldRegister>() {
-                    let units = old.capabilities.device_registrations.as_ref().map_or_else(|| Ok(Vec::new()), units_of);
+                    let units = old.capabilities.device_registrations.as_ref().map_or_else(|| Ok(Vec::new()), |devices| units_of(&old.agent_id, devices));
                     let units = units.map_err(|error| ReadError::Refused(AgentRegistrationResponses::CreateRegister(Err(error))))?;
                     let rate = old.capabilities.motor.and_then(|motor| motor.rate_hz);
                     return Ok(CreateRegisterFeagiRequestMessage::new(old.agent_id, units, rate).into());
@@ -197,7 +205,7 @@ impl OldCalls for AgentRegistrationRequestCategory {
             }
             AgentRegistrationPathMatch::CreateDeviceRegistrations(path) => {
                 if let Some(old) = sent.body_as::<OldImport>() {
-                    let units = units_of(&old.device_registrations)
+                    let units = units_of(&path.agent_id, &old.device_registrations)
                         .map_err(|error| ReadError::Refused(AgentRegistrationResponses::CreateDeviceRegistrations(Err(error))))?;
                     return Ok(CreateDeviceRegistrationsFeagiRequestMessage::new(path.agent_id.clone(), units).into());
                 }

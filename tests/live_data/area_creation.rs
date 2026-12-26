@@ -2,6 +2,7 @@
 
 use super::*;
 use feagi_core::runtimes::brain_server::old_formats::registration::LegacyRegistration;
+use feagi_core::runtimes::brain_server::request_agents::AgentUnit;
 use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -120,8 +121,8 @@ fn as_written(devices: &Value) -> LegacyRegistration {
     let registration: LegacyRegistration = serde_json::from_value(devices.clone()).unwrap();
     let import = registration.units();
     assert!(import.refused.is_empty(), "{:?}", import.refused);
-    let units: Vec<CorticalUnitSpawnRequest> = import.units.into_iter().map(|unit| unit.request).collect();
-    LegacyRegistration::from_requests(&units).registration
+    let units: Vec<AgentUnit> = import.units.into_iter().map(|unit| AgentUnit { request: unit.request, name: None }).collect();
+    LegacyRegistration::from_units(&units)
 }
 
 fn area_count(address: SocketAddr) -> usize {
@@ -180,6 +181,23 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
     assert!(!reply["error_data"].as_array().unwrap().is_empty(), "{reply}");
     assert_eq!(area_count(rest), before + made + made_again);
     assert_kept(rest, "rest-agent", &second);
+    stop_brain(worker);
+}
+
+#[test]
+fn areas_made_over_rest_are_called_as_the_program_named_the_unit() {
+    let (_, rest, worker) = start_rest_brain();
+    let register = |group, name| {
+        let mut devices = old_devices(&[("Infrared", group, 10)]);
+        devices["input_units_and_encoder_properties"]["Infrared"][0][0]["friendly_name"] = json!(name);
+        let body = json!({"agent_id": "names", "capabilities": {"device_registrations": devices}});
+        let (status, reply) = call(rest, "POST", "/v1/agent/register", Some(&body));
+        assert_eq!(status, 200, "{reply}");
+        reply["created"][0]["name"].clone()
+    };
+    assert_eq!(register(3, "Front eye"), json!("Front eye"));
+    // One that can't be used is left out
+    assert_eq!(register(4, "Front\neye"), json!("Infrared Sensor-4-0"));
     stop_brain(worker);
 }
 

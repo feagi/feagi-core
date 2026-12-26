@@ -1,25 +1,37 @@
-//! From the old JSON to requests for units, with the sizes and names the old core gave their areas
+//! From the old JSON to requests for units, with the sizes the old core gave their areas and the names of the units
 
 use super::format::{
     known, Coder, Entry, Field, FrameName, Item, LegacyRegistration, Loose, PositioningName, ServoBlock, TaggedCoder, UnitDefinition, Units,
 };
-use super::{MOTOR_KEYS, SENSOR_KEYS};
+use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
 use core::num::NonZeroU16;
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use feagi_io_units::{GivenName, GivenNameError};
 
 /// What the units of a registration ask for: first the motors, then the sensors, as the old core made them
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LegacyImport {
     pub units: Vec<LegacyUnitAreas>,
     pub refused: Vec<LegacyRefusedUnit>,
+    /// The units are taken without these
+    pub left_out: Vec<LegacyLeftOut>,
+}
+
+/// A name of a unit that can't be used
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegacyLeftOut {
+    /// What the JSON calls the kind
+    pub key: String,
+    pub group: u16,
+    pub fault: GivenNameError,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LegacyUnitAreas {
     /// Passed `check`
     pub request: CorticalUnitSpawnRequest,
-    /// The name of each area, in the order of their numbers in the unit
-    pub names: Vec<String>,
+    /// For the names of its areas
+    pub name: Option<GivenName>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,11 +69,17 @@ impl LegacyRegistration {
         let mut import = LegacyImport::default();
         let motors = self.output_units_and_decoder_properties.as_ref().and_then(Option::as_ref);
         read_entries(&mut import, motors, |key| {
-            MOTOR_KEYS.iter().find(|(name, _)| *name == key).map(|(_, unit)| Unit::Motor(*unit))
+            MotorUnit::ALL
+                .iter()
+                .find(|motor| motor_key(**motor) == key)
+                .map(|motor| Unit::Motor(*motor))
         });
         let sensors = self.input_units_and_encoder_properties.as_ref().and_then(Option::as_ref);
         read_entries(&mut import, sensors, |key| {
-            SENSOR_KEYS.iter().find(|(name, _)| *name == key).map(|(_, unit)| Unit::Sensor(*unit))
+            SensorUnit::ALL
+                .iter()
+                .find(|sensor| sensor_key(**sensor) == key)
+                .map(|sensor| Unit::Sensor(*sensor))
         });
         import
     }
@@ -98,14 +116,18 @@ fn read_entries(import: &mut LegacyImport, units: Option<&Units>, unit_of: impl 
                 continue;
             };
             match read_unit(unit, group, definition, coder) {
-                Ok(unit) => import.units.push(unit),
+                Ok((unit, fault)) => {
+                    import.units.push(unit);
+                    let key = key.clone();
+                    import.left_out.extend(fault.map(|fault| LegacyLeftOut { key, group, fault }));
+                }
                 Err(reason) => refuse(Some(group), reason),
             }
         }
     }
 }
 
-fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<&Coder>) -> Result<LegacyUnitAreas, LegacyRefusal> {
+fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<&Coder>) -> Result<(LegacyUnitAreas, Option<GivenNameError>), LegacyRefusal> {
     let flags = known(&definition.io_configuration_flags);
     let frames = match flags
         .and_then(|flags| known(&flags.frame_change_handling))
@@ -161,10 +183,11 @@ fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<
         request = request.with_channel_size(area as u8, size)?;
     }
     request.check()?;
-    Ok(LegacyUnitAreas {
-        request,
-        names: (0..areas).map(|area| area_name(unit, group, area, frames, definition, coder)).collect(),
-    })
+    let (name, fault) = match given_name(unit, definition) {
+        Ok(name) => (name, None),
+        Err(fault) => (None, Some(fault)),
+    };
+    Ok((LegacyUnitAreas { request, name }, fault))
 }
 
 /// A pointer that gives a position or an attitude is one device, however many axes the channels name
@@ -210,7 +233,11 @@ fn tagged(coder: Option<&Coder>) -> Option<&TaggedCoder> {
 }
 
 fn first_depth(items: &[Item]) -> Option<u32> {
-    match items.first() {
+    depth_at(items, 0)
+}
+
+fn depth_at(items: &[Item], place: usize) -> Option<u32> {
+    match items.get(place) {
         Some(Item::Depth(depth)) => Some(depth.get()).filter(|depth| *depth > 0),
         _ => None,
     }
@@ -246,25 +273,17 @@ fn sensor_size(sensor: SensorUnit, area: usize, coder: Option<&Coder>) -> [u32; 
     size
 }
 
-/// The names of the nine pictures of Segmented Vision, in the order of the areas
-const SEGMENTS: [&str; 9] = [
-    "lower_left",
-    "lower_middle",
-    "lower_right",
-    "middle_left",
-    "center",
-    "middle_right",
-    "upper_left",
-    "upper_middle",
-    "upper_right",
-];
+fn picture_size(coder: Option<&Coder>) -> Option<[u32; 3]> {
+    let (Coder::Picture(block) | Coder::Tagged(TaggedCoder::CartesianPlane(block))) = coder? else {
+        return None;
+    };
+    let resolution = &block.image_resolution;
+    non_zero([resolution.width, resolution.height, block.color_channel_layout.count()?])
+}
 
 fn encoder_size(area: usize, coder: Option<&Coder>, template: [u32; 3]) -> Option<[u32; 3]> {
     let segments = match coder? {
-        Coder::Picture(block) | Coder::Tagged(TaggedCoder::CartesianPlane(block)) => {
-            let resolution = &block.image_resolution;
-            return non_zero([resolution.width, resolution.height, block.color_channel_layout.count()?]);
-        }
+        Coder::Picture(_) | Coder::Tagged(TaggedCoder::CartesianPlane(_)) => return picture_size(coder),
         Coder::Segments(block) | Coder::Tagged(TaggedCoder::SegmentedImageFrame(block)) => block,
         Coder::Tagged(TaggedCoder::AudioSpectrum(block)) => return non_zero([block.bin_count, block.phase_steps, 1]),
         Coder::Tagged(TaggedCoder::MiscData(block)) => return non_zero([block.width, block.height, block.depth]),
@@ -275,7 +294,7 @@ fn encoder_size(area: usize, coder: Option<&Coder>, template: [u32; 3]) -> Optio
         _ => return None,
     };
     let resolution = segments.segment_xy_resolutions.get(*SEGMENTS.get(area)?)?;
-    let colors = if area == 4 {
+    let colors = if area == CENTER_SEGMENT {
         &segments.center_color_channel
     } else {
         &segments.peripheral_color_channels
@@ -305,7 +324,8 @@ fn pointer_width(coder: Option<&Coder>) -> Option<u32> {
     }
 }
 
-/// The old core took only the decoder settings that fit the kind of motor
+/// Only the decoder settings that fit the kind of motor count. As in the old core, that of rotary motors doesn't:
+/// programs send 10 for areas that are 9 deep
 fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Coder>) -> [u32; 3] {
     let unit = Unit::Motor(motor);
     let template = template(unit, area);
@@ -315,9 +335,11 @@ fn motor_size(motor: MotorUnit, area: usize, frames: Frames, coder: Option<&Code
     let size = match (motor, tagged(coder)) {
         (MotorUnit::MidiOutput, _) => midi_size(unit, area, coder),
         (MotorUnit::AudioOutput, Some(TaggedCoder::AudioSpectrum(block))) => dimensions([block.bin_count, block.phase_steps, 1]),
-        (MotorUnit::CountOutput, Some(TaggedCoder::Percentage(items))) => with_depth(first_depth(items)),
+        (MotorUnit::CountOutput | MotorUnit::AnalogGpioOutput, Some(TaggedCoder::Percentage(items))) => with_depth(first_depth(items)),
+        (MotorUnit::Gaze, Some(TaggedCoder::GazeProperties(items))) => with_depth(depth_at(items, area)),
+        (MotorUnit::SimpleVisionOutput, _) => picture_size(coder).and_then(dimensions),
         (MotorUnit::Muscle, Some(TaggedCoder::Muscle(items))) => with_depth(first_depth(items)),
-        (MotorUnit::MiscOutput | MotorUnit::ObjectSegmentationOutput, Some(TaggedCoder::MiscData(block)))
+        (MotorUnit::MiscOutput | MotorUnit::TextOutput | MotorUnit::ObjectSegmentationOutput, Some(TaggedCoder::MiscData(block)))
         | (MotorUnit::PoseEstimation, Some(TaggedCoder::PoseEstimation(block))) => dimensions([block.width, block.height, block.depth]),
         (MotorUnit::SpatialPointer | MotorUnit::AngularPointer, Some(TaggedCoder::SpatialPointer(block) | TaggedCoder::AngularPointer(block))) => {
             (block.depth > 0).then(|| {
@@ -354,15 +376,24 @@ fn text(field: &Field<String>) -> Option<&str> {
 }
 
 /// The name a program gave the unit: of the unit, else of its bundle, else of its first channel
-fn label(definition: &UnitDefinition) -> Option<&str> {
+fn given_name(unit: Unit, definition: &UnitDefinition) -> Result<Option<GivenName>, GivenNameError> {
+    let own = text(&definition.friendly_name);
+    if matches!(
+        unit,
+        Unit::Sensor(SensorUnit::CartesianPosition) | Unit::Motor(MotorUnit::SpatialPointer | MotorUnit::AngularPointer)
+    ) {
+        return own.filter(|name| !is_generated_name(name)).map(GivenName::new).transpose();
+    }
+    if let Some(own) = own {
+        return GivenName::new(own).map(Some);
+    }
     let channels = known(&definition.device_grouping).map_or(&[][..], Vec::as_slice);
-    text(&definition.friendly_name)
-        .or_else(|| {
-            channels
-                .iter()
-                .find_map(|channel| known(&channel.device_properties).and_then(|properties| text(&properties.bundle_id)))
-        })
-        .or_else(|| channels.first().and_then(|channel| text(&channel.friendly_name)))
+    let bundle = channels
+        .iter()
+        .find_map(|channel| known(&channel.device_properties).and_then(|properties| text(&properties.bundle_id)));
+    let other = bundle.or_else(|| channels.first().and_then(|channel| text(&channel.friendly_name)));
+    // The program didn't mean these for the unit, so one that can't be used isn't worth a word
+    Ok(other.and_then(|name| GivenName::new(name).ok()))
 }
 
 /// Names that programs make up for pointers and positions, which say less than the names of the old core
@@ -387,44 +418,4 @@ fn is_generated_name(name: &str) -> bool {
                 !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
             })
         })
-}
-
-fn area_name(unit: Unit, group: u16, area: usize, frames: Frames, definition: &UnitDefinition, coder: Option<&Coder>) -> String {
-    let kind = unit.definition().name;
-    if matches!(unit, Unit::Sensor(SensorUnit::MidiInput) | Unit::Motor(MotorUnit::MidiOutput)) {
-        let part = if area == 0 { "Notes" } else { "Expression" };
-        return match label(definition) {
-            Some(label) => format!("{label} ({part})"),
-            None => format!("{kind} ({part}) Unit {group}"),
-        };
-    }
-    if unit == Unit::Motor(MotorUnit::PositionalServo) && area == 2 {
-        return match text(&definition.friendly_name) {
-            Some(name) => format!("{name} Speed"),
-            None => "Positional Servo Speed".to_string(),
-        };
-    }
-    let default = match (unit, frames) {
-        (Unit::Sensor(SensorUnit::CartesianPosition), _) => "Cartesian Position Sensor".to_string(),
-        (Unit::Motor(MotorUnit::SpatialPointer), Frames::Absolute) if pointer_width(coder) == Some(1) => "Spatial Pointer Speed".to_string(),
-        (Unit::Motor(MotorUnit::SpatialPointer), Frames::Absolute) => "Spatial Pointer Absolute".to_string(),
-        (Unit::Motor(MotorUnit::SpatialPointer), Frames::Incremental) => "Spatial Pointer Incremental".to_string(),
-        (Unit::Motor(MotorUnit::AngularPointer), Frames::Absolute) => "Angular Pointer Absolute".to_string(),
-        (Unit::Motor(MotorUnit::AngularPointer), Frames::Incremental) => "Angular Pointer Incremental".to_string(),
-        _ => format!("{kind}-{group}-{area}"),
-    };
-    let generated_names_give_way = matches!(
-        unit,
-        Unit::Sensor(SensorUnit::CartesianPosition) | Unit::Motor(MotorUnit::SpatialPointer | MotorUnit::AngularPointer)
-    );
-    let base = if generated_names_give_way {
-        text(&definition.friendly_name).filter(|name| !is_generated_name(name))
-    } else {
-        label(definition)
-    };
-    match base {
-        Some(base) if base != default && unit.definition().areas.len() > 1 => format!("{base}-{area}"),
-        Some(base) => base.to_string(),
-        None => default,
-    }
 }
