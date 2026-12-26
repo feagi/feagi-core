@@ -122,6 +122,7 @@ impl UnitState {
                 fired,
                 changed,
                 scratch,
+                in_steps,
                 ..
             } => {
                 read_voxels(areas);
@@ -133,7 +134,9 @@ impl UnitState {
                 layout
                     .decode(voxels, scratch, states, fired)
                     .expect("the buffers were made for this layout");
-                for (flag, now) in changed.iter_mut().zip(fired) {
+                for ((flag, now), state) in changed.iter_mut().zip(fired).zip(states.iter()) {
+                    // Pushes that cancel out on every axis ask for nothing
+                    *now &= !*in_steps || state.values() != [0.0; 3];
                     *flag |= *now;
                 }
             }

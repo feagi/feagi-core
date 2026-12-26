@@ -268,6 +268,10 @@ mod tests {
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
     use crate::motor_gate::MotorGateError;
+    use crate::registration::FeagiAgentIdentifier;
+    use crate::safe_stop::SafeStop;
+    use super::super::FeagiAgent;
+    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 
     fn burst(newest_sensor_frame: Option<u32>) -> AgentEvent {
         AgentEvent::Burst(BurstReport {
@@ -524,6 +528,113 @@ mod tests {
             assert!((second.unwrap() - (0.5 - step)).abs() < 1e-5, "{second:?}");
             assert_eq!(third, None);
         }
+    }
+
+    fn changed(agent: &Moving, unit: usize) -> &[bool] {
+        match &agent.state.units[unit] {
+            UnitState::Pointer { changed, .. } => changed,
+            _ => panic!("a pointer"),
+        }
+    }
+
+    #[test]
+    fn pushes_that_cancel_out_are_no_command() {
+        let mut agent = pointers();
+        let area = PUSHED[0] as u16;
+        agent.report(PUSHED[0], 0.5);
+        agent.tick(&[(area, 0, 0), (area, 1, 0)]);
+        assert_eq!(agent.axes(PUSHED[0]), [None; 3]);
+        assert_eq!(changed(&agent, PUSHED[0]), [false]);
+        agent.tick(&[(area, 0, 0)]);
+        assert_eq!(changed(&agent, PUSHED[0]), [true]);
+    }
+
+    /// The calls a program makes, on the state of a connected agent
+    fn as_program<R>(moving: &mut Moving, call: impl FnOnce(&mut FeagiAgent) -> R) -> R {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target("127.0.0.1:1".parse().unwrap()); // Never connected to
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
+        let id = FeagiAgentIdentifier::try_new("calls").unwrap();
+        let mut agent = FeagiAgent::new(network.build().unwrap(), id, &requests, SafeStop::LeftToController).unwrap();
+        core::mem::swap(&mut agent.state, &mut moving.state);
+        let result = call(&mut agent);
+        core::mem::swap(&mut agent.state, &mut moving.state);
+        result
+    }
+
+    #[test]
+    fn the_first_command_starts_from_a_start_position_and_a_top_speed_limits_one_read() {
+        const ANGULAR: usize = 1;
+        let mut agent = pointers();
+        as_program(&mut agent, |program| {
+            for axis in 0..3 {
+                program.set_pointer_start_position(ANGULAR, 0, axis, -0.5).unwrap();
+            }
+            // A fifth of the range per second is 0.05 of it in a quarter second
+            assert!((program.set_pointer_top_speed(ANGULAR, 0, 0, 0.2).unwrap() - 0.05).abs() < 1e-6);
+            assert_eq!(
+                program.set_pointer_start_position(ANGULAR, 0, 0, -1.5),
+                Err(MotorGateError::NotAPointerPosition { lowest: -1 })
+            );
+            assert_eq!(program.set_pointer_start_position(ANGULAR, 0, 3, 0.0), Err(MotorGateError::NoSuchPointerAxis));
+            assert_eq!(program.set_pointer_top_speed(ANGULAR, 1, 0, 0.2), Err(MotorGateError::NoSuchPointerAxis));
+        });
+        agent.tick(&[]);
+        assert_eq!(agent.axes(ANGULAR), [None; 3]);
+        agent.tick(&[(1, 0, 0), (1, 1, 0), (1, 2, 0)]);
+        // In -1 to 1 one read is a sixth of the quarter second's move, twice over
+        let (limited, usual) = (-0.5 + 2.0 * 0.05 / 6.0, -0.5 + 2.0 * 0.1 / 6.0);
+        assert!(close(agent.axes(ANGULAR), [limited, usual, usual]));
+    }
+
+    #[test]
+    fn two_pointer_channels_and_a_servo_move_only_their_own_axes() {
+        let pointer = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::SpatialPointer))
+            .with_channels(core::num::NonZeroU16::new(2).unwrap());
+        let mut agent = Moving::with(&[CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)), pointer], 100);
+        let (servo_area, pointer_area) = (0, 3);
+        agent.state.link.gate.set_start_position(0, 0.5).unwrap();
+        for channel in 0..2 {
+            for axis in 0..3 {
+                agent.state.report_pointer_position(1, channel, axis, 0.5, agent.now).unwrap();
+            }
+        }
+        let axes = |agent: &mut Moving, channel| [0, 1, 2].map(|axis| agent.state.read_pointer(1, channel, axis, agent.now));
+        let servo = |agent: &mut Moving| agent.state.link.gate.read(0, agent.state.time(agent.now));
+        let last = agent.sizes[usize::from(pointer_area)][2] - 1;
+        let step = 0.1 / 6.0;
+
+        agent.tick(&[(pointer_area, 3, last), (pointer_area, 4, 0), (pointer_area, 5, last)]);
+        assert_eq!(axes(&mut agent, 0), [None; 3]);
+        assert!(close(axes(&mut agent, 1), [0.5 - step, 0.5 + step, 0.5 - step]));
+        assert_eq!(servo(&mut agent), Some(0.5));
+
+        agent.tick(&[(servo_area, 0, 0)]);
+        assert_eq!(axes(&mut agent, 0), [None; 3]);
+        assert!(servo(&mut agent).unwrap() > 0.5);
+
+        agent.tick(&[(pointer_area, 0, 0), (pointer_area, 1, last), (pointer_area, 2, 0)]);
+        assert!(close(axes(&mut agent, 0), [0.5 + step, 0.5 - step, 0.5 + step]));
+    }
+
+    #[test]
+    fn a_pointer_waits_again_after_the_permission_ran_out() {
+        let mut agent = pointers();
+        let command = [(0, 0, 0), (0, 1, 0), (0, 2, 0)];
+        agent.report(0, 0.5);
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
+
+        // No frame for a second
+        agent.now += Duration::from_secs(1);
+        assert_eq!(agent.axes(0), [None; 3]);
+        assert!(!agent.allow());
+        agent.tick(&[]);
+        assert!(agent.allow(), "it had ended");
+        agent.tick(&[]);
+        assert_eq!(agent.axes(0), [None; 3], "allowed again, but no new command");
+        agent.tick(&command);
+        assert!(agent.axes(0).iter().all(Option::is_some));
     }
 
     #[test]
