@@ -8,6 +8,7 @@ use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
+use feagi_io_units::GivenName;
 
 /// Why the areas were not made, and the first one that stood in the way
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,11 +31,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     pub(crate) async fn create_missing_unit_areas(
         &mut self,
         units: &[CorticalUnitSpawnRequest],
+        unit_names: &[Option<GivenName>],
         is_supported: fn(&UnitArea) -> bool,
     ) -> Result<Vec<CorticalIdentifier>, NotMade> {
         let mut new_areas: Vec<(u8, u8, NewContainer<FIQ>)> = Vec::new();
         let mut taken = self.taken_positions();
         for (unit, request) in units.iter().enumerate() {
+            let given = unit_names.get(unit).and_then(Option::as_ref);
             let unit = unit as u8;
             let checked = request.check().expect("was checked when the areas were looked for");
             for new in checked.areas(request.group()) {
@@ -54,7 +57,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
                 };
                 let failed = |reason| NotMade::Failed { unit, area, reason };
-                let (id, container) = self.new_unit_area(&new, place, None, &mut taken).map_err(|error| {
+                let name = given.map(|given| new.name_from(given).to_string());
+                let (id, container) = self.new_unit_area(&new, place, name.as_deref(), &mut taken).map_err(|error| {
                     failed(match error {
                         super::units::CreateCorticalUnitError::AreaTooLarge { .. } => CreationFailure::TooLarge,
                         super::units::CreateCorticalUnitError::Create(CreateCorticalAreaError::CollidingCorticalID(_)) => CreationFailure::IdTaken,

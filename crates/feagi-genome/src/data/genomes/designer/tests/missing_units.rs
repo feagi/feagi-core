@@ -12,7 +12,7 @@ fn units() -> [CorticalUnitSpawnRequest; 2] {
 }
 
 fn make(brain: &mut TestBrain) -> Result<Vec<CorticalIdentifier>, NotMade> {
-    block_on_thread(brain.designer.create_missing_unit_areas(&units(), |_| true))
+    block_on_thread(brain.designer.create_missing_unit_areas(&units(), &[], |_| true))
 }
 
 /// The designer without the counter of the visualization, which also an undone edit moves on
@@ -57,4 +57,39 @@ fn an_area_that_cannot_be_taken_away_again_leaves_the_engine_damaged_and_says_so
     assert!(brain.designer.is_engine_damaged());
     assert!(matches!(make(&mut brain), Err(NotMade::Failed { reason: CreationFailure::EngineDamaged, .. })));
     brain.stop();
+}
+
+#[test]
+fn new_areas_take_the_name_the_agent_gave_the_unit_and_others_keep_theirs() {
+    use crate::genome_worker::genome_server::unit_areas::UnitAreasQuestion;
+    use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+    use feagi_io_units::GivenName;
+    let mut brain = TestBrain::new(genome().0);
+    let units = [
+        units()[0],
+        units()[1],
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MidiOutput)).with_group(1),
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze)).with_group(1),
+        CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)).with_group(1),
+    ];
+    let given = |name: &str| Some(GivenName::new(name).unwrap());
+    let make = |brain: &mut TestBrain, names: &[Option<GivenName>]| {
+        let made = block_on_thread(brain.designer.create_missing_unit_areas(&units, names, |_| true)).unwrap();
+        made.iter().map(|id| brain.designer.cortical_areas[id].0.metadata.name.clone()).collect::<Vec<_>>()
+    };
+    let names = make(&mut brain, &[given("Front eye"), None, given("Guitar"), given("Head"), given("Left arm")]);
+    let automatic = units[1].check().unwrap().areas(0).next().unwrap().name().to_string();
+    let expected = [
+        "Front eye", &automatic, "Guitar (Notes)", "Guitar (Expression)", "Head-0", "Head-1", "Left arm-0", "Left arm-1", "Left arm Speed",
+    ];
+    assert_eq!(names, expected);
+
+    let before = contents(&brain);
+    assert!(make(&mut brain, &[given("Another")]).is_empty());
+    assert_eq!(contents(&brain), before);
+    brain.stop();
+
+    let mut used = UnitAreasQuestion { unit_names: vec![given("Front eye")], ..UnitAreasQuestion::default() };
+    used.recycle_self();
+    assert!(used.unit_names.is_empty());
 }
