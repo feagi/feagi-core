@@ -3,7 +3,7 @@
 
 use core::num::NonZeroU16;
 use feagi_core::runtimes::brain_server::old_formats::registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas};
-use feagi_core::runtimes::brain_server::request_agents::AgentUnit;
+use feagi_core::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 use feagi_io_units::NewArea;
 use serde_json::{json, Value};
@@ -26,7 +26,7 @@ fn names(unit: &LegacyUnitAreas) -> Vec<String> {
 }
 
 fn unnamed(requests: &[CorticalUnitSpawnRequest]) -> Vec<AgentUnit> {
-    requests.iter().map(|request| AgentUnit { request: *request, name: None }).collect()
+    requests.iter().map(|request| AgentUnit::new(*request)).collect()
 }
 
 fn channels(count: usize) -> Value {

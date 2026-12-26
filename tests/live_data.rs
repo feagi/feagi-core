@@ -54,8 +54,8 @@ use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohWorkerBuilder, 
 use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohQueryReply;
 use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_agent_loop::connection::{Connection, ConnectionError};
-use feagi_agent_loop::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
-use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
+use feagi_agent_loop::frames::{FrameError, FrameWriter, SensorHeader};
+use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
 use feagi_agent_loop::frames::is_newer;
 use feagi_agent_loop::safe_stop::SafeStop;
 use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
@@ -726,7 +726,7 @@ fn wrong_messages_are_refused_and_harm_nothing() {
             let mut answers = vec![];
             for key in &registration_keys {
                 let replies = foreign
-                    .query(key.as_str().to_owned(), vec![FRAME_VERSION; size], Duration::from_secs(5), 4)
+                    .query(key.as_str().to_owned(), vec![REGISTRATION_VERSION; size], Duration::from_secs(5), 4)
                     .await
                     .unwrap();
                 while let Ok(item) = FeagiChannelReceiver::async_recv(&replies).await {

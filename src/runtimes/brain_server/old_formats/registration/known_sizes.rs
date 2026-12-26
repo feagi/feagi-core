@@ -1,7 +1,7 @@
 //! Sizes that the old JSON can't say, from what FEAGI already keeps of the agent
 
 use super::import::LegacyImport;
-use crate::runtimes::brain_server::request_agents::AgentUnit;
+use crate::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 
 impl LegacyImport {
