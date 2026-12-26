@@ -54,6 +54,11 @@ impl UnitState {
                 commanded.fill(false);
                 changed.fill(false);
             }
+            Self::Switches { on, commanded, changed, .. } => {
+                on.fill(false);
+                commanded.fill(false);
+                changed.fill(false);
+            }
             Self::Servo {
                 states, fired, changed, ..
             } => {
@@ -164,6 +169,22 @@ impl UnitState {
                     *flag &= *was;
                 }
             }
+            // A level: each burst takes the place of the one before, and silence is off
+            Self::Switches {
+                areas,
+                layout,
+                on,
+                commanded,
+                changed,
+            } => {
+                read_voxels(areas);
+                let voxels = areas.first().map_or(&[][..], |area| &area.voxels).iter();
+                layout.decode(voxels, on, changed).expect("the buffers were made for this layout");
+                for ((flag, was), is_on) in changed.iter_mut().zip(commanded).zip(on.iter()) {
+                    *was |= *is_on;
+                    *flag &= *was;
+                }
+            }
             Self::Servo {
                 areas,
                 layout,
@@ -232,6 +253,9 @@ impl FeagiAgent {
                 height: layout.height(),
                 joints: layout.joints(),
             }),
+            UnitState::Switches { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::OnOff {
+                channels: layout.channels().get(),
+            }),
             UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
                 channels: layout.channels().get(),
             }),
@@ -249,6 +273,7 @@ impl FeagiAgent {
             UnitState::Percentages { areas, .. }
             | UnitState::Grids { areas, .. }
             | UnitState::Pictures { areas, .. }
+            | UnitState::Switches { areas, .. }
             | UnitState::Poses { areas, .. }
             | UnitState::Spectra { areas, .. }
             | UnitState::Servo { areas, .. }
@@ -298,6 +323,15 @@ impl FeagiAgent {
             UnitState::Poses {
                 layout, joints, commanded, ..
             } if *commanded.get(usize::from(channel))? => joints.chunks(layout.scratch_joints()).nth(usize::from(channel)),
+            _ => None,
+        }
+    }
+
+    /// If a channel of an on/off output is on, as of the last burst. None until the brain first turns it on, and again
+    /// after a pause or a lost permission or link
+    pub fn read_on(&self, unit: usize, channel: u16) -> Option<bool> {
+        match self.open_unit(unit)? {
+            UnitState::Switches { on, commanded, .. } if *commanded.get(usize::from(channel))? => on.get(usize::from(channel)).copied(),
             _ => None,
         }
     }
@@ -377,6 +411,7 @@ impl FeagiAgent {
             UnitState::Percentages { changed, .. }
             | UnitState::Grids { changed, .. }
             | UnitState::Pictures { changed, .. }
+            | UnitState::Switches { changed, .. }
             | UnitState::Poses { changed, .. }
             | UnitState::Spectra { changed, .. }
             | UnitState::Servo { changed, .. }
@@ -462,6 +497,7 @@ impl AgentState {
                     }
                 }
                 UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Pictures { .. }
+            | UnitState::Switches { .. }
             | UnitState::Poses { .. }
                 | UnitState::Spectra { .. } => {}
             }
@@ -486,6 +522,7 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
             | UnitState::Percentages { .. }
             | UnitState::Grids { .. }
             | UnitState::Pictures { .. }
+            | UnitState::Switches { .. }
             | UnitState::Poses { .. }
             | UnitState::Spectra { .. } => Vec::new(),
         });

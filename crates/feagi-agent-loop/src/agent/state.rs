@@ -714,6 +714,26 @@ mod tests {
         assert_eq!(joints(&mut agent), at_the_end);
     }
 
+    #[test]
+    fn an_on_off_output_gives_nothing_before_it_was_turned_on_and_while_motion_is_not_allowed() {
+        let output = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::DigitalGpioOutput));
+        let mut agent = Moving::with(&[output], 100);
+        let is_on = |agent: &mut Moving| as_program(agent, |program| program.read_on(0, 0));
+        agent.tick(&[]);
+        assert_eq!(is_on(&mut agent), None, "no command");
+        agent.tick(&[(0, 0, 0)]);
+        assert_eq!(is_on(&mut agent), Some(true));
+        agent.tick(&[]);
+        assert_eq!(is_on(&mut agent), Some(false));
+
+        agent.send(BrainState::Paused, 200, false, &[]);
+        assert_eq!(is_on(&mut agent), None, "a pause");
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.tick(&[]);
+        assert_eq!(is_on(&mut agent), None, "allowed again, but no new command");
+    }
+
     /// Areas 0, 1 and 2 of the only unit are absolute, incremental and speed
     #[test]
     fn a_servo_gives_nothing_without_a_command_since_motion_was_allowed() {

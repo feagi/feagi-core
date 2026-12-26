@@ -6,7 +6,7 @@ use crate::frames::{max_data_age_ms, place_of, FrameError, FrameWriter, SensorHe
 use core::future::Future;
 use core::ops::ControlFlow;
 use core::time::Duration;
-use feagi_io_units::{CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, TextLayout, ValueCount, Voxel};
+use feagi_io_units::{BooleanLayout, CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, TextLayout, ValueCount, Voxel};
 use std::time::Instant;
 
 /// The values of one area
@@ -47,6 +47,10 @@ pub enum ValueShape {
     Token {
         channels: u16,
         depth: u32,
+    },
+    /// On or off per channel
+    OnOff {
+        channels: u16,
     },
     /// A picture per channel, given as bytes: rows from the top, then columns, then colours
     Picture {
@@ -105,6 +109,7 @@ pub(super) enum SensorLayout {
     Picture(PictureLayout),
     Spectrum(SpectrumLayout),
     Text(TextLayout),
+    Boolean(BooleanLayout),
 }
 
 /// Takes what a coder writes into a buffer, which has no end
@@ -164,6 +169,9 @@ impl FeagiAgent {
                 SensorLayout::Grid(layout) => ValueShape::of_grid(layout),
                 SensorLayout::Picture(layout) => ValueShape::of_picture(layout),
                 SensorLayout::Spectrum(layout) => ValueShape::of_spectrum(layout),
+                SensorLayout::Boolean(layout) => ValueShape::OnOff {
+                    channels: layout.channels().get(),
+                },
                 SensorLayout::Text(layout) => ValueShape::Token {
                     channels: layout.channels().get(),
                     depth: layout.depth(),
@@ -179,7 +187,7 @@ impl FeagiAgent {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Percentage(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
             SensorLayout::Grid(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
-            SensorLayout::Picture(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Picture(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) | SensorLayout::Boolean(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 
@@ -188,7 +196,7 @@ impl FeagiAgent {
     pub fn set_sensor_picture(&mut self, unit: usize, area: usize, channel: u16, picture: &[u8]) -> Result<(), FeagiAgentError> {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Picture(layout) => area.keep(channel, date, |voxels| layout.encode(channel, picture, push(voxels))),
-            SensorLayout::Percentage(_) | SensorLayout::Grid(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Percentage(_) | SensorLayout::Grid(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) | SensorLayout::Boolean(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 
@@ -207,6 +215,14 @@ impl FeagiAgent {
     pub fn set_sensor_token(&mut self, unit: usize, area: usize, channel: u16, token: u32) -> Result<(), FeagiAgentError> {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Text(layout) => area.keep(channel, date, |voxels| layout.encode(channel, token, push(voxels))),
+            _ => Err(FeagiAgentError::OtherKindOfSensor),
+        })
+    }
+
+    /// Like [`Self::set_sensor`], for an on/off sensor
+    pub fn set_sensor_on(&mut self, unit: usize, area: usize, channel: u16, on: bool) -> Result<(), FeagiAgentError> {
+        self.set_area(unit, area, |area, date| match area.layout {
+            SensorLayout::Boolean(layout) => area.keep(channel, date, |voxels| layout.encode(channel, on, push(voxels))),
             _ => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }

@@ -24,7 +24,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, Column, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -63,7 +63,7 @@ pub enum FeagiAgentError {
     NotSupportedYet { unit: u8 },
     #[error("The agent has no such sensor")]
     NoSuchSensor,
-    #[error("This sensor takes another kind of value. Use `set_sensor` for numbers, `set_sensor_picture` for pictures, `set_sensor_spectrum` for sound and `set_sensor_token` for text")]
+    #[error("This sensor takes another kind of value. Use `set_sensor` for numbers, `set_sensor_picture` for pictures, `set_sensor_spectrum` for sound, `set_sensor_token` for text and `set_sensor_on` for on and off")]
     OtherKindOfSensor,
     #[error("The value can't be sent: {0}")]
     Value(CoderError),
@@ -229,6 +229,15 @@ enum UnitState {
         commanded: Vec<bool>,
         changed: Vec<bool>,
     },
+    Switches {
+        areas: Vec<MotorArea>,
+        layout: BooleanLayout,
+        /// In the last burst
+        on: Vec<bool>,
+        /// Which channels were on since the brain may move the body
+        commanded: Vec<bool>,
+        changed: Vec<bool>,
+    },
     Servo {
         areas: Vec<MotorArea>,
         layout: ServoLayout,
@@ -284,6 +293,7 @@ impl UnitState {
                             AreaCoder::Picture(layout) => SensorLayout::Picture(*layout),
                             AreaCoder::Spectrum(layout) => SensorLayout::Spectrum(*layout),
                             AreaCoder::Text(layout) => SensorLayout::Text(*layout),
+                            AreaCoder::Boolean(layout) => SensorLayout::Boolean(*layout),
                             _ => return Err(not_supported),
                         };
                         Ok(SensorArea {
@@ -356,6 +366,16 @@ impl UnitState {
                     changed: vec![false; channels],
                 })
             }
+            (Unit::Motor(_), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Boolean(_))) => {
+                let Some(AreaCoder::Boolean(layout)) = coders.get(0).copied() else { return Err(not_supported) };
+                Ok(Self::Switches {
+                    areas: motor_areas(),
+                    layout,
+                    on: vec![false; channels],
+                    commanded: vec![false; channels],
+                    changed: vec![false; channels],
+                })
+            }
             (Unit::Motor(motor), UnitCoder::Areas(coders)) => {
                 let motors = coders
                     .iter()
@@ -399,12 +419,12 @@ impl UnitState {
         }
     }
 
-    /// If it can move something, so that it needs the permission. Poses, servos and pointers always do
+    /// If it can move something, so that it needs the permission. On/off outputs, poses, servos and pointers always do
     fn is_movable(&self) -> bool {
         match self {
             Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
-            Self::Poses { .. } | Self::Servo { .. } | Self::Pointer { .. } => true,
+            Self::Switches { .. } | Self::Poses { .. } | Self::Servo { .. } | Self::Pointer { .. } => true,
         }
     }
 
@@ -415,6 +435,7 @@ impl UnitState {
             Self::Percentages { areas, .. }
             | Self::Grids { areas, .. }
             | Self::Pictures { areas, .. }
+            | Self::Switches { areas, .. }
             | Self::Poses { areas, .. }
             | Self::Spectra { areas, .. }
             | Self::Servo { areas, .. }
@@ -938,6 +959,17 @@ mod tests {
         assert_eq!(sent_voxels(&agent), [([0, 0, 1], 1.0), ([0, 0, 3], 1.0)]);
         assert!(matches!(agent.set_sensor_token(0, 0, 0, 15), Err(FeagiAgentError::Value(_))));
         assert_eq!(sent_voxels(&agent).len(), 2);
+        assert_eq!(agent.set_sensor(0, 0, 0, &[0.5]), Err(FeagiAgentError::OtherKindOfSensor));
+    }
+
+    #[test]
+    fn an_on_off_sensor_sends_on_and_off() {
+        let mut agent = sensor_agent(CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::DigitalGpio)));
+        assert_eq!(agent.sensor_shape(0, 0), Some(ValueShape::OnOff { channels: 1 }));
+        for (on, strength) in [(true, 1.0), (false, 0.0)] {
+            agent.set_sensor_on(0, 0, 0, on).unwrap();
+            assert_eq!(sent_voxels(&agent), [([0, 0, 0], strength)]);
+        }
         assert_eq!(agent.set_sensor(0, 0, 0, &[0.5]), Err(FeagiAgentError::OtherKindOfSensor));
     }
 
