@@ -37,6 +37,8 @@ pub(super) struct AgentState {
     pub(super) oldest_of_frame: [(u32, u8); FRAMES_REMEMBERED],
     /// Where the sensor frames of the registration go
     pub(super) sensor_key: Option<Key>,
+    /// Where the brain writes to this agent. None before the first registration
+    brain_keys: Option<[Key; 2]>,
 }
 
 impl AgentState {
@@ -52,6 +54,7 @@ impl AgentState {
             last_sequence: 0,
             oldest_of_frame: [(0, 0); FRAMES_REMEMBERED],
             sensor_key: None,
+            brain_keys: None,
         }
     }
 
@@ -131,7 +134,7 @@ impl AgentState {
     }
 
     pub(super) fn registered(&mut self, registered: Registered, now: Instant) {
-        let Registered { sensor_key, registration } = registered;
+        let Registered { sensor_key, brain_keys, registration } = registered;
         self.units.iter_mut().for_each(UnitState::forget_values);
         let mut movable = AreaSet::default();
         for (number, area) in registration.areas.iter().enumerate() {
@@ -143,6 +146,7 @@ impl AgentState {
             }
         }
         self.sensor_key = Some(sensor_key);
+        self.brain_keys = Some(brain_keys);
         self.registered_at = now;
         self.link.registered(
             registration.session.get(),
@@ -156,7 +160,8 @@ impl AgentState {
 
     /// A brain frame as it waited since the network gave it
     pub(super) fn on_sample(&mut self, sample: &ZenohSample, now: Instant) -> Option<AgentEvent> {
-        self.on_frame(&sample.payload, sample.came, now)
+        let from_brain = self.brain_keys.iter().flatten().any(|key| sample.key == key.as_str());
+        from_brain.then(|| self.on_frame(&sample.payload, sample.came, now)).flatten()
     }
 
     /// Takes a brain frame, which counts from when it `came`. None if it says nothing to the program
@@ -290,7 +295,7 @@ mod tests {
     use super::*;
     use feagi_io_units::{Joint, SpectrumColumn};
     use crate::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
-    use crate::keys::sensor_key;
+    use crate::keys::{brain_frame_keys, sensor_key};
     use crate::registration::{AcceptedRegistration, RegisteredArea};
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
@@ -391,7 +396,7 @@ mod tests {
                 created: Default::default(),
             };
             let node = FeagiNodeID::new_random();
-            state.registered(Registered { sensor_key: sensor_key(node, node), registration }, now);
+            state.registered(Registered { sensor_key: sensor_key(node, node), brain_keys: brain_frame_keys(node, node), registration }, now);
             let mut moving = Self {
                 state,
                 sizes: areas.iter().map(|area| area.size).collect(),
@@ -771,10 +776,13 @@ mod tests {
         let at = |milliseconds| start + Duration::from_millis(milliseconds);
         agent.used = 2;
         let sample = ZenohSample {
-            key: Default::default(),
+            key: agent.state.brain_keys.as_ref().expect("registered")[0].as_str().into(),
             payload: agent.frame_bytes(BrainState::Running, 200, true, &[]),
             came: at(10),
         };
+        // What is put on a wildcard key may be anybody's
+        let forged = ZenohSample { key: "feagi/**".into(), payload: sample.payload.clone(), came: sample.came };
+        assert!(agent.state.on_sample(&forged, at(300)).is_none());
         // Sent late enough that only the age of the burst can end the permission here
         agent.state.motion.sent(2, agent.state.time(at(100)));
         agent.state.on_sample(&sample, at(300));

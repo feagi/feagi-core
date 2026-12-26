@@ -571,7 +571,7 @@ mod picture_tests {
     use crate::agent::{SensorName, TooOldData};
     use crate::description::{DescriptionRecord, UnitDescription};
     use crate::connection::Registered;
-    use crate::keys::sensor_key;
+    use crate::keys::{brain_frame_keys, sensor_key};
     use crate::registration::AcceptedRegistration;
     use feagi_io_units::GivenName;
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -672,7 +672,7 @@ mod picture_tests {
             created: Default::default(),
             skipped_kinds: 0,
         };
-        agent.finish_attempt(Ok(Registered { sensor_key: sensor_key(node, node), registration }));
+        agent.finish_attempt(Ok(Registered { sensor_key: sensor_key(node, node), brain_keys: brain_frame_keys(node, node), registration }));
     }
 
     #[test]

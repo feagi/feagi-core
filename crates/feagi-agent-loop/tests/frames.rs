@@ -7,7 +7,7 @@ use feagi_interop::node::feagi_node_id::FeagiNodeID;
 use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
 use feagi_agent_loop::description::Description;
 use feagi_agent_loop::frames::*;
-use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key};
+use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key, state_key};
 use feagi_agent_loop::registration::*;
 use feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, MAX_AGENTS};
 
@@ -631,7 +631,7 @@ fn names_are_checked_when_read_too() {
 #[test]
 fn the_agent_is_read_back_from_its_key() {
     assert_eq!(agent_of_sensor_key(&sensor_key(node(1), node(2))), Some(node(2)));
-    for other in [motor_key(node(1), node(2)), all_sensors_key(node(1)), registration_key(node(1))] {
+    for other in [motor_key(node(1), node(2)), state_key(node(1), node(2)), all_sensors_key(node(1)), registration_key(node(1))] {
         assert_eq!(agent_of_sensor_key(&other), None, "{other}");
     }
     assert_eq!(agent_of_sensor_key("feagi/x/agents/not-an-id/sensors"), None);

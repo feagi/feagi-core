@@ -3,7 +3,7 @@
 
 use crate::description::{ReadDescriptionError, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::frames::{read_brain_frame, BrainHeader, BrainState, FrameAreas};
-use crate::keys::{motor_key_of_any_brain, registration_key, sensor_key, Key};
+use crate::keys::{brain_frame_keys, motor_key_of_any_brain, registration_key, sensor_key, Key};
 use crate::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, FeagiAgentIdentifier, RegistrationRefusal, StimulatedAreas,
     MAX_REGISTRATION_BYTES, MAX_UNITS_OF_AGENT,
@@ -47,6 +47,8 @@ pub(crate) struct Node {
 /// What one accepted registration gives
 pub(crate) struct Registered {
     pub(crate) sensor_key: Key,
+    /// Where the brain writes to this agent
+    pub(crate) brain_keys: [Key; 2],
     pub(crate) registration: AcceptedRegistration,
 }
 
@@ -115,6 +117,7 @@ impl Node {
             return match postcard::from_bytes(&sample.payload)? {
                 AgentRegistrationReply::Accepted(registration) => Ok(Registered {
                     sensor_key: sensor_key(brain, self.node_id),
+                    brain_keys: brain_frame_keys(brain, self.node_id),
                     registration,
                 }),
                 AgentRegistrationReply::Refused(RegistrationRefusal::Description(error)) => Err(ConnectionError::DescriptionRefused(error)),
@@ -242,6 +245,9 @@ impl Connection {
                 Err(_) => return Ok(None),
             };
             let Some(sample) = &sample.0 else { continue };
+            if !self.registered.brain_keys.iter().any(|key| sample.key == key.as_str()) {
+                continue;
+            }
             match read_brain_frame(&sample.payload) {
                 Ok((header, areas)) if header.session == self.registered.registration.session.get() => {
                     self.brain_time_ms.set(header.time_ms);

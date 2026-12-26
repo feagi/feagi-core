@@ -9,9 +9,10 @@ const REGISTRATION: &str = "registration";
 const AGENTS: &str = "agents";
 const SENSORS: &str = "sensors";
 const MOTORS: &str = "motors";
+const STATE: &str = "state";
 
 pub const KEY_LEN: usize =
-    FEAGI_KEY_ROOT.len() + 1 + NUMBER_OF_BASE_64_BYTES_NODE_ID + 1 + AGENTS.len() + 1 + NUMBER_OF_BASE_64_BYTES_NODE_ID + 1 + SENSORS.len();
+    FEAGI_KEY_ROOT.len() + 1 + NUMBER_OF_BASE_64_BYTES_NODE_ID + 1 + AGENTS.len() + 1 + NUMBER_OF_BASE_64_BYTES_NODE_ID + 1 + MOTORS.len() + 1 + STATE.len();
 
 pub type Key = heapless::String<KEY_LEN>;
 
@@ -39,16 +40,28 @@ pub fn all_sensors_key(brain: FeagiNodeID) -> Key {
     key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/*/{SENSORS}", brain.as_str()))
 }
 
-/// The key a brain sends its frames to an agent on
+/// The key a brain sends the frames with motor values to an agent on
 pub fn motor_key(brain: FeagiNodeID, agent: FeagiNodeID) -> Key {
     let (brain, agent) = (Base64EncodedFeagiNodeID::from(brain), Base64EncodedFeagiNodeID::from(agent));
     key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/{}/{MOTORS}", brain.as_str(), agent.as_str()))
 }
 
-/// Matches the frames any brain sends to an agent
+/// The two keys a brain writes to one agent. A program takes brain frames from these exact keys only: what was put on a
+/// wildcard key arrives with that key, and may be anybody's
+pub fn brain_frame_keys(brain: FeagiNodeID, agent: FeagiNodeID) -> [Key; 2] {
+    [motor_key(brain, agent), state_key(brain, agent)]
+}
+
+/// The key of the frames without motor commands, so that those can be kept off a link and the brain's time can't
+pub fn state_key(brain: FeagiNodeID, agent: FeagiNodeID) -> Key {
+    let (brain, agent) = (Base64EncodedFeagiNodeID::from(brain), Base64EncodedFeagiNodeID::from(agent));
+    key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/{}/{MOTORS}/{STATE}", brain.as_str(), agent.as_str()))
+}
+
+/// Matches all frames any brain sends to an agent, on both keys. One subscription keeps them in order
 pub fn motor_key_of_any_brain(agent: FeagiNodeID) -> Key {
     let agent = Base64EncodedFeagiNodeID::from(agent);
-    key(format_args!("{FEAGI_KEY_ROOT}/*/{AGENTS}/{}/{MOTORS}", agent.as_str()))
+    key(format_args!("{FEAGI_KEY_ROOT}/*/{AGENTS}/{}/{MOTORS}/**", agent.as_str()))
 }
 
 /// The agent a sensor key is of, or None if it is another key

@@ -19,7 +19,7 @@ use feagi_agent_loop::frames::{
     max_data_age_ms, MAX_TIME_BETWEEN_BRAIN_FRAMES_MS, VOXEL_BYTES,
 };
 use feagi_agent_loop::motor_units::{is_in_steps, moves};
-use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key};
+use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, state_key};
 use feagi_agent_loop::registration::{
     FeagiAgentIdentifier,
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
@@ -1115,6 +1115,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     agent.paused_by_itself();
                 }
                 let mut death = self.deaths.iter_mut().find(|death| death.session == agent.session());
+                let has_death = death.is_some();
                 let died = death.as_ref().is_some_and(|death| {
                     output.areas.iter().any(|fired| fired.area == death.area && fired.number_fired.quant_to_usize() > 0)
                 });
@@ -1157,7 +1158,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 let window_ms = u32::try_from(window.as_millis()).unwrap_or(u32::MAX);
                 let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output, &self.kept_motors, window_ms, due);
                 // Only fails once the network worker stopped
-                let _ = self.sender.send(&motor_key(self.node_id, agent.node_id()), frame.to_vec());
+                // A Death is no motor command, and a program without motors hears of its bursts over every link
+                let motor_areas = agent.areas().iter().filter(|area| area.direction == AreaDirection::Motor).count();
+                let has_commands = has_motor_values && motor_areas > usize::from(has_death);
+                let key_of = if has_commands { motor_key } else { state_key };
+                let _ = self.sender.send(&key_of(self.node_id, agent.node_id()), frame.to_vec());
                 if state == BrainState::Running {
                     agent.burst_ran();
                 }
@@ -1192,7 +1197,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         };
         let mut buffer = [0; BRAIN_HEADER_BYTES];
         let frame = FrameWriter::new_brain(&mut buffer, header).expect("the buffer fits a header").finish();
-        let _ = self.sender.send(&motor_key(self.node_id, agent.node_id()), frame.to_vec());
+        let _ = self.sender.send(&state_key(self.node_id, agent.node_id()), frame.to_vec());
     }
 }
 
@@ -1219,7 +1224,7 @@ fn send_short_frame<Link>(
     let mut buffer = [0; BRAIN_HEADER_BYTES];
     let frame = FrameWriter::new_brain(&mut buffer, header).expect("the buffer fits a header").finish();
     // Only fails once the network worker stopped
-    let _ = sender.send(&motor_key(brain, agent.node_id()), frame.to_vec());
+    let _ = sender.send(&state_key(brain, agent.node_id()), frame.to_vec());
 }
 
 fn stimulated_link<FIQ: FeagiIndexQuantization>(area: FoundStimulatedArea<FIQ>) -> AgentArea<AreaLink<FIQ>> {

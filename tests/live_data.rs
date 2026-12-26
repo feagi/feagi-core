@@ -62,7 +62,7 @@ use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohWorkerBuilder, 
 use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohQueryReply;
 use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
 use feagi_agent_loop::connection::{Connection, ConnectionError};
-use feagi_agent_loop::frames::{FrameError, FrameWriter, SensorHeader};
+use feagi_agent_loop::frames::{read_brain_frame, FrameError, FrameWriter, SensorHeader};
 use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
 use feagi_agent_loop::frames::is_newer;
 use feagi_agent_loop::safe_stop::SafeStop;
@@ -768,6 +768,44 @@ fn wrong_messages_are_refused_and_harm_nothing() {
     next_burst(&mut agent);
     check_values(&mut agent, &round_values(0));
     agent.disconnect();
+    stop_brain(brain);
+}
+
+#[test]
+fn frames_without_motor_values_have_a_key_of_their_own() {
+    let address = free_address();
+    let brain = start_brain(address);
+    let (mut observer, ()) = ZenohWorkerBuilder::new(network(address), FeagiNodeFlags::new())
+        .build_worker(&FeagiStdThreadSpawner, None)
+        .unwrap();
+    let (motors, states) = block_on_thread(async {
+        let motors = observer.declare_subscriber("feagi/*/agents/*/motors".to_owned(), 64).await.unwrap();
+        (motors, observer.declare_subscriber("feagi/*/agents/*/motors/state".to_owned(), 64).await.unwrap())
+    });
+    let mut agent = new_agent(address, "keys");
+    let (mut with_values, mut without) = (0, 0);
+    let start = Instant::now();
+    while with_values == 0 || without == 0 {
+        assert!(start.elapsed() < LIMIT, "{with_values} with motor values, {without} without");
+        next_burst(&mut agent);
+        for (subscriber, has_values, count) in [(&motors, true, &mut with_values), (&states, false, &mut without)] {
+            while let Ok(item) = subscriber.try_recv_ref() {
+                let Some(sample) = &item.0 else { continue };
+                let (header, _) = read_brain_frame(&sample.payload).unwrap();
+                assert_eq!(header.has_motor_values, has_values);
+                *count += 1;
+            }
+        }
+    }
+    agent.disconnect();
+    let mut sensing = FeagiAgent::new(network(address), id("senses"), &[proximity()], SafeStop::LeftToController).unwrap();
+    next_burst(&mut sensing);
+    while motors.try_recv_ref().is_ok() {}
+    next_burst(&mut sensing);
+    assert!(motors.try_recv_ref().is_err(), "nothing for it on the key of motor commands");
+    sensing.disconnect();
+    block_on_thread(observer.stop()).unwrap();
+    observer.join().unwrap();
     stop_brain(brain);
 }
 
