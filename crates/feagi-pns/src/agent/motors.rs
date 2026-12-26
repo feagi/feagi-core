@@ -2,6 +2,7 @@
 
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
+use crate::motor_gate::{Command, MotorGateError, Slot};
 use feagi_io_units::{GridLayout, PercentageLayout, ServoState, Voxel};
 
 pub(super) struct MotorArea {
@@ -22,6 +23,26 @@ pub(super) struct GridMotor {
 }
 
 impl UnitState {
+    /// Back to what a motor holds before its first burst. A silent area keeps what it gave last, which must not be
+    /// taken for a value of a new connection
+    pub(super) fn forget_values(&mut self) {
+        match self {
+            Self::Sensor { .. } => {}
+            Self::Percentages { motors, changed, .. } => {
+                motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
+                changed.fill(false);
+            }
+            Self::Grids { motors, changed, .. } => {
+                motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
+                changed.fill(false);
+            }
+            Self::Servo { states, changed, .. } => {
+                states.fill(ServoState::new());
+                changed.fill(false);
+            }
+        }
+    }
+
     /// Takes over what fired in a burst. An area that isn't in the frame was silent
     pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>) {
         let read_voxels = |areas: &mut Vec<MotorArea>| {
@@ -39,6 +60,7 @@ impl UnitState {
                 motors,
                 changed,
                 scratch,
+                ..
             } => {
                 read_voxels(areas);
                 changed.fill(false);
@@ -100,24 +122,75 @@ impl FeagiAgent {
         })
     }
 
-    /// The values of all channels of an area, if the unit is a motor other than a servo
+    /// The values of all channels of an area, if the unit is a motor other than a servo and doesn't move in steps.
+    /// An agent can't read a motor that moves in steps yet.
+    /// While the link is down they stay those of the last burst, until a new connection
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
         match self.units.get(unit)? {
-            UnitState::Percentages { motors, .. } => Some(&motors.get(area)?.values),
+            UnitState::Percentages { motors, in_steps: false, .. } => Some(&motors.get(area)?.values),
             UnitState::Grids { motors, .. } => Some(&motors.get(area)?.values),
             _ => None,
         }
     }
 
-    /// One per channel, if the unit is a servo
-    pub fn servo_states(&self, unit: usize) -> Option<&[ServoState]> {
+    // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
+
+    /// The servo's position to move to, at most as fast as the speed limit. None until its position is given. While
+    /// it is held as stuck, the position its joint was found at. A servo moves slower when it is read fewer than 20 times
+    /// a second. None as well while the link is down: the position has to be given again
+    pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
+        let slot = self.servo_slot(unit, channel)?;
+        self.gate.read(slot, self.started.elapsed())
+    }
+
+    /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]
+    pub fn report_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
+        let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
+        self.gate.report_position(slot, position, self.started.elapsed())
+    }
+
+    /// See [`crate::motor_gate::MotorGate::set_start_position`]: a wrong position makes the servo jump
+    pub fn set_start_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
+        let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
+        self.gate.set_start_position(slot, position)
+    }
+
+    /// The servo's top speed as a fraction of its range per second, which sets how far one read may move it. None takes it back
+    pub fn set_top_speed(&mut self, unit: usize, channel: u16, per_second: impl Into<Option<f32>>) -> Result<f32, MotorGateError> {
+        let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
+        self.gate.set_top_speed(slot, per_second)
+    }
+
+    fn servo_slot(&self, unit: usize, channel: u16) -> Option<usize> {
         match self.units.get(unit)? {
-            UnitState::Servo { states, .. } => Some(states),
+            UnitState::Servo { states, .. } if usize::from(channel) < states.len() => {
+                Some(self.motor_slots.get(unit)?.first()? + usize::from(channel))
+            }
             _ => None,
         }
     }
 
-    /// Which channels of a motor got something in the last burst
+    /// Gives the gate what the burst just decoded
+    pub(super) fn pass_gate(&mut self) {
+        for (unit, areas) in self.units.iter().zip(&self.motor_slots) {
+            match unit {
+                UnitState::Servo { states, .. } => {
+                    let Some(first) = areas.first() else { continue };
+                    for (channel, state) in states.iter().enumerate() {
+                        if state.absolute_fired() {
+                            self.gate.add(first + channel, Command::Absolute(state.target()));
+                        } else if state.incremental_fired() {
+                            self.gate.add(first + channel, Command::Step(state.step()));
+                        }
+                    }
+                }
+                UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => {}
+            }
+        }
+    }
+
+    /// Which channels of a motor got something in the last burst. While the link is down it stays that of the last
+    /// burst, until a new connection
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
         match self.units.get(unit)? {
             UnitState::Percentages { changed, .. } | UnitState::Grids { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
@@ -126,4 +199,22 @@ impl FeagiAgent {
     }
 
     //endregion
+}
+
+/// One slot per servo, and where each servo unit's slots begin
+pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
+    let mut slots = Vec::new();
+    let mut starts = Vec::new();
+    for unit in units {
+        let mut add = |count: usize| {
+            let start = slots.len();
+            slots.extend((0..count).map(|_| Slot::new()));
+            start
+        };
+        starts.push(match unit {
+            UnitState::Servo { states, .. } => vec![add(states.len())],
+            UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } => Vec::new(),
+        });
+    }
+    (slots, starts)
 }

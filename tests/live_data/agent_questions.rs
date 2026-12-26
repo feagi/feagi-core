@@ -73,7 +73,7 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
-    let listens = connection(brain.zenoh, "listens", &[servo()]).unwrap();
+    let listens = connection(brain.zenoh, "listens", &[count_motor()]).unwrap();
     // There as soon as they are registered, but only what sends is a source of input
     assert_eq!(ask(&brain, LIST), json!(["sends", "listens"]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
@@ -85,7 +85,9 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     // A frame that is refused is none that was received. The next right one is counted after it
     // The brain says that it refused it, so it did arrive before the count is looked at
     let refusal = Some(Some((4, FrameError::VoxelOutside)));
-    send_until(&sends, &sensor_frame(&sends, 4, 0, DEPTH), || sends.read_next(|header, _| header.refused).expect("connected") == refusal);
+    send_until(&sends, &sensor_frame(&sends, 4, 0, DEPTH), || {
+        sends.read_next(|header, _| header.refused).expect("connected") == refusal
+    });
     send_until_counted(&brain, &sends, 5, 4);
 
     listens.close();
@@ -126,4 +128,37 @@ fn programs_read_what_an_agent_registered_also_after_it_left() {
     assert_eq!(stored, json!({ "device_registrations": registered, "agent_id": "sends" }));
     let unknown = ask(&brain, "/v1/agent/nobody/device_registrations");
     assert_eq!(unknown["device_registrations"]["input_units_and_encoder_properties"], json!({}));
+}
+
+#[test]
+fn programs_register_over_rest_in_the_old_form() {
+    let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
+    let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
+    let registered = ask(&brain, "/v1/agent/sends/device_registrations")["device_registrations"].clone();
+    let body = json!({ "device_registrations": registered }).to_string();
+    let (status, reply) = brain.call("POST", "/v1/agent/by_hand/device_registrations", &body);
+    assert_eq!(status, 200, "{reply}");
+    wait_for(
+        &brain,
+        "/v1/agent/by_hand/device_registrations",
+        json!({ "device_registrations": registered, "agent_id": "by_hand" }),
+    );
+    // Claimed nothing and connected nobody
+    assert_eq!(ask(&brain, LIST), json!(["sends"]));
+
+    let capabilities = json!({ "device_registrations": registered, "motor": { "rate_hz": 100_000.0 } });
+    let body = json!({ "agent_id": "too_fast", "capabilities": capabilities }).to_string();
+    let (status, reply) = brain.call("POST", "/v1/agent/register", &body);
+    assert_eq!(status, 400, "{reply}");
+
+    let mut wider = registered.clone();
+    wider["input_units_and_encoder_properties"]["Proximity"][0][0]["device_grouping"]
+        .as_array_mut()
+        .unwrap()
+        .push(registered["input_units_and_encoder_properties"]["Proximity"][0][0]["device_grouping"][0].clone());
+    let body = json!({ "device_registrations": wider }).to_string();
+    let (status, reply) = brain.call("POST", "/v1/agent/wider/device_registrations", &body);
+    assert_eq!(status, 409, "{reply}");
+    sends.close();
+    brain.stop();
 }

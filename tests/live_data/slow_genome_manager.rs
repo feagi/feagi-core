@@ -90,7 +90,7 @@ impl Stand {
 
 /// Registers once on a thread of its own, as that waits for the reply
 fn register(address: SocketAddr, name: &'static str) -> std::thread::JoinHandle<Result<(), ConnectionError>> {
-    std::thread::spawn(move || connection(address, name, &[servo()]).map(Connection::close))
+    std::thread::spawn(move || connection(address, name, &[count_motor()]).map(Connection::close))
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
         created: Vec::new(),
         stimuli: Stimuli::default(),
     };
-    let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[servo()], SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[count_motor()], SafeStop::LeftToController).unwrap();
     let events = std::thread::spawn(move || {
         let events: Vec<AgentEvent> = (0..3).map(|_| agent.next_event(LIMIT)).collect();
         agent.stop();

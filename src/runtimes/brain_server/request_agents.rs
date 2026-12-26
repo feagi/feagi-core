@@ -1,5 +1,5 @@
-//! What programs ask about the agents that are registered, under the paths the old core had for it. Agents themselves
-//! register and send over the network, not here
+//! What programs ask about agents, and registering over REST, under the paths the old core had for it. Agents that send and
+//! receive register over the network, not here
 
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
@@ -76,6 +76,107 @@ define_request_message_category! {
     },
 }
 
+/// An area with another size or number of channels than asked for
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RegistrationSizeConflict {
+    pub cortical_id: String,
+    pub name: String,
+    pub asked: [u32; 3],
+    pub found: [u32; 3],
+}
+
+/// An area made for a registration
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CreatedArea {
+    pub cortical_id: String,
+    /// None if it could not be read
+    pub name: Option<String>,
+}
+
+/// Each area with the size it has and the one asked for
+fn differences(areas: &[RegistrationSizeConflict]) -> String {
+    let size = |[x, y, z]: [u32; 3]| format!("{x} x {y} x {z}");
+    let each = areas.iter().map(|area| {
+        if area.asked == area.found {
+            format!("\"{}\" has another number of channels", area.name)
+        } else {
+            format!("\"{}\" is {} instead of {}", area.name, size(area.found), size(area.asked))
+        }
+    });
+    each.collect::<Vec<_>>().join("; ")
+}
+
+/// To two decimals, for a text people read
+fn rounded(number: f64) -> f64 {
+    (number * 100.0).round() / 100.0
+}
+
+/// Why a registration over REST was refused. Nothing was made or kept, unless the message says otherwise
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum RegisterAgentError {
+    #[error("The brain has other sizes or numbers of channels than the agent asks for: {}. Change one of them so that both match", differences(.0))]
+    SizeDiffers(Vec<RegistrationSizeConflict>),
+    #[error(
+        "The motor rate of {} Hz is above the FEAGI refresh rate of {} Hz. Lower the motor rate or raise the FEAGI refresh rate",
+        rounded(f64::from(*rate_hz)),
+        rounded(*bursts_per_second)
+    )]
+    MotorRateRefused { rate_hz: f32, bursts_per_second: f64 },
+    #[error("{0}")]
+    Refused(String),
+    #[error(
+        "The agent's areas were added to the brain, but FEAGI could not keep the agent's request, because a part of FEAGI has stopped. Restart FEAGI, then send the request again"
+    )]
+    NotKept,
+    #[error("FEAGI could not complete the agent's request, because a part of FEAGI has stopped. Restart FEAGI, then send the request again")]
+    Stopped,
+    #[error("This function is not implemented!")]
+    NotImplemented,
+}
+
+impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for RegisterAgentError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
+define_request_message_category! {
+    category_name: "AgentRegistration",
+    base_path: "v1/agent",
+    category_description: "Registering agents over REST",
+    create: {
+        "Register": {
+            path: "register",
+            description: "Make the areas of an agent's units and keep what it registered. No agent is connected by this",
+            alloc_only: true,
+            payload: {
+                agent_id: String,
+                units: Vec<CorticalUnitSpawnRequest>,
+                motor_rate_hz: Option<f32>, "At most the burst rate",
+            },
+            response: {
+                agent_id: String,
+                created: Vec<CreatedArea>,
+            },
+            error: RegisterAgentError,
+        },
+        "DeviceRegistrations": {
+            path: ":agent_id<String>/device_registrations",
+            path_item_descriptions: {
+                agent_id: "Agent ID",
+            },
+            description: "Replace what an agent registered, and make the areas its units lack",
+            alloc_only: true,
+            payload: {
+                units: Vec<CorticalUnitSpawnRequest>,
+            },
+            response: {
+                agent_id: String,
+                created: Vec<CreatedArea>,
+            },
+            error: RegisterAgentError,
+        },
+    },
+}
+
 define_request_message_category! {
     category_name: "AgentInput",
     base_path: "v1/input",
@@ -90,4 +191,25 @@ define_request_message_category! {
             },
         },
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_which_areas_differ_and_how() {
+        let area = |name: &str, found| RegistrationSizeConflict {
+            cortical_id: String::new(),
+            name: name.to_string(),
+            asked: [20, 10, 1],
+            found,
+        };
+        let error = RegisterAgentError::SizeDiffers(vec![area("Camera", [10, 10, 1]), area("Arm", [20, 10, 1])]);
+        assert_eq!(
+            error.to_string(),
+            "The brain has other sizes or numbers of channels than the agent asks for: \"Camera\" is 10 x 10 x 1 instead of 20 x 10 x 1; \
+             \"Arm\" has another number of channels. Change one of them so that both match"
+        );
+    }
 }

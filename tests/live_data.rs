@@ -18,8 +18,12 @@ mod death_and_rate;
 mod genome;
 #[path = "live_data/manual_stimulation.rs"]
 mod manual_stimulation;
+#[path = "live_data/motor_limits.rs"]
+mod motor_limits;
 #[path = "live_data/motor_strengths.rs"]
 mod motor_strengths;
+#[path = "live_data/old_motor_values.rs"]
+mod old_motor_values;
 #[path = "live_data/slow_genome_manager.rs"]
 mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]
@@ -44,7 +48,7 @@ use feagi_pns::frames::{FrameError, FrameWriter, SensorHeader, FRAME_VERSION};
 use feagi_pns::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal};
 use feagi_pns::registry::is_newer;
 use feagi_pns::safe_stop::SafeStop;
-use genome::{proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
+use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
@@ -52,7 +56,7 @@ use std::time::Instant;
 
 const BURSTS_PER_SECOND: f64 = 30.0;
 const PROXIMITY: usize = 0;
-const SERVO: usize = 1;
+const MOTOR: usize = 1;
 
 /// Bursts from the one that uses a sensor value to the one that gives the motor value, through one connection. The
 /// same as in the old core
@@ -120,7 +124,7 @@ fn id(name: &str) -> FeagiAgentIdentifier {
 }
 
 fn new_agent(address: SocketAddr, name: &str) -> FeagiAgent {
-    FeagiAgent::new(network(address), id(name), &[proximity(), servo()], SafeStop::LeftToController).unwrap()
+    FeagiAgent::new(network(address), id(name), &[proximity(), count_motor()], SafeStop::LeftToController).unwrap()
 }
 
 fn connection(address: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> Result<Connection, ConnectionError> {
@@ -175,8 +179,8 @@ fn next_burst(agent: &mut FeagiAgent) -> BurstReport {
     }
 }
 
-fn servo_target(agent: &FeagiAgent) -> f32 {
-    agent.servo_states(SERVO).unwrap()[0].target()
+fn motor_value(agent: &FeagiAgent, unit: usize) -> f32 {
+    agent.motor_values(unit, 0).unwrap()[0]
 }
 
 /// Sends every value once the one before was used, and checks each motor value, its order and its delay
@@ -191,7 +195,8 @@ fn check_values(agent: &mut FeagiAgent, values: &[OldCoreValue]) {
         loop {
             let report = next_burst(agent);
             assert_eq!(report.refused, None);
-            motor_by_burst.insert(report.burst, (servo_target(agent), agent.changed_channels(SERVO).unwrap()[0]));
+            let target = motor_value(agent, MOTOR);
+            motor_by_burst.insert(report.burst, (target, agent.changed_channels(MOTOR).unwrap()[0]));
             let is_used = first_sent
                 .zip(report.newest_sensor_frame)
                 .is_some_and(|(first, newest)| !is_newer(first, newest));
@@ -212,7 +217,8 @@ fn check_values(agent: &mut FeagiAgent, values: &[OldCoreValue]) {
     }
     for _ in 0..DELAY {
         let report = next_burst(agent);
-        motor_by_burst.insert(report.burst, (servo_target(agent), agent.changed_channels(SERVO).unwrap()[0]));
+        let target = motor_value(agent, MOTOR);
+        motor_by_burst.insert(report.burst, (target, agent.changed_channels(MOTOR).unwrap()[0]));
     }
 
     assert!(
@@ -282,7 +288,7 @@ fn values_that_come_faster_than_bursts_do_not_pile_up() {
             }
             if let AgentEvent::Burst(report) = agent.next_event(Duration::from_micros(200)) {
                 assert_eq!(report.refused, None);
-                used.push((report.burst, report.newest_sensor_frame, servo_target(&agent), Instant::now()));
+                used.push((report.burst, report.newest_sensor_frame, motor_value(&agent, MOTOR), Instant::now()));
             }
         }
 
@@ -512,7 +518,7 @@ fn next_refusal(connection: &Connection) -> Option<(u32, FrameError)> {
 fn wrong_messages_are_refused_and_harm_nothing() {
     let address = free_address();
     let brain = start_brain(address);
-    let wrong = connection(address, "wrong", &[proximity(), servo()]).unwrap();
+    let wrong = connection(address, "wrong", &[proximity(), count_motor()]).unwrap();
     let sensor_area = wrong.registration().areas.iter().position(|area| area.unit == 0).unwrap() as u16;
     let motor_area = wrong.registration().areas.iter().position(|area| area.unit == 1).unwrap() as u16;
 
@@ -630,7 +636,7 @@ fn registrations_that_do_not_fit_are_refused_with_the_reason() {
     assert_eq!(conflicts(refused(&[shorter])), [(0, 0, [1, 1, 10], [1, 1, DEPTH])]);
     let two_channels = proximity().with_channels(2.try_into().unwrap());
     assert_eq!(conflicts(refused(&[two_channels])), [(0, 0, [2, 1, DEPTH], [1, 1, DEPTH])]);
-    let narrower_servo = servo().with_channel_size(0, [1, 1, 20]).unwrap();
+    let narrower_servo = count_motor().with_channel_size(0, [1, 1, 20]).unwrap();
     let both = conflicts(refused(&[shorter, narrower_servo]));
     assert_eq!(both[0], (0, 0, [1, 1, 10], [1, 1, DEPTH]));
     assert!(both.contains(&(1, 0, [1, 1, 20], [1, 1, DEPTH])), "{both:?}");
@@ -669,7 +675,7 @@ fn two_agents_get_the_same_motor_values() {
     let address = free_address();
     let brain = start_brain(address);
     let mut sensing = new_agent(address, "sensing");
-    let mut watching = FeagiAgent::new(network(address), id("watching"), &[servo()], SafeStop::LeftToController).unwrap();
+    let mut watching = FeagiAgent::new(network(address), id("watching"), &[count_motor()], SafeStop::LeftToController).unwrap();
     next_burst(&mut sensing);
     next_burst(&mut watching);
     let value = &old_core_values()[0];
@@ -679,7 +685,7 @@ fn two_agents_get_the_same_motor_values() {
     loop {
         next_burst(&mut sensing);
         next_burst(&mut watching);
-        if servo_target(&sensing) == value.motor && watching.servo_states(0).unwrap()[0].target() == value.motor {
+        if motor_value(&sensing, MOTOR) == value.motor && motor_value(&watching, 0) == value.motor {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(2));

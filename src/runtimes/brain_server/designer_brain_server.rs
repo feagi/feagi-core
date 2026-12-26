@@ -1,11 +1,15 @@
 use crate::runtimes::brain_server::health::HealthReporter;
-use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, RegisteredAgentsRequestCategory};
+use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
+use crate::runtimes::brain_server::rest_registration::RestRegistration;
 use crate::runtimes::brain_server::request_system::{
     ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, ReadCorticalAreaVisualizationSuppressionThresholdFeagiRequestMessageResponse,
     ReadBeaconSubscribersFeagiRequestMessageResponse, ReadCorticalAreaTypesFeagiRequestMessageResponse, ReadVersionFeagiRequestMessageResponse, ReadVersionsFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses,
 };
 use crate::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, AgentQuestionRequesters, PeripheralWorker, PeripheralWorkerStartError};
+use core::convert::Infallible;
+use core::future::{pending, poll_fn, Future};
 use core::ops::ControlFlow;
+use core::pin::{pin, Pin};
 use std::collections::HashMap;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use feagi_basis::parallelism::block_on_thread;
@@ -65,6 +69,7 @@ type RestGroup = (
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
     AgentQuestionRequesters,
+    FeagiCategoryRequester<AgentRegistrationRequestCategory, ChannelBackend>,
 );
 
 /// OpenAPI document of `RestGroup`, written at compile time
@@ -77,6 +82,8 @@ const COMMAND_QUEUE_LENGTH: usize = 1;
 
 /// How many system requests can be queued on the brain server worker at once
 const SYSTEM_REQUEST_QUEUE_LENGTH: usize = 4;
+/// Of the registrations over REST, which are answered one at a time
+const REGISTRATION_QUEUE_LENGTH: usize = 4;
 
 /// How long the brain server worker sleeps when no command or request is waiting. Bounds how
 /// late a system request is answered while idle
@@ -90,7 +97,7 @@ const INITIAL_BURST_FREQUENCY_HZ: f64 = 20.0;
 const INITIAL_VISUALIZATION_FREQUENCY_HZ: f64 = 20.0;
 
 /// The longest REST request body taken. The old core's server took as much
-const REST_MAX_BODY_LEN: usize = 2 * 1024 * 1024;
+pub(super) const REST_MAX_BODY_LEN: usize = 2 * 1024 * 1024;
 
 //region Builder
 
@@ -143,7 +150,8 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // The genome manager makes the request channels of its categories, and keeps the responders
-        let (unit_areas_requester, unit_areas_responder) = create_unit_areas_channels();
+        let (unit_areas_requester, mut unit_areas_responder) = create_unit_areas_channels();
+        let rest_unit_areas = unit_areas_responder.add_asker();
         let (brain_summary_requester, brain_summary_responder) = create_brain_summary_channels();
         let genome_manager_builder = GenomeManagerWorkerBuilder::with_genome(self.initial_genome)
             .with_unit_areas(unit_areas_responder)
@@ -155,7 +163,15 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
 
         // System requests are answered by the brain server worker itself, which keeps the responder
         let (system_requester, system_responder) = SystemRequestCategory::spawn_alloc_requester_responser_pair(SYSTEM_REQUEST_QUEUE_LENGTH);
-        let (agent_question_requesters, agent_questions) = create_agent_question_channels();
+        let (agent_question_requesters, mut agent_questions) = create_agent_question_channels();
+        let (registration_requester, registration_calls) = AgentRegistrationRequestCategory::spawn_alloc_requester_responser_pair(REGISTRATION_QUEUE_LENGTH);
+        let rest_registration = RestRegistration {
+            calls: registration_calls,
+            unit_areas: rest_unit_areas,
+            cortical_areas: genome_manager_requesters.cortical_area.clone(),
+            keeper: agent_questions.add_keeper(),
+            creates_missing_areas: self.auto_create_missing_cortical_areas,
+        };
 
         // The REST server gets the requesters, as a group. None of the categories have
         // configurables yet. If it fails to start, the genome manager is dropped here, which
@@ -167,6 +183,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
                 RegisteredAgentsRequestCategory::EMPTY_CONFIGURABLES.expect("the category of registered agents declares no configurables"),
                 AgentInputRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent input declares no configurables"),
             ),
+            AgentRegistrationRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent registration declares no configurables"),
         );
         #[allow(unused_mut)]
         let mut rest_server_builder = StdRestServerBuilder::<RestGroup, OldFormats>::new(self.rest_server_socket);
@@ -177,7 +194,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             rest_server_builder.open_api_json = Some(OPEN_API_JSON);
         }
         let (rest_server, ()) = rest_server_builder
-            .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters), configurables))
+            .build_worker(spawner, ((genome_manager_requesters, system_requester, agent_question_requesters, registration_requester), configurables))
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
 
         // Announces the brain server, and publishes the neural processor's visualization. If it fails
@@ -211,7 +228,7 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
             peripherals,
             zenoh,
         };
-        let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler))?;
+        let handle = spawner.spawn_worker(move || server_runtime(command_responder, handler, rest_registration))?;
         Ok((FeagiWorker::new(command_requester, handle), ()))
     }
 
@@ -297,15 +314,36 @@ fn system_response(request: &SystemRequests, health: &mut HealthReporter) -> Sys
     }
 }
 
-/// Answers commands and system requests until stopped (or its handle is dropped), then waits
-/// for the workers it runs to exit
-async fn server_runtime(
-    command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
-    handler: DesignerBrainServerCommandHandler,
+/// Answers the calls that wait on another worker. It is polled beside the rest of this worker's work, so the health check and
+/// commands are answered while one waits. Each category with such calls has a loop of its own here, which owns the responder, takes
+/// one request after another with `async_process_next` and then pends. `polled_beside` joins several. None of them is dropped before
+/// the worker stops, so no request is received and then dropped
+async fn answer_slow_calls(mut registration: RestRegistration<FIQ>) -> Infallible {
+    // Ends only when the channel is closed
+    while registration.answer_next().await {}
+    pending().await
+}
+
+/// Runs `work` to its end, moving `beside` on each time `work` is polled
+async fn polled_beside<Output>(work: impl Future<Output = Output>, mut beside: Pin<&mut impl Future<Output = Infallible>>) -> Output {
+    let mut work = pin!(work);
+    poll_fn(|context| {
+        // It never ends
+        let _ = beside.as_mut().poll(context);
+        work.as_mut().poll(context)
+    })
+    .await
+}
+
+/// Answers commands and system requests until stopped (or its handle is dropped). A stop is handled in here, and waits for the REST
+/// server, which may wait for a slow call. Returning drops the slow calls and their responders, which fails what still waits for them
+async fn serve_until_stopped(
+    commands: &mut FeagiWorkerCommandRouter<ChannelBackend, DesignerBrainServerCommandHandler>,
+    slow_calls: impl Future<Output = Infallible>,
 ) {
-    let mut commands = FeagiWorkerCommandRouter::new(handler, command_responder);
+    let mut slow_calls = pin!(slow_calls);
     loop {
-        let ControlFlow::Continue(mut busy) = commands.try_handle_next().await else {
+        let ControlFlow::Continue(mut busy) = polled_beside(commands.try_handle_next(), slow_calls.as_mut()).await else {
             break;
         };
 
@@ -315,6 +353,17 @@ async fn server_runtime(
             std::thread::sleep(IDLE_POLL_INTERVAL);
         }
     }
+}
+
+/// Answers commands and system requests until stopped (or its handle is dropped), then waits
+/// for the workers it runs to exit
+async fn server_runtime(
+    command_responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
+    handler: DesignerBrainServerCommandHandler,
+    registration: RestRegistration<FIQ>,
+) {
+    let mut commands = FeagiWorkerCommandRouter::new(handler, command_responder);
+    serve_until_stopped(&mut commands, answer_slow_calls(registration)).await;
 
     // If the brain server's handle was dropped without stopping, joining drops each worker's
     // handle first, so they exit too. The system responder goes first, so a REST request

@@ -10,7 +10,7 @@ const DEATH: CorticalIdBytes = *b"___death";
 
 /// The sensor to motor brain with a Death area
 fn mortal_brain(zenoh_address: SocketAddr) -> DesignerBrainServerWorker {
-    let (mut builder, _) = genome::connected_builder(BURSTS_PER_SECOND, &[proximity(), servo()], &[(0, 1)]);
+    let (mut builder, _) = genome::connected_builder(BURSTS_PER_SECOND, &[proximity(), count_motor()], &[(0, 1)]);
     let root = *builder.get_root_region_id();
     builder
         .add_cortical_area_with_spawning_request(
@@ -42,7 +42,7 @@ fn hears_of(connection: &Connection, number: u16) -> bool {
 fn only_an_agent_with_a_motor_hears_that_the_brain_died() {
     let address = free_address();
     let brain = mortal_brain(address);
-    let moving = connection(address, "moving", &[servo()]).unwrap();
+    let moving = connection(address, "moving", &[count_motor()]).unwrap();
     let sensing = stimulating_connection(address, "sensing", &[proximity()], &[DEATH]).unwrap();
     assert!(moving.registration().has_death_signal);
     assert!(!sensing.registration().has_death_signal);
@@ -94,7 +94,7 @@ fn half_the_burst_rate_gives_a_frame_every_second_burst() {
 fn a_motor_rate_above_the_burst_rate_or_of_zero_is_refused() {
     let address = free_address();
     let brain = start_brain(address);
-    let units = heapless::Vec::from_slice(&[servo()]).unwrap();
+    let units = heapless::Vec::from_slice(&[count_motor()]).unwrap();
     let open = |rate: f64| Connection::open_with_motor_rate(network(address), &id("rate"), &units, &heapless::Vec::new(), Some(rate as f32));
     for rate in [BURSTS_PER_SECOND * 2.0, 0.0, -1.0, f64::NAN] {
         let refused = matches!(open(rate), Err(ConnectionError::Refused(RegistrationRefusal::MotorRateRefused)));
