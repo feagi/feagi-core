@@ -19,11 +19,21 @@ pub extern crate feagi_basis;
 // `pns` is the exception: it hands out `feagi_agent_loop`, the agent that stands beside `feagi_pns`
 
 /// The number types a brain is indexed with, its neuron models, and what a burst engine takes and gives
-#[cfg(any(feature = "alloc", feature = "burst-esp32"))]
+#[cfg(any(feature = "alloc", feature = "burst-esp32", feature = "feagi-io-units"))]
 pub mod connectome {
+    #[cfg(any(feature = "alloc", feature = "burst-esp32"))]
     pub use feagi_connectome::connectome_basis::neuron_models;
     pub use feagi_connectome::connectome_basis::quantization_levels;
 
+    /// Where the neurons of an area sit, to get from a voxel to a neuron and back
+    pub mod neuron_layout {
+        pub use feagi_connectome::connectome_basis::neuron_layout::{NeuronLayoutError, NeuronLayoutParameters};
+        pub mod voxel {
+            pub use feagi_connectome::connectome_basis::neuron_layout::voxel::{NeuronLayoutRestrictionVoxelError, NeuronLayoutVoxel};
+        }
+    }
+
+    #[cfg(any(feature = "alloc", feature = "burst-esp32"))]
     pub mod burst_basis {
         pub use feagi_connectome::connectome_burst::burst_basis::{burst_engine, connectome_editing, multi_engine, neuron_io};
         /// The steps that a brain is loaded with
@@ -121,10 +131,13 @@ pub mod interop {
     }
 }
 
-/// What a sensor or motor unit is, to ask for one
-#[cfg(feature = "std")]
+/// What a sensor or motor unit is, to ask for one, and the coders between its values and voxels, for a chip too
+#[cfg(feature = "feagi-io-units")]
 pub mod io_units {
-    pub use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};
+    pub use feagi_io_units::{
+        AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout,
+        Placement, RequestError, SensorUnit, ServoLayout, ServoState, SinkFull, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
+    };
 }
 
 /// Converts genomes of the old FEAGI
