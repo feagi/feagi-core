@@ -154,6 +154,7 @@ jobs:
           -p burst-esp32 --no-default-features --features alloc
           -p feagi-core --no-default-features --features std
           -p feagi-core --no-default-features --features burst-esp32
+          -p feagi-core --no-default-features --features feagi-io-units
           -p feagi-connectome --features burst-cpu
           -p feagi-connectome --features burst-cpu,allow-reshape-edits
           -p feagi-genome
@@ -173,6 +174,7 @@ jobs:
           --target thumbv7em-none-eabihf -p feagi-basis --no-default-features --features log-defmt
           --target thumbv7em-none-eabihf -p feagi-io-units
           --target thumbv7em-none-eabihf -p burst-esp32 --no-default-features
+          --target thumbv7em-none-eabihf -p feagi-core --no-default-features --features feagi-io-units
           --target wasm32-unknown-unknown -p feagi-basis --no-default-features --features alloc
           --target wasm32-unknown-unknown -p feagi-io-units
           --target wasm32-unknown-unknown -p feagi-interop --no-default-features --features alloc
