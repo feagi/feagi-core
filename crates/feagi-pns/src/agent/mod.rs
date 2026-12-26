@@ -442,6 +442,7 @@ impl FeagiAgent {
 
     fn take_over(&mut self, registration: AcceptedRegistration) {
         self.death_number = registration.number_of_death_signal();
+        self.units.iter_mut().for_each(UnitState::forget_values);
         for (number, area) in registration.areas.iter().enumerate() {
             if let Some(unit) = self.units.get_mut(usize::from(area.unit)) {
                 unit.set_area_number(area.area, number as u16);
