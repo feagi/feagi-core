@@ -6,6 +6,7 @@ mod sensors;
 pub use sensors::ValueShape;
 
 use crate::connection::{Connection, ConnectionError};
+use crate::description::{write_description, DescriptionRecord, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::frames::{BrainHeader, BrainState, FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::{MotorGate, Slot};
 use crate::registration::{check_units, AcceptedRegistration, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
@@ -254,6 +255,8 @@ pub struct FeagiAgent {
     last_sequence: u32,
     frame_buffer: Vec<u8>,
     motor_rate_hz: Option<f32>,
+    /// Written for the registration
+    description: Vec<u8>,
     /// The number of the Death area in the frames of this registration
     death_number: Option<u16>,
     /// Only servos pass it. Temporary, see [`crate::motor_gate`]
@@ -316,6 +319,7 @@ impl FeagiAgent {
             last_sequence: 0,
             frame_buffer: vec![0; max_bytes],
             motor_rate_hz: None,
+            description: Vec::new(),
             death_number: None,
         })
     }
@@ -344,6 +348,17 @@ impl FeagiAgent {
     /// refuses more than its burst rate
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.motor_rate_hz = motor_rate_hz;
+    }
+
+    /// Says what the units and channels are called and what their values mean, from the next registration on. Takes the place
+    /// of what was said before
+    pub fn describe(&mut self, records: &[DescriptionRecord<'_>]) -> Result<(), WriteDescriptionError> {
+        let mut description = vec![0; MAX_DESCRIBED_REGISTRATION_BYTES];
+        let length = write_description(&mut description, 0, &self.requests, records)?;
+        description.truncate(length);
+        description.shrink_to_fit();
+        self.description = description;
+        Ok(())
     }
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
@@ -434,12 +449,13 @@ impl FeagiAgent {
         if !matches!(self.link, Link::Down { next_attempt: Some(at) } if now >= at) {
             return None;
         }
-        match Connection::open_with_motor_rate(
+        match Connection::open_described(
             self.zenoh_config.clone(),
             self.agent_id.as_ref(),
             &self.requests,
             &StimulatedAreas::new(),
             self.motor_rate_hz,
+            &self.description,
         ) {
             Ok(connection) => {
                 self.take_over(connection.registration().clone());

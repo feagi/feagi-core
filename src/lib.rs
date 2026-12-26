@@ -74,6 +74,13 @@ pub mod pns {
         pub use feagi_pns::agent::{AgentEvent, FeagiAgent};
     }
 
+    /// What an agent can say about its units, for [`agent::FeagiAgent::describe`]
+    pub mod description {
+        pub use feagi_pns::description::{
+            ChannelDescription, CommandStep, DescriptionFault, DescriptionRecord, PhysicalRange, UnitDescription, WriteDescriptionError,
+        };
+    }
+
     pub mod registration {
         pub use feagi_pns::registration::FeagiAgentIdentifier;
     }

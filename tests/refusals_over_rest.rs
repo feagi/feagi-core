@@ -18,6 +18,7 @@ use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_core::runtimes::brain_server::old_formats::{OldCalls, OldFormats};
+use feagi_core::runtimes::brain_server::peripheral_worker::create_agent_question_channels;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::basis::cortical_mapping::MappingEnd;
 use feagi_genome::basis::error_words::{error_words, ErrorWords};
@@ -514,7 +515,10 @@ fn every_refusal_is_answered_as_recorded() {
         .and_then(|listener| listener.local_addr())
         .expect("a free port");
     let configurables = RefusalsRequestCategory::EMPTY_CONFIGURABLES.expect("no configurables");
-    let (mut server, ()) = StdRestServerBuilder::<Group, OldFormats>::new(address)
+    // Nothing is asked about agents here
+    let ((agents, _), _) = create_agent_question_channels();
+    let (mut server, ()) = StdRestServerBuilder::<Group>::new(address)
+        .with_forms(OldFormats::new(agents))
         .build_worker(&FeagiStdThreadSpawner, (requester, configurables))
         .expect("REST server starts");
 

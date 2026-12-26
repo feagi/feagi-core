@@ -1,8 +1,9 @@
-//! Bridge between the old core's `device_registrations` JSON and unit requests; [`LegacyRegistration`] round trips it unchanged.
+//! Bridge between the old core's `device_registrations` JSON and the units of an agent. Keys that FEAGI doesn't use are left out
 
 mod export;
 mod format;
 mod import;
+mod known_sizes;
 
 pub use format::LegacyRegistration;
 pub use import::{LegacyImport, LegacyLeftOut, LegacyRefusal, LegacyRefusedUnit, LegacyUnitAreas};

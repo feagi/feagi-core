@@ -31,7 +31,7 @@ pub use coding::{AreaCoding, Frames, Placement, PoseSchema, ValueCount};
 pub use definition::{
     AllowedFrames, AreaDefinition, AreaNameRule, AreaVariant, CoderRule, CodingRule, FramesRule, OwnPlace, SignRule, UnitDefinition,
 };
-pub use given_name::{GivenName, GivenNameError, MAX_GIVEN_NAME_BYTES};
+pub use given_name::{check_given_name, GivenName, GivenNameError, MAX_GIVEN_NAME_BYTES};
 pub use motors::MotorUnit;
 pub use request::{AreaName, CheckedUnit, CorticalUnitSpawnRequest, CreationFailure, NewArea, RequestError, MAX_AREAS};
 pub use sensors::SensorUnit;
