@@ -68,6 +68,10 @@ jobs:
       - name: Upload a brain without the old formats
         run: cargo test --locked --no-default-features --features std,runtime_feagi_design_server --test upload_without_old_formats
 
+      # What a chip links, used without std
+      - name: Use the chip's names without std
+        run: cargo test --locked --no-default-features --features feagi-io-units --test chip_exports
+
       # The converter's tests need its feature, so the tests of the workspace don't run them
       - name: Run the converter's tests
         run: cargo test -p migrator-legacy-v7 --features legacy-genomes --locked
@@ -155,6 +159,7 @@ jobs:
           -p feagi-core --no-default-features --features std
           -p feagi-core --no-default-features --features burst-esp32
           -p feagi-core --no-default-features --features feagi-io-units
+          -p feagi-core --no-default-features --features burst-esp32,feagi-io-units
           -p feagi-connectome --features burst-cpu
           -p feagi-connectome --features burst-cpu,allow-reshape-edits
           -p feagi-genome
@@ -175,6 +180,7 @@ jobs:
           --target thumbv7em-none-eabihf -p feagi-io-units
           --target thumbv7em-none-eabihf -p burst-esp32 --no-default-features
           --target thumbv7em-none-eabihf -p feagi-core --no-default-features --features feagi-io-units
+          --target thumbv7em-none-eabihf -p feagi-core --no-default-features --features burst-esp32,feagi-io-units
           --target wasm32-unknown-unknown -p feagi-basis --no-default-features --features alloc
           --target wasm32-unknown-unknown -p feagi-io-units
           --target wasm32-unknown-unknown -p feagi-interop --no-default-features --features alloc

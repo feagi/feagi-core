@@ -4,9 +4,9 @@
 
 use feagi_core::connectome::neuron_layout::voxel::{NeuronLayoutRestrictionVoxelError, NeuronLayoutVoxel};
 use feagi_core::connectome::neuron_layout::{NeuronLayoutError, NeuronLayoutParameters};
+use feagi_core::connectome::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
 use feagi_core::io_units::{
-    AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, PercentageLayout, RequestError, ServoLayout, ServoState, SinkFull,
-    UnitArea, UnitAreaError, UnitCoder, Voxel,
+    AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, RequestError, SinkFull, UnitArea, UnitAreaError, UnitCoder, Voxel,
 };
 use feagi_core::io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
 

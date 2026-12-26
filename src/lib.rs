@@ -15,7 +15,8 @@ pub mod runtimes;
 pub extern crate feagi_basis;
 
 // What programs outside this repository use of the inner crates. A module has the name of its crate without
-// `feagi_`, keeps the paths of that crate, and holds only what a program uses today.
+// `feagi_`, keeps the paths of that crate, and holds only what a program uses today. `io_units` and
+// `connectome::neuron_layout` are also for a planned program: the input and output firmware of a chip
 // `pns` is the exception: it hands out `feagi_agent_loop`, the agent that stands beside `feagi_pns`
 
 /// The number types a brain is indexed with, its neuron models, and what a burst engine takes and gives
@@ -23,7 +24,13 @@ pub extern crate feagi_basis;
 pub mod connectome {
     #[cfg(any(feature = "alloc", feature = "burst-esp32"))]
     pub use feagi_connectome::connectome_basis::neuron_models;
+    #[cfg(any(feature = "alloc", feature = "burst-esp32"))]
     pub use feagi_connectome::connectome_basis::quantization_levels;
+    /// The index size of a chip, for its neuron layouts
+    #[cfg(not(any(feature = "alloc", feature = "burst-esp32")))]
+    pub mod quantization_levels {
+        pub use feagi_connectome::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+    }
 
     /// Where the neurons of an area sit, to get from a voxel to a neuron and back
     pub mod neuron_layout {
@@ -135,8 +142,8 @@ pub mod interop {
 #[cfg(feature = "feagi-io-units")]
 pub mod io_units {
     pub use feagi_io_units::{
-        AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout,
-        Placement, RequestError, SensorUnit, ServoLayout, ServoState, SinkFull, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
+        AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement,
+        RequestError, SensorUnit, SinkFull, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
     };
 }
 
