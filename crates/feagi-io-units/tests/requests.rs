@@ -2,7 +2,7 @@ use core::num::NonZeroU16;
 use feagi_io_units::request::Axis;
 use feagi_io_units::{
     AllowedFrames, AreaCoding, CorticalUnitSpawnRequest, Frames, GivenName, GivenNameError, MotorUnit, PercentageLayout, Placement,
-    RequestError, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount, MAX_GIVEN_NAME_BYTES,
+    RequestError, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount, MAX_DEPTH, MAX_GIVEN_NAME_BYTES,
 };
 
 const INFRARED: Unit = Unit::Sensor(SensorUnit::Infrared);
@@ -28,6 +28,38 @@ fn a_size_for_an_area_the_unit_does_not_have_is_refused() {
     wire.extend([0u8; 7]);
     let read: CorticalUnitSpawnRequest = postcard::from_bytes(&wire).expect("reads");
     assert_eq!(read.check().err(), Some(error));
+}
+
+#[test]
+fn only_two_columns_of_a_gaze_centre_go_deeper_than_its_table() {
+    let gaze = Unit::Motor(MotorUnit::Gaze);
+    for depth in [1, 2, MAX_DEPTH] {
+        assert!(sized(gaze, 0, [2, 1, depth]).is_ok(), "{depth}");
+    }
+    let too_deep = |size, largest| {
+        Some(RequestError::SizeAboveLimit {
+            area: 0,
+            axis: Axis::Z,
+            size,
+            largest,
+        })
+    };
+    assert_eq!(sized(gaze, 0, [2, 1, MAX_DEPTH + 1]).err(), too_deep(MAX_DEPTH + 1, 1));
+    for size in [[1, 1, 2], [3, 1, 2], [2, 2, 2], [8, 8, 2], [4, 1, 10]] {
+        assert_eq!(sized(gaze, 0, size).err(), too_deep(size[2], 1), "{size:?}");
+    }
+    assert_eq!(
+        sized(gaze, 0, [2, 1, 0]).err(),
+        Some(RequestError::SizeBelowLimit {
+            area: 0,
+            axis: Axis::Z,
+            size: 0,
+            smallest: 1
+        })
+    );
+    // Its other area, and other units, keep their limits
+    assert!(sized(gaze, 1, [1, 1, MAX_DEPTH]).is_ok());
+    assert!(sized(Unit::Motor(MotorUnit::ImageEnhancements), 0, [3, 1, MAX_DEPTH + 1]).is_err());
 }
 
 #[test]

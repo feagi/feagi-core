@@ -378,6 +378,21 @@ fn what_an_agent_says_about_its_units_names_new_areas_and_is_read_over_rest() {
     stop_brain(worker);
 }
 
+#[test]
+fn a_gaze_registers_with_a_plane_centre_and_with_two_deep_columns() {
+    let brain = Brain::start();
+    for (agent, group, centre) in [("plane", 0, [8, 8, 1]), ("deep", 1, [2, 1, 10])] {
+        let gaze = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze))
+            .with_group(group)
+            .with_channel_size(0, centre)
+            .unwrap();
+        let connection = connection(brain.zenoh, agent, &[gaze]).unwrap();
+        assert_eq!(connection.registration().areas[0].size, centre);
+        connection.close();
+    }
+    stop_brain(brain.worker);
+}
+
 /// The old settings say neither the planes of a gaze nor the depth of a rotary motor
 #[test]
 fn a_saved_agent_keeps_the_sizes_the_old_form_cannot_say() {

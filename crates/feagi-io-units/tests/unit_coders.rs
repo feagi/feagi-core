@@ -2,11 +2,12 @@
 
 use core::num::NonZeroU16;
 
+use feagi_io_units::coders::percentage::Column;
 use feagi_io_units::coders::pointer::{PointerForm, PointerKind};
 use feagi_io_units::{
-    AreaCoder, AreaDefinition, CoderError, CoderRule, CorticalUnitSpawnRequest, Frames, GazeLayout, GridLayout, MidiControl, MidiLayout, MotorUnit,
-    PercentageLayout, Placement, PointerLayout, PoseLayout, RequestError, SensorUnit, ServoLayout, SlidersLayout, Unit, UnitCoder, ValueCount,
-    MAX_DEPTH,
+    AreaCoder, AreaDefinition, CoderError, CoderRule, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, MidiControl, MidiLayout,
+    MotorUnit, PercentageLayout, Placement, PointerLayout, PoseLayout, RequestError, SensorUnit, ServoLayout, SlidersLayout, Unit, UnitCoder,
+    ValueCount, Voxel, MAX_DEPTH,
 };
 
 fn channels(n: u16) -> NonZeroU16 {
@@ -432,3 +433,40 @@ fn every_layout_refuses_a_depth_over_the_limit_and_takes_the_limit() {
 }
 
 //endregion
+
+#[test]
+fn a_gaze_centre_registers_as_a_plane_or_as_two_deep_columns_and_decodes() {
+    let n = channels(2);
+    for (centre, voxels) in [
+        ([2, 1, 10], [(0, 0, 0), (1, 0, 9)]),
+        ([2, 1, MAX_DEPTH], [(0, 0, 0), (1, 0, MAX_DEPTH - 1)]),
+        ([8, 8, 1], [(15, 0, 0), (15, 0, 0)]),
+    ] {
+        let sent = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze))
+            .with_channels(n)
+            .with_channel_size(0, centre)
+            .expect("gaze has two areas");
+        let mut buffer = [0; 64];
+        let bytes = postcard::to_slice(&sent, &mut buffer).expect("fits");
+        let request: CorticalUnitSpawnRequest = postcard::from_bytes(bytes).expect("reads back");
+        assert_eq!(request, sent);
+        let checked = request.check().expect("passes");
+        let [width, height, depth] = centre;
+        assert_eq!(checked.areas(0).next().expect("centre").size(), [width * 2, height, depth]);
+        let Ok(UnitCoder::Gaze(layout)) = checked.coder() else {
+            panic!("a gaze coder")
+        };
+        assert_eq!(layout.centre_is_plane(), depth == 1);
+
+        let mut scratch = vec![Column::default(); layout.scratch_columns()];
+        let mut states = [GazeState::new(); 2];
+        let mut changed = [false; 2];
+        let voxels = voxels.map(|(x, y, z)| Voxel::new(x, y, z, 1.0));
+        layout
+            .decode(voxels.iter(), core::iter::empty(), &mut scratch, &mut states, &mut changed)
+            .expect("decodes");
+        // The lowest depth is the highest value. A plane gives its place to every channel
+        assert_eq!((states[0].x(), states[0].y()), (1.0, 0.0));
+        assert_eq!(changed, [true, depth == 1]);
+    }
+}
