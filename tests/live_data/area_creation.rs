@@ -301,6 +301,22 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
 }
 
 #[test]
+fn a_motor_rate_of_no_brain_is_refused_over_rest_and_makes_nothing() {
+    let (_, rest, worker) = start_rest_brain();
+    let before = area_count(rest);
+    // A unit whose area the brain doesn't have
+    let unit = AgentUnit { request: proximity(), name: None, step: None, described_channels: Vec::new() };
+    for rate in [-1, 0] {
+        let body = json!({"agent_id": "trial", "units": [unit], "motor_rate_hz": rate});
+        let (status, reply) = call(rest, "POST", "/v1/agent/register", Some(&body));
+        assert_ne!(status, 200, "{reply}");
+        assert!(reply.to_string().contains("The motor rate must be above zero and at most the FEAGI refresh rate"), "{reply}");
+    }
+    assert_eq!(area_count(rest), before);
+    stop_brain(worker);
+}
+
+#[test]
 fn areas_made_over_rest_are_called_as_the_program_named_the_unit() {
     let (_, rest, worker) = start_rest_brain();
     let register = |group, name| {

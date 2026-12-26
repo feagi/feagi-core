@@ -25,6 +25,14 @@ pub(super) struct GridMotor {
     pub(super) values: Vec<f32>,
 }
 
+impl AgentState {
+    pub(super) fn servo_speed(&self, unit: usize, channel: u16) -> Option<f32> {
+        let UnitState::Servo { states, .. } = self.units.get(unit)? else { return None };
+        // The coder gives full speed while the area never fired, which the brain didn't ask for
+        states.get(usize::from(channel)).filter(|state| state.speed_was_set()).map(ServoState::speed)
+    }
+}
+
 impl UnitState {
     /// Back to what a motor holds before its first burst. A silent area keeps what it gave last, which must not be
     /// taken for a value of a new connection
@@ -356,6 +364,13 @@ impl FeagiAgent {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
         self.state.link.gate.read(slot, self.state.time(Instant::now()))
+    }
+
+    /// The speed the brain's speed area asks of the servo, 0 to 1, where 0 is to stand still. None until that area fires,
+    /// and again after a pause or a lost permission or link. The program applies it: [`Self::read_servo`] doesn't
+    pub fn read_servo_speed(&self, unit: usize, channel: u16) -> Option<f32> {
+        self.open_unit(unit)?;
+        self.state.servo_speed(unit, channel)
     }
 
     /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]
