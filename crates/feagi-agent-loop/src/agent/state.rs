@@ -830,6 +830,28 @@ mod tests {
     }
 
     #[test]
+    fn a_servo_speed_is_only_what_the_brain_said() {
+        let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));
+        let mut agent = Moving::with(&[servo], 100);
+        let speed = |agent: &Moving| agent.state.servo_speed(0, 0);
+        agent.tick(&[(0, 0, 0)]);
+        assert_eq!(speed(&agent), None, "the speed area never fired");
+        agent.tick(&[(2, 0, 0)]);
+        let said = speed(&agent).expect("the brain said one");
+        assert!((0.0..=1.0).contains(&said), "{said}");
+        agent.tick(&[]);
+        assert_eq!(speed(&agent), Some(said), "kept while the area is silent");
+        assert_eq!(agent.state.servo_speed(0, 1), None);
+
+        agent.send(BrainState::Paused, 200, false, &[]);
+        assert_eq!(speed(&agent), None, "a pause");
+        agent.tick(&[]);
+        assert!(agent.allow());
+        agent.tick(&[]);
+        assert_eq!(speed(&agent), None, "nothing said since");
+    }
+
+    #[test]
     fn a_pointer_waits_again_after_the_permission_ran_out() {
         let mut agent = pointers();
         let command = [(0, 0, 0), (0, 1, 0), (0, 2, 0)];
