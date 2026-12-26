@@ -225,8 +225,16 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
     }
 
     /// Takes a brain frame. None if it isn't one of this registration, or says nothing new
-    /// `motion` is told what the frame proves, and what ends it
+    /// `motion` is told what the frame proves, and what ends it. While the brain may not move the body, the gate's moves end
     pub fn on_frame<'a>(&mut self, payload: &'a [u8], now: Duration, motion: &mut Motion) -> Option<LoopEvent<'a>> {
+        let event = self.take_frame(payload, now, motion);
+        if !motion.may_move(now) {
+            self.gate.end_moves();
+        }
+        event
+    }
+
+    fn take_frame<'a>(&mut self, payload: &'a [u8], now: Duration, motion: &mut Motion) -> Option<LoopEvent<'a>> {
         let link = self.link.as_mut()?;
         let (header, areas) = read_brain_frame(payload).ok().filter(|(header, _)| header.session == link.session)?;
         link.brain_time_ms = header.time_ms;
@@ -323,7 +331,6 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 motion.block();
                 link.new_only = true;
                 let told = core::mem::replace(&mut link.told, Told::Paused);
-                self.gate.end_moves();
                 (told != Told::Paused).then_some(LoopEvent::Paused)
             }
         }
@@ -396,6 +403,7 @@ pub fn silence_of(microseconds_between_bursts: u32) -> Duration {
 mod tests {
     use super::*;
     use crate::frames::{BrainHeader, FrameWriter, SensorNote};
+    use crate::motor_gate::Command;
 
     const START: Duration = Duration::from_secs(10);
 
@@ -519,6 +527,42 @@ mod tests {
         assert_eq!(lent(&mut motion, 2), 1);
         motion.block();
         assert_eq!(lent(&mut motion, 3), 0);
+    }
+
+    #[test]
+    fn a_command_from_before_the_permission_ran_out_moves_nothing() {
+        let mut agent = registered();
+        let mut motion = Motion::new();
+        let mut buffer = [0; 64];
+        // A frame of a burst that used what was just sent
+        let mut frame = |agent: &mut AgentLoop<[Slot; 2]>, motion: &mut Motion, burst: u32, now: Duration| {
+            motion.sent(burst, now);
+            let header = BrainHeader {
+                state: BrainState::Running,
+                session: 7,
+                burst,
+                sensor_note: SensorNote::Used(burst),
+                refused: None,
+                microseconds_between_bursts: 10_000,
+                has_motor_values: true,
+                time_ms: (now - START).as_millis() as u32,
+            };
+            let bytes = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
+            agent.on_frame(bytes, now, motion);
+        };
+        frame(&mut agent, &mut motion, 1, START);
+        assert!(motion.allow(START));
+        agent.gate.set_start_position(0, 0.5).expect("a position");
+        agent.gate.add(0, Command::Absolute(1.0));
+        assert!(agent.gate.read(0, START).is_some());
+        let later = START + Duration::from_secs(1);
+        assert!(!motion.may_move(later));
+        frame(&mut agent, &mut motion, 2, later);
+        assert!(motion.allow(later));
+        frame(&mut agent, &mut motion, 3, later);
+        assert_eq!(agent.gate.read(0, later), None);
+        agent.gate.add(0, Command::Absolute(1.0));
+        assert!(agent.gate.read(0, later).is_some_and(|value| value > 0.5));
     }
 
     #[test]
