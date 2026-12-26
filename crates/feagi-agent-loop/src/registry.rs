@@ -173,6 +173,11 @@ impl<Link> RegisteredAgent<Link> {
                 return Err(FrameError::AreaTwice);
             }
             seen |= bit;
+            // A shorter encoding is of the whole area
+            let voxels = || area.size.iter().try_fold(1u32, |voxels, side| voxels.checked_mul(*side));
+            if frame_area.places().is_some_and(|places| voxels() != Some(places)) {
+                return Err(FrameError::VoxelOutside);
+            }
             for (place, strength) in frame_area.voxels() {
                 if voxel_at(place, area.size).is_none() {
                     return Err(FrameError::VoxelOutside);

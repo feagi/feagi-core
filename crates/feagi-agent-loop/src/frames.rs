@@ -33,7 +33,21 @@
 //! 0 in sensor frames
 //!
 //! The place of a voxel is `x + X * (y + Y * z)` in an area of `X * Y * Z` voxels
+//!
+//! That is encoding 0. An area of a sensor frame whose strengths are bytes, as of a picture, may also come shorter,
+//! where the strength of a voxel is its byte and 0 is no voxel:
+//!
+//! ```text
+//! encoding 2, one byte per voxel            encoding 3, one bit per voxel, then a byte per set bit
+//!  4  u32  number of voxels of the area      4  u32  number of values
+//!  8       the bytes, by place               8  u32  number of voxels of the area
+//!                                           12       a bit per place, lowest first, padded to 4 bytes
+//!                                                    the values, by place
+//! ```
+//!
+//! Both end padded to 4 bytes, and padding is not looked at. Encoding number 1 is not used
 
+use core::num::NonZeroU8;
 use feagi_io_units::Voxel;
 
 /// Both sides must have the same. The first two bytes of a frame stay as they are in every version
@@ -87,6 +101,12 @@ pub const VOXEL_BYTES: usize = 8;
 
 /// Each voxel as its place and strength
 const ENCODING_PLACE_AND_STRENGTH: u8 = 0;
+/// A byte for every voxel of the area
+const ENCODING_BYTE_PER_VOXEL: u8 = 2;
+/// A bit for every voxel of the area, then a byte for every set one
+const ENCODING_BIT_PER_VOXEL: u8 = 3;
+/// The values of a shorter encoding, and its bits, end on a multiple of this
+const PADDING: usize = 4;
 
 /// The most bytes one area of a brain frame takes, with its repeats: every voxel once, and a header for each age. No
 /// more ages than channels, as each channel is in one of them
@@ -349,7 +369,91 @@ impl<'a> FrameWriter<'a> {
         Ok(())
     }
 
-    /// Does nothing before the first area is started
+    /// A whole area of a sensor frame whose strengths are bytes, in the shortest encoding. `value_at` is asked about
+    /// every voxel twice and the second answer counts. After an error nothing of the area stays in the frame
+    pub fn byte_area(
+        &mut self,
+        number: u16,
+        size: [u32; 3],
+        mut value_at: impl FnMut([u32; 3]) -> Option<NonZeroU8>,
+    ) -> Result<(), BufferFull> {
+        self.end_area();
+        let [size_x, size_y, size_z] = size;
+        let places = size_x.checked_mul(size_y).and_then(|layer| layer.checked_mul(size_z)).ok_or(BufferFull)?;
+        let every_voxel = move || (0..size_z).flat_map(move |z| (0..size_y).flat_map(move |y| (0..size_x).map(move |x| [x, y, z])));
+        let values = every_voxel().filter(|voxel| value_at(*voxel).is_some()).count();
+
+        let padded = |bytes: usize| bytes.checked_next_multiple_of(PADDING).ok_or(BufferFull);
+        let listed = values.checked_mul(VOXEL_BYTES).ok_or(BufferFull)?;
+        let byte_each = padded(places as usize)?;
+        let bit_each = 4 + padded(places.div_ceil(8) as usize)? + padded(values)?;
+
+        let (start, number_areas) = (self.used, self.number_areas);
+        let written = if listed <= byte_each && listed <= bit_each {
+            self.start_area(number).and_then(|()| {
+                for (place, voxel) in (0..places).zip(every_voxel()) {
+                    if let Some(value) = value_at(voxel) {
+                        self.write_voxel(place, f32::from(value.get()))?;
+                    }
+                }
+                self.end_area();
+                Ok(())
+            })
+        } else if byte_each <= bit_each {
+            self.byte_per_voxel(number, places, every_voxel().map(value_at))
+        } else {
+            self.bit_per_voxel(number, places, every_voxel().map(value_at))
+        };
+        if written.is_err() {
+            (self.used, self.number_areas, self.number_voxels_at, self.number_voxels) = (start, number_areas, None, 0);
+        }
+        written
+    }
+
+    fn byte_per_voxel(&mut self, number: u16, places: u32, values: impl Iterator<Item = Option<NonZeroU8>>) -> Result<(), BufferFull> {
+        self.shorter_area(number, ENCODING_BYTE_PER_VOXEL, places)?;
+        for value in values {
+            self.write(&[value.map_or(0, NonZeroU8::get)])?;
+        }
+        self.pad()
+    }
+
+    fn bit_per_voxel(&mut self, number: u16, places: u32, values: impl Iterator<Item = Option<NonZeroU8>>) -> Result<(), BufferFull> {
+        let count_at = self.used + 4;
+        self.shorter_area(number, ENCODING_BIT_PER_VOXEL, 0)?;
+        self.write(&places.to_le_bytes())?;
+        let bits = self.used;
+        let bytes_of_bits = (places.div_ceil(8) as usize).checked_next_multiple_of(PADDING).ok_or(BufferFull)?;
+        let end = bits.checked_add(bytes_of_bits).ok_or(BufferFull)?;
+        self.buffer.get_mut(bits..end).ok_or(BufferFull)?.fill(0);
+        self.used = end;
+        let mut count = 0u32;
+        for (place, value) in (0..places).zip(values) {
+            if let Some(value) = value {
+                self.write(&[value.get()])?;
+                self.buffer[bits + place as usize / 8] |= 1 << (place % 8);
+                count += 1;
+            }
+        }
+        self.buffer[count_at..count_at + 4].copy_from_slice(&count.to_le_bytes());
+        self.pad()
+    }
+
+    fn shorter_area(&mut self, number: u16, encoding: u8, count: u32) -> Result<(), BufferFull> {
+        let [low, high] = number.to_le_bytes();
+        let [a, b, c, d] = count.to_le_bytes();
+        self.write(&[low, high, encoding, 0, a, b, c, d])?;
+        self.number_areas = self.number_areas.checked_add(1).ok_or(BufferFull)?;
+        Ok(())
+    }
+
+    /// Areas start and end on a multiple of [`PADDING`], so the bytes written since the start of one tell what is missing
+    fn pad(&mut self) -> Result<(), BufferFull> {
+        let zeros = [0; PADDING];
+        self.write(&zeros[..self.used.next_multiple_of(PADDING) - self.used])
+    }
+
+    /// Does nothing before the first area is started, and after an area of [`Self::byte_area`]
     pub fn write_voxel(&mut self, place: u32, strength: f32) -> Result<(), BufferFull> {
         if self.number_voxels_at.is_some() {
             let [a, b, c, d] = place.to_le_bytes();
@@ -448,21 +552,44 @@ pub struct FrameArea<'a> {
     pub number: u16,
     /// How many bursts before the frame's own these fired
     pub age: u8,
-    voxels: &'a [u8],
+    /// Of an area of a shorter encoding
+    places: Option<u32>,
+    /// Encoding 0
+    listed: &'a [u8],
+    /// Encoding 2, a byte per voxel
+    every: &'a [u8],
+    /// Encoding 3
+    bits: &'a [u8],
+    values: &'a [u8],
 }
 
 impl<'a> FrameArea<'a> {
     pub fn number_voxels(&self) -> usize {
-        self.voxels.len() / VOXEL_BYTES
+        self.voxels().count()
+    }
+
+    /// How many voxels the area has, as the frame says it. Only an area of a shorter encoding says it
+    pub const fn places(&self) -> Option<u32> {
+        self.places
     }
 
     /// The places and strengths
     pub fn voxels(&self) -> impl Iterator<Item = (u32, f32)> + Clone + 'a {
-        self.voxels
+        let listed = self
+            .listed
             .as_chunks::<VOXEL_BYTES>()
             .0
             .iter()
-            .map(|&[a, b, c, d, e, f, g, h]| (u32::from_le_bytes([a, b, c, d]), f32::from_le_bytes([e, f, g, h])))
+            .map(|&[a, b, c, d, e, f, g, h]| (u32::from_le_bytes([a, b, c, d]), f32::from_le_bytes([e, f, g, h])));
+        let every = (0u32..).zip(self.every).map(|(place, &value)| (place, value));
+        let set = (0u32..)
+            .step_by(8)
+            .zip(self.bits)
+            .flat_map(|(first, &byte)| (0..8).filter(move |bit| byte & (1 << bit) != 0).map(move |bit| first + bit))
+            .zip(self.values.iter().copied());
+        // Only one of the three has anything. A byte of 0 is no voxel
+        let bytes = every.chain(set).filter(|(_, value)| *value != 0).map(|(place, value)| (place, f32::from(value)));
+        listed.chain(bytes)
     }
 
     /// As the decoders take them. Those outside of an area of this size are left out
@@ -506,6 +633,10 @@ pub fn read_brain_frame(bytes: &[u8]) -> Result<(BrainHeader, FrameAreas<'_>), F
     check_start(bytes, KIND_BRAIN)?;
     let header = bytes.first_chunk::<BRAIN_HEADER_BYTES>().ok_or(FrameError::TooShort)?;
     let areas = check_areas(&bytes[BRAIN_HEADER_BYTES..], u16::from_le_bytes([header[24], header[25]]))?;
+    // The brain sends no shorter encoding, and none with repeats
+    if areas.clone().up_to_age(u8::MAX).any(|area| area.places.is_some()) {
+        return Err(FrameError::UnknownEncoding);
+    }
     let header = BrainHeader {
         state: BrainState::from_byte(header[2]),
         session: u32_at(header, 4),
@@ -557,19 +688,54 @@ fn check_areas(bytes: &[u8], number_areas: u16) -> Result<FrameAreas<'_>, FrameE
 
 fn split_area(bytes: &[u8]) -> Result<(FrameArea<'_>, &[u8]), FrameError> {
     let (header, rest) = bytes.split_first_chunk::<AREA_HEADER_BYTES>().ok_or(FrameError::TooShort)?;
-    if header[2] != ENCODING_PLACE_AND_STRENGTH {
-        return Err(FrameError::UnknownEncoding);
-    }
-    let number_bytes = (u32_at(header, 4) as usize).checked_mul(VOXEL_BYTES).ok_or(FrameError::TooShort)?;
-    let (voxels, rest) = rest.split_at_checked(number_bytes).ok_or(FrameError::TooShort)?;
-    Ok((
-        FrameArea {
-            number: u16::from_le_bytes([header[0], header[1]]),
-            age: header[3],
-            voxels,
-        },
-        rest,
-    ))
+    let count = u32_at(header, 4) as usize;
+    let mut area = FrameArea {
+        number: u16::from_le_bytes([header[0], header[1]]),
+        age: header[3],
+        places: None,
+        listed: &[],
+        every: &[],
+        bits: &[],
+        values: &[],
+    };
+    let rest = match header[2] {
+        ENCODING_PLACE_AND_STRENGTH => {
+            let number_bytes = count.checked_mul(VOXEL_BYTES).ok_or(FrameError::TooShort)?;
+            let (listed, rest) = rest.split_at_checked(number_bytes).ok_or(FrameError::TooShort)?;
+            area.listed = listed;
+            rest
+        }
+        ENCODING_BYTE_PER_VOXEL => {
+            area.places = Some(u32_at(header, 4));
+            let (every, rest) = split_padded(rest, count)?;
+            area.every = every;
+            rest
+        }
+        ENCODING_BIT_PER_VOXEL => {
+            let (places, rest) = rest.split_first_chunk::<4>().ok_or(FrameError::TooShort)?;
+            let places = u32::from_le_bytes(*places);
+            area.places = Some(places);
+            let (bits, rest) = split_padded(rest, places.div_ceil(8) as usize)?;
+            if places % 8 != 0 && bits.last().is_some_and(|last| last >> (places % 8) != 0) {
+                return Err(FrameError::VoxelOutside);
+            }
+            if bits.iter().map(|byte| byte.count_ones() as usize).sum::<usize>() != count {
+                return Err(FrameError::TooShort);
+            }
+            let (values, rest) = split_padded(rest, count)?;
+            (area.bits, area.values) = (bits, values);
+            rest
+        }
+        _ => return Err(FrameError::UnknownEncoding),
+    };
+    Ok((area, rest))
+}
+
+/// `number` bytes, and what follows their padding
+fn split_padded(bytes: &[u8], number: usize) -> Result<(&[u8], &[u8]), FrameError> {
+    let padded = number.checked_next_multiple_of(PADDING).ok_or(FrameError::TooShort)?;
+    let (of_area, rest) = bytes.split_at_checked(padded).ok_or(FrameError::TooShort)?;
+    Ok((&of_area[..number], rest))
 }
 
 //endregion
