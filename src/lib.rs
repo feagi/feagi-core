@@ -59,7 +59,7 @@ pub mod interop {
 /// What a sensor or motor unit is, to ask for one
 #[cfg(feature = "std")]
 pub mod io_units {
-    pub use feagi_io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+    pub use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, SlidersState, Unit};
 }
 
 /// Converts genomes of the old FEAGI
