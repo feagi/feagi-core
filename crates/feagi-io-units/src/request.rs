@@ -1,8 +1,9 @@
 //! Asking for all areas of one unit, and checking the request.
 
+use crate::coders::gaze::is_deep_columns;
 use crate::coders::unit::columns_needed;
 use crate::coding::{Frames, Placement};
-use crate::definition::{AllowedFrames, AreaNameRule, OwnPlace};
+use crate::definition::{AllowedFrames, AreaNameRule, CoderRule, OwnPlace};
 use crate::given_name::GivenName;
 use crate::placement::area_positions;
 use crate::unit_area::{Unit, UnitArea, UnitAreaRole};
@@ -239,6 +240,8 @@ impl CorticalUnitSpawnRequest {
                 (None, Some(variant)) => [variant.width, area.size_default[1], area.size_default[2]],
                 (None, None) => area.size_default,
             };
+            // The table bounds a gaze centre that is a plane, so one deeper than that has to be two columns
+            let is_deep_centre = matches!(definition.coder, CoderRule::Gaze) && index == 0 && is_deep_columns(chosen);
             for (axis, (value, (smallest, largest))) in [Axis::X, Axis::Y, Axis::Z]
                 .into_iter()
                 .zip(chosen.iter().zip(area.size_smallest.into_iter().zip(area.size_largest)))
@@ -251,7 +254,7 @@ impl CorticalUnitSpawnRequest {
                         smallest,
                     });
                 }
-                if *value > largest {
+                if *value > largest && !(is_deep_centre && axis == Axis::Z) {
                     return Err(RequestError::SizeAboveLimit {
                         area: number,
                         axis,

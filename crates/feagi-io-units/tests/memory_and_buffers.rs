@@ -253,7 +253,7 @@ fn a_gaze_centre_of_one_column_is_refused_as_too_narrow() {
     );
     // and a centre deeper than the table allows is refused for its depth, not for its width
     assert!(matches!(
-        gaze_request([2, 1, 2], 1).check(),
+        gaze_request([1, 1, 2], 1).check(),
         Err(RequestError::SizeAboveLimit { area: 0, largest: 1, .. })
     ));
 }

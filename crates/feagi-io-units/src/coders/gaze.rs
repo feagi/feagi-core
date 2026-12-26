@@ -3,7 +3,7 @@
 use core::num::{NonZeroU16, NonZeroU32};
 
 use super::percentage::Column;
-use super::{check_depth, require_len, CoderError, Voxel};
+use super::{check_depth, require_len, CoderError, Voxel, MAX_DEPTH};
 use crate::coding::Placement;
 
 /// Where a value starts before any voxel came.
@@ -162,6 +162,11 @@ impl GazeLayout {
 /// Whether a centre of this size is a plane and not two columns.
 pub(crate) const fn is_plane(width: u32, height: u32, depth: u32) -> bool {
     depth == 1 && (width > CENTRE_COLUMNS || height > 1)
+}
+
+/// Whether a centre of one channel is two columns with percentages along depth
+pub(crate) const fn is_deep_columns(size: [u32; 3]) -> bool {
+    matches!(size, [CENTRE_COLUMNS, 1, 2..=MAX_DEPTH])
 }
 
 /// The columns of the centre sit side by side: channel 0 owns columns 0 and 1, and so on
