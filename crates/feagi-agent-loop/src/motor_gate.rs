@@ -43,7 +43,8 @@ pub enum SpeedLimit {
     /// stops the hardware itself when reads give None. Steps go at most 0.10 of the range beyond the last reported
     /// position, so a program that never reports positions gets steps only up to 0.10 from the start position: it has
     /// to report where its own movement is. The last position told counts, by a report or as a start position. A report
-    /// leaves a command made of steps no further from a joint that is pushed away than 0.10, or than it was before
+    /// keeps the target of steps as near the joint as it was when the steps began, less the steps back since, and
+    /// within 0.10 once the joint has come that near, so that sensor noise doesn't add up
     ByController,
 }
 
@@ -58,6 +59,8 @@ pub struct Slot {
     speed_limit: SpeedLimit,
     /// Only with [`SpeedLimit::ByController`]: the last position told, by a report or as a start position
     known: Option<f32>,
+    /// How far the target of steps may lie from the joint. None unless the current command came from steps
+    reach: Option<f32>,
     /// Where the commands have put a servo. None while it is held
     position: Option<f32>,
     /// The last value given, or the position that was set
@@ -81,6 +84,7 @@ impl Slot {
         Self {
             speed_limit: SpeedLimit::Cautious,
             known: None,
+            reach: None,
             position: None,
             given: None,
             given_at: None,
@@ -104,6 +108,7 @@ impl Slot {
 
     fn hold(&mut self, position: f32, now: Duration) {
         (self.position, self.target, self.rest) = (None, None, Some(position));
+        self.reach = None;
         self.held_since = Some(now);
     }
 
@@ -113,6 +118,7 @@ impl Slot {
                 // Not kept while held: it would be old by the time a position is known
                 if self.position.is_some() {
                     (self.position, self.target) = (self.given, Some(value));
+                    self.reach = None;
                     self.commanded = true;
                 }
             }
@@ -120,9 +126,18 @@ impl Slot {
             Command::Step(step) if step.is_finite() && step != 0.0 => {
                 if let Some(position) = self.position {
                     let Some(next) = self.stepped(position, step) else { return };
+                    let next = next.clamp(0.0, 1.0);
+                    if let (SpeedLimit::ByController, Some(known)) = (self.speed_limit, self.known) {
+                        self.reach = Some(match self.reach {
+                            None => (next - known).abs().max(STEPS_BEYOND),
+                            // Only a step back towards the joint shortens it
+                            Some(reach) if (position - known) * step < 0.0 => (reach - (next - position).abs()).max(STEPS_BEYOND),
+                            Some(reach) => reach,
+                        });
+                    }
                     // The newest command counts
                     self.target = None;
-                    self.position = Some(next.clamp(0.0, 1.0));
+                    self.position = Some(next);
                     self.commanded = true;
                 }
             }
@@ -202,17 +217,22 @@ impl Slot {
         next
     }
 
-    /// Keeps a command made of steps near a joint reported at `known`, which was at `before`
-    fn follow(&mut self, before: Option<f32>, known: f32) {
-        let Some(position) = self.position else { return };
-        let reach = before.map_or(STEPS_BEYOND, |before| (position - before).abs().max(STEPS_BEYOND));
+    /// Keeps the target of steps within its reach of a joint reported at `known`
+    fn follow(&mut self, known: f32) {
+        let (Some(position), Some(reach)) = (self.position, self.reach) else {
+            return;
+        };
         let near = position.clamp(known - reach, known + reach);
         (self.position, self.given) = (Some(near), Some(near));
+        if (near - known).abs() <= STEPS_BEYOND {
+            self.reach = Some(STEPS_BEYOND);
+        }
     }
 
     fn set_position(&mut self, position: f32) {
         (self.position, self.given) = (Some(position), Some(position));
         (self.target, self.progress, self.changed_at, self.held_since, self.rest) = (None, None, None, None, None);
+        self.reach = None;
     }
 }
 
@@ -314,10 +334,8 @@ where
         }
         let slot = self.servo(slot)?;
         if slot.speed_limit == SpeedLimit::ByController {
-            let before = slot.known.replace(position);
-            if slot.commanded && slot.target.is_none() {
-                slot.follow(before, position);
-            }
+            slot.known = Some(position);
+            slot.follow(position);
         }
         if slot.position.is_none() {
             if slot.held_since.is_none_or(|at| now.saturating_sub(at) >= HELD_FOR) {
@@ -363,7 +381,7 @@ where
                 SpeedLimit::ByController => slot.position,
                 SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) => slot.position.and(slot.given),
             };
-            (slot.target, slot.commanded) = (None, false);
+            (slot.target, slot.commanded, slot.reach) = (None, false, None);
         }
     }
 
@@ -1178,6 +1196,73 @@ mod tests {
         for (at, joint) in [(20, 0.55), (30, 0.7), (40, 0.95)] {
             gate.report_position(0, joint, ms(at)).unwrap();
             assert!(close(value(&mut gate, 0, at + 1), 0.97), "{joint}");
+        }
+    }
+
+    /// The joint's sensor shows 0.005 less every other time
+    fn noisy(turn: u64) -> f32 {
+        if turn % 2 == 0 {
+            0.495
+        } else {
+            0.5
+        }
+    }
+
+    /// Sent to the top, then stepped back to 0.97 with the joint still at 0.5
+    fn stepped_after_a_whole_target() -> Gate {
+        let mut gate = sent_by_controller();
+        value(&mut gate, 0, 0);
+        gate.add(0, Command::Step(-0.03));
+        gate
+    }
+
+    #[test]
+    fn noise_does_not_shorten_a_move() {
+        let mut gate = stepped_after_a_whole_target();
+        for turn in 0..100 {
+            gate.report_position(0, noisy(turn), ms(turn * 10)).unwrap();
+        }
+        let given = value(&mut gate, 0, 1000).unwrap();
+        assert!(given >= 0.965 - 1e-5, "{given}");
+    }
+
+    #[test]
+    fn a_noisy_joint_arrives_and_is_then_followed_closely() {
+        let mut gate = stepped_after_a_whole_target();
+        let (mut joint, mut given, mut state) = (0.5_f32, 0.97_f32, 7_u64);
+        for at in (10..=4_000).step_by(10) {
+            given = value(&mut gate, 0, at).unwrap();
+            joint += (given - joint).clamp(-0.0025, 0.0025);
+            let noise = (random(&mut state, 1001) as f32 - 500.0) / 100_000.0;
+            gate.report_position(0, (joint + noise).clamp(0.0, 1.0), ms(at)).unwrap();
+        }
+        assert!(given >= 0.965 - 1e-5, "{given}");
+        gate.add(0, Command::Step(-0.002));
+        gate.add(0, Command::Step(-0.002));
+        gate.report_position(0, 0.5, ms(4_010)).unwrap();
+        let pushed = value(&mut gate, 0, 4_020).unwrap();
+        assert!(pushed <= 0.60 + 1e-5, "{pushed}");
+    }
+
+    #[test]
+    fn noise_takes_at_most_itself_from_steps() {
+        let mut gate = stepped_from_the_middle(0.5);
+        for turn in 0..100 {
+            gate.report_position(0, noisy(turn), ms(20 + turn * 10)).unwrap();
+        }
+        let given = value(&mut gate, 0, 2_000).unwrap();
+        assert!((0.595 - 1e-5..=0.6 + 1e-5).contains(&given), "{given}");
+    }
+
+    #[test]
+    fn steps_back_and_noise_take_the_steps_and_at_most_the_noise() {
+        let mut gate = stepped_after_a_whole_target();
+        for turn in 0..100 {
+            gate.add(0, Command::Step(-0.001));
+            gate.report_position(0, noisy(turn), ms(10 + turn * 10)).unwrap();
+            let given = value(&mut gate, 0, 10 + turn * 10).unwrap();
+            let stepped = 0.97 - 0.001 * (turn + 1) as f32;
+            assert!((stepped - 0.005 - 1e-4..=stepped + 1e-4).contains(&given), "turn {turn}: {given}");
         }
     }
 }
