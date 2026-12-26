@@ -46,6 +46,12 @@ pub fn motor_key(brain: FeagiNodeID, agent: FeagiNodeID) -> Key {
     key(format_args!("{FEAGI_KEY_ROOT}/{}/{AGENTS}/{}/{MOTORS}", brain.as_str(), agent.as_str()))
 }
 
+/// Matches all brain frames of all brains and agents. Only a brain writes them
+pub const ALL_BRAIN_FRAME_KEYS: &str = "feagi/*/agents/*/motors/**";
+
+/// Matches the frames with motor commands alone
+pub const ALL_MOTOR_KEYS: &str = "feagi/*/agents/*/motors";
+
 /// The two keys a brain writes to one agent. A program takes brain frames from these exact keys only: what was put on a
 /// wildcard key arrives with that key, and may be anybody's
 pub fn brain_frame_keys(brain: FeagiNodeID, agent: FeagiNodeID) -> [Key; 2] {

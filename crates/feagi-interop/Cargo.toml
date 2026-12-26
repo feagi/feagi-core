@@ -39,6 +39,10 @@ transport_ws = [
     "zenoh?/transport_ws"
 ]
 
+transport_udp = [
+    "zenoh?/transport_udp"
+]
+
 # Large payloads stay off the network between programs of one computer
 shared_memory = [
     "zenoh?/shared-memory"

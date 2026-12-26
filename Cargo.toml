@@ -99,6 +99,11 @@ zenoh_ws = [
     "feagi-interop/transport_ws"
 ]
 
+# For small boards. Off by default
+zenoh_udp = [
+    "feagi-interop/transport_udp"
+]
+
 # Shared memory between programs of one computer, on by itself where this is built in
 zenoh_shm = [
     "feagi-interop?/shared_memory"

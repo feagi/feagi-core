@@ -20,7 +20,10 @@ impl ZenohConfigurationBackend for ZenohStdConfigurationBackend {
     type BackendError = ZenohConfigBuildError;
 
     fn build_zenoh_config(config: ZenohConfiguration) -> Result<zenoh::Config, ZenohConfigBuildError> {
-        let listen = config.ws_server_bind().map(|socket| vec![ws_endpoint(socket)]).unwrap_or_default();
+        #[cfg_attr(not(feature = "transport_udp"), allow(unused_mut))]
+        let mut listen: Vec<_> = config.ws_server_bind().map(ws_endpoint).into_iter().collect();
+        #[cfg(feature = "transport_udp")]
+        listen.extend(config.udp_server_bind().map(|socket| ZenohEndpointEntry::Locator(format!("udp/{socket}"))));
         let connect = config.ws_client_target().map(|socket| vec![ws_endpoint(socket)]).unwrap_or_default();
 
         #[cfg_attr(not(feature = "shared_memory"), allow(unused_mut))]
@@ -48,8 +51,28 @@ impl ZenohConfigurationBackend for ZenohStdConfigurationBackend {
         zenoh_config
             .insert_json5("transport/link/rx/max_message_size", &MAX_RECEIVED_MESSAGE_BYTES.to_string())
             .map_err(|error| ZenohConfigBuildError::Json5(error.to_string()))?;
+        if let Some((keys, off_udp)) = config.own_keys() {
+            zenoh_config
+                .insert_json5("access_control", &only_this_node_writes(keys, off_udp))
+                .map_err(|error| ZenohConfigBuildError::Json5(error.to_string()))?;
+        }
         Ok(zenoh_config)
     }
+}
+
+/// Every link but UDP. The groups must not overlap, as what one of them allows wins over what another denies
+const OTHER_LINKS: &str = r#""tcp","tls","quic","serial","unixpipe","unixsock-stream","vsock","ws""#;
+
+/// Zenoh's access rules for [`ZenohConfiguration::set_own_keys`]
+fn only_this_node_writes(keys: &str, off_udp: &str) -> String {
+    let rule = |id: &str, flow: &str, keys: &str| {
+        format!(r#"{{id:"{id}",messages:["put","delete"],flows:["{flow}"],permission:"deny",key_exprs:["{keys}"]}}"#)
+    };
+    format!(
+        r#"{{enabled:true,default_permission:"allow",rules:[{},{}],subjects:[{{id:"udp",link_protocols:["udp"]}},{{id:"other",link_protocols:[{OTHER_LINKS}]}}],policies:[{{rules:["in"],subjects:["udp","other"]}},{{rules:["out"],subjects:["udp"]}}]}}"#,
+        rule("in", "ingress", keys),
+        rule("out", "egress", off_udp),
+    )
 }
 
 /// Larger messages are dropped while they are received
@@ -59,7 +82,7 @@ fn ws_endpoint(socket: core::net::SocketAddr) -> ZenohEndpointEntry {
     ZenohEndpointEntry::Locator(format!("ws/{socket}"))
 }
 
-#[cfg(all(test, feature = "shared_memory"))]
+#[cfg(all(test, any(feature = "shared_memory", feature = "transport_udp")))]
 #[path = "../../../../../../tests/common/ports.rs"]
 mod ports;
 
@@ -196,5 +219,42 @@ mod tests {
         }
         let each = started.elapsed() / u32::try_from(pictures).expect("few pictures");
         println!("MEASURE shm={shared_memory} bytes={bytes} pictures={pictures} each={each:?} in_shared_memory={in_shared_memory} sum={total}");
+    }
+}
+
+#[cfg(all(test, feature = "transport_udp"))]
+mod udp_tests {
+    use super::ports::free_address;
+    use super::*;
+    use crate::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use std::time::Duration;
+    use zenoh::Wait;
+
+    /// The keys of what arrives of what `from` puts
+    fn arrives(from: &zenoh::Session, at: &zenoh::Session) -> Vec<String> {
+        let subscriber = at.declare_subscriber("test/**").wait().expect("a subscriber");
+        std::thread::sleep(Duration::from_millis(500));
+        from.put("test/own", "a").wait().expect("sent");
+        from.put("test/own/state", "a").wait().expect("sent");
+        from.put("test/other", "b").wait().expect("sent");
+        let mut keys = Vec::new();
+        while let Ok(Some(sample)) = subscriber.recv_timeout(Duration::from_millis(500)) {
+            keys.push(sample.key_expr().to_string());
+        }
+        keys
+    }
+
+    #[test]
+    fn own_keys_stay_off_udp_and_are_taken_from_nobody() {
+        let socket = free_address();
+        let mut server = ZenohConfigurationBuilder::new();
+        server.set_udp_server_bind(socket);
+        let mut server = server.build().expect("UDP alone is enough");
+        server.set_own_keys("test/own/**", "test/own");
+        let server = zenoh::open(ZenohStdConfigurationBackend::build_zenoh_config(server).expect("valid")).wait().expect("opens");
+        let board = format!(r#"{{mode:"client",connect:{{endpoints:["udp/{socket}"]}},scouting:{{multicast:{{enabled:false}}}}}}"#);
+        let board = zenoh::open(zenoh::Config::from_json5(&board).expect("valid")).wait().expect("connects");
+        assert_eq!(arrives(&server, &board), ["test/own/state", "test/other"]);
+        assert_eq!(arrives(&board, &server), ["test/other"]);
     }
 }

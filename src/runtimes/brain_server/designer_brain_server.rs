@@ -51,6 +51,7 @@ use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilde
 use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
+use feagi_agent_loop::keys::{ALL_BRAIN_FRAME_KEYS, ALL_MOTOR_KEYS};
 use feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
 use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder};
@@ -286,7 +287,10 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
         roles.set_role(FeagiRole::FeagiBrainEmbodimentEndpoint, true);
         let mut flags = FeagiNodeFlags::new();
         flags.set_roles(roles);
-        let zenoh_builder = ZenohWorkerBuilder::new(self.zenoh_configuration, flags);
+        let mut zenoh_configuration = self.zenoh_configuration;
+        // Nothing but this brain tells a body to move, and no motor command goes over a link without protection
+        zenoh_configuration.set_own_keys(ALL_BRAIN_FRAME_KEYS, ALL_MOTOR_KEYS);
+        let zenoh_builder = ZenohWorkerBuilder::new(zenoh_configuration, flags);
         let node_id = zenoh_builder.feagi_node_id();
         let visualization_stream = ZenohPublishedStream::new(
             neuron_visualization_key(node_id).as_str().to_string(),

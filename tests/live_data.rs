@@ -797,6 +797,26 @@ fn frames_without_motor_values_have_a_key_of_their_own() {
             }
         }
     }
+    // Only the brain says what a body has to do, so it passes on no motor frame of anybody else
+    let (mut foreign, ()) = ZenohWorkerBuilder::new(network(address), FeagiNodeFlags::new())
+        .build_worker(&FeagiStdThreadSpawner, None)
+        .unwrap();
+    block_on_thread(async {
+        let sender = foreign.get_sender().await.unwrap();
+        sender.send(&"feagi/x/agents/y/motors", vec![0]).unwrap();
+        sender.send(&"feagi/x/agents/y/motors/state", vec![0]).unwrap();
+        foreign.stop().await.unwrap();
+    });
+    foreign.join().unwrap();
+    for _ in 0..50 {
+        next_burst(&mut agent);
+        while let Ok(item) = motors.try_recv_ref() {
+            assert!(item.0.as_ref().is_none_or(|sample| sample.key != "feagi/x/agents/y/motors"));
+        }
+        while let Ok(item) = states.try_recv_ref() {
+            assert!(item.0.as_ref().is_none_or(|sample| sample.key != "feagi/x/agents/y/motors/state"));
+        }
+    }
     agent.disconnect();
     let mut sensing = FeagiAgent::new(network(address), id("senses"), &[proximity()], SafeStop::LeftToController).unwrap();
     next_burst(&mut sensing);

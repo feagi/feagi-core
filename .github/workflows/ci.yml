@@ -81,6 +81,9 @@ jobs:
         run: cargo test -p feagi-trainer --features remote-runtime --locked
 
       # They need their feature and a clock, so the tests of the workspace don't run them
+      - name: Run the tests of the UDP link
+        run: cargo test -p feagi-interop --features std,transport_ws,transport_udp --lib --locked
+
       - name: Run the tests of the Embassy channels
         run: cargo test -p feagi-basis --features std,embassy --test embassy_channels --locked
 
@@ -157,6 +160,7 @@ jobs:
           -p burst-basis --no-default-features --features alloc
           -p burst-esp32 --no-default-features --features alloc
           -p feagi-core --no-default-features --features std
+          -p feagi-core --features zenoh_udp
           -p feagi-core --no-default-features --features burst-esp32
           -p feagi-core --no-default-features --features feagi-io-units
           -p feagi-core --no-default-features --features burst-esp32,feagi-io-units

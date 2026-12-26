@@ -23,6 +23,12 @@ impl ZenohConfigurationBuilder {
         self.building_config.ws_client_target = Some(socket)
     }
 
+    /// Where small boards connect. Nothing protects this link, so bind to this computer only unless the user opens it
+    #[cfg(feature = "transport_udp")]
+    pub fn set_udp_server_bind(&mut self, socket: SocketAddr) {
+        self.building_config.udp_server_bind = Some(socket)
+    }
+
     /// On by default. Large payloads then go through shared memory to a node of the same computer that allows it
     /// too, and over the network to every other one
     #[cfg(feature = "shared_memory")]
@@ -33,7 +39,10 @@ impl ZenohConfigurationBuilder {
     /// Errors with `NothingEnabled` if no way of connecting to other nodes was enabled
     pub fn build(self) -> Result<ZenohConfiguration, ZenohConfigurationError> {
         let config = &self.building_config;
-        if config.ws_server_bind.is_none() && config.ws_client_target.is_none() {
+        let nothing_enabled = config.ws_server_bind.is_none() && config.ws_client_target.is_none();
+        #[cfg(feature = "transport_udp")]
+        let nothing_enabled = nothing_enabled && config.udp_server_bind.is_none();
+        if nothing_enabled {
             return Err(ZenohConfigurationError::NothingEnabled);
         }
         Ok(self.building_config)
@@ -58,6 +67,9 @@ pub struct ZenohConfiguration {
     ws_client_target: Option<SocketAddr>,
     #[cfg(feature = "shared_memory")]
     enable_memory_sharing: bool,
+    #[cfg(feature = "transport_udp")]
+    udp_server_bind: Option<SocketAddr>,
+    own_keys: Option<(&'static str, &'static str)>,
 }
 
 impl Default for ZenohConfiguration {
@@ -67,6 +79,9 @@ impl Default for ZenohConfiguration {
             ws_client_target: None,
             #[cfg(feature = "shared_memory")]
             enable_memory_sharing: true,
+            #[cfg(feature = "transport_udp")]
+            udp_server_bind: None,
+            own_keys: None,
         }
     }
 }
@@ -80,6 +95,23 @@ impl ZenohConfiguration {
     /// The socket of the websocket server to connect to, if enabled
     pub fn ws_client_target(&self) -> Option<SocketAddr> {
         self.ws_client_target
+    }
+
+    /// The socket a UDP server listens on, if enabled
+    #[cfg(feature = "transport_udp")]
+    pub fn udp_server_bind(&self) -> Option<SocketAddr> {
+        self.udp_server_bind
+    }
+
+    /// `keys` are written by this node only, so what other nodes send on them is dropped. What this node writes on
+    /// `off_udp` never leaves over UDP
+    pub fn set_own_keys(&mut self, keys: &'static str, off_udp: &'static str) {
+        self.own_keys = Some((keys, off_udp));
+    }
+
+    /// See [`Self::set_own_keys`]
+    pub fn own_keys(&self) -> Option<(&'static str, &'static str)> {
+        self.own_keys
     }
 
     /// Whether large payloads may go through shared memory
