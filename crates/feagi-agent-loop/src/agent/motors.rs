@@ -223,8 +223,9 @@ impl FeagiAgent {
         }
     }
 
-    /// The image sliders of a unit, with which of them the brain commanded since the last take: apply only those.
-    /// None while the brain is lost, and for another kind of unit
+    /// The image sliders of a unit, with which of them got a command since the last take: apply only those. Only received
+    /// commands count: bursts that were missed or left out by a motor rate aren't replayed. None while the brain is lost,
+    /// and for another kind of unit
     pub fn take_sliders(&mut self, unit: usize) -> Option<SlidersState> {
         if !self.state.link.is_connected() {
             return None;
@@ -236,7 +237,7 @@ impl FeagiAgent {
     }
 
     /// Where the sliders stand now and after every new registration, so that the brain's steps go on from there.
-    /// False, and nothing changes, for another kind of unit
+    /// Commands not yet taken are discarded. False, and nothing changes, for another kind of unit
     pub fn set_sliders_start(&mut self, unit: usize, mut at: SlidersState) -> bool {
         let Some(UnitState::Sliders { start, state, .. }) = self.state.units.get_mut(unit) else {
             return false;

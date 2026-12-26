@@ -2,8 +2,7 @@
 
 use super::genome::connected_genome;
 use super::*;
-use feagi_genome::basis::cortical_unit::MotorUnit;
-use feagi_io_units::{Frames, SlidersState};
+use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, SlidersState, Unit};
 
 const SENSOR: usize = 0;
 const SLIDERS: usize = 1;
@@ -17,6 +16,7 @@ fn units(frames: Frames, width: u32) -> [CorticalUnitSpawnRequest; 2] {
         sized(Unit::Sensor(SensorUnit::MiscInput)).expect("a sensor area"),
         CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::ImageEnhancements))
             .with_frames(frames)
+            .with_placement(Placement::Linear)
             .with_channel_size(0, [width, 1, CELLS])
             .expect("a sliders area"),
     ]
