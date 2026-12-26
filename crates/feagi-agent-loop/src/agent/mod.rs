@@ -6,13 +6,13 @@ mod sensors;
 mod state;
 pub use sensors::ValueShape;
 
+pub use crate::agent_loop::{BurstReport, LostReason};
 use crate::connection::{ConnectionError, Node, Registered};
-use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
+use crate::frames::SENSOR_HEADER_BYTES;
 use crate::motor_gate::MotorGate;
 use crate::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::safe_stop::SafeStop;
 use core::future::{poll_fn, Future};
-use core::ops::ControlFlow;
 use core::pin::pin;
 use core::task::Poll;
 use core::time::Duration;
@@ -23,7 +23,7 @@ use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use feagi_io_units::{AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, ServoLayout, ServoState, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
-use state::AgentLoop;
+use state::AgentState;
 use std::time::Instant;
 
 /// How long [`FeagiAgent::next_event`] sleeps between looking for a brain frame
@@ -47,33 +47,6 @@ pub enum AgentEvent {
     /// No motor values come any more. Given once, whatever happens next. Until `Connected` or the next `Burst`,
     /// nobody controls the motors
     Lost(LostReason),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BurstReport {
-    /// Only tells bursts apart. Wraps around
-    pub burst: u32,
-    /// The newest sensor frame that was used in this burst or before, as given by [`FeagiAgent::send`]
-    pub newest_sensor_frame: Option<u32>,
-    /// A sensor frame the brain refused since the last report
-    pub refused: Option<(u32, FrameError)>,
-    /// The Death area fired in this burst. Only for an agent with a motor
-    pub is_dead: bool,
-    /// The time between bursts, as the brain reports it
-    pub burst_period_us: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LostReason {
-    /// The brain is gone, stuck, or can't be reached
-    Silence,
-    /// The brain stops
-    BrainStopping,
-    /// The areas of the brain were replaced. This agent registers again by itself, and is refused if its own are gone
-    AreasChanged,
-    /// Another agent registered under the same name. This one stays away until [`FeagiAgent::connect_again`], as
-    /// both would replace each other for good otherwise
-    Replaced,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -246,7 +219,7 @@ pub struct FeagiAgent {
     zenoh_config: ZenohConfiguration,
     agent_id: Option<FeagiAgentIdentifier>,
     requests: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
-    state: AgentLoop,
+    state: AgentState,
     /// Made at the first attempt, and again after it ended
     node: Option<Node>,
 }
@@ -274,13 +247,13 @@ impl FeagiAgent {
             zenoh_config,
             agent_id: agent_id.into(),
             requests,
-            state: AgentLoop::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
+            state: AgentState::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
             node: None,
         })
     }
 
     pub fn is_connected(&self) -> bool {
-        self.state.is_connected()
+        self.state.link.is_connected()
     }
 
     /// Ends the wait after [`LostReason::Replaced`]. This agent then replaces the other one
@@ -291,7 +264,7 @@ impl FeagiAgent {
     /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
     /// refuses more than its burst rate
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
-        self.state.motor_rate_hz = motor_rate_hz;
+        self.state.link.set_motor_rate(motor_rate_hz);
     }
 
     /// Connects to the network now, if the agent isn't on it, and waits for that. It doesn't look for a brain.
@@ -358,7 +331,7 @@ impl FeagiAgent {
             let wake_at = self.state.wake_at().map_or(end, |at| at.min(end));
             let timer = sleep(wake_at.saturating_duration_since(now));
             // Without a registration, what arrives is of no use
-            let Some(node) = self.node.as_ref().filter(|_| self.state.is_registered()) else {
+            let Some(node) = self.node.as_ref().filter(|_| self.state.link.is_registered()) else {
                 timer.await;
                 continue;
             };
@@ -373,10 +346,10 @@ impl FeagiAgent {
                         Ok(item) => item
                             .0
                             .as_ref()
-                            .and_then(|sample| state.on_frame(&sample.payload, Instant::now()).break_value()),
+                            .and_then(|sample| state.on_frame(&sample.payload, Instant::now())),
                         Err(_) => None,
                     };
-                    return Poll::Ready(event.flatten());
+                    return Poll::Ready(event);
                 }
                 timer.as_mut().poll(context).map(|()| None)
             })
@@ -389,7 +362,7 @@ impl FeagiAgent {
 
     /// What there is to say without waiting and without connecting
     fn try_next_event(&mut self, now: Instant) -> Option<AgentEvent> {
-        if !self.state.is_registered() {
+        if !self.state.link.is_registered() {
             return None;
         }
         let node = self.node.as_ref()?;
@@ -397,8 +370,8 @@ impl FeagiAgent {
             match FeagiChannelReceiver::try_recv_ref(node.brain_frames()) {
                 Ok(item) => {
                     let Some(sample) = &item.0 else { continue };
-                    if let ControlFlow::Break(event) = self.state.on_frame(&sample.payload, now) {
-                        return event;
+                    if let Some(event) = self.state.on_frame(&sample.payload, now) {
+                        return Some(event);
                     }
                 }
                 Err(FeagiChannelReceiveError::ChannelClosed) => break,
@@ -429,7 +402,7 @@ impl FeagiAgent {
         let node = self.node.as_mut().expect("the network was opened");
         // Old frames would take the room of the first new ones
         while FeagiChannelReceiver::try_recv_ref(node.brain_frames()).is_ok() {}
-        node.register(self.agent_id.as_ref(), &self.requests, &StimulatedAreas::new(), self.state.motor_rate_hz)
+        node.register(self.agent_id.as_ref(), &self.requests, &StimulatedAreas::new(), self.state.link.motor_rate())
             .await
     }
 

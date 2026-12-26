@@ -157,7 +157,7 @@ impl FeagiAgent {
         if !self.state.units.iter().any(has_new) {
             return None;
         }
-        let (Some(link), Some(node)) = (&self.state.link, &self.node) else {
+        let (Some((session, sensor_key)), Some(node)) = (self.state.link.session().zip(self.state.sensor_key.as_ref()), &self.node) else {
             self.forget_new_values();
             return None;
         };
@@ -165,7 +165,7 @@ impl FeagiAgent {
         // 0 means "no frame"
         let sequence = self.state.last_sequence.checked_add(1).unwrap_or(1);
         let header = SensorHeader {
-            session: link.session,
+            session,
             sequence,
         };
         let mut writer = FrameWriter::new_sensor(&mut self.state.frame_buffer, header).expect("the buffer fits all areas");
@@ -180,7 +180,7 @@ impl FeagiAgent {
                 }
             }
         }
-        node.send(&link.sensor_key, writer.finish());
+        node.send(sensor_key, writer.finish());
         self.state.last_sequence = sequence;
         self.forget_new_values();
         Some(sequence)

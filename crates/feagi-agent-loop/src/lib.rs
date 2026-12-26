@@ -8,6 +8,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod agent_loop;
 pub mod frames;
 pub mod keys;
 pub mod motor_gate;
