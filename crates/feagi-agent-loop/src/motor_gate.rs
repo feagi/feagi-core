@@ -493,6 +493,21 @@ mod tests {
     }
 
     #[test]
+    fn a_held_servo_gives_nothing_after_its_moves_ended() {
+        let mut gate = gate();
+        gate.add(0, Command::Absolute(1.0));
+        let mut at = 0;
+        while !gate.is_held(0) {
+            value(&mut gate, 0, at);
+            gate.report_position(0, 0.5, ms(at)).unwrap();
+            at += 50;
+        }
+        assert!(close(value(&mut gate, 0, at), 0.5));
+        gate.end_moves();
+        assert_eq!(value(&mut gate, 0, at + 50), None);
+    }
+
+    #[test]
     fn a_held_servo_takes_a_position_only_after_a_quarter_second() {
         let mut gate = gate();
         gate.add(0, Command::Absolute(1.0));
