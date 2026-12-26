@@ -143,7 +143,7 @@ pub struct GenomeDescription {
     pub learned_mappings: Vec<DescribedMapping>,
     pub modulators: Vec<DescribedModulator>,
     /// The same for the same areas, rules, connections and modulators with the same settings, whatever they are called and
-    /// wherever they are drawn
+    /// wherever they are drawn. The refresh rate is not part of it
     pub structure_hash: StructureHash,
 }
 
