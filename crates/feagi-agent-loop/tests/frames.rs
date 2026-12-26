@@ -33,9 +33,12 @@ fn registry() -> AgentRegistry<()> {
     registry
 }
 
+/// The brain's time in these tests
+const NOW: u32 = 10_000;
+
 fn sensor_frame(session: u32, sequence: u32, areas: &[(u16, &[(u32, f32)])]) -> Vec<u8> {
     let mut buffer = [0; 1024];
-    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session, sequence }).unwrap();
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session, sequence, echo_ms: NOW }).unwrap();
     for (number, voxels) in areas {
         writer.start_area(*number).unwrap();
         for (place, strength) in *voxels {
@@ -46,10 +49,10 @@ fn sensor_frame(session: u32, sequence: u32, areas: &[(u16, &[(u32, f32)])]) -> 
 }
 
 fn receive(registry: &mut AgentRegistry<()>, bytes: &[u8]) -> Result<u32, FrameError> {
-    match registry.receive(node(1), bytes, |_, _| {}) {
-        Ok((session, sequence)) => {
+    match registry.receive(node(1), NOW, 0, bytes, |_, _, _| {}) {
+        Ok((session, header)) => {
             assert_eq!(session.get(), SESSION);
-            Ok(sequence)
+            Ok(header.sequence)
         }
         Err(ReceiveError::Refused(error)) => Err(error),
         Err(ReceiveError::NotRegistered) => panic!("the agent is registered"),
@@ -60,7 +63,7 @@ fn receive(registry: &mut AgentRegistry<()>, bytes: &[u8]) -> Result<u32, FrameE
 fn the_bytes_of_a_frame_are_as_documented() {
     #[rustfmt::skip]
     assert_eq!(sensor_frame(SESSION, 0x0807_0605, &[(0x0102, &[(0x0D0C_0B0A, 1.0)])]), [
-        0xA1, 3, 1, 0,  1, 2, 3, 4,  5, 6, 7, 8,
+        0xA1, 4, 1, 0,  1, 2, 3, 4,  5, 6, 7, 8,  0x10, 0x27, 0, 0,
         2, 1, 0, 0,  1, 0, 0, 0,
         0x0A, 0x0B, 0x0C, 0x0D,  0, 0, 0x80, 0x3F,
     ]);
@@ -71,13 +74,16 @@ fn the_bytes_of_a_frame_are_as_documented() {
         burst: 2,
         newest_sensor_frame: Some(3),
         refused: Some((4, FrameError::AreaTwice)),
+        has_motor_values: true,
+        time_ms: 0x0102_0304,
         microseconds_between_bursts: 5,
     };
     let mut buffer = [0xFF; BRAIN_HEADER_BYTES];
     let frame = FrameWriter::new_brain(&mut buffer, header).unwrap().finish();
     #[rustfmt::skip]
     assert_eq!(frame, [
-        0xB1, 3, 1, 8,  1, 0, 0, 0,  2, 0, 0, 0,  3, 0, 0, 0,  4, 0, 0, 0,  5, 0, 0, 0,  0, 0, 0, 0,
+        0xB1, 4, 1, 8,  1, 0, 0, 0,  2, 0, 0, 0,  3, 0, 0, 0,  4, 0, 0, 0,  5, 0, 0, 0,  0, 0, 7, 0,
+        4, 3, 2, 1,
     ]);
     let (read, areas) = read_brain_frame(frame).unwrap();
     assert_eq!(read, header);
@@ -91,7 +97,7 @@ fn a_valid_frame_gives_its_voxels() {
     let mut got = Vec::new();
     let frame = sensor_frame(SESSION, 1, &[(2, &[]), (0, &voxels)]);
     registry
-        .receive(node(1), &frame, |area, frame| got.push((area.size, frame.voxels().collect::<Vec<_>>())))
+        .receive(node(1), NOW, 0, &frame, |area, frame, _| got.push((area.size, frame.voxels().collect::<Vec<_>>())))
         .unwrap();
     assert_eq!(got, [([1, 1, 1], vec![]), ([2, 3, 4], voxels.to_vec())]);
 }
@@ -136,26 +142,26 @@ fn every_wrong_frame_is_refused_for_the_right_reason() {
         (sensor_frame(SESSION, 1, &[(3, one)]), FrameError::UnknownArea),
         (sensor_frame(SESSION, 1, &[(200, one)]), FrameError::UnknownArea),
         (sensor_frame(SESSION, 1, &[(0, one), (0, one)]), FrameError::AreaTwice),
-        (change(14, 1), FrameError::UnknownEncoding),
+        (change(18, 1), FrameError::UnknownEncoding),
         (sensor_frame(SESSION, 1, &[(0, &[(24, 1.0)])]), FrameError::VoxelOutside),
         (sensor_frame(SESSION, 1, &[(0, &[(0, f32::NAN)])]), FrameError::BadStrength),
         (sensor_frame(SESSION, 1, &[(0, &[(0, f32::INFINITY)])]), FrameError::BadStrength),
         (sensor_frame(SESSION, 1, &[(1, one)]), FrameError::WrongDirection),
         // Says it has more voxels or areas than it does
-        (change(16, 2), FrameError::TooShort),
-        (change(19, 0xFF), FrameError::TooShort),
+        (change(20, 2), FrameError::TooShort),
+        (change(23, 0xFF), FrameError::TooShort),
         (change(2, 2), FrameError::TooShort),
         (change(2, 0), FrameError::TooLong),
     ];
     for (number, (frame, expected)) in cases.into_iter().enumerate() {
         let mut registry = registry();
         let mut is_used = false;
-        let result = registry.receive(node(1), &frame, |_, _| is_used = true);
+        let result = registry.receive(node(1), NOW, 0, &frame, |_, _, _| is_used = true);
         assert_eq!(result, Err(ReceiveError::Refused(expected)), "case {number}");
         assert!(!is_used, "case {number}: nothing of a refused frame is used");
         let agent = registry.agents_mut().next().unwrap();
-        assert_eq!(agent.take_refused().map(|(_, error)| error), Some(expected));
-        assert_eq!(agent.take_refused(), None);
+        assert_eq!(agent.take_refused(NOW).map(|(_, error)| error), Some(expected));
+        assert_eq!(agent.take_refused(NOW), None);
         assert_eq!(
             receive(&mut registry, &sensor_frame(SESSION, 1, &[(0, one)])),
             Ok(1),
@@ -169,7 +175,7 @@ fn every_wrong_frame_is_refused_for_the_right_reason() {
 fn one_wrong_area_refuses_the_whole_frame() {
     let mut registry = registry();
     let frame = sensor_frame(SESSION, 1, &[(0, &[(0, 1.0)]), (2, &[(1, 1.0)])]);
-    let result = registry.receive(node(1), &frame, |_, _| panic!("nothing of it may be used"));
+    let result = registry.receive(node(1), NOW, 0, &frame, |_, _, _| panic!("nothing of it may be used"));
     assert_eq!(result, Err(ReceiveError::Refused(FrameError::VoxelOutside)));
 }
 
@@ -223,7 +229,7 @@ fn random_frames_do_no_harm() {
         let _ = read_brain_frame(&bytes);
         let _ = AgentRegistrationRequest::read(&bytes);
         let mut registry = registry();
-        let result = registry.receive(node(1), &bytes, |area, frame| {
+        let result = registry.receive(node(1), NOW, 0, &bytes, |area, frame, _| {
             let voxels = area.size.iter().product::<u32>();
             assert!(frame.voxels().all(|(place, strength)| place < voxels && strength.is_finite()));
         });
@@ -234,21 +240,21 @@ fn random_frames_do_no_harm() {
 
 #[test]
 fn error_codes_survive_the_way() {
-    for code in 1..=12 {
-        assert_eq!(FrameError::from_code(code).unwrap().code(), code);
+    for code in 1..=13 {
+        assert_eq!(FrameError::from_code(code).code(), code);
     }
-    assert_eq!(FrameError::from_code(0), None);
-    assert_eq!(FrameError::from_code(99), Some(FrameError::Unknown));
+    assert_eq!(FrameError::from_code(0), FrameError::Unknown);
+    assert_eq!(FrameError::from_code(99), FrameError::Unknown);
 }
 
 #[test]
 fn a_buffer_that_is_too_short_is_an_error() {
-    let mut buffer = [0; 24];
-    assert!(FrameWriter::new_sensor(&mut buffer[..11], SensorHeader { session: 1, sequence: 1 }).is_err());
-    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session: 1, sequence: 1 }).unwrap();
+    let mut buffer = [0; 28];
+    assert!(FrameWriter::new_sensor(&mut buffer[..15], SensorHeader { session: 1, sequence: 1, echo_ms: NOW }).is_err());
+    let mut writer = FrameWriter::new_sensor(&mut buffer, SensorHeader { session: 1, sequence: 1, echo_ms: NOW }).unwrap();
     writer.start_area(0).unwrap();
     assert_eq!(writer.write_voxel(0, 1.0), Err(BufferFull));
-    assert_eq!(writer.finish().len(), 20, "what fits stays valid");
+    assert_eq!(writer.finish().len(), 24, "what fits stays valid");
 }
 
 //region Registry
@@ -261,14 +267,16 @@ fn the_same_name_replaces_the_older_agent() {
     assert_eq!(replaced.iter().map(|agent| agent.node_id()).collect::<Vec<_>>(), [node(1)]);
     assert_eq!(registry.agents().len(), 1);
     assert_eq!(
-        registry.receive(node(1), &sensor_frame(SESSION, 1, &[]), |_, _| {}),
+        registry.receive(node(1), NOW, 0, &sensor_frame(SESSION, 1, &[]), |_, _, _| {}),
         Err(ReceiveError::NotRegistered)
     );
     assert_eq!(
-        registry.receive(node(2), &sensor_frame(SESSION, 1, &[]), |_, _| {}),
+        registry.receive(node(2), NOW, 0, &sensor_frame(SESSION, 1, &[]), |_, _, _| {}),
         Err(ReceiveError::Refused(FrameError::WrongSession))
     );
-    assert_eq!(registry.receive(node(2), &sensor_frame(99, 1, &[]), |_, _| {}), Ok((new_session, 1)));
+    assert_eq!(registry
+        .receive(node(2), NOW, 0, &sensor_frame(99, 1, &[]), |_, _, _| {})
+        .map(|(session, header)| (session, header.sequence)), Ok((new_session, 1)));
 }
 
 #[test]
@@ -328,6 +336,7 @@ fn the_largest_registration_fits_and_is_read_back() {
         areas: heapless::Vec::from_slice(&[area; MAX_AREAS_OF_AGENT]).unwrap(),
         stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),
         has_death_signal: true,
+        time_ms: u32::MAX,
         created: Default::default(),
     };
     let first = MAX_AREAS_OF_AGENT as u16;
@@ -446,4 +455,34 @@ fn the_agent_is_read_back_from_its_key() {
     }
     assert_eq!(agent_of_sensor_key("feagi/x/agents/not-an-id/sensors"), None);
     assert_eq!(agent_of_sensor_key(""), None);
+}
+
+#[test]
+fn old_data_is_refused_until_a_newer_value_comes() {
+    let mut registry = registry();
+    let frame = |sequence, echo_ms| {
+        let mut buffer = [0; 64];
+        let header = SensorHeader {
+            session: SESSION,
+            sequence,
+            echo_ms,
+        };
+        FrameWriter::new_sensor(&mut buffer, header).unwrap().finish().to_vec()
+    };
+    let take = |registry: &mut AgentRegistry<()>, now| registry.agents_mut().next().unwrap().take_refused(now);
+    // The clock wraps around between the echo and the arrival
+    let echo = u32::MAX - 100;
+    assert!(registry.receive(node(1), echo.wrapping_add(MAX_DATA_AGE_MS), 0, &frame(1, echo), |_, _, _| {}).is_ok());
+    let late = echo.wrapping_add(MAX_DATA_AGE_MS + 1);
+    let refused = registry.receive(node(1), late, 0, &frame(2, echo), |_, _, _| panic!("nothing of it may be used"));
+    assert_eq!(refused, Err(ReceiveError::Refused(FrameError::TooOld)));
+    assert_eq!(take(&mut registry, late), Some((2, FrameError::TooOld)));
+    // A frame sent before the agent read that doesn't end it
+    assert!(registry.receive(node(1), late, 0, &frame(3, late - 1), |_, _, _| {}).is_ok());
+    assert_eq!(take(&mut registry, late + 1), Some((2, FrameError::TooOld)));
+    assert!(registry.receive(node(1), late + 2, 0, &frame(4, late), |_, _, _| {}).is_ok());
+    assert_eq!(take(&mut registry, late + 2), None);
+    // A time ahead of the brain's is too old as well
+    let ahead = registry.receive(node(1), late, 0, &frame(5, late + 1), |_, _, _| {});
+    assert_eq!(ahead, Err(ReceiveError::Refused(FrameError::TooOld)));
 }

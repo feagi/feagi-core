@@ -1,10 +1,15 @@
 //! Input waiting for the burst loop, plain data. Newer sensor values replace; a stimulus is delivered exactly once, so later ones add up here.
 
+use core::num::NonZeroU32;
+use feagi_agent_loop::frames::is_newer;
+use feagi_agent_loop::frames::is_too_old;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInput, BurstInputArea, NeuronSignal};
-use feagi_agent_loop::registry::is_newer;
+
+/// The frame of an agent that values came in: its session and sequence number
+pub(super) type Frame = (NonZeroU32, u32);
 
 type AreaIndex<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
@@ -13,16 +18,56 @@ struct SensorValues<FIQ: FeagiIndexQuantization> {
     is_held_for_a_burst: bool,
     is_new: bool,
     signals: Vec<NeuronSignal<FIQ>>,
+    frame: Frame,
+    /// The brain's time the frame echoed
+    echo_ms: u32,
     /// The input with the last values, until a burst used it
     sent_in: Option<u32>,
 }
 
 struct Stimulus<FIQ: FeagiIndexQuantization> {
     area: AreaIndex<FIQ>,
-    /// In the order of the neurons, each once. Empty if nothing waits
-    signals: Vec<NeuronSignal<FIQ>>,
+    /// Who gave what waits. Kept apart so that what is too old can be left out
+    parts: Vec<StimulusPart<FIQ>>,
     /// The input with the last stimulus, until a burst used it
     sent_in: Option<u32>,
+}
+
+struct StimulusPart<FIQ: FeagiIndexQuantization> {
+    /// The newest frame of an agent and the oldest time one of them echoed. None if given by hand, which has no age
+    from: Option<(Frame, u32)>,
+    /// In the order of the neurons, each once
+    signals: Vec<NeuronSignal<FIQ>>,
+}
+
+/// What [`WaitingInput::write_into`] did with the values of agents
+#[derive(Default)]
+pub(super) struct Written {
+    /// Left out, as they were too old
+    pub(super) too_old: Vec<Frame>,
+    /// The oldest time that what was written echoed
+    pub(super) oldest_echo_ms: Option<u32>,
+}
+
+impl Written {
+    fn note(&mut self, echo_ms: u32) {
+        if self.oldest_echo_ms.is_none_or(|oldest| is_newer(oldest, echo_ms)) {
+            self.oldest_echo_ms = Some(echo_ms);
+        }
+    }
+}
+
+/// Adds signals to those that wait. Each neuron once, so that no more can wait than the area has neurons
+fn add_signals<FIQ: FeagiIndexQuantization>(waiting: &mut Vec<NeuronSignal<FIQ>>, added: impl Iterator<Item = NeuronSignal<FIQ>>) {
+    waiting.extend(added);
+    waiting.sort_unstable_by_key(|signal| signal.neuron.quant_to_usize());
+    waiting.dedup_by(|added, kept| {
+        let is_same = added.neuron == kept.neuron;
+        if is_same {
+            kept.potential = (kept.potential + added.potential).clamp(f32::MIN, f32::MAX);
+        }
+        is_same
+    });
 }
 
 pub(super) struct WaitingInput<FIQ: FeagiIndexQuantization> {
@@ -47,13 +92,22 @@ impl<FIQ: FeagiIndexQuantization> Default for WaitingInput<FIQ> {
 
 impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
     /// Takes the place of the values the sensor had
-    pub fn set_sensor(&mut self, area: AreaIndex<FIQ>, is_held_for_a_burst: bool, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
+    pub fn set_sensor(
+        &mut self,
+        area: AreaIndex<FIQ>,
+        is_held_for_a_burst: bool,
+        frame: Frame,
+        echo_ms: u32,
+        signals: impl Iterator<Item = NeuronSignal<FIQ>>,
+    ) {
         let index = self.sensors.iter().position(|sensor| sensor.area == area).unwrap_or_else(|| {
             self.sensors.push(SensorValues {
                 area,
                 is_held_for_a_burst,
                 is_new: false,
                 signals: Vec::new(),
+                frame,
+                echo_ms,
                 sent_in: None,
             });
             self.sensors.len() - 1
@@ -61,34 +115,57 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         let sensor = &mut self.sensors[index];
         sensor.is_held_for_a_burst = is_held_for_a_burst;
         sensor.is_new = true;
+        sensor.frame = frame;
+        sensor.echo_ms = echo_ms;
         sensor.signals.clear();
         sensor.signals.extend(signals);
     }
 
-    /// Adds to what already waits for the area
+    /// Adds to what already waits for the area, by hand
     pub fn stimulate(&mut self, area: AreaIndex<FIQ>, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
+        self.add_stimulus(area, None, signals);
+    }
+
+    /// Like [`Self::stimulate`], from a frame of an agent
+    pub fn stimulate_from(&mut self, area: AreaIndex<FIQ>, frame: Frame, echo_ms: u32, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
+        self.add_stimulus(area, Some((frame, echo_ms)), signals);
+    }
+
+    fn add_stimulus(&mut self, area: AreaIndex<FIQ>, from: Option<(Frame, u32)>, signals: impl Iterator<Item = NeuronSignal<FIQ>>) {
+        let mut signals = signals.peekable();
+        if signals.peek().is_none() {
+            return;
+        }
         let index = self.stimuli.iter().position(|stimulus| stimulus.area == area).unwrap_or_else(|| {
             self.stimuli.push(Stimulus {
                 area,
-                signals: Vec::new(),
+                parts: Vec::new(),
                 sent_in: None,
             });
             self.stimuli.len() - 1
         });
-        let waiting = &mut self.stimuli[index].signals;
-        waiting.extend(signals);
-        // Each neuron once, so that no more can wait than the area has neurons
-        waiting.sort_unstable_by_key(|signal| signal.neuron.quant_to_usize());
-        waiting.dedup_by(|added, kept| {
-            let is_same = added.neuron == kept.neuron;
-            if is_same {
-                kept.potential = (kept.potential + added.potential).clamp(f32::MIN, f32::MAX);
-            }
-            is_same
+        let parts = &mut self.stimuli[index].parts;
+        let session = |from: &Option<(Frame, u32)>| from.map(|((session, _), _)| session);
+        let part = parts.iter().position(|part| session(&part.from) == session(&from)).unwrap_or_else(|| {
+            parts.push(StimulusPart { from, signals: Vec::new() });
+            parts.len() - 1
         });
-        if waiting.is_empty() && self.stimuli[index].sent_in.is_none() {
-            self.stimuli.swap_remove(index);
+        // The newest frame, and the age of the oldest
+        if let (Some((frame, _)), Some((newest, _))) = (from, parts[part].from.as_mut()) {
+            *newest = frame;
         }
+        add_signals::<FIQ>(&mut parts[part].signals, signals);
+    }
+
+    /// Drops what waits from an agent that another one replaced
+    pub fn forget_session(&mut self, session: NonZeroU32) {
+        for sensor in &mut self.sensors {
+            sensor.is_new &= sensor.frame.0 != session;
+        }
+        for stimulus in &mut self.stimuli {
+            stimulus.parts.retain(|part| part.from.is_none_or(|(frame, _)| frame.0 != session));
+        }
+        self.stimuli.retain(|stimulus| stimulus.sent_in.is_some() || !stimulus.parts.is_empty());
     }
 
     /// Makes neurons fire in the next burst, whatever their model says. If the burst loop is paused, in the first one after it
@@ -106,7 +183,9 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
     pub fn can_stimulate(&self) -> bool {
         let is_free = |stimulus: &Stimulus<FIQ>| {
             let mut sensors = self.sensors.iter();
-            stimulus.sent_in.is_none() && !sensors.any(|sensor| sensor.area == stimulus.area && sensor.sent_in.is_some())
+            stimulus.sent_in.is_none()
+                && !stimulus.parts.is_empty()
+                && !sensors.any(|sensor| sensor.area == stimulus.area && sensor.sent_in.is_some())
         };
         !self.forced_areas.is_empty() || self.stimuli.iter().any(is_free)
     }
@@ -121,8 +200,24 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         self.sensors.iter().any(|sensor| sensor.is_new && sensor.area == *area)
     }
 
-    /// Moves all that can be passed on into this input
-    pub fn write_into(&mut self, input: &mut BurstInput<FIQ>) {
+    /// Moves all that can be passed on into this input. What is too old at `now_ms` is dropped instead
+    pub fn write_into(&mut self, input: &mut BurstInput<FIQ>, now_ms: u32, period_us: u32) -> Written {
+        let mut written = Written::default();
+        for sensor in &mut self.sensors {
+            if sensor.is_new && is_too_old(now_ms, sensor.echo_ms, period_us) {
+                sensor.is_new = false;
+                written.too_old.push(sensor.frame);
+            }
+        }
+        for stimulus in &mut self.stimuli {
+            stimulus.parts.retain(|part| {
+                let old = part.from.filter(|(_, echo_ms)| is_too_old(now_ms, *echo_ms, period_us));
+                written.too_old.extend(old.map(|(frame, _)| frame));
+                old.is_none()
+            });
+        }
+        self.stimuli.retain(|stimulus| stimulus.sent_in.is_some() || !stimulus.parts.is_empty());
+
         let number = input.number;
         for stimulus in self.stimuli.iter_mut().filter(|stimulus| stimulus.sent_in.is_none()) {
             let sensor = self.sensors.iter_mut().find(|sensor| sensor.area == stimulus.area);
@@ -131,12 +226,20 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
                 continue;
             }
             let before = input.signals.len();
-            input.signals.append(&mut stimulus.signals);
+            let mut signals = Vec::new();
+            for part in stimulus.parts.drain(..) {
+                if let Some((_, echo_ms)) = part.from {
+                    written.note(echo_ms);
+                }
+                add_signals::<FIQ>(&mut signals, part.signals.into_iter());
+            }
+            input.signals.append(&mut signals);
             stimulus.sent_in = Some(number);
             if let Some(sensor) = sensor.filter(|sensor| sensor.is_new) {
                 input.signals.extend_from_slice(&sensor.signals);
                 sensor.is_new = false;
                 sensor.sent_in = Some(number);
+                written.note(sensor.echo_ms);
             }
             input.areas.push(BurstInputArea {
                 area: stimulus.area,
@@ -152,6 +255,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
             }
             sensor.is_new = false;
             sensor.sent_in = Some(number);
+            written.note(sensor.echo_ms);
             input.areas.push(BurstInputArea {
                 area: sensor.area,
                 number_signals: sensor.signals.len() as u64,
@@ -162,6 +266,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         }
         input.areas.append(&mut self.forced_areas);
         input.signals.append(&mut self.forced_signals);
+        written
     }
 
     /// A burst used this input and all before it
@@ -172,7 +277,7 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
         }
         self.stimuli.retain_mut(|stimulus| {
             stimulus.sent_in.take_if(is_used);
-            stimulus.sent_in.is_some() || !stimulus.signals.is_empty()
+            stimulus.sent_in.is_some() || !stimulus.parts.is_empty()
         });
     }
 
@@ -221,13 +326,16 @@ mod tests {
     fn send(waiting: &mut WaitingInput<Fiq>, number: u32) -> Vec<Sent> {
         let mut input = BurstInput::new_for_recycler();
         input.number = number;
-        waiting.write_into(&mut input);
+        waiting.write_into(&mut input, 0, 0);
         let mut signals = input.signals.iter().map(|signal| (signal.neuron.quant_to_usize(), signal.potential));
         input
             .areas
             .iter()
             .map(|sent| {
-                let of_area = signals.by_ref().take(usize::try_from(sent.number_signals).expect("a length of a list of this host")).collect();
+                let of_area = signals
+                    .by_ref()
+                    .take(usize::try_from(sent.number_signals).expect("a length of a list of this host"))
+                    .collect();
                 (sent.area.quant_to_usize(), of_area, sent.is_held_for_a_burst)
             })
             .collect()
@@ -279,7 +387,9 @@ mod tests {
     #[test]
     fn a_stimulated_sensor_keeps_its_values_and_others_do_not_wait() {
         let mut waiting = WaitingInput::default();
-        let set = |waiting: &mut WaitingInput<Fiq>, of_area, potential| waiting.set_sensor(area(of_area), true, [signal(0, potential)].into_iter());
+        let set = |waiting: &mut WaitingInput<Fiq>, of_area, potential| {
+            waiting.set_sensor(area(of_area), true, frame(1, 1), 0, [signal(0, potential)].into_iter())
+        };
         set(&mut waiting, 0, 0.1);
         assert_eq!(send(&mut waiting, 1), [(0, vec![(0, 0.1)], true)]);
 
@@ -327,7 +437,7 @@ mod tests {
         assert!(waiting.can_stimulate());
         stimulate(&mut waiting, 4, 0, 0.25);
         let mut input = BurstInput::new_for_recycler();
-        waiting.write_into(&mut input);
+        waiting.write_into(&mut input, 0, 0);
         let forced: Vec<_> = input
             .areas
             .iter()
@@ -340,6 +450,37 @@ mod tests {
         waiting.force(area(3), &[signal(0, 100.0)]);
         waiting.forget_forced();
         assert!(!waiting.can_stimulate());
+    }
+
+    fn frame(session: u32, sequence: u32) -> Frame {
+        (NonZeroU32::new(session).expect("not 0"), sequence)
+    }
+
+    #[test]
+    fn what_is_too_old_is_left_out_also_of_a_sum() {
+        let mut waiting = WaitingInput::default();
+        let now = 20_u32;
+        // Echoed before the clock wrapped around
+        let old = u32::MAX - 500;
+        waiting.set_sensor(area(0), false, frame(1, 7), old, [signal(0, 1.0)].into_iter());
+        waiting.stimulate_from(area(1), frame(2, 3), old, [signal(0, 1.0)].into_iter());
+        waiting.stimulate_from(area(1), frame(3, 4), u32::MAX - 100, [signal(0, 0.5)].into_iter());
+        stimulate(&mut waiting, 1, 0, 0.25);
+        let mut input = BurstInput::new_for_recycler();
+        let written = waiting.write_into(&mut input, now, 0);
+        assert_eq!(written.too_old, [frame(1, 7), frame(2, 3)]);
+        assert_eq!(written.oldest_echo_ms, Some(u32::MAX - 100));
+        assert_eq!(input.signals, [signal(0, 0.75)]);
+    }
+
+    #[test]
+    fn a_replaced_agent_takes_what_waits_with_it() {
+        let mut waiting = WaitingInput::default();
+        waiting.set_sensor(area(0), false, frame(1, 1), 0, [signal(0, 1.0)].into_iter());
+        waiting.stimulate_from(area(1), frame(1, 1), 0, [signal(0, 1.0)].into_iter());
+        waiting.stimulate_from(area(2), frame(2, 1), 0, [signal(0, 1.0)].into_iter());
+        waiting.forget_session(frame(1, 1).0);
+        assert_eq!(send(&mut waiting, 1), [(2, vec![(0, 1.0)], false)]);
     }
 
     #[test]

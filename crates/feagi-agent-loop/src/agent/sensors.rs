@@ -1,8 +1,8 @@
 //! The sensor side of [`FeagiAgent`]: keeping new values and sending them
 
-use super::state::Confirmation;
-use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, UnitState};
-use crate::frames::{place_of, FrameWriter, SensorHeader};
+use super::state::{Confirmation, Outcome};
+use super::{BurstReport, FeagiAgent, TooOldData, FeagiAgentError, NotConfirmed, UnitState, POLL_INTERVAL};
+use crate::frames::{max_data_age_ms, place_of, FrameError, FrameWriter, SensorHeader};
 use core::future::Future;
 use core::ops::ControlFlow;
 use core::time::Duration;
@@ -62,6 +62,9 @@ impl ValueShape {
     }
 }
 
+/// The longest a send waits for the brain's time, after the program read nothing for long. A brain sends one far more often
+pub const LONGEST_WAIT_FOR_TIME: Duration = Duration::from_millis(200);
+
 #[derive(Clone, Copy)]
 pub(super) enum SensorLayout {
     Percentage(PercentageLayout),
@@ -83,6 +86,10 @@ pub(super) struct SensorArea {
     /// What each channel sent last. Sent again whenever another channel of the unit gets a new value, as brains
     /// only keep what came last
     pub(super) channels: Vec<Vec<Voxel>>,
+    /// When each channel got its value, by this program's clock
+    pub(super) dates: Vec<Option<Instant>>,
+    /// Which channels got a value that no frame carried yet
+    pub(super) is_new: Vec<bool>,
     /// Where the next value of a channel is written. It and the channel's buffer change places, so that no value
     /// needs new memory
     pub(super) spare: Vec<Voxel>,
@@ -91,17 +98,28 @@ pub(super) struct SensorArea {
 
 impl SensorArea {
     /// Replaces the voxels of a channel by those `encode` writes. After an error the channel keeps what it had
-    fn keep(&mut self, channel: u16, encode: impl FnOnce(&mut Vec<Voxel>) -> Result<(), CoderError>) -> Result<(), FeagiAgentError> {
+    fn keep(&mut self, channel: u16, date: Instant, encode: impl FnOnce(&mut Vec<Voxel>) -> Result<(), CoderError>) -> Result<(), FeagiAgentError> {
         let voxels = self.channels.get_mut(usize::from(channel)).ok_or(FeagiAgentError::NoSuchSensor)?;
         self.spare.clear();
         encode(&mut self.spare).map_err(FeagiAgentError::Value)?;
         core::mem::swap(voxels, &mut self.spare);
+        self.dates[usize::from(channel)] = Some(date);
+        self.is_new[usize::from(channel)] = true;
         Ok(())
     }
 }
 
 impl FeagiAgent {
     //region Sensors
+
+    /// What can be said to a person about the data frame a report names as refused for its age. None if it names none, or
+    /// the sensor with its oldest value isn't known any more
+    pub fn too_old(&self, report: &BurstReport) -> Option<TooOldData> {
+        match report.refused {
+            Some((sequence, FrameError::TooOld)) => self.state.too_old(sequence, report.burst_period_us),
+            _ => None,
+        }
+    }
 
     /// What an area of a sensor takes. Answers before any connection
     pub fn sensor_shape(&self, unit: usize, area: usize) -> Option<ValueShape> {
@@ -118,9 +136,9 @@ impl FeagiAgent {
     /// Keeps the values of a channel for the next [`Self::send`]. `unit` is the place of the unit in the list the agent
     /// was made with
     pub fn set_sensor(&mut self, unit: usize, area: usize, channel: u16, values: &[f32]) -> Result<(), FeagiAgentError> {
-        self.set_area(unit, area, |area| match area.layout {
-            SensorLayout::Percentage(layout) => area.keep(channel, |voxels| layout.encode(channel, values, push(voxels))),
-            SensorLayout::Grid(layout) => area.keep(channel, |voxels| layout.encode(channel, values, push(voxels))),
+        self.set_area(unit, area, |area, date| match area.layout {
+            SensorLayout::Percentage(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
+            SensorLayout::Grid(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
             SensorLayout::Picture(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
@@ -128,8 +146,8 @@ impl FeagiAgent {
     /// Like [`Self::set_sensor`], for a sensor of pictures. `picture` has one byte per width, height and colour of the
     /// channel: rows from the top, then columns, then colours
     pub fn set_sensor_picture(&mut self, unit: usize, area: usize, channel: u16, picture: &[u8]) -> Result<(), FeagiAgentError> {
-        self.set_area(unit, area, |area| match area.layout {
-            SensorLayout::Picture(layout) => area.keep(channel, |voxels| layout.encode(channel, picture, push(voxels))),
+        self.set_area(unit, area, |area, date| match area.layout {
+            SensorLayout::Picture(layout) => area.keep(channel, date, |voxels| layout.encode(channel, picture, push(voxels))),
             SensorLayout::Percentage(_) | SensorLayout::Grid(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
@@ -139,37 +157,89 @@ impl FeagiAgent {
         &mut self,
         unit: usize,
         area: usize,
-        set: impl FnOnce(&mut SensorArea) -> Result<(), FeagiAgentError>,
+        set: impl FnOnce(&mut SensorArea, Instant) -> Result<(), FeagiAgentError>,
     ) -> Result<(), FeagiAgentError> {
-        let Some(UnitState::Sensor { areas, has_new, was_set }) = self.state.units.get_mut(unit) else {
+        let date = Instant::now();
+        let Some(UnitState::Sensor { areas, has_new, was_set, .. }) = self.state.units.get_mut(unit) else {
             return Err(FeagiAgentError::NoSuchSensor);
         };
-        set(areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?)?;
+        set(areas.get_mut(area).ok_or(FeagiAgentError::NoSuchSensor)?, date)?;
         *has_new = true;
         *was_set = true;
         Ok(())
     }
 
     /// Sends the units that got a new value since the last time, with the last values of all their channels. Gives the
-    /// number of the frame, or None without a connection, which drops the values
+    /// number of the frame, or None if nothing was sent. Without a connection the values are dropped, and values older
+    /// than the brain takes are left out. A program that read nothing for long waits here for the brain's time, at most
+    /// [`LONGEST_WAIT_FOR_TIME`]; [`Self::send_async`] waits without blocking the thread
     pub fn send(&mut self) -> Option<u32> {
-        let has_new = |unit: &UnitState| matches!(unit, UnitState::Sensor { has_new: true, .. });
-        if !self.state.units.iter().any(has_new) {
+        if !self.has_new() {
             return None;
         }
-        let (Some((session, sensor_key)), Some(node)) = (self.state.link.session().zip(self.state.sensor_key.as_ref()), &self.node) else {
+        self.read_waiting();
+        let end = Instant::now() + LONGEST_WAIT_FOR_TIME;
+        while self.stale_time && Instant::now() < end {
+            std::thread::sleep(POLL_INTERVAL);
+            self.read_waiting();
+        }
+        self.send_now()
+    }
+
+    /// Like [`Self::send`]. `sleep` is as in [`Self::next_event_async`]
+    pub async fn send_async<Sleep, Wait>(&mut self, mut sleep: Sleep) -> Option<u32>
+    where
+        Sleep: FnMut(Duration) -> Wait,
+        Wait: Future<Output = ()>,
+    {
+        if !self.has_new() {
+            return None;
+        }
+        self.read_waiting();
+        let end = Instant::now() + LONGEST_WAIT_FOR_TIME;
+        while self.stale_time && Instant::now() < end {
+            sleep(POLL_INTERVAL).await;
+            self.read_waiting();
+        }
+        self.send_now()
+    }
+
+    fn has_new(&self) -> bool {
+        self.state
+            .units
+            .iter()
+            .any(|unit| matches!(unit, UnitState::Sensor { has_new: true, .. }))
+    }
+
+    /// Sends the new values with the brain's time as last read
+    fn send_now(&mut self) -> Option<u32> {
+        if !self.state.link.is_registered() || self.node.is_none() {
             self.forget_new_values();
+            return None;
+        }
+        // The brain may be far ahead of what was read. The values wait, and get too old if it stays so
+        if self.stale_time {
+            return None;
+        }
+
+        // The oldest new value dates the frame: the brain's time less how long ago it was set
+        let (oldest, oldest_unit) = self.leave_old_out()?;
+        let echo_ms = self
+            .state
+            .link
+            .brain_time_ms()?
+            // Cut off on purpose: the clock wraps around, and old values were left out
+            .wrapping_sub(oldest.elapsed().as_millis() as u32);
+        let (Some((session, sensor_key)), Some(node)) = (self.state.link.session().zip(self.state.sensor_key.as_ref()), &self.node) else {
             return None;
         };
 
         // 0 means "no frame"
         let sequence = self.state.last_sequence.checked_add(1).unwrap_or(1);
-        let header = SensorHeader {
-            session,
-            sequence,
-        };
+        let header = SensorHeader { session, sequence, echo_ms };
         let mut writer = FrameWriter::new_sensor(&mut self.state.frame_buffer, header).expect("the buffer fits all areas");
-        for unit in self.state.units.iter().filter(|unit| has_new(unit)) {
+        let is_sent = |unit: &&UnitState| matches!(unit, UnitState::Sensor { has_new: true, .. });
+        for unit in self.state.units.iter().filter(is_sent) {
             let UnitState::Sensor { areas, .. } = unit else { continue };
             for area in areas {
                 let Some(number) = area.number else { continue };
@@ -182,33 +252,93 @@ impl FeagiAgent {
         }
         node.send(sensor_key, writer.finish());
         self.state.last_sequence = sequence;
+        self.state.frame_sent(sequence, oldest_unit);
         self.forget_new_values();
         Some(sequence)
     }
 
+    /// Takes the mark from new values that are too old: set before this registration, or longer ago than the brain
+    /// takes. Gives the date of the oldest that stays new, and its unit
+    fn leave_old_out(&mut self) -> Option<(Instant, u8)> {
+        let limit = Duration::from_millis(u64::from(max_data_age_ms(self.state.link.burst_period_us())));
+        let registered_at = self.state.registered_at;
+        let mut oldest: Option<(Instant, u8)> = None;
+        for (number, unit) in self.state.units.iter_mut().enumerate() {
+            let UnitState::Sensor { areas, has_new, .. } = unit else { continue };
+            if !*has_new {
+                continue;
+            }
+            *has_new = false;
+            for area in areas {
+                for (is_new, date) in area.is_new.iter_mut().zip(&area.dates) {
+                    let Some(date) = date.filter(|_| *is_new) else { continue };
+                    *is_new = date >= registered_at && date.elapsed() <= limit;
+                    if *is_new {
+                        *has_new = true;
+                        if oldest.is_none_or(|(other, _)| date < other) {
+                            oldest = Some((date, number as u8));
+                        }
+                    }
+                }
+            }
+        }
+        oldest
+    }
+
+    /// The unit with the oldest new value that no frame carried yet
+    fn oldest_waiting(&self) -> Option<u8> {
+        let dates = self.state.units.iter().enumerate().filter_map(|(number, unit)| match unit {
+            UnitState::Sensor { areas, has_new: true, .. } => areas
+                .iter()
+                .flat_map(|area| area.dates.iter().zip(&area.is_new))
+                .filter_map(|(date, is_new)| date.filter(|_| *is_new))
+                .min()
+                .map(|date| (date, number as u8)),
+            _ => None,
+        });
+        dates.min().map(|(_, number)| number)
+    }
+
     fn forget_new_values(&mut self) {
         for unit in &mut self.state.units {
-            if let UnitState::Sensor { has_new, .. } = unit {
+            if let UnitState::Sensor { areas, has_new, .. } = unit {
                 *has_new = false;
+                for area in areas {
+                    area.is_new.fill(false);
+                }
             }
         }
     }
 
-    /// Sends new values like [`Self::send`], waits until a burst used them, and sends them again if none did. The motor
-    /// values are those after that burst. For values of which none may be lost
-    /// Known gap: after a pause of the brain shorter than 100 ms, it can report values as arrived that were lost
+    /// Sends new values like [`Self::send`], waits until a burst used their frame or a later one, and sends them again if
+    /// none did. The motor values are those after that burst.
+    /// Arrival is not certain: a value sent while the brain pauses for less than 100 ms can be lost although this says it
+    /// arrived, and a sensor that sends only on change doesn't send it again
     pub fn send_confirmed(&mut self, timeout: Duration) -> Result<BurstReport, NotConfirmed> {
         let end = Instant::now() + timeout;
-        let mut confirmation = Confirmation::new(self.send());
+        let first = self.send();
+        let mut confirmation = Confirmation::new(first);
+        // The sensor with the oldest value of the frame waited for
+        let mut sensor = first.and_then(|sequence| self.state.oldest_of(sequence));
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(NotConfirmed::TimedOut);
+                return Err(self.unanswered(sensor));
             }
             let event = self.next_event(remaining);
             match confirmation.take(event) {
-                ControlFlow::Break(outcome) => return outcome,
-                ControlFlow::Continue(true) => confirmation.sent = self.send_again(),
+                ControlFlow::Break(outcome) => return self.confirmed(outcome),
+                ControlFlow::Continue(true) => match self.send_again() {
+                    Some(sent) => {
+                        confirmation.sent = Some(sent);
+                        sensor = self.state.oldest_of(sent);
+                    }
+                    // The values wait for the brain's time
+                    None if self.has_new() => {}
+                    // What was sent has become too old to send again
+                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor)),
+                    None => confirmation.sent = None,
+                },
                 ControlFlow::Continue(false) => {}
             }
         }
@@ -222,30 +352,72 @@ impl FeagiAgent {
         Wait: Future<Output = ()>,
     {
         let end = Instant::now() + timeout;
-        let mut confirmation = Confirmation::new(self.send());
+        let first = self.send_async(&mut sleep).await;
+        let mut confirmation = Confirmation::new(first);
+        // The sensor with the oldest value of the frame waited for
+        let mut sensor = first.and_then(|sequence| self.state.oldest_of(sequence));
         loop {
             let remaining = end.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(NotConfirmed::TimedOut);
+                return Err(self.unanswered(sensor));
             }
             let event = self.next_event_async(remaining, &mut sleep).await;
             match confirmation.take(event) {
-                ControlFlow::Break(outcome) => return outcome,
-                ControlFlow::Continue(true) => confirmation.sent = self.send_again(),
+                ControlFlow::Break(outcome) => return self.confirmed(outcome),
+                ControlFlow::Continue(true) => match self.send_again() {
+                    Some(sent) => {
+                        confirmation.sent = Some(sent);
+                        sensor = self.state.oldest_of(sent);
+                    }
+                    // The values wait for the brain's time
+                    None if self.has_new() => {}
+                    // What was sent has become too old to send again
+                    None if confirmation.sent.is_some() && self.state.link.is_registered() => return Err(self.unanswered(sensor)),
+                    None => confirmation.sent = None,
+                },
                 ControlFlow::Continue(false) => {}
             }
         }
     }
 
-    /// Sends the last values of every sensor that ever got one
-    fn send_again(&mut self) -> Option<u32> {
+    fn confirmed(&self, outcome: Outcome) -> Result<BurstReport, NotConfirmed> {
+        match outcome {
+            Outcome::Used(report) => Ok(report),
+            Outcome::Refused { sequence, burst_period_us } => Err(NotConfirmed::TooOld(self.state.too_old(sequence, burst_period_us))),
+            Outcome::Lost(reason) => Err(NotConfirmed::Lost(reason)),
+        }
+    }
+
+    /// Why a wait ends without an answer. `sensor` is of the frame that was sent, if one was
+    fn unanswered(&self, sensor: Option<u8>) -> NotConfirmed {
+        match sensor.or_else(|| self.oldest_waiting()).and_then(|unit| self.state.sensor_name(unit)) {
+            Some(sensor) => NotConfirmed::TimedOut { sensor },
+            None => NotConfirmed::NothingNew,
+        }
+    }
+
+    /// Sends the last values again of every sensor with a value that is not too old yet. They keep their age
+    pub(super) fn send_again(&mut self) -> Option<u32> {
         for unit in &mut self.state.units {
             // A grid of zeros has no voxels and is still a value
-            if let UnitState::Sensor { has_new, was_set, .. } = unit {
-                *has_new = *was_set;
+            if let UnitState::Sensor { areas, has_new, .. } = unit {
+                for area in areas {
+                    for (date, is_new) in area.dates.iter().zip(&mut area.is_new) {
+                        *is_new = date.is_some();
+                        *has_new |= *is_new;
+                    }
+                }
             }
         }
-        self.send()
+        self.send_now()
+    }
+
+    /// Sends the current values once more if the brain refused some for their age, paused, or left bursts out
+    pub(super) fn resend_if_due(&mut self) {
+        if self.state.link.resend_is_due() && !self.stale_time {
+            self.send_again();
+            self.state.link.resent(self.state.last_sequence);
+        }
     }
 
     //endregion
@@ -254,6 +426,7 @@ impl FeagiAgent {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+    use crate::agent::{SensorName, TooOldData};
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
@@ -284,6 +457,48 @@ mod picture_tests {
             panic!("a sensor")
         };
         areas[0].channels[0].as_ptr()
+    }
+
+    #[test]
+    fn an_unconfirmed_value_is_said_with_its_sensor() {
+        let mut agent = agent();
+        assert_eq!(agent.send_confirmed(Duration::from_millis(1)), Err(NotConfirmed::NothingNew));
+        // Never connected, so what was set is dropped
+        agent.set_sensor(1, 0, 0, &[1.0]).expect("a value");
+        assert_eq!(agent.send_confirmed(Duration::from_millis(1)), Err(NotConfirmed::NothingNew));
+        agent.set_sensor(1, 0, 0, &[1.0]).expect("a value");
+        assert_eq!(agent.oldest_waiting(), Some(1));
+        agent.state.frame_sent(7, 1);
+        let refused = Outcome::Refused { sequence: 7, burst_period_us: 10_000 };
+        assert_eq!(
+            agent.confirmed(refused).expect_err("refused").to_string(),
+            "The value of the \"Proximity Sensor\" sensor was older than 0.4 seconds when it reached FEAGI, so FEAGI didn't \
+             use any value in the data frame. Set new values and send them. If this happens again, check for a slow connection"
+        );
+        // Not remembered: only what is known
+        let unknown = Outcome::Refused { sequence: 8, burst_period_us: 10_000 };
+        assert_eq!(agent.confirmed(unknown).expect_err("refused").to_string(), "The data frame is too old");
+        let report = BurstReport {
+            burst: 1,
+            newest_sensor_frame: None,
+            refused: Some((7, FrameError::TooOld)),
+            is_dead: false,
+            burst_period_us: 10_000,
+        };
+        assert_eq!(
+            agent.too_old(&report).expect("remembered").to_string(),
+            "The value of the \"Proximity Sensor\" sensor was older than 0.4 seconds, so FEAGI didn't use any value in the \
+             data frame. Send new values for all its sensors"
+        );
+        let several = TooOldData {
+            sensor: SensorName { kind: "Simple Vision", is_one_of_several: true },
+            limit_ms: 1099,
+        };
+        assert_eq!(
+            several.to_string(),
+            "The value of one of the \"Simple Vision\" sensors was older than 1.099 seconds, so FEAGI didn't use any value \
+             in the data frame. Send new values for all its sensors"
+        );
     }
 
     #[test]

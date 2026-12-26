@@ -1,8 +1,8 @@
 //! Motor output answering the current sample: the newest burst with firing motors (or first silent one after), once the sensor frame was used.
 //! Silence after a burst with no new frame replaces no answer; the sample counts as interrupted.
 
+use feagi_agent_loop::frames::is_newer;
 use feagi_agent_loop::frames::{BrainHeader, BrainState, FrameError};
-use feagi_agent_loop::registry::is_newer;
 
 use crate::binding::voxel_frame::VoxelFrame;
 use crate::error::TrainerError;
@@ -38,7 +38,9 @@ impl MotorWatch {
     /// Takes in one frame. An error when the brain can't go on with this run.
     pub(crate) fn note(&mut self, header: &BrainHeader, motor: VoxelFrame) -> Result<(), TrainerError> {
         if let Some((sequence, error)) = header.refused {
-            if error == FrameError::OldSequence && self.newest_copied.is_some_and(|copied| !is_newer(sequence, copied)) {
+            // A frame that was too old is sent again like one that got lost
+            if error == FrameError::TooOld {
+            } else if error == FrameError::OldSequence && self.newest_copied.is_some_and(|copied| !is_newer(sequence, copied)) {
                 if self.arrived_at(sequence).is_none() {
                     self.arrived = Some((sequence, self.bursts_seen));
                 }
@@ -48,7 +50,8 @@ impl MotorWatch {
         }
         match header.state {
             BrainState::Running => self.paused = false,
-            BrainState::Paused => {
+            // The brain goes on by itself. No motor values, as in a pause
+            BrainState::Paused | BrainState::Busy => {
                 self.paused = true;
                 return Ok(());
             }
@@ -147,6 +150,8 @@ mod tests {
             newest_sensor_frame,
             refused: None,
             microseconds_between_bursts: 1_000,
+            has_motor_values: true,
+            time_ms: 0,
         }
     }
 

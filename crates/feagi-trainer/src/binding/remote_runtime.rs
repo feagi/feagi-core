@@ -465,14 +465,15 @@ impl RemoteFeagiRuntime {
     }
 
     fn send(&mut self, frame: &VoxelFrame, sequence: u32) -> Result<(), TrainerError> {
-        let header = SensorHeader {
-            session: self.session.get(),
-            sequence,
-        };
         let connection = self
             .connection
             .as_ref()
             .ok_or_else(|| TrainerError::Runtime("the connection to FEAGI is closed".to_string()))?;
+        let header = SensorHeader {
+            session: self.session.get(),
+            sequence,
+            echo_ms: connection.brain_time_ms(),
+        };
         connection.send_sensor_frame(self.areas.write(header, frame, &self.rewards.carried)?);
         Ok(())
     }
@@ -732,12 +733,17 @@ mod tests {
                 areas: registered,
                 stimulated_areas: heapless::Vec::from_slice(&[[1, 1, 1], [2, 1, 1]]).unwrap(),
                 has_death_signal: false,
+                time_ms: 0,
                 created: Default::default(),
             },
         }
     }
 
-    const HEADER: SensorHeader = SensorHeader { session: 1, sequence: 1 };
+    const HEADER: SensorHeader = SensorHeader {
+        session: 1,
+        sequence: 1,
+        echo_ms: 0,
+    };
 
     fn count_input(group: u16) -> AreaPlace {
         AreaPlace::first_of(Unit::Sensor(SensorUnit::CountInput), group)
@@ -820,6 +826,8 @@ mod tests {
             newest_sensor_frame: Some(newest),
             refused: None,
             microseconds_between_bursts: 1_000,
+            has_motor_values: true,
+            time_ms: 0,
         };
         watch.note(&header, VoxelFrame::new()).unwrap();
         watch

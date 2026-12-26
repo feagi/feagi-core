@@ -1,13 +1,17 @@
 //! The agent's loop without `std` and without a heap. It never waits and reads no clock: it gets the brain frames and
 //! the time, and says what happened. Time is counted from a start that the caller picks
 
-use crate::frames::{BrainHeader, BrainState, FrameAreas, FrameError, read_brain_frame};
+use crate::frames::{is_newer, read_brain_frame, BrainState, FrameAreas, FrameError};
 use crate::motor_gate::{MotorGate, Slot};
 use core::time::Duration;
 
-/// The connection is silent after this many bursts without a brain frame, but not before [`MIN_SILENCE`]
-const SILENT_AFTER_BURSTS: u32 = 5;
-const MIN_SILENCE: Duration = Duration::from_millis(250);
+/// The connection is silent when no burst was shown for this long. Under 0.5 s, so that a body is told to stop in time
+const SILENCE: Duration = Duration::from_millis(450);
+/// A brain slower than this many microseconds between bursts (6 bursts a second) is silent after three bursts instead
+const SLOW_BRAIN_US: u32 = 166_667;
+const SLOW_BRAIN_SILENT_AFTER_BURSTS: u32 = 3;
+/// More bursts than this between two frames mean that frames were lost
+const MOST_BURSTS_BETWEEN_FRAMES: u32 = 4;
 
 /// For the first brain frame, as only it says how long a burst takes
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -69,9 +73,22 @@ struct Link {
     session: u32,
     /// The number of the Death area in the frames of this registration
     death_number: Option<u16>,
-    last_frame: Duration,
+    /// When the newest frame was read
+    last_read: Duration,
+    /// The brain's time of the newest frame that showed a burst
+    last_advance_ms: u32,
     silent_after: Duration,
     told: Told,
+    /// Of the newest frame
+    brain_time_ms: u32,
+    last_burst: Option<u32>,
+    burst_period_us: u32,
+    /// The brain stood still on its own since the last burst
+    was_busy: bool,
+    /// The current values have to be sent again
+    resend_due: bool,
+    /// Refusals of this sensor frame and those before it were answered
+    answered_up_to: Option<u32>,
 }
 
 /// What was last said about a connection
@@ -93,6 +110,11 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         }
     }
 
+    /// The time between bursts as last heard, 0 before the first frame
+    pub fn burst_period_us(&self) -> u32 {
+        self.link.as_ref().map_or(0, |link| link.burst_period_us)
+    }
+
     /// How often the agent asked for motor values, if less often than every burst
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.motor_rate_hz = motor_rate_hz;
@@ -110,6 +132,25 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         self.link.is_some()
     }
 
+    /// The brain's time, as last heard. What a sensor frame echoes for a value set now
+    pub fn brain_time_ms(&self) -> Option<u32> {
+        self.link.as_ref().map(|link| link.brain_time_ms)
+    }
+
+    /// If the current sensor values have to be sent again: the brain refused some for their age, paused, or left bursts
+    /// out. Send those that are not too old, and say so with [`Self::resent`]
+    pub fn resend_is_due(&self) -> bool {
+        self.link.as_ref().is_some_and(|link| link.resend_due)
+    }
+
+    /// `last_sequence` is the newest sensor frame sent. Refusals up to it lead to no further resend
+    pub fn resent(&mut self, last_sequence: u32) {
+        if let Some(link) = &mut self.link {
+            link.resend_due = false;
+            link.answered_up_to = Some(last_sequence);
+        }
+    }
+
     pub fn is_connected(&self) -> bool {
         self.link.as_ref().is_some_and(|link| link.told != Told::Silent)
     }
@@ -122,8 +163,8 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
     pub fn wake_at(&self) -> Option<Duration> {
         match &self.link {
             None => self.next_attempt,
-            Some(link) if link.told == Told::Silent => Some(link.last_frame + link.silent_after + KEPT_WHILE_SILENT),
-            Some(link) => Some(link.last_frame + link.silent_after),
+            Some(link) if link.told == Told::Silent => Some(link.silent_at(link.silent_after + KEPT_WHILE_SILENT)),
+            Some(link) => Some(link.silent_at(link.silent_after)),
         }
     }
 
@@ -137,14 +178,22 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         self.next_attempt = Some(now + TIME_BETWEEN_ATTEMPTS);
     }
 
-    pub fn registered(&mut self, session: u32, death_number: Option<u16>, now: Duration) {
+    /// `brain_time_ms` is the one of the accepted registration
+    pub fn registered(&mut self, session: u32, death_number: Option<u16>, brain_time_ms: u32, now: Duration) {
         self.gate.clear();
         self.link = Some(Link {
             session,
             death_number,
-            last_frame: now,
+            last_read: now,
+            last_advance_ms: brain_time_ms,
+            burst_period_us: 0,
+            was_busy: false,
             silent_after: FIRST_FRAME_TIMEOUT,
             told: Told::Running,
+            brain_time_ms,
+            last_burst: None,
+            resend_due: false,
+            answered_up_to: None,
         });
     }
 
@@ -152,10 +201,38 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
     pub fn on_frame<'a>(&mut self, payload: &'a [u8], now: Duration) -> Option<LoopEvent<'a>> {
         let link = self.link.as_mut()?;
         let (header, areas) = read_brain_frame(payload).ok().filter(|(header, _)| header.session == link.session)?;
-        link.last_frame = now;
-        link.silent_after = silence_of(&header, self.motor_rate_hz);
+        link.brain_time_ms = header.time_ms;
+        link.last_read = now;
+        link.burst_period_us = header.microseconds_between_bursts;
+        // A burst is shown by its motor values, or by a number not heard before
+        let is_burst = header.has_motor_values || link.last_burst.is_some_and(|last| last != header.burst);
+        // A frame of a standing or busy brain repeats the number. One of a person's pause says that the brain is there
+        if matches!(header.state, BrainState::Paused | BrainState::Unknown) || (header.state == BrainState::Running && is_burst) {
+            link.last_advance_ms = header.time_ms;
+            link.silent_after = silence_of(header.microseconds_between_bursts);
+        }
+        if header.state == BrainState::Running {
+            if !is_burst {
+                link.last_burst.get_or_insert(header.burst);
+                return None;
+            }
+            let missed = link
+                .last_burst
+                .is_some_and(|last| header.burst.wrapping_sub(last) > MOST_BURSTS_BETWEEN_FRAMES);
+            link.resend_due |= missed || link.was_busy || link.told == Told::Paused;
+            link.last_burst = Some(header.burst);
+            link.was_busy = false;
+            // No motor values: the motor rate left them out, or they may come of old input
+            if !header.has_motor_values {
+                return None;
+            }
+        }
         match header.state {
             BrainState::Running => {
+                let refused_old = header.refused.is_some_and(|(sequence, error)| {
+                    error == FrameError::TooOld && link.answered_up_to.is_none_or(|answered| is_newer(sequence, answered))
+                });
+                link.resend_due |= refused_old;
                 link.told = Told::Running;
                 // Areas that didn't fire are not in a frame
                 let death_number = link.death_number;
@@ -172,6 +249,11 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             BrainState::Replaced => Some(self.lose(LostReason::Replaced, now)),
             BrainState::Stopping => Some(self.lose(LostReason::BrainStopping, now)),
             BrainState::AreasChanged => Some(self.lose(LostReason::AreasChanged, now)),
+            // Nothing to say: the brain goes on by itself, and is silent if it doesn't
+            BrainState::Busy => {
+                link.was_busy = true;
+                None
+            }
             BrainState::Paused | BrainState::Unknown => {
                 let told = core::mem::replace(&mut link.told, Told::Paused);
                 self.gate.end_moves();
@@ -183,13 +265,12 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
     /// What time alone does: a connection falls silent, and is given up later
     pub fn on_time(&mut self, now: Duration) -> Option<LostReason> {
         let link = self.link.as_mut()?;
-        let silence = now.saturating_sub(link.last_frame);
-        if link.told != Told::Silent && silence >= link.silent_after {
+        if link.told != Told::Silent && now >= link.silent_at(link.silent_after) {
             link.told = Told::Silent;
             self.gate.clear();
             return Some(LostReason::Silence);
         }
-        if link.told == Told::Silent && silence >= link.silent_after + KEPT_WHILE_SILENT {
+        if link.told == Told::Silent && now >= link.silent_at(link.silent_after + KEPT_WHILE_SILENT) {
             self.disconnect(Some(now));
         }
         None
@@ -215,18 +296,29 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
     }
 }
 
-fn silence_of(header: &BrainHeader, motor_rate_hz: Option<f32>) -> Duration {
-    let between_bursts = Duration::from_micros(u64::from(header.microseconds_between_bursts));
-    // With a lower rate, frames are further apart than bursts
-    let between_frames = motor_rate_hz.and_then(|rate| Duration::try_from_secs_f32(rate.recip()).ok());
-    let between = between_frames.map_or(between_bursts, |between| between.max(between_bursts));
-    between.saturating_mul(SILENT_AFTER_BURSTS).max(MIN_SILENCE)
+impl Link {
+    /// When `after` has passed since the newest burst that was shown. Its age is what the brain's clock said at the newest
+    /// frame read, and the time since then: a frame read late doesn't look new
+    fn silent_at(&self, after: Duration) -> Duration {
+        let at_read = self.brain_time_ms.wrapping_sub(self.last_advance_ms);
+        // Ahead of the newest frame, as after a frame out of order
+        let at_read = if at_read < 1 << 31 { at_read } else { 0 };
+        self.last_read + after.saturating_sub(Duration::from_millis(u64::from(at_read)))
+    }
+}
+
+fn silence_of(microseconds_between_bursts: u32) -> Duration {
+    if microseconds_between_bursts <= SLOW_BRAIN_US {
+        SILENCE
+    } else {
+        Duration::from_micros(u64::from(microseconds_between_bursts)).saturating_mul(SLOW_BRAIN_SILENT_AFTER_BURSTS)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frames::FrameWriter;
+    use crate::frames::{BrainHeader, FrameWriter};
 
     const START: Duration = Duration::from_secs(10);
 
@@ -238,6 +330,8 @@ mod tests {
             newest_sensor_frame: None,
             refused: None,
             microseconds_between_bursts: 10_000,
+            has_motor_values: true,
+            time_ms: 0,
         };
         FrameWriter::new_brain(buffer, header).expect("the header fits").finish()
     }
@@ -246,7 +340,7 @@ mod tests {
     fn registered() -> AgentLoop<[Slot; 2]> {
         let mut agent = AgentLoop::new(MotorGate::new([Slot::new(), Slot::new()]), START);
         assert!(agent.attempt_is_due(START));
-        agent.registered(7, None, START);
+        agent.registered(7, None, 0, START);
         agent
     }
 
@@ -258,7 +352,7 @@ mod tests {
             agent.on_frame(frame(&mut buffer, BrainState::Running), START),
             Some(LoopEvent::Burst(..))
         ));
-        let silent = START + MIN_SILENCE;
+        let silent = START + SILENCE;
         assert_eq!(agent.wake_at(), Some(silent));
         assert_eq!(agent.on_time(silent - Duration::from_millis(1)), None);
         assert_eq!(agent.on_time(silent), Some(LostReason::Silence));
@@ -266,6 +360,50 @@ mod tests {
         assert!(agent.is_registered() && !agent.is_connected());
         assert_eq!(agent.on_time(silent + KEPT_WHILE_SILENT), None);
         assert!(!agent.is_registered() && agent.attempt_is_due(silent + KEPT_WHILE_SILENT));
+    }
+
+    #[test]
+    fn frames_without_motor_values_give_the_time_and_do_not_show_that_bursts_run() {
+        let mut agent = registered();
+        let mut buffer = [0; 64];
+        let header = BrainHeader {
+            state: BrainState::Running,
+            session: 7,
+            burst: 1,
+            newest_sensor_frame: None,
+            refused: None,
+            microseconds_between_bursts: 10_000,
+            has_motor_values: false,
+            time_ms: 450,
+        };
+        let short = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
+        agent.on_frame(frame(&mut [0; 64], BrainState::Running), START);
+        assert!(agent.on_frame(short, START + SILENCE).is_none());
+        assert_eq!(agent.brain_time_ms(), Some(450));
+        assert_eq!(agent.on_time(START + SILENCE), Some(LostReason::Silence));
+    }
+
+    #[test]
+    fn a_refusal_for_age_asks_for_one_resend() {
+        let mut agent = registered();
+        let mut buffer = [0; 64];
+        let header = BrainHeader {
+            state: BrainState::Running,
+            session: 7,
+            burst: 1,
+            newest_sensor_frame: None,
+            refused: Some((3, FrameError::TooOld)),
+            microseconds_between_bursts: 10_000,
+            has_motor_values: true,
+            time_ms: 0,
+        };
+        let refused = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
+        agent.on_frame(refused, START);
+        assert!(agent.resend_is_due());
+        agent.resent(4);
+        // The brain repeats it until a newer value comes
+        agent.on_frame(refused, START);
+        assert!(!agent.resend_is_due());
     }
 
     #[test]

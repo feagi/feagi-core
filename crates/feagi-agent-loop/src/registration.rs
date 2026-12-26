@@ -149,6 +149,8 @@ pub struct RegisteredArea {
 pub struct AcceptedRegistration {
     /// In every frame of this registration
     pub session: NonZeroU32,
+    /// The brain's time, as in its frames, so that sensor frames have a time to echo before the first one came
+    pub time_ms: u32,
     pub areas: heapless::Vec<RegisteredArea, MAX_AREAS_OF_AGENT>,
     /// The sizes of the stimulated areas, in the order of the request. In the frames their numbers go on after `areas`
     pub stimulated_areas: heapless::Vec<[u32; 3], MAX_STIMULATED_AREAS_OF_AGENT>,

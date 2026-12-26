@@ -1,11 +1,11 @@
 //! The motor side of [`FeagiAgent`]: decoding what fired and reading the values
 
-use std::time::Instant;
 use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
 use feagi_io_units::{GridLayout, PercentageLayout, ServoState, Voxel};
+use std::time::Instant;
 
 pub(super) struct MotorArea {
     pub(super) size: [u32; 3],
