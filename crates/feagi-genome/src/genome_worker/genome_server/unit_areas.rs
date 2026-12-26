@@ -616,18 +616,22 @@ fn size_and_layout<FIQ: FeagiIndexQuantization>(
     }
 }
 
-/// Not connected yet: pictures and grids that say what changed since the last frame, which has to be added up, and units with
-/// rules of their own for how their values are written (on and off, text, sound, notes, and the joints of a pose)
+/// Not connected yet: values that say what changed since the last frame, which has to be added up (pictures and grids), notes,
+/// and text that the brain gives
 fn is_supported(unit_area: &UnitArea) -> bool {
     match (unit_area.unit(), unit_area.coding()) {
+        (_, AreaCoding::Boolean) => true,
         (Unit::Sensor(_), AreaCoding::Percentage { frames, .. }) => frames == Frames::Absolute,
         (Unit::Sensor(sensor), AreaCoding::Picture { frames } | AreaCoding::Grid { frames }) => {
-            frames == Frames::Absolute && matches!(sensor.definition().coder, CoderRule::Picture | CoderRule::Grid)
+            let coder = sensor.definition().coder;
+            frames == Frames::Absolute && matches!(coder, CoderRule::Picture | CoderRule::Grid | CoderRule::Text | CoderRule::Spectrum)
         }
         (Unit::Motor(_), AreaCoding::Percentage { .. }) => true,
         (Unit::Motor(motor), AreaCoding::Picture { frames } | AreaCoding::Grid { frames }) => {
-            frames == Frames::Absolute && matches!(motor.definition().coder, CoderRule::Picture | CoderRule::Grid)
+            let coder = motor.definition().coder;
+            frames == Frames::Absolute && matches!(coder, CoderRule::Picture | CoderRule::Grid | CoderRule::Spectrum)
         }
+        (Unit::Motor(_), AreaCoding::Pose { frames, .. }) => frames == Frames::Absolute,
         _ => false,
     }
 }

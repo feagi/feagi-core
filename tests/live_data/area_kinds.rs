@@ -155,17 +155,11 @@ fn units_that_can_not_be_connected_yet_are_refused() {
     let units = [
         of(SensorUnit::MiscInput).with_frames(Frames::Incremental),
         of(SensorUnit::SimpleVision).with_frames(Frames::Incremental),
-        of(SensorUnit::DigitalGpio),
-        of(SensorUnit::TextInput),
-        of(SensorUnit::AudioInput),
         of(SensorUnit::MidiInput),
         motor(MotorUnit::MiscOutput).with_frames(Frames::Incremental),
         motor(MotorUnit::SimpleVisionOutput).with_frames(Frames::Incremental),
         motor(MotorUnit::TextOutput),
-        motor(MotorUnit::PoseEstimation),
-        motor(MotorUnit::AudioOutput),
         motor(MotorUnit::MidiOutput),
-        motor(MotorUnit::DigitalGpioOutput),
     ];
     let address = free_address();
     let brain = start_brain_with_genome(address, free_address(), connected_genome(BURSTS_PER_SECOND, &units, &[]));
