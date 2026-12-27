@@ -132,7 +132,7 @@ impl core::fmt::Display for StoredDataPlace {
 /// Why a genome could not be saved as a file
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeFileSaveError {
-    #[error("A full genome (one that can hold stored data) is saved as a Genome+ or a connectome, not as a genome")]
+    #[error("This brain can hold learned data, so it can't be saved as a genome. Save it as a Genome+ or a connectome")]
     FullGenomeNotSupported,
     #[error("Brain region {0} cannot be reached from the root region, so it cannot be put in order, parents first")]
     UnreachableBrainRegion(BrainRegionID),
@@ -169,13 +169,13 @@ pub enum GenomeFileLoadError {
     UnsupportedSchema { found: u16, expected: u16 },
     #[error("The file was made for index size level {found}, but this core reads level {expected}")]
     IndexSizeLevelMismatch { found: u8, expected: u8 },
-    #[error("The file is a genome")]
+    #[error("This file is a genome, which can't be used here. Choose another file")]
     IsAGenome,
-    #[error("The file is a Genome+")]
+    #[error("This file is a Genome+, which can't be used here. Choose another file")]
     IsAGenomePlus,
-    #[error("The file is a connectome")]
+    #[error("This file is a connectome, which can't be used here. Choose another file")]
     IsAConnectome,
-    #[error("The stored data of {0} does not fit its rule or layout")]
+    #[error("The data saved for {0} doesn't fit the brain in this file. Choose another file")]
     StoredDataMismatch(StoredDataPlace),
     #[error("The file is of unknown kind {0}")]
     UnknownKind(u8),

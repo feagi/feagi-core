@@ -3179,6 +3179,39 @@ fn keeps_learned_forms_memory_neurons_no_save_writes_are_refused() {
 }
 
 #[test]
+fn keeps_learned_forms_a_long_countdown_is_loaded() {
+    assert!(!keeps_learned_forms_refuses(|_, neurons| neurons[0].refractory_countdown = MemoryPeriod::new(1e9)));
+    // The engine starts a countdown from both periods together
+    assert!(!keeps_learned_forms_refuses(|start, neurons| {
+        start.cortical_properties.refractory_period = MemoryPeriod::new(1e7);
+        start.cortical_properties.snooze_period = MemoryPeriod::new(1e7);
+        neurons[0].refractory_countdown = MemoryPeriod::new(2e7);
+    }));
+}
+
+#[test]
+fn keeps_learned_forms_a_memory_charge_that_is_no_number_is_refused() {
+    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].charge = CorticalAreaNeuronPotential::new(f32::NAN)));
+    assert!(!keeps_learned_forms_refuses(|_, neurons| neurons[0].charge = CorticalAreaNeuronPotential::new(f32::INFINITY)));
+}
+
+#[test]
+fn keeps_learned_forms_an_interconnect_countdown_that_is_no_number_is_refused() {
+    let [_, (kind, file)] = keeps_learned_forms_files();
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    // Two neurons side by side, each with the test countdown
+    let countdowns: Vec<u8> = [3.0f32.to_le_bytes(), 3.0f32.to_le_bytes()].concat();
+    let at = content.windows(countdowns.len()).position(|window| window == countdowns).unwrap();
+    for (value, refused) in [(f32::NAN, true), (f32::INFINITY, false)] {
+        let mut changed = content.to_vec();
+        changed[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&keeps_learned_forms_resealed(&file, &changed), kind);
+        assert_eq!(matches!(loaded, Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Area(_)))), refused, "{value}");
+        assert_eq!(loaded.is_ok(), !refused, "{value}");
+    }
+}
+
+#[test]
 fn keeps_learned_forms_a_start_no_save_writes_is_refused() {
     assert!(keeps_learned_forms_refuses(|start, _| start.cortical_internal.is_learning_frozen = true));
     assert!(keeps_learned_forms_refuses(|start, _| start.neuron_internal.consecutive_fires = 1));
