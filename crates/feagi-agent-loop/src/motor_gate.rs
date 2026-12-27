@@ -136,7 +136,7 @@ impl Slot {
                     let next = next.clamp(0.0, 1.0);
                     if let (SpeedLimit::ByController, Some(known)) = (self.speed_limit, self.known) {
                         self.reach = Some(match self.reach {
-                            _ if (next - known).abs() <= STEPS_BEYOND => STEPS_BEYOND,
+                            _ if (next - known).abs() <= STEPS_BEYOND + NOISE => STEPS_BEYOND,
                             None => (next - known).abs(),
                             // Only a step back towards the joint shortens it
                             Some(reach) if (from - known) * step < 0.0 => (reach - (next - from).abs()).max(STEPS_BEYOND),
@@ -1323,6 +1323,39 @@ mod tests {
         }
     }
 
+    /// Sent to one end, stepped a little back, then far back past a joint at `joint`, where the step is cut a tenth beyond it.
+    /// Returns what a read gives after the joint is reported at that end again
+    fn cut_a_tenth_beyond(up: bool, joint: f32, step: f32) -> Option<f32> {
+        let (start, end, back) = if up { (0.3, 1.0, -1.0) } else { (0.7, 0.0, 1.0) };
+        let mut gate = new_gate();
+        gate.set_speed_limit(0, SpeedLimit::ByController).unwrap();
+        gate.set_start_position(0, start).unwrap();
+        gate.add(0, Command::Absolute(end));
+        value(&mut gate, 0, 0);
+        gate.add(0, Command::Step(0.01 * back));
+        value(&mut gate, 0, 10);
+        gate.report_position(0, joint, ms(20)).unwrap();
+        gate.add(0, Command::Step(step * back));
+        value(&mut gate, 0, 30);
+        gate.report_position(0, end, ms(40)).unwrap();
+        value(&mut gate, 0, 50)
+    }
+
+    #[test]
+    fn a_step_cut_a_tenth_beyond_the_joint_is_then_followed_closely() {
+        for (up, joint, expected) in [(true, 0.746, 0.9), (false, 0.254, 0.1)] {
+            let given = cut_a_tenth_beyond(up, joint, 0.8);
+            assert!(close(given, expected), "{joint}: {given:?}");
+        }
+        for turn in 0..1_000 {
+            let joint = 0.1 + 0.00078 * turn as f32;
+            for (up, joint, expected) in [(true, joint, 0.9), (false, 1.0 - joint, 0.1)] {
+                let given = cut_a_tenth_beyond(up, joint, 1.0);
+                assert!(close(given, expected), "{joint}: {given:?}");
+            }
+        }
+    }
+
     /// By controller with nothing left to read: every step starts from the newest target
     struct Plain {
         known: f32,
@@ -1347,7 +1380,7 @@ mod tests {
             self.target = next.clamp(0.0, 1.0);
             let apart = (self.target - self.known).abs();
             self.reach = Some(match self.reach {
-                _ if apart <= STEPS_BEYOND => STEPS_BEYOND,
+                _ if apart <= STEPS_BEYOND + NOISE => STEPS_BEYOND,
                 None => apart,
                 Some(reach) if (from - self.known) * step < 0.0 => (reach - (self.target - from).abs()).max(STEPS_BEYOND),
                 Some(reach) => reach,
