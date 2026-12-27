@@ -46,6 +46,8 @@ mod sliders;
 mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]
 mod stimulation;
+#[path = "live_data/wheel_after_stimulus.rs"]
+mod wheel_after_stimulus;
 
 #[path = "common/ports.rs"]
 mod ports;

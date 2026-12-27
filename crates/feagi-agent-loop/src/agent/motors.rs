@@ -1,12 +1,25 @@
 //! The motor side of [`FeagiAgent`]: decoding what fired and reading the values
 
 use super::state::AgentState;
-use super::{FeagiAgent, UnitState, ValueShape};
+use super::{FeagiAgent, FeagiAgentError, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot, SpeedLimit};
+use core::num::NonZeroUsize;
+use core::time::Duration;
 use feagi_io_units::coders::servo::DEFAULT_STEP;
 use feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
 use std::time::Instant;
+
+/// Long enough for a program that fires a speed every few bursts, short enough that a motor doesn't run far
+const DEFAULT_STOP_TIME: Duration = Duration::from_millis(500);
+/// A shorter time would stop a motor between two commands of an ordinary brain
+const SHORTEST_STOP_TIME: Duration = Duration::from_millis(200);
+/// A longer time lets a motor run too far after its last command
+const LONGEST_STOP_TIME: Duration = Duration::from_secs(2);
+/// So that a brain that fires a speed every few bursts doesn't stutter, also a slow one
+const LEAST_BURSTS_TO_STOP: u32 = 4;
+/// So that a firing seen one motor frame late, or one late frame, doesn't stop the motor
+const LEAST_MOTOR_FRAMES_TO_STOP: f32 = 3.0;
 
 pub(super) struct MotorArea {
     pub(super) size: [u32; 3],
@@ -18,6 +31,26 @@ pub(super) struct MotorArea {
 pub(super) struct PercentageMotor {
     pub(super) layout: PercentageLayout,
     pub(super) values: Vec<f32>,
+}
+
+/// A rotary motor that takes speeds reads 0 once its channel hasn't fired for a while
+pub(super) struct RotaryStop {
+    /// As the program set it
+    time: Duration,
+    /// When each channel last fired, in the loop's time. None once it reads 0
+    fired_at: Vec<Option<Duration>>,
+    /// Which channels fired in the burst being read
+    fired: Vec<bool>,
+}
+
+impl RotaryStop {
+    pub(super) fn new(channels: usize) -> Self {
+        Self {
+            time: DEFAULT_STOP_TIME,
+            fired_at: vec![None; channels],
+            fired: vec![false; channels],
+        }
+    }
 }
 
 pub(super) struct GridMotor {
@@ -44,9 +77,12 @@ impl UnitState {
     pub(super) fn forget_values(&mut self) {
         match self {
             Self::Sensor { .. } => {}
-            Self::Percentages { motors, changed, .. } => {
+            Self::Percentages { motors, changed, stop, .. } => {
                 motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
                 changed.fill(false);
+                if let Some(stop) = stop {
+                    stop.fired_at.fill(None);
+                }
             }
             Self::Grids { motors, changed, .. } => {
                 motors.iter_mut().for_each(|motor| motor.values.fill(0.0));
@@ -87,6 +123,37 @@ impl UnitState {
         }
     }
 
+    /// Sets a channel to 0 that hasn't fired for its time, or `least` if that is longer.
+    /// That is no command, so `changed` isn't set
+    pub(super) fn stop_rotary_motors(&mut self, now: Duration, least: Duration) {
+        let Self::Percentages {
+            motors,
+            changed,
+            stop: Some(stop),
+            ..
+        } = self
+        else {
+            return;
+        };
+        let time = stop.time.max(least);
+        for (channel, (fired_at, flag)) in stop.fired_at.iter_mut().zip(changed.iter_mut()).enumerate() {
+            if fired_at.is_some_and(|at| now >= at.saturating_add(time)) {
+                *fired_at = None;
+                *flag = false;
+                for motor in motors.iter_mut() {
+                    let per_channel = NonZeroUsize::new(motor.values.len() / stop.fired.len()).map_or(1, NonZeroUsize::get);
+                    motor
+                        .values
+                        .chunks_mut(per_channel)
+                        .nth(channel)
+                        .into_iter()
+                        .flatten()
+                        .for_each(|value| *value = 0.0);
+                }
+            }
+        }
+    }
+
     /// A sound must not go on while nothing new comes. A picture stays
     pub(super) fn silence(&mut self) {
         if let Self::Spectra { columns, changed, .. } = self {
@@ -102,9 +169,9 @@ impl UnitState {
         }
     }
 
-    /// Takes over what fired in a burst. An area that isn't in the frame was silent. `changed` adds up over the bursts
-    /// of one frame, from `is_first` on
-    pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>, is_first: bool) {
+    /// Takes over what fired in a burst, which ran at `at` of the loop's time. An area that isn't in the frame was
+    /// silent. `changed` adds up over the bursts of one frame, from `is_first` on
+    pub(super) fn read_burst(&mut self, frame: FrameAreas<'_>, is_first: bool, at: Duration) {
         let read_voxels = |areas: &mut Vec<MotorArea>| {
             for area in areas {
                 area.voxels.clear();
@@ -120,17 +187,35 @@ impl UnitState {
                 motors,
                 changed,
                 scratch,
+                stop,
                 ..
             } => {
                 read_voxels(areas);
                 if is_first {
                     changed.fill(false);
                 }
+                // A rotary motor needs to know what fired in this burst alone
+                let marks = match stop {
+                    Some(stop) => {
+                        stop.fired.fill(false);
+                        &mut stop.fired
+                    }
+                    None => &mut *changed,
+                };
                 for (area, motor) in areas.iter().zip(motors) {
                     motor
                         .layout
-                        .decode(area.voxels.iter(), scratch, &mut motor.values, changed)
+                        .decode(area.voxels.iter(), scratch, &mut motor.values, marks)
                         .expect("the buffers were made for this layout");
+                }
+                if let Some(stop) = stop {
+                    for ((fired, fired_at), flag) in stop.fired.iter().zip(&mut stop.fired_at).zip(changed) {
+                        if *fired {
+                            // Never backwards, also when a slower brain makes a repeat look older
+                            *fired_at = (*fired_at).max(Some(at));
+                            *flag = true;
+                        }
+                    }
                 }
             }
             Self::Grids { areas, motors, changed, .. } => {
@@ -346,7 +431,12 @@ impl FeagiAgent {
 
     /// The values of all channels of an area, if the unit is a motor other than a servo or pointer and doesn't move in steps.
     /// An agent can't read a motor that moves in steps yet.
-    /// While the link is down they stay those of the last burst, until a new connection
+    /// While the link is down they stay those of the last burst, until a new connection.
+    ///
+    /// A rotary motor that takes speeds reads 0 after its stop time, see [`Self::set_rotary_stop_time`]. Call
+    /// [`Self::next_event`] at least every 50 ms and read it after every return, also when nothing happened.
+    /// No value means stop at once. Ramping and holding or braking is the controller's job.
+    /// A body that can fall needs its own fallback. The brain should fire at least every 3rd burst
     pub fn motor_values(&self, unit: usize, area: usize) -> Option<&[f32]> {
         match self.open_unit(unit)? {
             UnitState::Percentages { motors, in_steps: false, .. } => Some(&motors.get(area)?.values),
@@ -461,6 +551,13 @@ impl FeagiAgent {
         self.state.link.gate.set_speed_limit(slot, limit)
     }
 
+    /// How long a rotary motor that takes speeds keeps a speed after its channel last fired: 0.2 to 2 seconds, 0.5 if
+    /// not set. Then it reads 0. At slow brains or low motor rates it is longer: at least 4 bursts and 3 motor frames.
+    /// A program that hangs stops nothing, so a real motor needs its own command timeout
+    pub fn set_rotary_stop_time(&mut self, unit: usize, time: Duration) -> Result<(), FeagiAgentError> {
+        self.state.set_rotary_stop_time(unit, time)
+    }
+
     fn servo_slot(&self, unit: usize, channel: u16) -> Option<usize> {
         match self.state.units.get(unit)? {
             UnitState::Servo { states, .. } if usize::from(channel) < states.len() => {
@@ -471,7 +568,7 @@ impl FeagiAgent {
     }
 
     /// Which channels of a motor got something in the last burst. While the link is down it stays that of the last
-    /// burst, until a new connection
+    /// burst, until a new connection. A rotary motor's stop to 0 isn't marked, see [`Self::set_rotary_stop_time`]
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
         match self.open_unit(unit)? {
             UnitState::Percentages { changed, .. }
@@ -528,6 +625,27 @@ fn to_gate(value: f32, lowest: i8) -> f32 {
 }
 
 impl AgentState {
+    pub(super) fn set_rotary_stop_time(&mut self, unit: usize, time: Duration) -> Result<(), FeagiAgentError> {
+        let Some(UnitState::Percentages { stop: Some(stop), .. }) = self.units.get_mut(unit) else {
+            return Err(FeagiAgentError::NoSuchRotaryMotor);
+        };
+        if !(SHORTEST_STOP_TIME..=LONGEST_STOP_TIME).contains(&time) {
+            return Err(FeagiAgentError::RotaryStopTimeRefused);
+        }
+        stop.time = time;
+        Ok(())
+    }
+
+    /// Stops the rotary motors whose channels didn't fire for too long
+    pub(super) fn stop_rotary_motors(&mut self, now: Duration) {
+        let bursts = Duration::from_micros(u64::from(self.link.burst_period_us())).saturating_mul(LEAST_BURSTS_TO_STOP);
+        let frames = self
+            .motor_rate_hz
+            .and_then(|rate| Duration::try_from_secs_f32(LEAST_MOTOR_FRAMES_TO_STOP / rate).ok())
+            .unwrap_or_default();
+        self.units.iter_mut().for_each(|unit| unit.stop_rotary_motors(now, bursts.max(frames)));
+    }
+
     /// The slot of an axis of a pointer, and the low end of its range
     pub(super) fn pointer_slot(&self, unit: usize, channel: u16, axis: u8) -> Option<(usize, i8)> {
         match self.units.get(unit)? {

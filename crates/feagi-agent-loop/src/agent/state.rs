@@ -27,6 +27,10 @@ pub(super) struct AgentState {
     pub(super) units: Vec<UnitState>,
     /// Where each unit's areas begin in the gate
     pub(super) motor_slots: Vec<Vec<usize>>,
+    /// Of the registration in force
+    pub(super) motor_rate_hz: Option<f32>,
+    /// When the last frame with motor values of this registration came
+    motor_frame_came: Option<Duration>,
     /// What the loop's time is counted from
     started: Instant,
     /// Values set before this have no connection to go to
@@ -48,6 +52,8 @@ impl AgentState {
             motion: Motion::new(),
             units,
             motor_slots,
+            motor_rate_hz: None,
+            motor_frame_came: None,
             started: now,
             registered_at: now,
             frame_buffer: vec![0; max_frame_bytes],
@@ -148,6 +154,8 @@ impl AgentState {
         self.sensor_key = Some(sensor_key);
         self.brain_keys = Some(brain_keys);
         self.registered_at = now;
+        self.motor_rate_hz = self.link.motor_rate();
+        self.motor_frame_came = None;
         self.link.registered(
             registration.session.get(),
             registration.number_of_death_signal(),
@@ -172,20 +180,25 @@ impl AgentState {
         if !may_move {
             self.forget_movable();
         }
-        Some(match event? {
+        let said = event.map(|event| match event {
             LoopEvent::Burst(report, areas) => {
                 // What can move gets nothing of the brain while it may not
                 let is_read = |(_, unit): &(usize, &mut UnitState)| may_move || !unit.is_movable();
                 // Burst by burst, so that every command passes the gate in the order it fired in
                 for (pass, age) in areas.ages().enumerate() {
                     let of_burst = areas.clone().of_age(age);
+                    let before = Duration::from_micros(u64::from(report.burst_period_us)).saturating_mul(u32::from(age));
+                    // The newest burst period may not be that of the older bursts. All of them ran after the last frame
+                    let at = came.saturating_sub(before);
+                    let at = self.motor_frame_came.map_or(at, |last| at.max(last));
                     self.units
                         .iter_mut()
                         .enumerate()
                         .filter(is_read)
-                        .for_each(|(_, unit)| unit.read_burst(of_burst.clone(), pass == 0));
+                        .for_each(|(_, unit)| unit.read_burst(of_burst.clone(), pass == 0, at));
                     self.pass_gate();
                 }
+                self.motor_frame_came = Some(came);
                 AgentEvent::Burst(report)
             }
             LoopEvent::Paused => {
@@ -193,7 +206,10 @@ impl AgentState {
                 AgentEvent::Paused
             }
             LoopEvent::Lost(reason) => self.lost(reason),
-        })
+        });
+        // Also after a frame that says nothing to the program, and after the repeats of this one
+        self.stop_rotary_motors(now);
+        said
     }
 
     pub(super) fn may_move(&self, now: Instant) -> bool {
@@ -221,6 +237,7 @@ impl AgentState {
     /// What time alone does
     pub(super) fn on_time(&mut self, now: Instant) -> Option<AgentEvent> {
         let now = self.time(now);
+        self.stop_rotary_motors(now);
         self.link.on_time(now, &mut self.motion).map(|reason| self.lost(reason))
     }
 
@@ -355,6 +372,8 @@ mod tests {
         now: Instant,
         /// The data frame the brain says it used
         used: u32,
+        /// Between bursts, as the brain says in its frames
+        period_us: u32,
     }
 
     impl Moving {
@@ -366,6 +385,11 @@ mod tests {
         }
 
         fn with(requests: &[CorticalUnitSpawnRequest], burst: u32) -> Self {
+            Self::with_rate(requests, burst, None)
+        }
+
+        /// As [`Self::with`], registered with this motor rate
+        fn with_rate(requests: &[CorticalUnitSpawnRequest], burst: u32, motor_rate_hz: Option<f32>) -> Self {
             let areas: Vec<RegisteredArea> = requests
                 .iter()
                 .enumerate()
@@ -396,12 +420,21 @@ mod tests {
                 created: Default::default(),
             };
             let node = FeagiNodeID::new_random();
-            state.registered(Registered { sensor_key: sensor_key(node, node), brain_keys: brain_frame_keys(node, node), registration }, now);
+            state.link.set_motor_rate(motor_rate_hz);
+            state.registered(
+                Registered {
+                    sensor_key: sensor_key(node, node),
+                    brain_keys: brain_frame_keys(node, node),
+                    registration,
+                },
+                now,
+            );
             let mut moving = Self {
                 state,
                 sizes: areas.iter().map(|area| area.size).collect(),
                 now,
                 used: 1,
+                period_us: 10_000,
             };
             moving.state.motion.sent(1, moving.state.time(now));
             moving.frame(burst.wrapping_sub(2), true, &[]);
@@ -442,7 +475,7 @@ mod tests {
                 burst,
                 sensor_note: SensorNote::Used(self.used),
                 refused: None,
-                microseconds_between_bursts: 10_000,
+                microseconds_between_bursts: self.period_us,
                 has_motor_values,
                 time_ms: 0,
             };
@@ -1048,5 +1081,203 @@ mod tests {
         let mut agent = Moving::new(100);
         agent.frame(354, true, &[(ROTARY, 255, 0, true)]);
         assert_eq!(agent.rotary().0, 0.0, "255 bursts ago is the burst that was given");
+    }
+
+    const WHEEL: CorticalUnitSpawnRequest = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor));
+
+    impl Moving {
+        /// `after_ms` later a frame comes. The brain keeps getting what is sent, so the permission holds
+        fn after(&mut self, after_ms: u64, burst: u32, has_motor_values: bool, fired: &[(u16, u8, u32, bool)]) {
+            self.now += Duration::from_millis(after_ms);
+            self.used += 1;
+            self.state.motion.sent(self.used, self.state.time(self.now));
+            self.frame(burst, has_motor_values, fired);
+        }
+
+        /// Time alone
+        fn wait(&mut self, after_ms: u64) {
+            self.now += Duration::from_millis(after_ms);
+            self.state.on_time(self.now);
+        }
+    }
+
+    const FIRED: [(u16, u8, u32, bool); 1] = [(ROTARY, 0, 0, true)];
+
+    #[test]
+    fn a_wheel_that_fires_now_and_then_never_stops() {
+        for rate in [5, 10, 30, 100] {
+            for every in 1..=3 {
+                let mut agent = Moving::with(&[WHEEL], 100);
+                agent.period_us = 1_000_000 / rate;
+                for i in 0..30 {
+                    let fired: &[_] = if i % every == 0 { &FIRED } else { &[] };
+                    agent.after(u64::from(1000 / rate), 100 + i, true, fired);
+                    assert_eq!(agent.rotary().0, 1.0, "{rate} bursts/s, every {every}, burst {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_silent_wheel_stops_at_its_time_and_a_new_command_moves_it_again() {
+        let mut agent = Moving::with(&[WHEEL], 100);
+        agent.after(10, 100, true, &FIRED);
+        for burst in 101..105 {
+            agent.after(100, burst, true, &[]);
+        }
+        agent.wait(99);
+        assert_eq!(agent.rotary(), (1.0, false), "not before");
+        agent.wait(1);
+        assert_eq!(agent.rotary(), (0.0, false), "at the time, and that is no command");
+        agent.after(10, 105, true, &[]);
+        assert_eq!(agent.rotary(), (0.0, false));
+        agent.after(10, 106, true, &FIRED);
+        assert_eq!(agent.rotary(), (1.0, true));
+        // A frame without motor values stops it too
+        for burst in 107..111 {
+            agent.after(100, burst, true, &[]);
+        }
+        assert_eq!(agent.rotary().0, 1.0);
+        agent.after(100, 111, false, &[]);
+        assert_eq!(agent.rotary(), (0.0, false));
+    }
+
+    #[test]
+    fn a_repeat_counts_from_when_it_fired() {
+        let mut agent = Moving::with(&[WHEEL], 100);
+        agent.period_us = 100_000;
+        // The loop's time is past the age of the repeat
+        agent.after(300, 100, true, &[]);
+        // Fired at burst 101, whose frame was lost
+        agent.after(300, 103, true, &[(ROTARY, 2, 0, true)]);
+        assert_eq!(agent.rotary().0, 1.0);
+        agent.wait(299);
+        assert_eq!(agent.rotary().0, 1.0);
+        // 4 bursts of 100 ms are under the set 0.5 s, of which 0.2 s had passed
+        agent.wait(1);
+        assert_eq!(agent.rotary().0, 0.0);
+    }
+
+    #[test]
+    fn a_low_motor_rate_stops_no_wheel_between_its_frames() {
+        let mut agent = Moving::with_rate(&[WHEEL], 100, Some(5.0));
+        agent.period_us = 100_000;
+        agent.state.set_rotary_stop_time(0, Duration::from_millis(200)).unwrap();
+        // Fires every 3rd burst, and a motor frame every 2nd burst repeats what fired last
+        for burst in 100..130 {
+            let is_motor = burst % 2 == 0;
+            let age = (burst % 3) as u8;
+            let fired: &[_] = if is_motor { &[(ROTARY, age, 0, true)] } else { &[] };
+            agent.after(100, burst, is_motor, fired);
+            // Burst 102 is the first firing the loop takes: 99 ran before the last frame
+            if burst >= 102 {
+                assert_eq!(agent.rotary().0, 1.0, "burst {burst}");
+            }
+        }
+        // At 2 motor frames a second the permission runs out between them, so only the time is looked at here
+        let mut agent = Moving::with_rate(&[WHEEL], 100, Some(2.0));
+        agent.after(10, 100, true, &FIRED);
+        agent.wait(1499);
+        assert_eq!(agent.rotary().0, 1.0, "three frame intervals");
+        agent.wait(1);
+        assert_eq!(agent.rotary().0, 0.0);
+    }
+
+    #[test]
+    fn a_slower_brain_does_not_make_a_repeat_too_old() {
+        let mut agent = Moving::with_rate(&[WHEEL], 100, Some(5.0));
+        for burst in 0..6 {
+            agent.after(200, 100 + 20 * burst, true, &[]);
+        }
+        // Now 20 bursts a second: 15 of them would reach far back before the last frame
+        agent.period_us = 50_000;
+        agent.after(200, 216, true, &[(ROTARY, 15, 0, true)]);
+        assert_eq!(agent.rotary().0, 1.0);
+        // Three frames of 200 ms from the last frame before, and a little as the rate is an f32
+        agent.wait(399);
+        assert_eq!(agent.rotary().0, 1.0);
+        agent.wait(2);
+        assert_eq!(agent.rotary().0, 0.0);
+    }
+
+    #[test]
+    fn the_set_time_holds_and_4_bursts_of_a_slow_brain_count_above_it() {
+        // The time set, the time between bursts, and how long the speed is held
+        for (set, period_us, held) in [
+            (Some(200), 10_000, 200),
+            (Some(2000), 10_000, 2000),
+            (None, 500_000, 2000),
+            (Some(2000), 1_000_000, 4000),
+        ] {
+            let mut agent = Moving::with(&[WHEEL], 100);
+            if let Some(set) = set {
+                agent.state.set_rotary_stop_time(0, Duration::from_millis(set)).unwrap();
+            }
+            agent.period_us = period_us;
+            agent.after(10, 100, true, &FIRED);
+            agent.wait(held - 1);
+            assert_eq!(agent.rotary().0, 1.0, "{set:?} {period_us}");
+            agent.wait(1);
+            assert_eq!(agent.rotary().0, 0.0, "{set:?} {period_us}");
+        }
+    }
+
+    #[test]
+    fn a_very_slow_brain_stops_no_wheel_between_its_commands() {
+        // One burst in 10 minutes, and the longest a brain frame can say
+        for period_us in [600_000_000, u32::MAX] {
+            let period_ms = u64::from(period_us / 1000);
+            let mut agent = Moving::with(&[WHEEL], 100);
+            agent.period_us = period_us;
+            agent.after(10, 100, true, &[]);
+            agent.after(10, 101, true, &FIRED);
+            // Two bursts without a command, and a repeat of an age that reaches back over them
+            agent.after(period_ms, 102, true, &[]);
+            agent.after(period_ms, 103, true, &[]);
+            assert_eq!(agent.rotary().0, 1.0, "{period_us}");
+            agent.after(period_ms, 104, true, &[(ROTARY, 0, 0, true)]);
+            assert_eq!(agent.rotary().0, 1.0, "{period_us}");
+            agent.after(period_ms, 108, true, &[(ROTARY, 255, 0, true)]);
+            assert_eq!(agent.rotary().0, 1.0, "{period_us}");
+        }
+    }
+
+    #[test]
+    fn frames_lost_for_two_bursts_stop_no_wheel() {
+        let mut agent = Moving::with(&[WHEEL], 100);
+        agent.period_us = 100_000;
+        agent.after(300, 100, true, &FIRED);
+        agent.after(300, 103, true, &[(ROTARY, 2, 0, true)]);
+        assert_eq!(agent.rotary().0, 1.0);
+    }
+
+    #[test]
+    fn a_silent_channel_stops_beside_a_firing_one() {
+        let two = WHEEL.with_channels(core::num::NonZeroU16::new(2).expect("2"));
+        let mut agent = Moving::with(&[two], 100);
+        agent.after(10, 100, true, &[(ROTARY, 0, 0, true), (ROTARY, 0, 1, true)]);
+        for burst in 101..108 {
+            agent.after(100, burst, true, &[(ROTARY, 0, 1, true)]);
+        }
+        let UnitState::Percentages { motors, changed, .. } = &agent.state.units[0] else {
+            panic!("a rotary motor")
+        };
+        assert_eq!(motors[0].values, [0.0, 1.0]);
+        assert_eq!(changed, &[false, true]);
+    }
+
+    #[test]
+    fn a_count_and_an_incremental_wheel_have_no_stop() {
+        let count = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::CountOutput));
+        let mut agent = Moving::with(&[count], 100);
+        agent.after(10, 100, true, &FIRED);
+        agent.wait(5000);
+        let UnitState::Percentages { motors, stop, .. } = &agent.state.units[0] else {
+            panic!("a count")
+        };
+        assert!(stop.is_none());
+        assert_ne!(motors[0].values[0], 0.0);
+        let stepped = UnitState::new(0, &WHEEL.with_frames(Frames::Incremental)).expect("a wheel");
+        assert!(matches!(stepped, UnitState::Percentages { stop: None, .. }));
     }
 }
