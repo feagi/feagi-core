@@ -60,6 +60,7 @@ use feagi_genome::genome_worker::genome_server::unit_areas::{
     UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
+use feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::transport::ZenohLinkTx;
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
 use feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
@@ -276,6 +277,9 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     questions: AgentQuestions,
 
     agents: AgentRegistry<AreaLink<FIQ>>,
+    /// Nodes of agents that are away, and since when. Each is kept for the lease
+    away: Vec<(FeagiNodeID, Instant)>,
+    lease: Duration,
     /// What agents registered, also those that left
     stored_agents: AgentStore,
     /// Whether an agent that registers gets the areas the genome lacks
@@ -358,6 +362,8 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         questions,
         creates_missing_areas,
         agents: AgentRegistry::default(),
+        away: Vec::new(),
+        lease: Duration::from_millis(ZenohLinkTx::default().lease),
         stored_agents: AgentStore::default(),
         waiting_registrations: Vec::new(),
         motor_gates: Vec::new(),
@@ -443,20 +449,59 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let mut busy = false;
         while let Ok(change) = self.node_changes.try_recv() {
             busy = true;
-            let Some(ZenohNodeChange { node_id, is_there: false }) = change.into_inner() else {
+            let Some(ZenohNodeChange { node_id, is_there }) = change.into_inner() else { continue };
+            // The same node back goes on with its session
+            self.away.retain(|(away, _)| *away != node_id);
+            if is_there {
                 continue;
-            };
+            }
             // It may have asked to register right before it left. Registered after this, it would stay for good
             self.receive_registrations();
             let left_early = self
                 .waiting_registrations
                 .extract_if(.., |waiting| waiting.request.agent_node_id == node_id);
             self.ended_sessions.extend(left_early.map(|waiting| waiting.session));
-            if let Some(agent) = self.agents.remove_node(node_id) {
-                self.forget(&[agent]);
+            // Not removed yet, as a link that broke may come back
+            if self.agents.agents().iter().any(|agent| agent.node_id() == node_id) {
+                self.away.push((node_id, Instant::now()));
             }
         }
+        while let Some(&(node_id, _)) = self.away.iter().find(|(_, since)| since.elapsed() >= self.lease) {
+            self.remove_away(node_id);
+            busy = true;
+        }
         busy
+    }
+
+    fn remove_away(&mut self, node_id: FeagiNodeID) {
+        self.away.retain(|(away, _)| *away != node_id);
+        if let Some(agent) = self.agents.remove_node(node_id) {
+            self.forget(&[agent]);
+        }
+    }
+
+    fn is_away(&self, agent: &RegisteredAgent<AreaLink<FIQ>>) -> bool {
+        self.away.iter().any(|(away, _)| *away == agent.node_id())
+    }
+
+    /// What is away gives way at once to a newcomer that needs its sensor or its place
+    fn make_way(&mut self, request: &AgentRegistrationRequest, areas: &[AgentArea<AreaLink<FIQ>>]) {
+        let is_replaced = |agent: &&RegisteredAgent<AreaLink<FIQ>>| {
+            (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id
+        };
+        let uses_one = |agent: &RegisteredAgent<AreaLink<FIQ>>| {
+            let mut sensors = agent.areas().iter().filter(|used| used.direction == AreaDirection::Sensor);
+            sensors.any(|used| areas.iter().any(|new| new.direction == AreaDirection::Sensor && new.link.engine_index == used.link.engine_index))
+        };
+        while let Some(node_id) = self.agents.agents().iter().find(|agent| self.is_away(agent) && uses_one(agent)).map(RegisteredAgent::node_id) {
+            self.remove_away(node_id);
+        }
+        if self.agents.agents().iter().filter(|agent| !is_replaced(agent)).count() >= MAX_AGENTS {
+            let away = self.agents.agents().iter().find(|agent| self.is_away(agent)).map(RegisteredAgent::node_id);
+            if let Some(node_id) = away {
+                self.remove_away(node_id);
+            }
+        }
     }
 
     /// Keeps what was registered over REST. Before the questions, so that they are answered with it
@@ -477,16 +522,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     /// Answers what programs ask about the agents. An empty or closed channel just has nothing to answer
     async fn answer_questions(&self) -> bool {
-        let agents = self.agents.agents();
+        // One that is away may come back, but isn't connected
+        let connected = || self.agents.agents().iter().filter(|agent| !self.is_away(agent));
         let stored = &self.stored_agents;
         let list = self.questions.registered_agents.try_process_next(async |request| match request {
             RegisteredAgentsRequests::ReadList(_) => RegisteredAgentsResponses::ReadList(Ok(ReadListFeagiRequestMessageResponse {
-                agent_ids: agents.iter().map(|agent| key_of(agent).as_str().to_owned()).collect(),
+                agent_ids: connected().map(|agent| key_of(agent).as_str().to_owned()).collect(),
             })),
             RegisteredAgentsRequests::ReadAllCapabilities(asked) => {
                 RegisteredAgentsResponses::ReadAllCapabilities(Ok(ReadAllCapabilitiesFeagiRequestMessageResponse {
-                    agents: agents
-                        .iter()
+                    agents: connected()
                         .filter_map(|agent| {
                             let key = key_of(agent);
                             let summary = summary_of(stored.find(key.as_str())?, &asked)?;
@@ -507,7 +552,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let count = self.questions.agent_input.try_process_next(async |request| match request {
             AgentInputRequests::ReadSensorSnapshotLast(_) => {
                 AgentInputResponses::ReadSensorSnapshotLast(Ok(ReadSensorSnapshotLastFeagiRequestMessageResponse {
-                    frame_stats: agents.iter().filter(|agent| agent.frames_received() > 0).map(frame_stats).collect(),
+                    frame_stats: connected().filter(|agent| agent.frames_received() > 0).map(frame_stats).collect(),
                 }))
             }
             AgentInputRequests::Nothing => AgentInputRequestCategory::not_implemented_response(&request),
@@ -516,8 +561,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let mut has_numbered = false;
         if let Some(numbers) = &self.questions.numbers {
             let answer = async |_question| AgentNumbers {
-                connected: u32::try_from(agents.len()).unwrap_or(u32::MAX),
-                hash: agent_hash(agents, stored),
+                connected: u32::try_from(connected().count()).unwrap_or(u32::MAX),
+                hash: agent_hash(connected, stored),
             };
             has_numbered = numbers.try_process_next(answer).await.is_ok();
         }
@@ -608,7 +653,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.ended_sessions.extend(given_up.map(|waiting| waiting.session));
             let is_replaced =
                 |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id;
-            let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent));
+            // What is away stands in nobody's way
+            let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent) && !self.is_away(agent));
             let other_agents: Vec<u32> = others.map(|agent| agent.session().get()).collect();
             if other_agents.len() >= MAX_AGENTS {
                 reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::TooManyAgents));
@@ -723,9 +769,15 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     /// Agents hear of an asked for pause at once: a body must not go on until the next frame
     fn hold(&mut self, is_held: bool) {
+        if is_held {
+            // What waits is from before: a standstill of the brain's own is none of this pause
+            self.send_brain_frames();
+        }
         self.is_held = is_held;
         self.held_was_paused = false;
         if !is_held {
+            // Not only from the next burst on, which a slow brain gives much later
+            self.last_state = BrainState::Running;
             return;
         }
         self.kept_motors.clear();
@@ -753,6 +805,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     fn end_all_registrations(&mut self) {
         self.kept_motors.clear();
         let ended = core::mem::take(&mut self.agents).into_agents();
+        self.away.clear();
         for agent in &ended {
             self.send_last_frame(agent, BrainState::AreasChanged);
         }
@@ -841,6 +894,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             description,
         };
         let kept_name = kept.name.clone();
+        self.make_way(&request, &links);
         let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
             self.ended_sessions.push(session);
             return Err(RegistrationRefusal::TooManyAgents);
@@ -894,7 +948,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     /// The first sensor that another agent gives values to. One this registration replaces is not another
     fn find_sensor_in_use(&self, request: &AgentRegistrationRequest, found: &[FoundUnitArea<FIQ>]) -> Option<RegistrationRefusal> {
         let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| {
-            (request.agent_id.is_none() || agent.id() != request.agent_id.as_ref()) && agent.node_id() != request.agent_node_id
+            (request.agent_id.is_none() || agent.id() != request.agent_id.as_ref()) && agent.node_id() != request.agent_node_id && !self.is_away(agent)
         };
         found
             .iter()
@@ -1063,7 +1117,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 BurstLoopState::Running => {}
                 BurstLoopState::Paused => self.held_was_paused |= self.is_held,
             }
+            // A burst that was still computed when FEAGI was paused: no body may move after it said so
+            let ran_past_pause = matches!(output.state, BurstLoopState::Running) && self.is_held && !self.held_was_paused;
             let state = match output.state {
+                BurstLoopState::Running if ran_past_pause => BrainState::Paused,
                 BurstLoopState::Running => BrainState::Running,
                 BurstLoopState::Paused if self.is_held => BrainState::Paused,
                 BurstLoopState::Paused => BrainState::Busy,
@@ -1108,7 +1165,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
             self.held_after_standstill = self.held_after_standstill.filter(|(since, time)| now_ms.wrapping_sub(*since) < *time);
             let is_held_back = self.stale_bursts > 0 || self.held_after_standstill.is_some();
-            let has_motor_values = !is_held_back && state != BrainState::Busy;
+            let has_motor_values = !is_held_back && !ran_past_pause && state != BrainState::Busy;
             if !did_wait {
                 self.stale_bursts = self.stale_bursts.saturating_sub(1);
             }
@@ -1379,10 +1436,10 @@ fn log_unread_description(agent: Option<&FeagiAgentIdentifier>, error: &ReadDesc
 
 /// Of the connected agents and what they registered. An agent that left counts no more, though its registration can still
 /// be read
-fn agent_hash<Link>(there: &[RegisteredAgent<Link>], stored: &AgentStore) -> u64 {
+fn agent_hash<'a, Link: 'a, There: Iterator<Item = &'a RegisteredAgent<Link>>>(there: impl Fn() -> There, stored: &AgentStore) -> u64 {
     let mut hash = PartHash::default();
     for (key, kept) in stored.hashes() {
-        if there.iter().any(|other| key_of(other) == *key) {
+        if there().any(|other| key_of(other) == *key) {
             hash.add(&kept);
         }
     }

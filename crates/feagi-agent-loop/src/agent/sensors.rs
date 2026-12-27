@@ -360,9 +360,9 @@ impl FeagiAgent {
     }
 
     /// Sends a frame without values when none went for a while, so that the brain's answer shows that it gets what is
-    /// sent. Only for a body that can move
+    /// sent. Only for a body that can move and turned on the stop timer, which is what needs it
     pub(super) fn send_empty_if_due(&mut self) {
-        if !self.state.has_movable() || self.stale_time || self.last_sent.is_some_and(|at| at.elapsed() < TIME_BETWEEN_EMPTY_FRAMES) {
+        if !self.state.has_movable() || !self.state.motion.has_stop_timer() || self.stale_time || self.last_sent.is_some_and(|at| at.elapsed() < TIME_BETWEEN_EMPTY_FRAMES) {
             return;
         }
         let (Some((session, sensor_key)), Some(node), Some(echo_ms)) = (

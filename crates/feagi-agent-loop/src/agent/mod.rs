@@ -7,6 +7,7 @@ mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::agent_loop::{BurstReport, LostReason};
+use crate::agent_loop::SILENCE;
 use feagi_io_units::coders::servo::DEFAULT_STEP;
 use feagi_io_units::GivenName;
 use crate::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
@@ -48,8 +49,8 @@ pub enum AgentEvent {
     Burst(BurstReport),
     /// No bursts run, and the motor values won't change until they do. Given once
     Paused,
-    /// No motor values come any more. Given once, whatever happens next. Until `Connected` or the next `Burst`,
-    /// nobody controls the motors
+    /// No motor values come any more, until `Connected` or the next `Burst`. Given once for each reason. Without
+    /// [`FeagiAgent::stop_without_brain`] silence keeps the permission: rotary motors and servos stop, other values stay
     Lost(LostReason),
 }
 
@@ -69,6 +70,8 @@ pub enum FeagiAgentError {
     Value(CoderError),
     #[error("There is no rotary motor with this unit number that takes a speed. Check the unit number, and that the motor is set to take a speed, not to move in steps.")]
     NoSuchRotaryMotor,
+    #[error("The time the body may go on without its brain before it stops must be from 0.45 to {} seconds.", .longest_ms / 1000)]
+    StopTimeRefused { longest_ms: u32 },
     #[error("The time a rotary motor keeps its speed after the brain's last command must be from 0.2 to 2 seconds.")]
     RotaryStopTimeRefused,
 }
@@ -497,8 +500,8 @@ impl UnitState {
 
 //endregion
 
-/// One event for two that the program didn't take in between: a loss or a pause goes before bursts, else the newest
-/// burst, with what only the older one said
+/// One event for two that the program didn't take in between: the newest loss, or a pause, goes before bursts, else the
+/// newest burst, with what only the older one said
 fn merge(older: Option<AgentEvent>, newer: AgentEvent) -> AgentEvent {
     match (older, newer) {
         (Some(AgentEvent::Burst(older)), AgentEvent::Burst(mut newer)) => {
@@ -506,8 +509,8 @@ fn merge(older: Option<AgentEvent>, newer: AgentEvent) -> AgentEvent {
             newer.refused = newer.refused.or(older.refused);
             AgentEvent::Burst(newer)
         }
-        (Some(older @ AgentEvent::Lost(_)), _) => older,
         (_, newer @ AgentEvent::Lost(_)) => newer,
+        (Some(older @ AgentEvent::Lost(_)), _) => older,
         (Some(older @ AgentEvent::Paused), _) => older,
         (_, newer) => newer,
     }
@@ -576,8 +579,8 @@ impl FeagiAgent {
 
     /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
     /// refuses more than its burst rate.
-    /// A body that can move keeps [`Self::allow_motion`] with 5 a second or more on a brain of 10 bursts a second or
-    /// more. On a slower brain only a frame after every burst keeps it
+    /// With [`Self::stop_without_brain`], a body that can move keeps [`Self::allow_motion`] with 5 a second or more on a
+    /// brain of 10 bursts a second or more. On a slower brain only a frame after every burst keeps it
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.state.link.set_motor_rate(motor_rate_hz);
     }
@@ -610,22 +613,39 @@ impl FeagiAgent {
         Ok(())
     }
 
-    /// Lets the brain move the body from now on. Until then, and again after every loss of the brain, a pause somebody
-    /// asked for, or a new connection, the motors that can move something give nothing. False, and nothing changes, while
-    /// no brain runs that gets what this agent sends: try again after the next burst
+    /// Call it once after every `Connected`, when it is safe to move: from then on the brain can move the body at any time, also
+    /// by itself after a pause or a gap. False while not registered.
+    /// With [`Self::stop_without_brain`] again after every loss or pause, and false until a fast enough brain gets what is sent
     pub fn allow_motion(&mut self) -> bool {
         self.read_waiting();
         let now = self.state.time(Instant::now());
         self.state.motion.allow(now)
     }
 
-    /// If the brain may move the body now
+    /// Stops the body once it is `after` without its brain (off by default, 0.5 s suggested, from 0.45 s to the lease).
+    /// Ends the permission to move. Needs 6 bursts a second or more up to 0.5 s, else 3 bursts or more within `after`
+    pub fn stop_without_brain(&mut self, after: Duration) -> Result<(), FeagiAgentError> {
+        let longest = self.state.link.lease();
+        if !(SILENCE..=longest).contains(&after) {
+            let longest_ms = u32::try_from(longest.as_millis()).unwrap_or(u32::MAX);
+            return Err(FeagiAgentError::StopTimeRefused { longest_ms });
+        }
+        self.state.motion.stop_without_brain(after);
+        Ok(())
+    }
+
+    /// If the FEAGI refresh rate is too low for [`Self::stop_without_brain`], which is why [`Self::allow_motion`] is false
+    pub fn is_brain_too_slow(&self) -> bool {
+        self.state.motion.is_brain_too_slow()
+    }
+
+    /// If the brain may move the body now. It doesn't show a gap: see [`Self::is_connected`]
     pub fn may_move(&self) -> bool {
         self.state.may_move(Instant::now())
     }
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
-    /// seconds longer
+    /// seconds longer. A slow program waits in it, not in a sleep: commands that wait unread for 0.45 s are dropped
     pub fn next_event(&mut self, wait: Duration) -> AgentEvent {
         let end = Instant::now() + wait;
         loop {
@@ -923,6 +943,16 @@ mod tests {
             let sample = item.0.as_ref().expect("a sample");
             assert_eq!(sample.payload, [u8::from(sent_before_the_drop)]);
         }
+    }
+
+    /// A program that didn't look for a while still hears that it has to allow motion again
+    #[test]
+    fn the_end_of_a_registration_is_said_instead_of_the_silence_before_it() {
+        let lost = |reason| AgentEvent::Lost(reason);
+        let kept = merge(Some(lost(LostReason::Silence)), lost(LostReason::RegistrationEnded));
+        assert!(matches!(kept, AgentEvent::Lost(LostReason::RegistrationEnded)));
+        let kept = merge(Some(kept), AgentEvent::Paused);
+        assert!(matches!(kept, AgentEvent::Lost(LostReason::RegistrationEnded)));
     }
 
     #[test]

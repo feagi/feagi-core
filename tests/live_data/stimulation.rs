@@ -296,10 +296,14 @@ fn next_charge(stand: &Stand) -> (u32, f32) {
 }
 
 fn report(stand: &Stand, state: BurstLoopState, newest_input: u32) {
+    report_with_period(stand, state, newest_input, TIME_BETWEEN_BURSTS);
+}
+
+fn report_with_period(stand: &Stand, state: BurstLoopState, newest_input: u32, time_between_bursts: Duration) {
     let mut output = BurstOutput::new_for_recycler();
     output.state = state;
     output.newest_input = newest_input;
-    output.time_between_bursts = TIME_BETWEEN_BURSTS;
+    output.time_between_bursts = time_between_bursts;
     FeagiChannelTransmitter::try_send(&stand.burst_loop.output, output).ok().unwrap();
 }
 
@@ -403,14 +407,23 @@ fn a_stimulus_is_given_after_the_last_agent_left() {
     let agent = stimulating_agent(&stand, "rewards".to_string());
     send(&agent, 1, 0, 0, 1.0);
     let (first, _) = next_charge(&stand);
+    // A brain this slow takes data that is older than the agent is kept
+    let period = Duration::from_secs(5);
+    report_with_period(&stand, BurstLoopState::Running, first - 1, period);
     send(&agent, 2, 0, 0, 0.5);
     std::thread::sleep(Duration::from_millis(100));
     agent.close();
+    // The agent is removed
     stand.next_of_kind(UnitAreasQuestionKind::Release);
-    report(&stand, BurstLoopState::Running, first);
+    let mut newest = first;
+    while let Ok(input) = FeagiChannelReceiver::try_recv(&stand.burst_loop.input) {
+        assert_eq!(charge(&input), 0.0, "before the first was used");
+        newest = input.number;
+    }
+    report_with_period(&stand, BurstLoopState::Running, newest, period);
     let (second, second_charge) = next_charge(&stand);
     assert_eq!(second_charge, 0.5);
-    report(&stand, BurstLoopState::Running, second);
+    report_with_period(&stand, BurstLoopState::Running, second, period);
     let last = next_input(&stand).expect("the burst loop is told that nobody listens");
     assert_eq!((last.output, charge(&last)), (BurstOutputChoice::Nothing, 0.0));
     stand.stop();

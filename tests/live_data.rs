@@ -453,7 +453,7 @@ fn the_brain_can_stop_and_start() {
                 other => panic!("round {round}: {other:?} instead of the loss"),
             }
         };
-        assert!(matches!(lost, LostReason::BrainStopping | LostReason::Silence));
+        assert!(matches!(lost, LostReason::BrainStopping | LostReason::Silence | LostReason::RegistrationEnded));
         println!("round {round}: connected after {connected:.1?}, then lost because of {lost:?}");
     }
     agent.disconnect();

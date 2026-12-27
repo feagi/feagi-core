@@ -62,9 +62,9 @@ fn main() -> Result<(), ExampleError> {
             AgentEvent::Connected => println!("Connected"),
             AgentEvent::NotConnected(error) => println!("Not connected: {error}"),
             AgentEvent::Paused => println!("The brain is paused"),
-            // `SafeStop::LeftToController`: the library only reports this. The controller of a real robot has to bring it to a
+            // `SafeStop::LeftToController`: the library only reports this. The controller of a real body has to bring it to a
             // safe state here
-            AgentEvent::Lost(reason) => println!("Lost the brain: {reason:?}. The library moves no motor now, the controller has to act"),
+            AgentEvent::Lost(reason) => println!("Lost the brain: {reason:?}. No new commands come, the controller has to act"),
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {
                 if let Some((frame, error)) = report.refused {

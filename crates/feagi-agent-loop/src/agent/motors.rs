@@ -431,7 +431,8 @@ impl FeagiAgent {
 
     /// The values of all channels of an area, if the unit is a motor other than a servo or pointer and doesn't move in steps.
     /// An agent can't read a motor that moves in steps yet.
-    /// While the link is down they stay those of the last burst, until a new connection.
+    /// While the brain is silent they stay those of the last burst (with a stop timer, None): while
+    /// [`Self::is_connected`] is false keep the output in its safe state, whatever this gives.
     ///
     /// A rotary motor that takes speeds reads 0 after its stop time, see [`Self::set_rotary_stop_time`]. Call
     /// [`Self::next_event`] at least every 50 ms and read it after every return, also when nothing happened.
@@ -464,8 +465,8 @@ impl FeagiAgent {
     }
 
     /// The joints of a channel of a pose motor. A joint that is None must not be moved, and neither may any joint while
-    /// the whole answer is None: until the brain gives the channel a joint, during a pause, after a lost link and without
-    /// permission. No speed limit holds the joints back
+    /// the whole answer is None: until the brain gives the channel a joint, during a pause, after a new connection and without
+    /// permission. No speed limit holds the joints back. Without a stop timer a silent brain leaves the joints as they are
     pub fn read_pose(&self, unit: usize, channel: u16) -> Option<&[Option<Joint>]> {
         match self.open_unit(unit)? {
             UnitState::Poses {
@@ -476,8 +477,8 @@ impl FeagiAgent {
     }
 
     /// If a channel of an on/off output is on, as of the last burst. None (until the brain first turns it on, during a
-    /// pause, after a lost link and without permission) means the program must put its output into its safe state, not
-    /// leave it as it is
+    /// pause, after a new connection and without permission) means the program must put its output into its safe state, not
+    /// leave it as it is. While [`Self::is_connected`] is false keep the output in its safe state, whatever this gives
     pub fn read_on(&self, unit: usize, channel: u16) -> Option<bool> {
         match self.open_unit(unit)? {
             UnitState::Switches { on, commanded, .. } if *commanded.get(usize::from(channel))? => on.get(usize::from(channel)).copied(),
@@ -488,7 +489,8 @@ impl FeagiAgent {
     // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
 
     /// The servo's position to move to, at most as fast as its [`SpeedLimit`] allows. None until its position is given and the brain
-    /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
+    /// then commands it, and again after a pause, a silent brain or a lost permission. A new connection, or with a stop timer a
+    /// silent brain, clears the position too. While it is held
     /// as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
     /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps.
     /// With [`SpeedLimit::ByController`] a pause or a changed limit forgets the position: report it again, also if unchanged.
@@ -499,8 +501,8 @@ impl FeagiAgent {
         self.state.link.gate.read(slot, self.state.time(Instant::now()))
     }
 
-    /// The speed the brain's speed area asks of the servo, 0 to 1, where 0 is to stand still. None until that area fires,
-    /// and again after a pause or a lost permission or link. The program applies it: [`Self::read_servo`] doesn't
+    /// The speed the brain's speed area asks of the servo, 0 to 1, where 0 is to stand still. None until that area fires, and while
+    /// the brain may not move the body. Kept until a new connection. The program applies it: [`Self::read_servo`] doesn't
     pub fn read_servo_speed(&self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         self.state.servo_speed(unit, channel)
@@ -567,7 +569,7 @@ impl FeagiAgent {
         }
     }
 
-    /// Which channels of a motor got something in the last burst. While the link is down it stays that of the last
+    /// Which channels of a motor got something in the last burst. While the brain is silent it stays that of the last
     /// burst, until a new connection. A rotary motor's stop to 0 isn't marked, see [`Self::set_rotary_stop_time`]
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
         match self.open_unit(unit)? {
@@ -943,6 +945,7 @@ mod tests {
                 centre,
                 burst: 100,
             };
+            gaze.agent.stop_without_brain(Duration::from_millis(450)).unwrap();
             gaze.register();
             gaze
         }

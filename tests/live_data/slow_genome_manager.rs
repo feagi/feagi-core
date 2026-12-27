@@ -466,3 +466,40 @@ fn outputs_that_waited_do_not_use_up_the_hold() {
         }
     }
 }
+
+/// Kept for the lease, but not through a brain load
+#[test]
+fn a_brain_load_ends_the_registration_of_an_agent_that_is_away() {
+    let stand = Stand::start(4);
+    let relay = Relay::start(stand.address);
+    let address = relay.address;
+    let agent = std::thread::spawn(move || connection(address, "away", &[count_motor()]).expect("registered"));
+    let number = stand.next_of_kind(UnitAreasQuestionKind::Find);
+    FeagiChannelTransmitter::try_send(&stand.answers, answer_without_areas(number, UnitAreasAnswerKind::Find)).ok().expect("room");
+    let link = agent.join().expect("the agent");
+    relay.cut();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(stand.questions.try_recv().is_err(), "kept");
+    let start = Instant::now();
+    FeagiChannelTransmitter::try_send(&stand.answers, answer_without_areas(0, UnitAreasAnswerKind::AreasChanged)).ok().expect("room");
+    assert_eq!(stand.next_question().kind, UnitAreasQuestionKind::AreasChangedSeen);
+    assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), number);
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    link.close();
+    stand.stop();
+}
+
+fn answer_without_areas(number: u32, kind: UnitAreasAnswerKind) -> UnitAreasAnswer<Fiq> {
+    UnitAreasAnswer {
+        number,
+        kind,
+        areas: Vec::new(),
+        stimulated_areas: Vec::new(),
+        death_signal: None,
+        bursts_per_second: 30.0,
+        refused: None,
+        size_conflicts: Vec::new(),
+        created: Vec::new(),
+        stimuli: Stimuli::default(),
+    }
+}

@@ -155,6 +155,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                 let learned_counts = LearnedSynapseCountsAsker::new(self.connectome.clone());
                 self.brain = Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
                 self.set_state(BrainAccess::Running);
+                // It runs, also if the one before was paused
+                if let Some(unit_areas) = &self.unit_areas {
+                    unit_areas.tell_held(false);
+                }
             }
         }
         Ok(())

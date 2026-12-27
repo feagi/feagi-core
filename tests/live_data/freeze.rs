@@ -2,7 +2,8 @@
 //! FEAGI runs can't be made from here: see the tests of the agent loop
 
 use super::area_locks::Brain;
-use super::genome::connected_genome;
+use super::genome::{connected_builder, connected_genome};
+use feagi_genome::basis::cortical_unit::MotorUnit;
 use super::slow_genome_manager::Stand;
 use super::*;
 use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
@@ -21,8 +22,15 @@ fn body_genome(rate: f64) -> GenomeStorageLiteOrFull<Fiq> {
     connected_genome(rate, &body(), &[])
 }
 
+/// With the stop timer at its shortest, for a brain of 6 bursts a second or more
 fn body_agent(address: SocketAddr) -> FeagiAgent {
-    FeagiAgent::new(network(address), id("body"), &body(), SafeStop::LeftToController).unwrap()
+    agent_stopping_after(address, Duration::from_millis(450))
+}
+
+fn agent_stopping_after(address: SocketAddr, after: Duration) -> FeagiAgent {
+    let mut agent = FeagiAgent::new(network(address), id("body"), &body(), SafeStop::LeftToController).unwrap();
+    agent.stop_without_brain(after).expect("a stop time");
+    agent
 }
 
 /// The program's loop for this long, or until its body may not move. Says when that was, after the start
@@ -237,7 +245,9 @@ fn a_slow_brain_moves_a_body_and_is_missed_after_three_bursts() {
     for rate in [1.0, 3.0, 5.0] {
         let brain = Brain::start_with_genome(body_genome(rate));
         let (address, cut_to_brain, cut_from_brain) = cable(brain.zenoh);
-        let mut agent = body_agent(address);
+        // Three bursts, and a little as the rate is an f32
+        let stop_time = Duration::from_secs_f64(3.0 / rate) + Duration::from_millis(1);
+        let mut agent = agent_stopping_after(address, stop_time.max(Duration::from_millis(450)));
         let after = stops_after(&mut agent, STEADY, || {
             cut_to_brain.send(()).expect("a cable");
             cut_from_brain.send(()).expect("a cable");
@@ -247,6 +257,224 @@ fn a_slow_brain_moves_a_body_and_is_missed_after_three_bursts() {
         agent.disconnect();
         brain.stop();
     }
+}
+
+/// An address that leads to `brain`. While told to hold, nothing passes either way, and all of it arrives afterwards, as
+/// over a link that drops out for a moment
+fn holding_cable(brain: SocketAddr) -> (SocketAddr, [mpsc::Sender<Duration>; 2]) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = listener.local_addr().expect("an address");
+    let (hold_to_brain, to_brain_holds) = mpsc::channel();
+    let (hold_from_brain, from_brain_holds) = mpsc::channel();
+    thread::spawn(move || {
+        let (agent, _) = listener.accept().expect("the agent connects");
+        let brain = TcpStream::connect(brain).expect("the brain listens");
+        let (from_brain, to_agent) = (brain.try_clone().expect("a stream"), agent.try_clone().expect("a stream"));
+        thread::spawn(move || forward_holding(from_brain, to_agent, from_brain_holds));
+        forward_holding(agent, brain, to_brain_holds);
+    });
+    (address, [hold_to_brain, hold_from_brain])
+}
+
+fn forward_holding(mut from: TcpStream, mut to: TcpStream, holds: mpsc::Receiver<Duration>) {
+    let mut buffer = [0; 1 << 16];
+    while let Ok(length @ 1..) = from.read(&mut buffer) {
+        if let Ok(time) = holds.try_recv() {
+            thread::sleep(time);
+        }
+        if to.write_all(&buffer[..length]).is_err() {
+            break;
+        }
+    }
+}
+
+/// A brain whose wheel is stimulated to half speed for as long as the program looks, and a relay with it
+struct Wheel {
+    brain: Brain,
+    genome: Vec<u8>,
+    motor: String,
+    relay: String,
+    stimulated: Instant,
+}
+
+fn wheel_body() -> [CorticalUnitSpawnRequest; 3] {
+    let [wheel, relay] = [MotorUnit::RotaryMotor, MotorUnit::DigitalGpioOutput].map(|motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor)));
+    [proximity(), wheel, relay]
+}
+
+impl Wheel {
+    fn start() -> Self {
+        let (builder, ids) = connected_builder(30.0, &wheel_body(), &[]);
+        let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+        let file = genome.to_file_bytes().expect("a genome file");
+        let [motor, relay] = [1, 2].map(|area: usize| ids[area].to_base_64().as_str().to_owned());
+        Self { brain: Brain::start_with_genome(genome), genome: file, motor, relay, stimulated: Instant::now() }
+    }
+
+    fn post(&self, path: &str, body: impl AsRef<[u8]>) {
+        let (status, reply) = self.brain.call("POST", path, body);
+        assert_eq!(status, 200, "{path}: {reply}");
+    }
+
+    /// Connects through `address`, and waits until the wheel turns
+    fn drive(&mut self, address: SocketAddr) -> FeagiAgent {
+        let mut agent = FeagiAgent::new(network(address), id("body"), &wheel_body(), SafeStop::LeftToController).unwrap();
+        self.drive_again(&mut agent);
+        agent
+    }
+
+    fn drive_again(&mut self, agent: &mut FeagiAgent) {
+        let start = Instant::now();
+        while speed(agent) != Some(0.5) {
+            self.step(agent);
+            agent.allow_motion();
+            assert!(start.elapsed() < LIMIT, "no speed: {:?}", speed(agent));
+        }
+    }
+
+    fn step(&mut self, agent: &mut FeagiAgent) -> AgentEvent {
+        if self.stimulated.elapsed() >= Duration::from_millis(30) {
+            self.stimulated = Instant::now();
+            // Half of the highest speed, at the depth a rotary motor has by default
+            let voxels = serde_json::json!({self.motor.as_str(): [[0, 0, 2]], self.relay.as_str(): [[0, 0, 0]]});
+            self.post("/v1/agent/manual_stimulation", serde_json::json!({ "stimulation_payload": voxels }).to_string());
+        }
+        agent.next_event(Duration::from_millis(5))
+    }
+
+    /// After a gap the registration outlives: silence once, the wheel stops and turns again without a call. Gives after what
+    fn goes_on(&mut self, agent: &mut FeagiAgent, during: impl Fn(Duration)) -> Duration {
+        let (start, mut told, mut stopped, mut moved_again) = (Instant::now(), 0, false, None);
+        while start.elapsed() < Duration::from_secs(6) {
+            during(start.elapsed());
+            match self.step(agent) {
+                AgentEvent::Lost(LostReason::Silence) => told += 1,
+                AgentEvent::Burst(_) | AgentEvent::Nothing => {}
+                other => panic!("{other:?}"),
+            }
+            assert!(agent.may_move(), "after {:?}", start.elapsed());
+            stopped |= speed(agent) == Some(0.0);
+            if stopped && moved_again.is_none() && speed(agent) == Some(0.5) {
+                moved_again = Some(start.elapsed());
+            }
+        }
+        assert!(told == 1 && stopped, "told {told} times, stopped {stopped}");
+        moved_again.expect("moving again, without a call")
+    }
+}
+
+fn speed(agent: &FeagiAgent) -> Option<f32> {
+    agent.motor_values(1, 0).map(|values| values[0])
+}
+
+#[test]
+fn a_body_without_a_stop_timer_goes_on_after_a_gap_of_3_seconds() {
+    let mut wheel = Wheel::start();
+    let (address, holds) = holding_cable(wheel.brain.zenoh);
+    let mut agent = wheel.drive(address);
+    for hold in &holds {
+        hold.send(Duration::from_secs(3)).expect("a cable");
+    }
+    let moved_again = wheel.goes_on(&mut agent, |_| {});
+    assert!(moved_again > Duration::from_millis(2900), "{moved_again:?}");
+    agent.disconnect();
+    wheel.brain.stop();
+}
+
+#[test]
+fn a_link_that_broke_and_came_back_soon_goes_on_with_its_registration() {
+    let mut wheel = Wheel::start();
+    let relay = Relay::start(wheel.brain.zenoh);
+    let mut agent = wheel.drive(relay.address);
+    relay.cut();
+    let mended = std::cell::Cell::new(false);
+    let moved_again = wheel.goes_on(&mut agent, |after| {
+        if after >= Duration::from_millis(1500) && !mended.replace(true) {
+            relay.mend();
+        }
+    });
+    println!("moving again after {moved_again:.1?}");
+    agent.disconnect();
+    wheel.brain.stop();
+}
+
+#[test]
+fn a_link_broken_for_longer_than_the_lease_needs_a_new_call() {
+    let mut wheel = Wheel::start();
+    let relay = Relay::start(wheel.brain.zenoh);
+    let mut agent = wheel.drive(relay.address);
+    let is_on = |agent: &FeagiAgent| agent.read_on(2, 0);
+    while is_on(&agent).is_none() {
+        wheel.step(&mut agent);
+    }
+    relay.cut();
+    let start = Instant::now();
+    let told = [(); 2].map(|()| loop {
+        assert!(is_on(&agent).is_some(), "without a stop timer it stays as it is");
+        if let AgentEvent::Lost(reason) = wheel.step(&mut agent) {
+            break (reason, start.elapsed());
+        }
+    });
+    // Before the program is held up by an attempt to connect
+    println!("{told:?}");
+    assert!(told[1].1 < Duration::from_millis(10_500), "{told:?}");
+    assert!(!agent.may_move() && is_on(&agent).is_none() && speed(&agent).is_none(), "the registration is over");
+    relay.mend();
+    while !matches!(wheel.step(&mut agent), AgentEvent::Connected) {
+        assert!(start.elapsed() < LIMIT * 2, "not connected again");
+    }
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(1) {
+        wheel.step(&mut agent);
+        assert!(!agent.may_move() && speed(&agent).is_none());
+    }
+    wheel.drive_again(&mut agent);
+    agent.disconnect();
+    wheel.brain.stop();
+}
+
+/// Another brain runs, also if the one before was paused
+#[test]
+fn a_brain_loaded_during_a_pause_moves_a_body() {
+    let mut wheel = Wheel::start();
+    // Nobody is connected, so nobody hears of the pause
+    wheel.post("/v1/burst_engine/hold", "null");
+    wheel.post("/v1/genome/upload", &wheel.genome);
+    let mut agent = wheel.drive(wheel.brain.zenoh);
+    // The bursts go on before the burst loop said that it stands still
+    wheel.post("/v1/burst_engine/hold", "null");
+    wheel.post("/v1/burst_engine/resume", "null");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(1) {
+        wheel.step(&mut agent);
+    }
+    assert_eq!(speed(&agent), Some(0.5), "without a call");
+    // Both at once, with a body
+    wheel.post("/v1/burst_engine/hold", "null");
+    wheel.post("/v1/genome/upload", &wheel.genome);
+    while !matches!(wheel.step(&mut agent), AgentEvent::Connected) {}
+    wheel.drive_again(&mut agent);
+    agent.disconnect();
+    wheel.brain.stop();
+}
+
+/// The first still has its registration in FEAGI's eyes, as it left just now
+#[test]
+fn what_left_gives_way_at_once_to_who_needs_its_sensor_or_name() {
+    let mut wheel = Wheel::start();
+    let address = wheel.brain.zenoh;
+    wheel.drive(address).disconnect();
+    for (round, name) in ["another", "another"].into_iter().enumerate() {
+        thread::sleep(Duration::from_millis(500));
+        let mut agent = FeagiAgent::new(network(address), id(name), &wheel_body(), SafeStop::LeftToController).unwrap();
+        let start = Instant::now();
+        while !matches!(wheel.step(&mut agent), AgentEvent::Connected) {
+            assert!(start.elapsed() < Duration::from_secs(3), "round {round}: not in");
+        }
+        println!("round {round}: in after {:.1?}", start.elapsed());
+        agent.disconnect();
+    }
+    wheel.brain.stop();
 }
 
 /// Plays the burst loop: bursts, takes input, and pauses for as long as told, saying so as the burst loop does

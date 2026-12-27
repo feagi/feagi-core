@@ -34,14 +34,16 @@ impl Brain {
     }
 
     /// The status and the body of the reply
-    pub fn call(&self, method: &str, path: &str, body: &str) -> (u16, String) {
+    pub fn call(&self, method: &str, path: &str, body: impl AsRef<[u8]>) -> (u16, String) {
+        let body = body.as_ref();
         let mut stream = TcpStream::connect(self.rest).expect("the server accepts connections");
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .unwrap();
+        stream.write_all(body).unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).expect("a status line");
@@ -84,7 +86,8 @@ impl Brain {
     fn assert_gets_free(&self, area: &str) {
         let start = Instant::now();
         while !self.try_delete(area) {
-            assert!(start.elapsed() < Duration::from_secs(5), "still locked");
+            // An agent that left is kept for the lease
+            assert!(start.elapsed() < Duration::from_secs(15), "still locked");
             std::thread::sleep(Duration::from_millis(5));
         }
         println!("free after {:.1?}", start.elapsed());

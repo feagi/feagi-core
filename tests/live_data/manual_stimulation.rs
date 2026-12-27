@@ -121,6 +121,8 @@ impl Watcher {
         loop {
             let (burst, state, voxels) = self.next_frame(start);
             if state == BrainState::Paused {
+                // A burst that was computed as FEAGI was paused comes without motor values, and isn't heard of
+                self.last = burst;
                 return;
             }
             self.last = burst;
