@@ -9,7 +9,7 @@ use feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MA
 use serde::{Deserialize, Serialize};
 
 /// Changes with the request and the reply, apart from the version of the frames. Lower ones were in use before
-pub const REGISTRATION_VERSION: u8 = 5;
+pub const REGISTRATION_VERSION: u8 = 6;
 
 pub const MAX_UNITS_OF_AGENT: usize = 32;
 pub const MAX_AREAS_OF_AGENT: usize = 96;

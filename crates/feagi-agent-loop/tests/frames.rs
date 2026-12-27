@@ -4,7 +4,7 @@
 
 use core::num::{NonZeroU16, NonZeroU32, NonZeroU8};
 use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, PoseSchema, SensorUnit, Unit};
 use feagi_agent_loop::description::Description;
 use feagi_agent_loop::frames::*;
 use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key, state_key};
@@ -589,6 +589,18 @@ fn requests_no_brain_could_accept_are_refused() {
             supported: REGISTRATION_VERSION
         })
     );
+    // The version before pose schemas, whose units are laid out differently
+    assert_eq!(
+        read(AgentRegistrationRequest {
+            version: 5,
+            ..request(&[proximity])
+        }),
+        Some(RegistrationRefusal::UnknownVersion {
+            supported: REGISTRATION_VERSION
+        })
+    );
+    let not_a_pose = proximity.with_pose_schema(PoseSchema::Avian);
+    assert_eq!(read(request(&[servo, not_a_pose])), Some(RegistrationRefusal::UnitRefused { unit: 1 }));
     let too_deep = proximity.with_channel_size(0, [1, 1, 1025]).unwrap();
     assert_eq!(read(request(&[servo, too_deep])), Some(RegistrationRefusal::UnitRefused { unit: 1 }));
     let many_channels = proximity.with_channels(NonZeroU16::MAX).with_channel_size(0, [1, 1, 1024]).unwrap();
@@ -598,6 +610,31 @@ fn requests_no_brain_could_accept_are_refused() {
         AgentRegistrationRequest::read(&[REGISTRATION_VERSION; 100_000]).err(),
         Some(RegistrationRefusal::Unreadable)
     );
+}
+
+#[test]
+fn a_registration_keeps_every_pose_schema() {
+    let pose = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PoseEstimation));
+    let schemas = [
+        PoseSchema::HumanBody,
+        PoseSchema::HumanHand,
+        PoseSchema::HumanFace,
+        PoseSchema::Quadruped,
+        PoseSchema::Avian,
+        PoseSchema::Arthropod,
+        PoseSchema::Object6DoF,
+        PoseSchema::Custom,
+    ];
+    let asked: Vec<_> = schemas
+        .into_iter()
+        .zip(0..)
+        .map(|(schema, group)| pose.with_group(group).with_pose_schema(schema))
+        .collect();
+    let request = AgentRegistrationRequest::new(id("one"), node(1), units(&asked), StimulatedAreas::new());
+    let mut buffer = [0; MAX_REGISTRATION_BYTES];
+    let (read, rest) = AgentRegistrationRequest::read(request.write(&mut buffer).unwrap()).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(read.units, request.units);
 }
 
 #[test]

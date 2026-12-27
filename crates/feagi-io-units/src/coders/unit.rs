@@ -134,7 +134,7 @@ impl CheckedUnit {
             | CoderRule::Spectrum => {
                 let mut coders = [None; MAX_AREAS];
                 for (index, (slot, area)) in coders.iter_mut().zip(definition.areas).enumerate() {
-                    let coding = area.coding.resolve(self.frames(), placement);
+                    let coding = area.coding.resolve(self.frames(), placement).with_pose_schema(self.pose_schema());
                     *slot = Some(match (definition.coder, coding) {
                         (CoderRule::Boolean, AreaCoding::Boolean) => AreaCoder::Boolean(BooleanLayout::new(channels)),
                         (
@@ -173,7 +173,10 @@ impl CheckedUnit {
             }
             CoderRule::Midi => {
                 let (notes, controls) = (size(0)[0], size(1)[0]);
-                let mut codings = definition.areas.iter().map(|area| area.coding.resolve(self.frames(), placement));
+                let mut codings = definition
+                    .areas
+                    .iter()
+                    .map(|area| area.coding.resolve(self.frames(), placement).with_pose_schema(self.pose_schema()));
                 match (codings.next(), codings.next()) {
                     (
                         Some(AreaCoding::Grid { .. }),

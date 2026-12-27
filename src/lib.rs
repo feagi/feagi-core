@@ -143,7 +143,7 @@ pub mod interop {
 pub mod io_units {
     pub use feagi_io_units::{
         AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeCommands, GazeState, MotorUnit,
-        Placement, RequestError, SensorUnit, SinkFull, SlidersState, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
+        Placement, PoseSchema, RequestError, SensorUnit, SinkFull, SlidersState, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
     };
 }
 

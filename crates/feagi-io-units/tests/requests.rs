@@ -1,7 +1,7 @@
 use core::num::NonZeroU16;
 use feagi_io_units::request::Axis;
 use feagi_io_units::{
-    AllowedFrames, AreaCoding, CorticalUnitSpawnRequest, Frames, GivenName, GivenNameError, MotorUnit, PercentageLayout, Placement,
+    AllowedFrames, AreaCoding, CorticalUnitSpawnRequest, Frames, GivenName, GivenNameError, MotorUnit, PercentageLayout, Placement, PoseSchema,
     RequestError, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount, MAX_DEPTH, MAX_GIVEN_NAME_BYTES,
 };
 
@@ -25,7 +25,8 @@ fn a_size_for_an_area_the_unit_does_not_have_is_refused() {
     );
     // A request that came over the wire can carry one anyway: area 1 of Infrared, in the second slot
     let mut wire = vec![0u8, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1];
-    wire.extend([0u8; 7]);
+    // seven areas without a size, then no pose schema
+    wire.extend([0u8; 8]);
     let read: CorticalUnitSpawnRequest = postcard::from_bytes(&wire).expect("reads");
     assert_eq!(read.check().err(), Some(error));
 }
@@ -463,4 +464,74 @@ fn a_given_name_that_shows_nothing_or_does_not_fit_is_refused() {
     assert_eq!([error("a\nb"), error("a\tb"), error("a\u{2028}b")], [GivenNameError::NotShown; 3]);
     assert_eq!(error(&"é".repeat(49)), GivenNameError::TooLong);
     assert_eq!(GivenName::new(&"é".repeat(48)).unwrap().as_str().len(), MAX_GIVEN_NAME_BYTES);
+}
+
+const SCHEMAS: [(PoseSchema, u32); 8] = [
+    (PoseSchema::HumanBody, 17),
+    (PoseSchema::HumanHand, 21),
+    (PoseSchema::HumanFace, 68),
+    (PoseSchema::Quadruped, 20),
+    (PoseSchema::Avian, 14),
+    (PoseSchema::Arthropod, 18),
+    (PoseSchema::Object6DoF, 9),
+    (PoseSchema::Custom, 17),
+];
+
+const POSE: Unit = Unit::Motor(MotorUnit::PoseEstimation);
+
+fn pose_area(request: CorticalUnitSpawnRequest) -> ([u32; 3], AreaCoding) {
+    let checked = request.check().expect("passes");
+    let area = checked.areas(0).next().expect("one area");
+    (area.size(), area.unit_area().coding())
+}
+
+fn pose_of(schema: PoseSchema) -> AreaCoding {
+    AreaCoding::Pose {
+        frames: Frames::Absolute,
+        schema,
+    }
+}
+
+#[test]
+fn every_pose_schema_survives_the_wire_and_reaches_its_area() {
+    for (schema, depth) in SCHEMAS {
+        let sent = request(POSE).with_pose_schema(schema);
+        let mut buffer = [0; 64];
+        let bytes = postcard::to_slice(&sent, &mut buffer).expect("fits");
+        let read: CorticalUnitSpawnRequest = postcard::from_bytes(bytes).expect("reads");
+        assert_eq!(read.pose_schema(), Some(schema));
+        assert_eq!(pose_area(read), ([64, 64, depth], pose_of(schema)), "{schema:?}");
+    }
+}
+
+#[test]
+fn a_size_given_for_a_pose_area_is_kept_whatever_the_schema() {
+    for (schema, _) in SCHEMAS {
+        for size in [[1, 1, 1], [40, 30, 17], [64, 64, 256]] {
+            let asked = request(POSE).with_pose_schema(schema).with_channel_size(0, size).expect("area 0");
+            assert_eq!(pose_area(asked), (size, pose_of(schema)));
+        }
+    }
+}
+
+#[test]
+fn an_unstated_schema_is_a_human_body_and_not_custom() {
+    let unstated = request(POSE);
+    assert_eq!(unstated.pose_schema(), None);
+    assert_eq!(pose_area(unstated), ([64, 64, 17], pose_of(PoseSchema::HumanBody)));
+    let custom = request(POSE).with_pose_schema(PoseSchema::Custom);
+    assert_eq!(pose_area(custom), ([64, 64, 17], pose_of(PoseSchema::Custom)));
+    assert_ne!(custom, request(POSE).with_pose_schema(PoseSchema::HumanBody));
+}
+
+#[test]
+fn only_a_pose_unit_takes_a_pose_schema() {
+    let sensors = SensorUnit::ALL.iter().copied().map(Unit::Sensor);
+    let motors = MotorUnit::ALL.iter().copied().map(Unit::Motor);
+    for unit in sensors.chain(motors).filter(|unit| *unit != POSE) {
+        for (schema, _) in SCHEMAS {
+            let asked = request(unit).with_pose_schema(schema);
+            assert_eq!(asked.check().err(), Some(RequestError::PoseSchemaNotAllowed), "{unit:?}");
+        }
+    }
 }

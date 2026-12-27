@@ -2,12 +2,13 @@
 
 use super::format::{
     Channel, Coder, Colors, Depth, DimensionsBlock, Entry, Flags, FrameName, Item, LegacyRegistration, Loose, MidiBlock, Other, PictureBlock,
-    PointerBlock, PositioningName, Properties, RangeBlock, Resolution, SegmentsBlock, ServoBlock, SpectrumBlock, TaggedCoder, TextProperty, TextType,
+    PointerBlock, PoseSchemaName, PositioningName, Properties, RangeBlock, Resolution, SegmentsBlock, ServoBlock, SpectrumBlock, TaggedCoder, TextProperty, TextType,
     UnitDefinition, Units,
 };
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
 use crate::runtimes::brain_server::agent_unit::{AgentChannel, AgentUnit};
 use feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use feagi_io_units::PoseSchema;
 use serde_json::json;
 
 impl LegacyRegistration {
@@ -36,6 +37,19 @@ impl LegacyRegistration {
 
 fn value<T>(value: T) -> Option<Option<Loose<T>>> {
     Some(Some(Loose::Known(value)))
+}
+
+fn pose_schema_name(schema: PoseSchema) -> PoseSchemaName {
+    match schema {
+        PoseSchema::HumanBody => PoseSchemaName::HumanBody,
+        PoseSchema::HumanHand => PoseSchemaName::HumanHand,
+        PoseSchema::HumanFace => PoseSchemaName::HumanFace,
+        PoseSchema::Quadruped => PoseSchemaName::Quadruped,
+        PoseSchema::Avian => PoseSchemaName::Avian,
+        PoseSchema::Arthropod => PoseSchemaName::Arthropod,
+        PoseSchema::Object6DoF => PoseSchemaName::Object6DoF,
+        PoseSchema::Custom => PoseSchemaName::Custom,
+    }
 }
 
 fn entry(unit: &AgentUnit) -> Result<Entry, RequestError> {
@@ -74,6 +88,7 @@ fn entry(unit: &AgentUnit) -> Result<Entry, RequestError> {
             Frames::Incremental => FrameName::Incremental,
         }),
         percentage_neuron_positioning: value(positioning(request.placement())),
+        pose_schema: request.pose_schema().and_then(|schema| value(pose_schema_name(schema))),
         ..Flags::default()
     };
     if let Some(role) = checked.areas(0).next() {

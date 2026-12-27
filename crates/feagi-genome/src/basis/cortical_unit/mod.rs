@@ -41,8 +41,19 @@ pub fn choices_that_fit(unit: Unit) -> impl Iterator<Item = (Frames, Placement)>
 /// unit does not make
 pub(crate) fn request_of_area(area: &UnitArea) -> Option<CorticalUnitSpawnRequest> {
     let coding = area.unit().definition().areas.get(usize::from(area.area()))?.coding;
-    let (frames, placement) = choices_of_unit(area.unit()).find(|&(frames, placement)| coding.resolve(frames, placement) == area.coding())?;
-    Some(CorticalUnitSpawnRequest::new(area.unit()).with_group(area.group()).with_frames(frames).with_placement(placement))
+    let schema = match area.coding() {
+        AreaCoding::Pose { schema, .. } => Some(schema),
+        _ => None,
+    };
+    let (frames, placement) = choices_of_unit(area.unit()).find(|&(frames, placement)| coding.resolve(frames, placement).with_pose_schema(schema) == area.coding())?;
+    let request = CorticalUnitSpawnRequest::new(area.unit())
+        .with_group(area.group())
+        .with_frames(frames)
+        .with_placement(placement);
+    Some(match schema {
+        Some(schema) => request.with_pose_schema(schema),
+        None => request,
+    })
 }
 
 // TODO move to types
@@ -64,5 +75,21 @@ impl CorticalUnitSpawnResponse {
 
     pub fn generated_cortical_identifiers(&self) -> &[CorticalIdentifier] {
         &self.generated_cortical_identifiers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use feagi_io_units::PoseSchema;
+
+    #[test]
+    fn a_pose_area_keeps_its_schema() {
+        let unit = Unit::Motor(MotorUnit::PoseEstimation);
+        for schema in [PoseSchema::HumanHand, PoseSchema::Custom] {
+            let checked = CorticalUnitSpawnRequest::new(unit).with_pose_schema(schema).check().expect("passes");
+            let area = checked.areas(0).next().expect("one area").unit_area();
+            assert_eq!(request_of_area(&area).expect("a request").pose_schema(), Some(schema));
+        }
     }
 }

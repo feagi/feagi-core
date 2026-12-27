@@ -5,7 +5,7 @@ use core::num::NonZeroU16;
 use feagi_core::runtimes::brain_server::agent_unit::{AgentChannel, AgentRange, AgentUnit};
 use feagi_core::runtimes::brain_server::old_formats::registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas};
 use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
-use feagi_io_units::{GivenName, NewArea};
+use feagi_io_units::{GivenName, NewArea, PoseSchema};
 use serde_json::{json, Value};
 
 fn read(blob: &Value) -> LegacyImport {
@@ -423,4 +423,85 @@ fn what_cannot_be_used_is_left_out_and_the_rest_registers() {
     let mut left_out: Vec<_> = import.left_out.iter().map(|left_out| (left_out.group, left_out.channel)).collect();
     left_out.sort_unstable();
     assert_eq!(left_out, [(4, Some(0)), (4, Some(1)), (4, Some(1)), (4, Some(2))]);
+}
+
+/// Each schema with its name in the JSON and its default depth
+const POSE_SCHEMAS: [(PoseSchema, &str, u32); 8] = [
+    (PoseSchema::HumanBody, "HumanBody", 17),
+    (PoseSchema::HumanHand, "HumanHand", 21),
+    (PoseSchema::HumanFace, "HumanFace", 68),
+    (PoseSchema::Quadruped, "Quadruped", 20),
+    (PoseSchema::Avian, "Avian", 14),
+    (PoseSchema::Arthropod, "Arthropod", 18),
+    (PoseSchema::Object6DoF, "Object6DoF", 9),
+    (PoseSchema::Custom, "Custom", 17),
+];
+
+const POSE: Unit = Unit::Motor(MotorUnit::PoseEstimation);
+
+/// What is read of a pose unit with this schema and these settings of its coder
+fn read_pose(schema: Value, coder: Value) -> LegacyImport {
+    let unit = json!({
+        "cortical_unit_index": 0,
+        "io_configuration_flags": {"frame_change_handling": "Absolute", "pose_schema": schema},
+        "device_grouping": channels(1)
+    });
+    read(&json!({"output_units_and_decoder_properties": {"PoseEstimation": [[unit, coder]]}}))
+}
+
+#[test]
+fn every_pose_schema_is_written_and_read_back() {
+    for (schema, name, depth) in POSE_SCHEMAS {
+        let asked = CorticalUnitSpawnRequest::new(POSE).with_pose_schema(schema);
+        for asked in [asked, asked.with_channel_size(0, [32, 16, depth + 1]).unwrap()] {
+            let written = serde_json::to_value(LegacyRegistration::from_units(&unnamed(&[asked]))).unwrap();
+            let flags = &written["output_units_and_decoder_properties"]["PoseEstimation"][0][0]["io_configuration_flags"];
+            assert_eq!(flags["pose_schema"], json!(name));
+            let read = there_and_back(asked);
+            assert_eq!(read.pose_schema(), Some(schema));
+            assert!(read.check().unwrap().areas(0).eq(asked.check().unwrap().areas(0)), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_pose_without_a_schema_stays_without_one() {
+    let asked = CorticalUnitSpawnRequest::new(POSE);
+    let written = serde_json::to_value(LegacyRegistration::from_units(&unnamed(&[asked]))).unwrap();
+    let flags = &written["output_units_and_decoder_properties"]["PoseEstimation"][0][0]["io_configuration_flags"];
+    assert_eq!(flags.get("pose_schema"), None);
+    assert_eq!(there_and_back(asked).pose_schema(), None);
+    let import = read_pose(Value::Null, json!({}));
+    assert_eq!(import.units[0].unit.request.pose_schema(), None);
+    assert_eq!(sizes(&import.units[0]), [[64, 64, 17]]);
+}
+
+#[test]
+fn a_pose_without_dimensions_has_the_depth_of_its_schema() {
+    for (schema, name, depth) in POSE_SCHEMAS {
+        let import = read_pose(json!(name), json!({}));
+        assert_eq!(import.refused, []);
+        assert_eq!(import.units[0].unit.request.pose_schema(), Some(schema));
+        assert_eq!(sizes(&import.units[0]), [[64, 64, depth]], "{name}");
+    }
+}
+
+#[test]
+fn a_pose_keeps_the_dimensions_it_says() {
+    let coder = json!({"PoseEstimation": {"width": 32, "height": 16, "depth": 17}});
+    let import = read_pose(json!("HumanHand"), coder);
+    assert_eq!(sizes(&import.units[0]), [[32, 16, 17]]);
+}
+
+#[test]
+fn a_pose_schema_that_does_not_exist_is_refused() {
+    for schema in [json!("Fish"), json!("humanbody"), json!(""), json!(3)] {
+        let import = read_pose(schema.clone(), json!({}));
+        assert_eq!(import.units, [], "{schema}");
+        assert_eq!(
+            import.refused[0].reason,
+            LegacyRefusal::PoseSchema,
+            "{schema}"
+        );
+    }
 }

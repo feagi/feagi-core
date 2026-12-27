@@ -44,6 +44,7 @@ use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::Co
 use feagi_genome::data::containers::GenomeObjectMetadata;
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_genome::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
 use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
@@ -310,6 +311,15 @@ impl RealBrain {
     }
 
     pub fn start_with(genome: GenomeStorageLiteOrFull<FIQ>, script: Option<Script>) -> Self {
+        Self::start_built(genome, script, None)
+    }
+
+    /// [`Self::start`], with a genome manager that also finds the areas of units
+    pub fn start_with_unit_areas(genome: GenomeStorageLiteOrFull<FIQ>, unit_areas: UnitAreasResponder<FIQ>) -> Self {
+        Self::start_built(genome, None, Some(unit_areas))
+    }
+
+    fn start_built(genome: GenomeStorageLiteOrFull<FIQ>, script: Option<Script>, unit_areas: Option<UnitAreasResponder<FIQ>>) -> Self {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (steps_sender, steps) = channel();
@@ -323,7 +333,10 @@ impl RealBrain {
         };
         let (_visualization, (connectome_requester, connectome_responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), connectome_responder)).unwrap();
-        let genome_builder = GenomeManagerWorkerBuilder::with_genome(genome);
+        let mut genome_builder = GenomeManagerWorkerBuilder::with_genome(genome);
+        if let Some(unit_areas) = unit_areas {
+            genome_builder = genome_builder.with_unit_areas(unit_areas);
+        }
         let (requesters, responders) = genome_builder.spawn_related_channel_pairs();
         let (genome_manager, ()) = genome_builder.build_worker(&FeagiStdThreadSpawner, (responders, connectome_requester)).unwrap();
         Self { processor, genome_manager, requesters, counts, last_counts: (0, 0), steps, property_edits, steps_counted: 0, weights }

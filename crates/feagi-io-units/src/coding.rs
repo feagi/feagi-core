@@ -52,6 +52,21 @@ pub enum PoseSchema {
     Custom,
 }
 
+impl PoseSchema {
+    /// The depth of a pose area when the request gives no size: one layer per joint
+    pub(crate) const fn default_joints(self) -> u32 {
+        match self {
+            Self::HumanBody | Self::Custom => 17,
+            Self::HumanHand => 21,
+            Self::HumanFace => 68,
+            Self::Quadruped => 20,
+            Self::Avian => 14,
+            Self::Arthropod => 18,
+            Self::Object6DoF => 9,
+        }
+    }
+}
+
 /// How an area writes values as voxels. Saved in genome files: new kinds go last
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AreaCoding {
@@ -75,6 +90,14 @@ pub enum AreaCoding {
 }
 
 impl AreaCoding {
+    /// The kind of body a pose unit asked for. Other codings stay as they are
+    pub const fn with_pose_schema(self, asked: Option<PoseSchema>) -> Self {
+        match (self, asked) {
+            (Self::Pose { frames, .. }, Some(schema)) => Self::Pose { frames, schema },
+            _ => self,
+        }
+    }
+
     /// If the values say what changed since the last frame
     pub(crate) const fn is_change(self) -> bool {
         matches!(

@@ -1,14 +1,14 @@
 //! From the old JSON to requests for units, with the sizes the old core gave their areas and what they say about them
 
 use super::format::{
-    known, Coder, Entry, Field, FrameName, Item, LegacyRegistration, Loose, PositioningName, Properties, ServoBlock, TaggedCoder, TextProperty,
+    known, Coder, Entry, Field, FrameName, Item, LegacyRegistration, Loose, PoseSchemaName, PositioningName, Properties, ServoBlock, TaggedCoder, TextProperty,
     UnitDefinition, Units,
 };
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
 use crate::runtimes::brain_server::agent_unit::{description_of, AgentChannel, AgentRange, AgentUnit};
 use core::num::NonZeroU16;
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
-use feagi_io_units::GivenName;
+use feagi_io_units::{GivenName, PoseSchema};
 use feagi_agent_loop::description::{DescribedText, DescriptionFault, DescriptionRefused, WriteDescriptionError};
 use std::collections::BTreeSet;
 
@@ -59,7 +59,7 @@ pub enum LegacyRefusal {
     Channels,
     #[error("The unit does not say absolute or incremental frames, or says a positioning that does not exist")]
     Frames,
-    #[error("Only the pose of a human body can be asked for")]
+    #[error("FEAGI doesn't know the kind of body this pose asks for. Use one of these: HumanBody, HumanHand, HumanFace, Quadruped, Avian, Arthropod, Object6DoF or Custom")]
     PoseSchema,
     /// The old core gave all channels of this kind of sensor the columns of one
     #[error("Several channels of this sensor would share the columns of one")]
@@ -168,10 +168,13 @@ fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<
         Some(Loose::Known(PositioningName::Fractional)) => Placement::Fractional,
         Some(Loose::Unknown(_)) => return Err(LegacyRefusal::Frames),
     };
-    let schema = flags.and_then(|flags| known(&flags.pose_schema));
-    if unit == Unit::Motor(MotorUnit::PoseEstimation) && schema.is_some_and(|schema| schema != "HumanBody") {
-        return Err(LegacyRefusal::PoseSchema);
-    }
+    // Only a pose unit reads it. One that is there but names no kind of body is refused, not taken as the default
+    let is_pose = unit == Unit::Motor(MotorUnit::PoseEstimation);
+    let pose_schema = match flags.and_then(|flags| flags.pose_schema.as_ref().and_then(Option::as_ref)) {
+        Some(Loose::Known(name)) if is_pose => Some(pose_schema_of(*name)),
+        Some(Loose::Unknown(_)) if is_pose => return Err(LegacyRefusal::PoseSchema),
+        _ => None,
+    };
 
     let grouped = known(&definition.device_grouping).map_or(0, Vec::len);
     let channels = u16::try_from(channel_count(unit, grouped, coder))
@@ -184,6 +187,9 @@ fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<
         .with_channels(channels)
         .with_frames(frames)
         .with_placement(placement);
+    if let Some(schema) = pose_schema {
+        request = request.with_pose_schema(schema);
+    }
     if let Unit::Sensor(sensor) = unit {
         if channels.get() > 1 && !has_column_per_channel(sensor) {
             return Err(LegacyRefusal::SharedColumns);
@@ -202,7 +208,10 @@ fn read_unit(unit: Unit, group: u16, definition: &UnitDefinition, coder: Option<
             Unit::Sensor(sensor) => sensor_size(sensor, area, coder),
             Unit::Motor(motor) => motor_size(motor, area, frames, coder),
         };
-        request = request.with_channel_size(area as u8, size)?;
+        // The default depth of a pose follows its schema, so a size that nothing said is left to the request
+        if !is_pose || are_default != [true; 3] {
+            request = request.with_channel_size(area as u8, size)?;
+        }
         default_sides.push(are_default);
     }
     request.check()?;
@@ -550,4 +559,17 @@ fn is_generated_name(name: &str) -> bool {
                 !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
             })
         })
+}
+
+fn pose_schema_of(name: PoseSchemaName) -> PoseSchema {
+    match name {
+        PoseSchemaName::HumanBody => PoseSchema::HumanBody,
+        PoseSchemaName::HumanHand => PoseSchema::HumanHand,
+        PoseSchemaName::HumanFace => PoseSchema::HumanFace,
+        PoseSchemaName::Quadruped => PoseSchema::Quadruped,
+        PoseSchemaName::Avian => PoseSchema::Avian,
+        PoseSchemaName::Arthropod => PoseSchema::Arthropod,
+        PoseSchemaName::Object6DoF => PoseSchema::Object6DoF,
+        PoseSchemaName::Custom => PoseSchema::Custom,
+    }
 }

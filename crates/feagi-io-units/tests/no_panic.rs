@@ -5,7 +5,7 @@ use feagi_io_units::{
     AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, JointScratch, MotorUnit,
     PercentageLayout, Placement, PoseLayout, Segmentation, SensorUnit, SinkFull, TextLayout, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
 };
-use feagi_io_units::{MidiControl, MidiLayout, PictureChanges, SpectrumColumn, SpectrumLayout};
+use feagi_io_units::{MidiControl, MidiLayout, PictureChanges, SpectrumColumn, SpectrumLayout, MAX_AREAS};
 use std::fmt::Write;
 use std::num::NonZeroU16;
 
@@ -46,6 +46,15 @@ impl XorShift {
     }
 }
 
+/// The request the fields before the pose schema make
+fn without_schema(bytes: &[u8]) -> Option<CorticalUnitSpawnRequest> {
+    type Before = (Unit, u16, NonZeroU16, Frames, Placement, Option<bool>, [Option<[u32; 3]>; MAX_AREAS]);
+    let (_, rest) = postcard::take_from_bytes::<Before>(bytes).ok()?;
+    let mut wire = bytes[..bytes.len() - rest.len()].to_vec();
+    wire.push(0);
+    postcard::from_bytes(&wire).ok()
+}
+
 #[test]
 fn random_bytes_decode_without_a_panic() {
     let mut random = XorShift(0x9E37_79B9_7F4A_7C15);
@@ -54,7 +63,12 @@ fn random_bytes_decode_without_a_panic() {
     for _ in 0..200_000 {
         let length = (random.next() % 40) as usize;
         let bytes: Vec<u8> = (0..length).map(|_| random.byte()).collect();
+        // Any schema tag must not panic either
         if let Ok(request) = postcard::from_bytes::<CorticalUnitSpawnRequest>(&bytes) {
+            let _ = request.check();
+        }
+        // Counted without a schema, so that random tags don't keep the strings away from the other checks
+        if let Some(request) = without_schema(&bytes) {
             requests += 1;
             match request.check() {
                 Ok(checked) => {
