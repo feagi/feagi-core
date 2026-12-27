@@ -20,6 +20,8 @@ mod death_and_rate;
 #[cfg(unix)]
 #[path = "live_data/freeze.rs"]
 mod freeze;
+#[path = "live_data/gaze.rs"]
+mod gaze;
 #[path = "live_data/genome.rs"]
 mod genome;
 #[path = "live_data/lost_motor_values.rs"]

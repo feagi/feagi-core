@@ -89,7 +89,7 @@ const TABLE: &[(Unit, usize, usize)] = &[
     (Unit::Motor(MotorUnit::RotaryMotor), 1, 5),
     (Unit::Motor(MotorUnit::PositionalServo), 4, 17),
     (Unit::Motor(MotorUnit::Muscle), 1, 5),
-    (Unit::Motor(MotorUnit::Gaze), 3, 13),
+    (Unit::Motor(MotorUnit::Gaze), 3, 17),
     (Unit::Motor(MotorUnit::CountOutput), 1, 5),
     (Unit::Motor(MotorUnit::ImageEnhancements), 3, 20),
     (Unit::Motor(MotorUnit::SpatialPointer), 3, 13),
@@ -111,7 +111,7 @@ fn every_unit_needs_the_memory_the_table_says() {
     let sizes = [
         ("Column", size_of::<Column>(), 8),
         ("ServoState", size_of::<ServoState>(), 16),
-        ("GazeState", size_of::<GazeState>(), 12),
+        ("GazeState", size_of::<GazeState>(), 16),
         ("SlidersState", size_of::<SlidersState>(), 20),
         ("PointerState", size_of::<PointerState>(), 12),
         ("Option<Joint>", size_of::<Option<Joint>>(), 16),

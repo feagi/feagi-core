@@ -12,13 +12,33 @@ const START_VALUE: f32 = 0.5;
 const COLUMNS_PER_CHANNEL: usize = 3;
 /// Columns a centre written as two columns is wide.
 const CENTRE_COLUMNS: u32 = 2;
+/// Which numbers were commanded since they were last taken
+const COMMANDED_X: u8 = 1;
+const COMMANDED_Y: u8 = 2;
+const COMMANDED_SIZE: u8 = 4;
 
 /// What the decoder keeps of one gaze channel between bursts.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug)]
 pub struct GazeState {
     x: f32,
     y: f32,
     size: f32,
+    commanded: u8,
+}
+
+/// What one gaze channel was commanded since the last take: x, y and size, each from 0 to 1, None if not commanded.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct GazeCommands {
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub size: Option<f32>,
+}
+
+/// Two gazes are the same if their numbers are, whatever was commanded since it was last taken
+impl PartialEq for GazeState {
+    fn eq(&self, other: &Self) -> bool {
+        (self.x, self.y, self.size) == (other.x, other.y, other.size)
+    }
 }
 
 impl GazeState {
@@ -27,13 +47,14 @@ impl GazeState {
             x: START_VALUE,
             y: START_VALUE,
             size: START_VALUE,
+            commanded: 0,
         }
     }
 
     /// A gaze from three numbers, for a caller that has them from somewhere other than a decode.
     /// They are not checked here: a segmentation refuses what is not a number from 0 to 1.
     pub const fn from_numbers(x: f32, y: f32, size: f32) -> Self {
-        Self { x, y, size }
+        Self { x, y, size, commanded: 0 }
     }
 
     /// The centre across, 0 to 1.
@@ -49,6 +70,17 @@ impl GazeState {
     /// The size, 0 to 1.
     pub const fn size(&self) -> f32 {
         self.size
+    }
+
+    /// The numbers commanded since the last call, which forgets that they were. The numbers stay
+    pub fn take_commands(&mut self) -> GazeCommands {
+        let commanded = core::mem::take(&mut self.commanded);
+        let number = |flag: u8, value: f32| (commanded & flag != 0).then_some(value);
+        GazeCommands {
+            x: number(COMMANDED_X, self.x),
+            y: number(COMMANDED_Y, self.y),
+            size: number(COMMANDED_SIZE, self.size),
+        }
     }
 }
 
@@ -143,16 +175,20 @@ impl GazeLayout {
             if let Some((x, y)) = plane_centre {
                 state.x = x;
                 state.y = y;
+                state.commanded |= COMMANDED_X | COMMANDED_Y;
             } else {
                 if across.has_voxels() {
                     state.x = across.unsigned_value(self.placement, depth);
+                    state.commanded |= COMMANDED_X;
                 }
                 if down.has_voxels() {
                     state.y = down.unsigned_value(self.placement, depth);
+                    state.commanded |= COMMANDED_Y;
                 }
             }
             if wide.has_voxels() {
                 state.size = wide.unsigned_value(self.placement, self.size_depth.get());
+                state.commanded |= COMMANDED_SIZE;
             }
         }
         Ok(())

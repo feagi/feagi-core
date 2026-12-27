@@ -14,7 +14,7 @@ pub mod sensors;
 pub mod unit_area;
 
 pub use coders::boolean::BooleanLayout;
-pub use coders::gaze::{GazeLayout, GazeState};
+pub use coders::gaze::{GazeCommands, GazeLayout, GazeState};
 pub use coders::grid::GridLayout;
 pub use coders::midi::{MidiControl, MidiControls, MidiLayout};
 pub use coders::picture::{Colours, PictureLayout, PictureShape};
