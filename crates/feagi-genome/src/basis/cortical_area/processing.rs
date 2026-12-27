@@ -552,6 +552,8 @@ pub mod memory {
     #[cfg(feature = "alloc")]
     use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+    #[cfg(feature = "alloc")]
+    use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisStartData;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
@@ -821,7 +823,11 @@ pub mod memory {
         NM: NMFeagiLegacyMemoryTrait + NeuronModel<NeurogenesisByGenerator<FIQ> = NeurogenesisGeneratorUniformDefault<FIQ, NM>>,
     {
         match method {
-            NeurogenesisStorageOrGenerator::Storage(storage) => check_memory_area::<FIQ, NM, _>(storage)?,
+            NeurogenesisStorageOrGenerator::Storage(storage) => {
+                check_memory_area::<FIQ, NM, _>(storage)?;
+                // A clone starts from the generator, so that one starts fresh. The stored neurons stay as saved
+                storage.set_generator_start(NeurogenesisStartData { cortical_internal: Default::default(), neuron_internal: Default::default() });
+            }
             NeurogenesisStorageOrGenerator::Generator(generator) => {
                 check_memory_area::<FIQ, NM, _>(generator)?;
                 generator.cortical_internal = Default::default();

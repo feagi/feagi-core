@@ -5,11 +5,11 @@
 
 use crate::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings};
-use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
+use connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMInternalDataTag, NMNeurogenesisStorageOrGeneratorTag};
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
 use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseCount};
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseCount};
 use feagi_basis::neurons::CorticalAreaNeuronCount;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
@@ -17,7 +17,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMV2VInternalPageTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
@@ -132,6 +132,22 @@ create_step_and_result_enums! {
     LearnedMappingRemove: ConnectomeReshapeStepLearnedMappingRemove<FIQ> => ConnectomeReshapeResultantLearnedMappingRemove,
     LearnedMappingSettingsReplace: ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ> => ConnectomeReshapeResultantLearnedMappingSettingsReplace,
     MemoriesForget: ConnectomeReshapeStepMemoriesForget<FIQ> => ConnectomeReshapeResultantMemoriesForget,
+    CorticalAreaReadOut: ConnectomeReshapeStepCorticalAreaReadOut<FIQ> => ConnectomeReshapeResultantCorticalAreaReadOut,
+    AxonBundleReadOut: ConnectomeReshapeStepAxonBundleReadOut<FIQ> => ConnectomeReshapeResultantAxonBundleReadOut<FIQ>,
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepEnum<FIQ> {
+    /// Only steps that change nothing may return false. Lists every step, so a new one has to decide
+    pub fn pauses_bursting(&self) -> bool {
+        match self {
+            Self::CheckRoom(_) | Self::CorticalAreaReadOut(_) | Self::AxonBundleReadOut(_) => false,
+            Self::CorticalAreaAdd(_) | Self::VoxelToVoxelMappingEntryAdd(_) | Self::VoxelToVoxelMappingEntriesAdd(_) | Self::Clear(_) => true,
+            Self::MemoryInputAdd(_) | Self::MemoryReplayAdd(_) | Self::MemoryInputRemove(_) | Self::MemoryTemporalDepthSet(_) => true,
+            Self::ModulationReplace(_) | Self::CorticalAreaRemove(_) | Self::CorticalAreaResize(_) | Self::AxonBundleRemove(_) => true,
+            Self::AxonBundlePlasticityReplace(_) | Self::LearnedMappingAdd(_) | Self::LearnedMappingRemove(_) => true,
+            Self::LearnedMappingSettingsReplace(_) | Self::MemoriesForget(_) => true,
+        }
+    }
 }
 
 //region Steps
@@ -233,7 +249,50 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //endregion
 
-// TODO DOWNLOAD Cortical Area (good for backing up before deletion)
+//region Read Out
+
+/// The most bytes one read out copies, so that a burst is never held up for long. 262,144 synapses that learn
+pub const MOST_BYTES_PER_READ_OUT: u32 = 2_097_152;
+
+/// Copies what areas and their neurons hold, between two bursts: from the first on, as many as the engine copies before the next
+/// burst, and at least one. Changes nothing
+pub struct ConnectomeReshapeStepCorticalAreaReadOut<FIQ: FeagiIndexQuantization> {
+    /// The areas still to read
+    pub areas: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantCorticalAreaReadOut {
+    /// One per area copied, in the order of the step
+    pub areas: Vec<NMEnum<NMInternalDataTag>>,
+}
+
+/// Copies what axon bundles and their synapses hold, between two bursts, up to [`MOST_BYTES_PER_READ_OUT`]. Each bundle also counts
+/// a little, so that many tiny ones are bounded too. Changes nothing
+pub struct ConnectomeReshapeStepAxonBundleReadOut<FIQ: FeagiIndexQuantization> {
+    /// The bundles still to read
+    pub bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
+    /// Where the page of the first bundle starts
+    pub first: AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantAxonBundleReadOut<FIQ: FeagiIndexQuantization> {
+    /// One per bundle copied from, in the order of the step. Only the last may be unfinished
+    pub bundles: Vec<ReadOutPage<FIQ>>,
+    /// Where the page of the first unfinished bundle starts in the next step
+    pub next: AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant>,
+}
+
+/// One page of an axon bundle
+#[derive(Debug)]
+pub struct ReadOutPage<FIQ: FeagiIndexQuantization> {
+    /// Synapses of the whole bundle
+    pub total: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
+    pub page: SMV2VData<SMV2VInternalPageTag>,
+}
+
+//endregion
 
 //region Resize Cortical Area
 
@@ -603,3 +662,6 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeError<FIQ> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

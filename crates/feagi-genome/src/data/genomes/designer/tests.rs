@@ -42,6 +42,9 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_lega
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters};
+use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::UserDefinedConnectivityRuleID;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
@@ -446,6 +449,13 @@ impl TestBrain {
     }
 
     fn load_storage(genome: GenomeStorageLiteOrFull<F>, fate: Option<Fate>, most_bytes: u64) -> Result<Self, LoadGenomeError<F>> {
+        let mut brain = Self::load_paused(genome, fate, most_bytes)?;
+        block_on_thread(brain.designer.resume_connectome()).unwrap();
+        Ok(brain)
+    }
+
+    /// Without a burst since it was loaded
+    fn load_paused(genome: GenomeStorageLiteOrFull<F>, fate: Option<Fate>, most_bytes: u64) -> Result<Self, LoadGenomeError<F>> {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (fates, fates_receiver) = channel();
@@ -462,8 +472,7 @@ impl TestBrain {
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();
-        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(genome, requester))?;
-        block_on_thread(designer.resume_connectome()).unwrap();
+        let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(genome, requester))?;
         Ok(Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) })
     }
 
@@ -2871,6 +2880,27 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptog
 /// [`genome`] with a plastic mapping from D to E. `rest` is what a new neuron of an interconnect area starts with: 0 as
 /// converted genomes have it, or the 1 of built ones
 fn keeps_learned_forms_genome(converted: bool) -> (GenomeStorageLite<F>, Ids) {
+    let (builder, ids) = keeps_learned_forms_builder();
+    let mut genome = builder.export_as_storage_genome_lite();
+    if converted {
+        keeps_learned_forms_as_converted(&mut genome);
+    }
+    (genome, ids)
+}
+
+/// Gives the neurons the rest countdown a converted genome has
+fn keeps_learned_forms_as_converted(genome: &mut GenomeStorageLite<F>) {
+    for area in genome.cortical_areas.values_mut() {
+        if let CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(CSTProcessingInterconnectNMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(generator)))) =
+            &mut area.neurogenesis
+        {
+            generator.neuron_internal.refractory_countdown = Period::QUANT_ZERO;
+        }
+    }
+}
+
+/// [`builder_without_mappings`] with a plastic connection from D to E
+fn keeps_learned_forms_builder() -> (GenomeBuilder<F>, Ids) {
     let (mut builder, ids) = builder_without_mappings(false, &[]);
     let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 4]), layout([2, 3, 1]), ()).unwrap().into_enum();
     let mut properties = associative(3, PlasticityMode::CoFiring);
@@ -2879,17 +2909,7 @@ fn keeps_learned_forms_genome(converted: bool) -> (GenomeStorageLite<F>, Ids) {
     builder
         .add_cortical_mapping_entry_voxel_to_voxel(ids.d, ids.e, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
         .unwrap();
-    let mut genome = builder.export_as_storage_genome_lite();
-    if converted {
-        for area in genome.cortical_areas.values_mut() {
-            if let CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(CSTProcessingInterconnectNMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(generator)))) =
-                &mut area.neurogenesis
-            {
-                generator.neuron_internal.refractory_countdown = Period::QUANT_ZERO;
-            }
-        }
-    }
-    (genome, ids)
+    (builder, ids)
 }
 
 /// The genome with learned data: in memory areas and plastic connections, and in a connectome everywhere. `missing` values are
@@ -3146,7 +3166,7 @@ fn keeps_learned_forms_changed_bytes_and_huge_counts_end_quickly() {
 /// use have one pattern
 fn keeps_learned_forms_odd_numbers() -> (Vec<u8>, Ids) {
     let (genome, ids) = keeps_learned_forms_genome(false);
-    let full = keeps_learned_forms_changed(genome, true, (0, 0), false, |start, neurons| {
+    let full = keeps_learned_forms_changed(genome, true, (0, 0), false, |_, neurons| {
         neurons[0].memory.state = MemoryNeuronState::ShortTerm;
         neurons[0].memory.lifespan = MemoryPeriod::new(f32::NAN);
         neurons[0].memory.lifespan_growth = MemoryPeriod::new(f32::NEG_INFINITY);
@@ -3160,7 +3180,6 @@ fn keeps_learned_forms_odd_numbers() -> (Vec<u8>, Ids) {
         neurons[2].memory.lifespan = MemoryPeriod::new(f32::INFINITY);
         neurons[2].charge = CorticalAreaNeuronPotential::new(f32::INFINITY);
         neurons[2].refractory_countdown = MemoryPeriod::new(f32::INFINITY);
-        start.neuron_internal = neurons[0].clone();
     });
     let file = full.to_learned_file_bytes(GenomeFileKind::Connectome).unwrap();
     let mut content = file[GENOME_FILE_HEADER_LENGTH..].to_vec();
@@ -3196,13 +3215,308 @@ fn keeps_learned_forms_numbers_are_kept_as_saved() {
 fn keeps_learned_forms_a_brain_with_odd_numbers_bursts() {
     let (bytes, ids) = keeps_learned_forms_odd_numbers();
     let mut brain = keeps_learned_forms_loaded(GenomeStorageFull::<F>::from_learned_file_bytes(&bytes, GenomeFileKind::Connectome).unwrap());
+    // A rest longer than any that was saved, which only a neuron that fires gets
+    let mut properties = brain.designer.get_editable_cortical_properties(&ids.d).unwrap();
+    let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(legacy)) = &mut properties else { panic!("not a legacy area") };
+    legacy.cortical_properties.refractory_period = Period::new(1000.0);
+    block_on_thread(brain.designer.set_editable_cortical_properties(&ids.d, properties, ResizeMemories::Forget)).unwrap();
     // Makes the source of the plastic connection fire
     brain.replace(ids.power, ids.d, &[rule(1.0)]).unwrap();
-    let end = brain.bursts() + 50;
-    let started = Instant::now();
-    while brain.bursts() < end {
-        assert!(started.elapsed() < Duration::from_secs(60), "the engine does not burst");
-        std::thread::sleep(Duration::from_millis(1));
+    brain.run(50);
+    let held = brain.read(GenomeFileKind::Connectome);
+    let countdowns = keeps_learned_forms_countdowns(&held, ids.d);
+    assert!(countdowns.iter().any(|countdown| countdown.is_finite() && *countdown > 3.0), "D did not fire: {countdowns:?}");
+    let synapses = keeps_learned_forms_synapses(&held, ids.d, ids.e);
+    assert!(synapses.iter().any(|synapse| synapse.weight.quant_to_f64().is_nan()), "no odd weight in the engine");
+    brain.stop();
+}
+
+//region Read out from a running brain
+
+use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use feagi_basis::prelude::QuantizedDecimalTrait;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMInternalDataTag, NeuronModelInternalData};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::MOST_BYTES_PER_READ_OUT;
+
+impl TestBrain {
+    fn run(&mut self, bursts: u64) {
+        let end = self.bursts() + bursts;
+        let started = Instant::now();
+        while self.bursts() < end {
+            assert!(started.elapsed() < Duration::from_secs(60), "the engine does not burst");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn pause(&mut self) {
+        block_on_thread(self.designer.send(NeuralProcessingUnitRequest::Pause)).unwrap();
+        self.designer.state = DesignerGenomeState::Paused;
+    }
+
+    fn read(&mut self, kind: GenomeFileKind) -> GenomeStorageFull<F> {
+        block_on_thread(self.designer.to_storage_full(kind == GenomeFileKind::Connectome)).unwrap()
+    }
+
+    fn file(&mut self, kind: GenomeFileKind) -> Vec<u8> {
+        self.read(kind).to_learned_file_bytes(kind).unwrap()
+    }
+
+    fn rules(&self) -> Vec<u8> {
+        GenomeStorageLiteOrFull::Lite(self.designer.to_storage()).to_file_bytes().unwrap()
+    }
+}
+
+fn keeps_learned_forms_from_file(bytes: &[u8], kind: GenomeFileKind) -> TestBrain {
+    let full = GenomeStorageFull::<F>::from_learned_file_bytes(bytes, kind).unwrap();
+    TestBrain::load_paused(GenomeStorageLiteOrFull::Full(full), None, CPURayonBurstEngineInitParameters::default().most_bytes).unwrap()
+}
+
+fn keeps_learned_forms_synapses(full: &GenomeStorageFull<F>, source: CorticalIdentifier, destination: CorticalIdentifier) -> Vec<SynapseLearning<f32>> {
+    let mapping = &full.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source, destination }];
+    let entry = mapping.get_mappings().values().next().unwrap();
+    let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(SynapticStorageOrGenerator::Storage(storage))) = entry.synapse_model_parameters() else {
+        panic!("no learned data")
+    };
+    storage.copy_internal_data().synapses.0
+}
+
+fn keeps_learned_forms_countdowns(full: &GenomeStorageFull<F>, area: CorticalIdentifier) -> Vec<f64> {
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(CSTProcessingInterconnectNMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(
+        NeurogenesisStorageOrGenerator::Storage(storage),
+    )))) = &full.cortical_areas[&area].neurogenesis
+    else {
+        panic!("no stored neurons")
+    };
+    let layout = storage.get_neuron_layout();
+    (0..layout.get_number_neurons_to_allocate_for().quant_to_usize())
+        .map(|neuron| storage.spawn_neuron_data_at(layout, &CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron)).0.refractory_countdown.quant_to_f64())
+        .collect()
+}
+
+/// How many slots of a memory area hold a memory neuron in the saved data
+fn keeps_learned_forms_used_memories(full: &GenomeStorageFull<F>, area: CorticalIdentifier) -> usize {
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
+        NeurogenesisStorageOrGenerator::Storage(storage),
+    )))) = &full.cortical_areas[&area].neurogenesis
+    else {
+        panic!("no stored neurons")
+    };
+    let layout = storage.get_neuron_layout();
+    let fresh: NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel> = Default::default();
+    (0..layout.get_number_neurons_to_allocate_for().quant_to_usize())
+        .filter(|neuron| storage.spawn_neuron_data_at(layout, &CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(*neuron)).0.memory != fresh.memory)
+        .count()
+}
+
+/// [`keeps_learned_forms_builder`] with what makes it learn: D and E driven by power, and the memory area linked onto B
+fn keeps_learned_forms_driven(converted: bool) -> (GenomeStorageLite<F>, Ids) {
+    let (mut builder, ids) = keeps_learned_forms_builder();
+    for (to, dimensions) in [(ids.d, [1, 1, 4]), (ids.e, [2, 3, 1])] {
+        let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<F>::default_neuron_layout();
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(power_layout, layout(dimensions), ()).unwrap().into_enum();
+        let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(ids.power, to, ConnectivityRuleIdentifier::AllToAll, SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
+            .unwrap();
+    }
+    builder.add_learned_mapping(ids.memory, ids.b, associative(3, PlasticityMode::CoFiring), SynapticDelay::SHORTEST, None).unwrap();
+    let mut genome = builder.export_as_storage_genome_lite();
+    if converted {
+        keeps_learned_forms_as_converted(&mut genome);
+    }
+    (genome, ids)
+}
+
+#[test]
+fn keeps_learned_forms_a_running_brain_comes_back_from_its_genome_plus_and_connectome() {
+    for converted in [true, false] {
+        for kind in [GenomeFileKind::GenomePlus, GenomeFileKind::Connectome] {
+            let (genome, ids) = keeps_learned_forms_driven(converted);
+            let mut brain = TestBrain::new(genome);
+            let original = brain.rules();
+            brain.run(300);
+            brain.pause();
+            let report = block_on_thread(brain.designer.query_memory_area(&ids.memory)).unwrap().expect("a memory area");
+            assert!(report.memories > 0, "{kind:?}: no memory is held when saving");
+            let held = brain.read(kind);
+            let used = keeps_learned_forms_used_memories(&held, ids.memory);
+            assert_eq!(used, usize::try_from(report.memories).unwrap(), "{kind:?}: the memories are not in the saved data");
+            let synapses = keeps_learned_forms_synapses(&held, ids.d, ids.e);
+            assert!(synapses.iter().any(|synapse| *synapse != SynapseLearning::new(1.0)), "{kind:?}: nothing was learned");
+            let learned = held.to_learned_file_bytes(kind).unwrap();
+            let mut copy = keeps_learned_forms_from_file(&learned, kind);
+            assert!(copy.file(kind) == learned, "{kind:?}: the data changed on the way");
+            assert!(copy.rules() == original, "{kind:?}: the rules changed");
+            let of_copy = block_on_thread(copy.designer.query_memory_area(&ids.memory)).unwrap();
+            assert_eq!(of_copy, Some(report), "{kind:?}: the copy holds other memories");
+            brain.stop();
+            copy.stop();
+        }
+    }
+}
+
+#[test]
+fn keeps_learned_forms_a_read_out_neither_pauses_nor_changes_the_engine() {
+    let (genome, _) = keeps_learned_forms_driven(false);
+    let mut brain = TestBrain::new(genome);
+    brain.run(100);
+    brain.read(GenomeFileKind::Connectome);
+    assert!(matches!(brain.designer.state, DesignerGenomeState::Running));
+    assert!(brain.is_bursting());
+    brain.pause();
+    let first = brain.file(GenomeFileKind::Connectome);
+    brain.read(GenomeFileKind::GenomePlus);
+    assert!(brain.file(GenomeFileKind::Connectome) == first);
+    brain.stop();
+}
+
+/// A plastic connection whose synapses each hold their own number, loaded, read out and compared. All to all, or from one voxel to all
+fn keeps_learned_forms_numbered_synapses(source_neurons: usize, destination_neurons: usize, from_one_voxel: bool) {
+    let (mut builder, ids) = builder_without_mappings(false, &[]);
+    let mut add = |number: u8, neurons: usize| {
+        let metadata = GenomeObjectMetadata::new(format!("Area {number}"), String::new());
+        builder
+            .add_cortical_area_with_neurogenesis_and_specific_id(metadata, Default::default(), ids.region, id::<CSTProcessingInterconnect>(number), interconnect([1, 1, neurons]))
+            .unwrap()
+    };
+    let (from, to) = (add(20, source_neurons), add(21, destination_neurons));
+    let (sources, destinations) = (layout([1, 1, source_neurons]), layout([1, 1, destination_neurons]));
+    let (mapper, rule, synapses) = if from_one_voxel {
+        let voxel = ConnectivityRuleVoxelToAllParameters(CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0, 0, source_neurons - 1]));
+        let id = UserDefinedConnectivityRuleID::from_id_bytes([1; 8]);
+        let rule = builder
+            .add_connectivity_rule_with_typed_parameters::<ConnectivityRuleMapperVoxelToAll<F>>(GenomeObjectMetadata::new("From one voxel".to_string(), String::new()), voxel.clone(), Some(id))
+            .unwrap();
+        (ConnectivityRuleMapperVoxelToAll::init_generator(sources, destinations, voxel).unwrap().into_enum(), rule, destination_neurons)
+    } else {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(sources, destinations, ()).unwrap().into_enum();
+        (mapper, ConnectivityRuleIdentifier::AllToAll, source_neurons * destination_neurons)
+    };
+    // A voxel mapping in a file never learns as a memory connection does
+    let mut properties = associative(3, PlasticityMode::CoFiring);
+    properties.rule.is_associative = false;
+    let generator = VoxelToVoxelSynaptogenesisGenerator::new(mapper, plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap());
+    let numbered: Vec<_> = (0..u32::try_from(synapses).unwrap())
+        .map(|number| SynapseLearning::new((number + 1) as f32))
+        .collect();
+    let data = VoxelToVoxelInternalData {
+        synapses: VoxelToVoxelSynapseInternalStorage(numbered.clone()),
+        axon_bundle: SMV2VPlasticDataAxonBundleInternal { is_frozen: true },
+    };
+    let storage = VoxelToVoxelSynaptogenesisStorage::from_generator(&generator, data).unwrap();
+    builder
+        .add_cortical_mapping_entry_voxel_to_voxel(from, to, rule, SMV2VPlasticQuantEnum::Float32(SynapticStorageOrGenerator::Storage(storage)).into(), None, SynapticDelay::SHORTEST)
+        .unwrap();
+    let full = builder.export_as_storage_genome_full();
+    let mut brain = TestBrain::load_paused(GenomeStorageLiteOrFull::Full(full), None, CPURayonBurstEngineInitParameters::default().most_bytes).unwrap();
+    let read = keeps_learned_forms_synapses(&brain.read(GenomeFileKind::GenomePlus), from, to);
+    assert_eq!(read.len(), numbered.len());
+    assert!(read == numbered, "the synapses came out in another order");
+    brain.stop();
+}
+
+#[test]
+fn keeps_learned_forms_synapses_of_a_rule_that_is_not_one_to_one_keep_their_order() {
+    keeps_learned_forms_numbered_synapses(4, 6, false);
+}
+
+#[test]
+fn keeps_learned_forms_synapses_of_a_rule_from_one_voxel_keep_their_order() {
+    keeps_learned_forms_numbered_synapses(4, 24, true);
+}
+
+#[test]
+fn keeps_learned_forms_a_connection_of_one_synapse_more_than_an_answer_comes_back_whole() {
+    let most = MOST_BYTES_PER_READ_OUT / u32::try_from(size_of::<SynapseLearning<f32>>()).unwrap();
+    assert_eq!(5 * 52_429, most + 1);
+    keeps_learned_forms_numbered_synapses(5, 52_429, false);
+}
+
+#[test]
+fn keeps_learned_forms_read_outs_lose_no_burst() {
+    const WINDOW: Duration = Duration::from_secs(3);
+    // Two connections that learn, of more than one page each
+    let (mut builder, ids) = keeps_learned_forms_builder();
+    let mut add = |number: u8| {
+        let metadata = GenomeObjectMetadata::new(format!("Area {number}"), String::new());
+        builder
+            .add_cortical_area_with_neurogenesis_and_specific_id(metadata, Default::default(), ids.region, id::<CSTProcessingInterconnect>(number), interconnect([1, 1, 600]))
+            .unwrap()
+    };
+    let (from, to) = (add(20), add(21));
+    for (source, destination) in [(from, to), (to, from)] {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 600]), layout([1, 1, 600]), ()).unwrap().into_enum();
+        let mut properties = associative(3, PlasticityMode::CoFiring);
+        properties.rule.is_associative = false;
+        let generator = VoxelToVoxelSynaptogenesisGenerator::new(mapper, plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap());
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(source, destination, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
+            .unwrap();
+    }
+    let mut brain = TestBrain::new(builder.export_as_storage_genome_lite());
+    block_on_thread(brain.designer.set_target_frequency(TargetFrequency::new_from_frequency(30.0).unwrap())).unwrap();
+    assert!(brain.is_bursting());
+
+    let (before, started) = (brain.bursts(), Instant::now());
+    std::thread::sleep(WINDOW);
+    let quiet = (brain.bursts() - before) as f64 / started.elapsed().as_secs_f64();
+
+    let (before, started) = (brain.bursts(), Instant::now());
+    let mut read_outs = 0;
+    while started.elapsed() < WINDOW {
+        for kind in [GenomeFileKind::GenomePlus, GenomeFileKind::Connectome] {
+            brain.read(kind);
+            read_outs += 1;
+        }
+    }
+    let busy = (brain.bursts() - before) as f64 / started.elapsed().as_secs_f64();
+
+    let Resultant::QueryMetrics(metrics) = block_on_thread(brain.designer.request_edit(ConnectomeEditQueryMetrics.into())).unwrap() else { panic!("not metrics") };
+    println!("bursts per second: {quiet:.1} quiet, {busy:.1} during {read_outs} read outs; late: {}, by at most {:?}", metrics.0.late_bursts, metrics.0.late_by_longest);
+    // Half, so that other work on the computer does not fail it
+    assert!(busy >= quiet / 2.0, "{busy:.1} bursts per second during read outs, {quiet:.1} without");
+    brain.stop();
+}
+
+#[test]
+fn keeps_learned_forms_data_of_another_size_is_not_joined_to_a_generator() {
+    let (genome, ids) = keeps_learned_forms_genome(false);
+    let generator = &genome.cortical_areas[&ids.d].neurogenesis;
+    let data = |count: usize| {
+        let neurons = (0..count).map(|_| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new(3.0) }).collect();
+        let internal = NeuronModelInternalData::<NMFeagiLegacyQuantStandard32Bit> { cortical: Default::default(), neurons };
+        NMEnum::from(<NMFeagiLegacyQuantStandard32Bit as NeuronModel>::wrap::<NMInternalDataTag>(internal))
+    };
+    assert!(generator.with_internal_data(data(3)).is_none());
+    assert!(generator.with_internal_data(data(4)).is_some());
+}
+
+#[test]
+fn keeps_learned_forms_a_clone_of_a_loaded_memory_area_starts_fresh() {
+    let (genome, ids) = keeps_learned_forms_genome(false);
+    let full = keeps_learned_forms_changed(genome, false, (0, 0), false, |start, neurons| {
+        start.cortical_internal = NMFeagiLegacyMemoryDataCorticalInternal::new(counters_not_default(), true);
+        start.neuron_internal = neurons[0].clone();
+    });
+    let file = full.to_learned_file_bytes(GenomeFileKind::GenomePlus).unwrap();
+    // Paused, so that no burst moves the clock of the clone
+    let mut brain = keeps_learned_forms_from_file(&file, GenomeFileKind::GenomePlus);
+    let clone = brain.clone_area(ids.memory, false).unwrap();
+    let held = brain.read(GenomeFileKind::GenomePlus);
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
+        NeurogenesisStorageOrGenerator::Storage(storage),
+    )))) = &held.cortical_areas[&clone].neurogenesis
+    else {
+        panic!("no stored neurons")
+    };
+    assert_eq!(*storage.get_model_cortical_internal(), Default::default(), "the clone has counters or is frozen");
+    let layout = storage.get_neuron_layout();
+    let fresh: NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel> = Default::default();
+    for neuron in 0..layout.get_number_neurons_to_allocate_for().quant_to_usize() {
+        let held = storage.spawn_neuron_data_at(layout, &CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(neuron)).0;
+        assert_eq!(held, fresh, "the clone has a used slot");
     }
     brain.stop();
 }

@@ -2,7 +2,8 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{
-    with_neurogenesis, RayonConnectome, RayonNeuronModel, RayonPhase3Visualization, RayonVisualizedAreaKind,
+    with_neurogenesis, with_neuron_model, RayonConnectome, RayonNeuronModel, RayonPhase3Visualization, RayonSynapseModel,
+    RayonTableAxonBundleElement, RayonVisualizedAreaKind,
 };
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{fits, number_neurons};
@@ -11,6 +12,22 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler,
 };
+use burst_basis::connectome_reshaping::{
+    ConnectomeReshapeResultantAxonBundleReadOut, ConnectomeReshapeResultantCorticalAreaReadOut, ConnectomeReshapeStepAxonBundleReadOut,
+    ConnectomeReshapeStepCorticalAreaReadOut, ReadOutPage, MOST_BYTES_PER_READ_OUT,
+};
+use connectome_basis::neuron_models::model_basis::payload_tag::{NMInternalDataTag, NeuronModelInternalData};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelCorticalQuantIndex;
+use connectome_basis::neuron_models::model_basis::NeuronModel;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::{SMV2VData, SMV2VDefinition};
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelInternalPage;
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
+use core::mem::size_of;
+use core::ops::Range;
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
@@ -169,3 +186,156 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         Ok(placed.visualization_start)
     }
 }
+
+//region Read Out
+
+pub(super) fn most_bytes_per_read_out() -> usize {
+    usize::try_from(MOST_BYTES_PER_READ_OUT).unwrap_or(usize::MAX)
+}
+
+/// Copies what areas and their neurons hold. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaReadOut<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepCorticalAreaReadOut<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<ConnectomeReshapeResultantCorticalAreaReadOut, ConnectomeReshapeError<FIQ>> {
+        let mut areas = Vec::new();
+        let mut bytes = 0;
+        for area in step.areas {
+            let details = self.area_details(&area)?;
+            let cortical = details.neuron_model_cortical_level_data_index.ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            let (start, end) = details.occupied_model_neuron_slots;
+            let read = with_neuron_model!(
+                details.neuron_model,
+                NM => {
+                    bytes += bytes_of_read_out::<NM>(end.quant_to_usize() - start.quant_to_usize());
+                    // At least one area, however large
+                    if !areas.is_empty() && bytes > most_bytes_per_read_out() {
+                        break;
+                    }
+                    read_area::<FIQ, NM>(cortical, start..end, data)?
+                },
+                _ => return Err(ConnectomeReshapeError::UnknownFailure)
+            );
+            areas.push(read);
+        }
+        Ok(ConnectomeReshapeResultantCorticalAreaReadOut { areas })
+    }
+}
+
+/// What the read out of an area with this many neurons copies
+fn bytes_of_read_out<NM: RayonNeuronModel>(neurons: usize) -> usize {
+    size_of::<<NM as NeuronModel>::CorticalDataInternal>() + neurons * size_of::<<NM as NeuronModel>::NeuronDataInternal>()
+}
+
+fn read_area<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
+    cortical: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
+    neurons: Range<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>>,
+    data: &mut RayonConnectome<FIQ>,
+) -> Result<NMEnum<NMInternalDataTag>, ConnectomeReshapeError<FIQ>> {
+    let collections = NM::collections_mut(data);
+    let element = collections.cortical.get(cortical).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+    let neurons = collections.neurons.subslice(neurons).map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
+    let internal = NeuronModelInternalData::<NM> {
+        cortical: element.internal.clone(),
+        neurons: neurons.iter().map(|neuron| neuron.internal.clone()).collect(),
+    };
+    Ok(NM::wrap::<NMInternalDataTag>(internal).into())
+}
+
+/// Copies pages of what axon bundles and their synapses hold. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepAxonBundleReadOut<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepAxonBundleReadOut<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<ConnectomeReshapeResultantAxonBundleReadOut<FIQ>, ConnectomeReshapeError<FIQ>> {
+        let mut bundles = Vec::new();
+        let mut first = step.first.quant_to_usize();
+        // In bytes. The first bundle has all of it, so each step gets further
+        let mut room = most_bytes_per_read_out();
+        let mut next = 0;
+        for bundle in step.bundles {
+            self.bundle_details(&bundle)?;
+            let table = data.table_axon_bundle.axon_bundle_lookups.get(bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            let total = table.number_synapses.quant_to_usize();
+            let start = first.min(total);
+            if !bundles.is_empty() && room == 0 {
+                break;
+            }
+            let read = match table.synapse_model_quant_identifier {
+                SMV2VDefinition::Multiplier(SMV2VMultiplierQuantDefinition::Float32(_)) => {
+                    read_fitting::<FIQ, SMV2VMultiplierFloat32Definition>(table, start, room, data)?
+                        .map(|(page, end, bytes)| (SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(page)), end, bytes))
+                }
+                SMV2VDefinition::Plastic(SMV2VPlasticQuantDefinition::Float32(_)) => {
+                    read_fitting::<FIQ, SMV2VPlasticFloat32Definition>(table, start, room, data)?
+                        .map(|(page, end, bytes)| (SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(page)), end, bytes))
+                }
+            };
+            let Some((page, end, bytes)) = read else {
+                break;
+            };
+            bundles.push(ReadOutPage { total: table.number_synapses, page });
+            room = room.saturating_sub(bytes.saturating_add(size_of::<ReadOutPage<FIQ>>()));
+            first = 0;
+            if end < total {
+                next = end;
+                break;
+            }
+        }
+        Ok(ConnectomeReshapeResultantAxonBundleReadOut {
+            bundles,
+            next: AxonBundleLocalSynapseIndex::quant_from_usize_unchecked(next),
+        })
+    }
+}
+
+/// The synapses of a bundle from `start` on that fit in `room` bytes, where they end and their bytes. None if not one fits
+#[allow(clippy::type_complexity)]
+fn read_fitting<FIQ: FeagiIndexQuantization, SM: RayonSynapseModel>(
+    table: &RayonTableAxonBundleElement<FIQ>,
+    start: usize,
+    room: usize,
+    data: &RayonConnectome<FIQ>,
+) -> Result<Option<(VoxelToVoxelInternalPage<SM>, usize, usize)>, ConnectomeReshapeError<FIQ>> {
+    let total = table.number_synapses.quant_to_usize();
+    let each = size_of::<<SM as SynapseV2VModelDefinition>::SynapseDataInternal>();
+    // Synapses without data all fit
+    let end = total.min(start.saturating_add(room.checked_div(each).unwrap_or(usize::MAX)));
+    if end == start && start < total {
+        return Ok(None);
+    }
+    Ok(Some((read_page::<FIQ, SM>(table, start..end, data)?, end, (end - start) * each)))
+}
+
+/// These synapses of a bundle, and what the bundle holds if they end it
+fn read_page<FIQ: FeagiIndexQuantization, SM: RayonSynapseModel>(
+    table: &RayonTableAxonBundleElement<FIQ>,
+    synapses: Range<usize>,
+    data: &RayonConnectome<FIQ>,
+) -> Result<VoxelToVoxelInternalPage<SM>, ConnectomeReshapeError<FIQ>> {
+    let end = synapses.end;
+    let start = table.model_synapse_quant_start.quant_to_usize();
+    let range = SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(start + synapses.start)
+        ..SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(start + end);
+    let synapses = SM::synapses(&data.synapse_model_data).subslice(range).map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
+    let axon_bundle = if end == table.number_synapses.quant_to_usize() {
+        let bundles = SM::axon_bundles(&data.axon_bundle_model_data);
+        let element = bundles.get(table.model_axon_bundle_quant_start).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+        Some(element.internal.clone())
+    } else {
+        None
+    };
+    Ok(VoxelToVoxelInternalPage {
+        synapses: synapses.iter().map(|synapse| synapse.internal.clone()).collect(),
+        axon_bundle,
+    })
+}
+
+//endregion

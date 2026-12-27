@@ -1,3 +1,5 @@
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
 use core::marker::PhantomData;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
@@ -16,6 +18,24 @@ use crate::quantization_levels::FeagiIndexQuantization;
 pub trait NMPayloadTag {
     /// The data held for neuron model `NM`
     type Of<NM: NeuronModel>;
+}
+
+/// What an area and its neurons hold beyond what its generator says
+#[cfg(feature = "alloc")]
+#[derive(Clone, Debug)]
+pub struct NeuronModelInternalData<NM: NeuronModel> {
+    pub cortical: NM::CorticalDataInternal,
+    /// In the order of the neuron layout
+    pub neurons: Vec<NM::NeuronDataInternal>,
+}
+
+/// Tag selecting only what an area and its neurons hold beyond its generator
+#[cfg(feature = "alloc")]
+pub struct NMInternalDataTag;
+
+#[cfg(feature = "alloc")]
+impl NMPayloadTag for NMInternalDataTag {
+    type Of<NM: NeuronModel> = NeuronModelInternalData<NM>;
 }
 
 /// Tag selecting the generator of a neuron model's cortical area

@@ -483,7 +483,10 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             | ConnectomeReshapeStepEnum::CorticalAreaRemove(_)
             | ConnectomeReshapeStepEnum::CorticalAreaResize(_)
             | ConnectomeReshapeStepEnum::AxonBundleRemove(_)
-            | ConnectomeReshapeStepEnum::AxonBundlePlasticityReplace(_) => Err(S3FillingError::UnsupportedEdit),
+            | ConnectomeReshapeStepEnum::AxonBundlePlasticityReplace(_)
+            // Nothing here holds a brain that could be read out
+            | ConnectomeReshapeStepEnum::CorticalAreaReadOut(_)
+            | ConnectomeReshapeStepEnum::AxonBundleReadOut(_) => Err(S3FillingError::UnsupportedEdit),
         }
     }
 }

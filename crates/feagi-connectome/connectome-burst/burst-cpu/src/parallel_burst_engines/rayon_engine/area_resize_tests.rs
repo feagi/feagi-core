@@ -1,5 +1,21 @@
 //! Area resize tests: a brain after a resize must behave and hold the same as one made with the new size.
 
+use super::area_resize::most_bytes_per_read_out;
+use super::plastic_synapses_tests::{add_mapping, add_plastic_mapping_by, layout};
+use connectome_basis::synapse_models::plasticity::SynapseLearning;
+use burst_basis::connectome_reshaping::{
+    ConnectomeReshapeStepAxonBundleReadOut, ConnectomeReshapeStepCorticalAreaReadOut,
+    ReadOutPage,
+};
+use connectome_basis::neuron_models::model_basis::NeuronModel;
+use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
 use super::area_removal_tests::{
     compare_runs, id, memory_neurogenesis, mix, neurogenesis_of, small, some_fire_everywhere, world, Brain, BrainState, Kind, Link, Neurogenesis, Placed,
     RemoveError, Rng, Twin,
@@ -1337,3 +1353,206 @@ fn a_twin_of_a_resized_source_plays_all_of_the_larger_source() {
         assert_eq!(of(burst, TWIN), of(burst - 3, SOURCE), "burst {burst}");
     }
 }
+
+//region Read out
+
+/// How many areas one read out step copied
+fn areas_copied(brain: &mut Brain, ids: &[usize]) -> usize {
+    let step = ConnectomeReshapeStepCorticalAreaReadOut::<Fiq> { areas: ids.iter().map(|id| brain.area(*id)).collect() };
+    match block_on_thread(brain.engine.run_connectome_edit(step.into())) {
+        Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaReadOut(read))) => read.areas.len(),
+        _ => panic!("the engine answered with something else"),
+    }
+}
+
+/// Of each bundle one step copied from: its synapses in all, those copied, and if it was finished. And where the next step starts
+fn pages_copied(brain: &mut Brain, links: &[usize], first: usize) -> (Vec<(usize, usize, bool)>, usize) {
+    let step = ConnectomeReshapeStepAxonBundleReadOut::<Fiq> {
+        bundles: links.iter().map(|link| brain.links[*link].bundle).collect(),
+        first: AxonBundleLocalSynapseIndex::quant_from_usize_unchecked(first),
+    };
+    let read = match block_on_thread(brain.engine.run_connectome_edit(step.into())) {
+        Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleReadOut(read))) => read,
+        _ => panic!("the engine answered with something else"),
+    };
+    let pages = read
+        .bundles
+        .iter()
+        .map(|copied| {
+            let (synapses, is_finished) = match &copied.page {
+                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(page)) => (page.synapses.len(), page.axon_bundle.is_some()),
+                SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(page)) => (page.synapses.len(), page.axon_bundle.is_some()),
+            };
+            (copied.total.quant_to_usize(), synapses, is_finished)
+        })
+        .collect();
+    (pages, read.next.quant_to_usize())
+}
+
+/// How many synapses that learn one step copies
+fn synapses_per_read_out() -> usize {
+    most_bytes_per_read_out() / size_of::<SynapseLearning<f32>>()
+}
+
+/// The weights of a plastic bundle, read out in one step
+fn weights_read(brain: &mut Brain, bundle_from: usize, bundle_to: usize) -> Vec<f32> {
+    let step = ConnectomeReshapeStepAxonBundleReadOut::<Fiq> {
+        bundles: vec![brain.bundle_of(bundle_from, bundle_to)],
+        first: AxonBundleLocalSynapseIndex::quant_from_usize_unchecked(0),
+    };
+    let Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleReadOut(read))) =
+        block_on_thread(brain.engine.run_connectome_edit(step.into()))
+    else {
+        panic!("the engine answered with something else")
+    };
+    let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(page)) = &read.bundles[0].page else {
+        panic!("not a plastic bundle")
+    };
+    page.synapses.iter().map(|synapse| synapse.weight).collect()
+}
+
+/// The neurons of each area, read out in one step
+fn neurons_read(brain: &mut Brain, ids: &[usize]) -> Vec<usize> {
+    let step = ConnectomeReshapeStepCorticalAreaReadOut::<Fiq> { areas: ids.iter().map(|id| brain.area(*id)).collect() };
+    let Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaReadOut(read))) =
+        block_on_thread(brain.engine.run_connectome_edit(step.into()))
+    else {
+        panic!("the engine answered with something else")
+    };
+    read.areas
+        .iter()
+        .map(|area| match area {
+            NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(data)) => data.neurons.len(),
+            _ => panic!("not a legacy area"),
+        })
+        .collect()
+}
+
+#[test]
+fn keeps_learned_forms_a_read_out_finds_what_moved_after_a_removal_and_a_resize() {
+    let mut brain = Brain::new();
+    for (id, neurons) in [(0, 5), (1, 6), (2, 7), (3, 8)] {
+        brain.add(id, neurons, Kind::Relay, 1.0);
+    }
+    // Weights of their own for each bundle, so that reading at an old place shows
+    for (from, to, base) in [(0, 1, 1000.0), (1, 2, 2000.0), (2, 3, 3000.0)] {
+        let (source, sources) = (brain.area(from), brain.placed(from).neurons);
+        let (destination, destinations) = (brain.area(to), brain.placed(to).neurons);
+        let mapper = all_to_all(sources, destinations);
+        let mapping = add_plastic_mapping_by(&mut brain.engine, source, (destination, destinations), mapper, learns(), SynapticDelay::SHORTEST, |place| base + place as f32);
+        brain.links.push(Link { from, to, bundle: mapping.axon_bundle, plastic: Some(mapping), delay: SynapticDelay::SHORTEST });
+    }
+    brain.remove(0);
+    brain.resize(3, 11);
+    assert_eq!(neurons_read(&mut brain, &[1, 2, 3]), vec![6, 7, 11]);
+    assert_eq!(weights_read(&mut brain, 1, 2), (0..6 * 7).map(|place| 2000.0 + place as f32).collect::<Vec<_>>());
+    let rebuilt = brain.links.iter().find(|link| link.from == 2).unwrap().plastic.as_ref().unwrap();
+    let held: Vec<f32> = rebuilt.synapses(&brain.engine).iter().map(|synapse| synapse.weight).collect();
+    assert_eq!(held.len(), 7 * 11);
+    assert_eq!(weights_read(&mut brain, 2, 3), held);
+}
+
+/// Neurons that are two fifths of what one step copies, so two areas of them fit and three don't
+fn two_fifths_of_a_read_out() -> usize {
+    let per_neuron = size_of::<<NMFeagiLegacyQuantStandard32Bit as NeuronModel>::NeuronDataInternal>();
+    most_bytes_per_read_out() / per_neuron * 2 / 5
+}
+
+#[test]
+fn keeps_learned_forms_several_areas_in_one_read_out_stop_at_the_limit() {
+    let mut brain = Brain::new();
+    for id in 0..3 {
+        brain.add(id, two_fifths_of_a_read_out(), Kind::Relay, 1.0);
+    }
+    assert_eq!(areas_copied(&mut brain, &[0, 1, 2]), 2);
+    assert_eq!(areas_copied(&mut brain, &[2]), 1);
+}
+
+#[test]
+fn keeps_learned_forms_an_area_larger_than_one_read_out_goes_alone() {
+    let mut brain = Brain::new();
+    brain.add(0, two_fifths_of_a_read_out() * 3, Kind::Relay, 1.0);
+    brain.add(1, 2, Kind::Relay, 1.0);
+    assert_eq!(areas_copied(&mut brain, &[0, 1]), 1);
+    assert_eq!(areas_copied(&mut brain, &[1, 0]), 1);
+}
+
+#[test]
+fn keeps_learned_forms_a_bundle_read_out_goes_on_across_bundles_to_a_full_page() {
+    let mut brain = Brain::new();
+    brain.add(0, 400, Kind::Relay, 1.0);
+    brain.add(1, 400, Kind::Relay, 1.0);
+    brain.learn(0, 1);
+    brain.learn(1, 0);
+    let each = 400 * 400;
+    // What is left for the second bundle after the first and its own fixed cost
+    let rest = synapses_per_read_out() - each - size_of::<ReadOutPage<Fiq>>().div_ceil(size_of::<SynapseLearning<f32>>());
+    let (pages, next) = pages_copied(&mut brain, &[0, 1], 0);
+    assert_eq!(pages, vec![(each, each, true), (each, rest, false)]);
+    assert_eq!(next, rest);
+    let (pages, next) = pages_copied(&mut brain, &[1], next);
+    assert_eq!(pages, vec![(each, each - rest, true)]);
+    assert_eq!(next, 0);
+}
+
+#[test]
+fn keeps_learned_forms_a_bundle_exactly_at_the_limit_is_one_page() {
+    let mut brain = Brain::new();
+    brain.add(0, 512, Kind::Relay, 1.0);
+    brain.add(1, 512, Kind::Relay, 1.0);
+    brain.learn(0, 1);
+    brain.learn(1, 0);
+    let full = 512 * 512;
+    assert_eq!(full, synapses_per_read_out());
+    assert_eq!(pages_copied(&mut brain, &[0, 1], 0), (vec![(full, full, true)], 0));
+}
+
+#[test]
+fn keeps_learned_forms_synapses_without_data_take_no_room_in_a_read_out() {
+    let mut brain = Brain::new();
+    brain.add(0, 600, Kind::Relay, 1.0);
+    brain.add(1, 600, Kind::Relay, 1.0);
+    brain.link(0, 1);
+    brain.link(1, 0);
+    let each = 600 * 600;
+    assert!(each > synapses_per_read_out());
+    assert_eq!(pages_copied(&mut brain, &[0, 1], 0), (vec![(each, each, true), (each, each, true)], 0));
+}
+
+#[test]
+fn keeps_learned_forms_many_tiny_bundles_are_bounded_in_a_read_out() {
+    let mut brain = Brain::new();
+    brain.add(0, 1, Kind::Relay, 1.0);
+    brain.add(1, 1, Kind::Relay, 1.0);
+    brain.link(0, 1);
+    // The same bundle stands for many
+    let most = most_bytes_per_read_out().div_ceil(size_of::<ReadOutPage<Fiq>>());
+    let (pages, next) = pages_copied(&mut brain, &vec![0; most + 1], 0);
+    assert_eq!((pages.len(), next), (most, 0));
+}
+
+#[test]
+fn keeps_learned_forms_empty_bundles_are_passed_by_a_read_out() {
+    let mut brain = Brain::new();
+    brain.add(0, 4, Kind::Relay, 1.0);
+    brain.add(1, 4, Kind::Relay, 1.0);
+    for _ in 0..2 {
+        let mapper = ConnectivityRuleMapperKnownList::init_generator(layout(4), layout(4), ConnectivityRuleKnownListParameters(Vec::new()))
+            .unwrap()
+            .into_enum();
+        let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
+        let add = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+            source_index: brain.area(0),
+            destination_index: brain.area(1),
+            synaptogenesis: SMV2VMultiplierQuantEnum::Float32(synaptogenesis).into(),
+            delay: SynapticDelay::SHORTEST,
+        };
+        let bundle = add_mapping(&mut brain.engine, add);
+        brain.links.push(Link { from: 0, to: 1, bundle, plastic: None, delay: SynapticDelay::SHORTEST });
+    }
+    brain.link(0, 1);
+    assert_eq!(pages_copied(&mut brain, &[0, 1, 2], 0), (vec![(0, 0, true), (0, 0, true), (16, 16, true)], 0));
+    assert_eq!(pages_copied(&mut brain, &[1], 0), (vec![(0, 0, true)], 0));
+}
+
+//endregion

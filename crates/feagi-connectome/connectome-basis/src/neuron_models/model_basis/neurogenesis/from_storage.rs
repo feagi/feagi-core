@@ -65,6 +65,11 @@ where
         self.cortical_variance = properties.cortical_variance;
     }
 
+    /// Replaces the start data of the generator this gives back. The neurons stay as saved
+    pub fn set_generator_start(&mut self, start: NeurogenesisOtherDataForStorageOf<FIQ, NM>) {
+        self.generator_start = start;
+    }
+
     /// The area of `generator` holding this data instead of its start data. One value per neuron of the layout, or an error
     pub fn from_generator(
         generator: &NM::NeurogenesisByGenerator<FIQ>,
