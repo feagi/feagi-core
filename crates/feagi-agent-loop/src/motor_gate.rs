@@ -31,6 +31,8 @@ const WHOLE_RANGE: f32 = 1.0;
 const STEPS_BEYOND: f32 = 0.10;
 /// With [`SpeedLimit::ByController`], a joint reported this much further away than its reach is taken as noise
 const NOISE: f32 = 0.01;
+/// A step cut to exactly a tenth from the joint can land this much further in `f32`
+const ROUNDING: f32 = 1e-5;
 
 /// Who limits how fast a joint moves
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -136,7 +138,7 @@ impl Slot {
                     let next = next.clamp(0.0, 1.0);
                     if let (SpeedLimit::ByController, Some(known)) = (self.speed_limit, self.known) {
                         self.reach = Some(match self.reach {
-                            _ if (next - known).abs() <= STEPS_BEYOND + NOISE => STEPS_BEYOND,
+                            _ if (next - known).abs() <= STEPS_BEYOND + ROUNDING => STEPS_BEYOND,
                             None => (next - known).abs(),
                             // Only a step back towards the joint shortens it
                             Some(reach) if (from - known) * step < 0.0 => (reach - (next - from).abs()).max(STEPS_BEYOND),
@@ -1321,6 +1323,21 @@ mod tests {
             let given = value(&mut gate, 0, 4_000);
             assert!(close(given, 0.97), "{joint}: {given:?}");
         }
+        // A step that ends a little more than a tenth from the joint keeps its longer reach, both ways
+        for (end, back, joint, expected) in [(1.0, -1.0, 0.8, 0.9095), (0.0, 1.0, 0.2, 0.0905)] {
+            let mut gate = gate_with(SpeedLimit::ByController);
+            gate.add(0, Command::Absolute(end));
+            value(&mut gate, 0, 10);
+            gate.add(0, Command::Step(0.03 * back));
+            value(&mut gate, 0, 20);
+            gate.report_position(0, joint, ms(30)).unwrap();
+            gate.add(0, Command::Step(0.0605 * back));
+            assert!(close(value(&mut gate, 0, 40), expected));
+            gate.report_position(0, joint - 0.005, ms(50)).unwrap();
+            gate.report_position(0, joint + 0.005, ms(60)).unwrap();
+            let given = value(&mut gate, 0, 70);
+            assert!(close(given, expected), "{joint}: {given:?}");
+        }
     }
 
     /// Sent to one end, stepped a little back, then far back past a joint at `joint`, where the step is cut a tenth beyond it.
@@ -1380,7 +1397,7 @@ mod tests {
             self.target = next.clamp(0.0, 1.0);
             let apart = (self.target - self.known).abs();
             self.reach = Some(match self.reach {
-                _ if apart <= STEPS_BEYOND + NOISE => STEPS_BEYOND,
+                _ if apart <= STEPS_BEYOND + ROUNDING => STEPS_BEYOND,
                 None => apart,
                 Some(reach) if (from - self.known) * step < 0.0 => (reach - (self.target - from).abs()).max(STEPS_BEYOND),
                 Some(reach) => reach,
