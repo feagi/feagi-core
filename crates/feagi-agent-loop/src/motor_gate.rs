@@ -40,14 +40,16 @@ pub enum SpeedLimit {
     /// The joint's speed is not known: [`DEFAULT_MAX_MOVE`] in a quarter second
     #[default]
     Cautious,
-    /// The joint's real top speed, in ranges per second. A read moves at most that times the time since the last
-    /// value, of which 50 ms at most count. Between two reads it is at most the speed times the time plus 50 ms
+    /// The top speed the joint reaches under load, in ranges per second. A read moves at most that times the time since
+    /// the last value, of which 50 ms at most count. Between two reads it is at most the speed times the time plus 50 ms
     TopSpeed(f32),
-    /// A read gives the brain's whole target at once, and no joint is held as stuck. The program limits the speed and
-    /// stops the hardware itself when reads give None. Steps go at most 0.10 of the range beyond the last reported
-    /// position, so a program that never reports positions gets steps only up to 0.10 from the start position: it has
-    /// to report where its own movement is. The last position told counts, by a report or as a start position. A report
-    /// keeps the target of steps as near the joint as it was when the steps began, less the steps back since, and
+    /// A read gives the brain's whole target at once, and no joint is held as stuck. The program limits speed and force,
+    /// handles a blocked joint (a whole target goes on pushing against an obstacle) and starts moves from the measured
+    /// position. When reads give None it makes a controlled stop and keeps holding the load: cutting power drops an arm
+    /// or a leg. Steps go at most 0.10 of the range beyond the last reported position, so a program that never reports
+    /// positions gets steps only up to 0.10 from the start position: it has to report where its own movement is. The
+    /// last position told counts, by a report or as a start position. A report can change the next read without a new
+    /// command: don't take that for one. It keeps the target of steps as near the joint as it was when the steps began, less the steps back since, and
     /// within 0.10 once the two have come that near. A joint up to 0.01 further away is taken as noise
     ByController,
 }
@@ -338,8 +340,9 @@ where
     /// pushes again after the hold, until the joint is found stuck again. With [`SpeedLimit::ByController`] no joint
     /// is held
     ///
-    /// The controller still has to report positions, limit torque and current, and stop the hardware: the gate only
-    /// limits the values it gives
+    /// The controller still has to report positions, limit torque and current, and stop the hardware without dropping
+    /// its load: the gate only limits the values it gives. With [`SpeedLimit::ByController`] a wrong report makes the
+    /// joint jump: leave out failed reads and implausible values, and never let a position wrap from 1 to 0
     pub fn report_position(&mut self, slot: usize, position: f32, now: Duration) -> Result<(), MotorGateError> {
         if !is_position(position) {
             return Err(MotorGateError::NotAPosition);

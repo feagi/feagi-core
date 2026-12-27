@@ -401,7 +401,8 @@ impl FeagiAgent {
     /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
     /// as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
     /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps.
-    /// With [`SpeedLimit::ByController`] a pause or a changed limit forgets the position: report it again, also if unchanged
+    /// With [`SpeedLimit::ByController`] a pause or a changed limit forgets the position: report it again, also if unchanged.
+    /// A report can then change the value without a new command: don't take that for one
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
@@ -415,7 +416,9 @@ impl FeagiAgent {
         self.state.servo_speed(unit, channel)
     }
 
-    /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]
+    /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]. With
+    /// [`SpeedLimit::ByController`] a wrong report makes the joint jump: leave out failed reads and implausible values,
+    /// and never let a position wrap from 1 to 0
     pub fn report_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
         self.state.link.gate.report_position(slot, position, self.state.time(Instant::now()))
