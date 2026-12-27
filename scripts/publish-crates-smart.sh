@@ -57,23 +57,6 @@ echo ""
 # portable mapping function instead.
 crate_path_for() {
     case "$1" in
-        feagi-observability) echo "crates/feagi-observability" ;;
-        feagi-structures) echo "crates/feagi-structures" ;;
-        feagi-config) echo "crates/feagi-config" ;;
-        feagi-npu-neural) echo "crates/feagi-npu/neural" ;;
-        feagi-npu-runtime) echo "crates/feagi-npu/runtime" ;;
-        feagi-serialization) echo "crates/feagi-serialization" ;;
-        feagi-state-manager) echo "crates/feagi-state-manager" ;;
-        feagi-npu-burst-engine) echo "crates/feagi-npu/burst-engine" ;;
-        feagi-npu-plasticity) echo "crates/feagi-npu/plasticity" ;;
-        feagi-evolutionary) echo "crates/feagi-evolutionary" ;;
-        feagi-brain-development) echo "crates/feagi-brain-development" ;;
-        feagi-io) echo "crates/feagi-io" ;;
-        feagi-sensorimotor) echo "crates/feagi-sensorimotor" ;;
-        feagi-services) echo "crates/feagi-services" ;;
-        feagi-api) echo "crates/feagi-api" ;;
-        feagi-agent) echo "crates/feagi-agent" ;;
-        feagi-hal) echo "crates/feagi-hal" ;;
         feagi) echo "." ;;
         *) return 1 ;;
     esac
@@ -81,23 +64,6 @@ crate_path_for() {
 
 # Publication order (dependencies first)
 CRATE_ORDER=(
-    "feagi-observability"
-    "feagi-structures"
-    "feagi-config"
-    "feagi-npu-neural"
-    "feagi-npu-runtime"
-    "feagi-serialization"
-    "feagi-state-manager"
-    "feagi-npu-burst-engine"
-    "feagi-npu-plasticity"
-    "feagi-evolutionary"
-    "feagi-brain-development"
-    "feagi-sensorimotor"
-    "feagi-services"
-    "feagi-io"
-    "feagi-agent"
-    "feagi-api"
-    "feagi-hal"
     "feagi"
 )
 

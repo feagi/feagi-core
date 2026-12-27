@@ -1,8 +1,8 @@
 # Copyright 2025 Neuraville Inc.
 # SPDX-License-Identifier: Apache-2.0
 
-# This still publishes the crates of the old core. Do not use it for the new core before it is
-# rewritten: only the outer `feagi-core` crate is meant to be published then.
+# Publishes the outer crate only. Not ready to run: the release waits until it is settled how the macros reach users.
+# The dependencies by path have no version yet, and the outer package is named `feagi-core` while this list says `feagi`.
 
 name: Release to crates.io
 
@@ -108,19 +108,19 @@ jobs:
             exit 1
           fi
           declare -A CRATE_VERSIONS
-          for manifest in Cargo.toml crates/*/Cargo.toml crates/feagi-npu/*/Cargo.toml; do
+          for manifest in Cargo.toml crates/*/Cargo.toml crates/feagi-basis/*/Cargo.toml; do
             [ -f "$manifest" ] || continue
-            name="$(grep -E '^[[:space:]]*name = ' "$manifest" | head -1 | sed 's/.*name = "\\([^"]*\\)".*/\1/' || true)"
+            name="$(grep -E '^[[:space:]]*name = ' "$manifest" | head -1 | sed 's/.*name = "\([^"]*\)".*/\1/' || true)"
             [ -n "$name" ] || continue
             if grep -qE '^[[:space:]]*version\.workspace = true' "$manifest"; then
               ver="$WORKSPACE_VERSION"
             else
-              ver="$(grep -E '^[[:space:]]*version = ' "$manifest" | head -1 | sed 's/.*version = "\\([^"]*\\)".*/\1/' || true)"
+              ver="$(grep -E '^[[:space:]]*version = ' "$manifest" | head -1 | sed 's/.*version = "\([^"]*\)".*/\1/' || true)"
             fi
             [ -n "$ver" ] && CRATE_VERSIONS["$name"]="$ver"
           done
           mismatches=0
-          for manifest in Cargo.toml crates/*/Cargo.toml crates/feagi-npu/*/Cargo.toml; do
+          for manifest in Cargo.toml crates/*/Cargo.toml crates/feagi-basis/*/Cargo.toml; do
             [ -f "$manifest" ] || continue
             # Match both path="../..." (subcrates) and path="crates/..." (root)
             while IFS= read -r line; do
@@ -157,7 +157,7 @@ jobs:
             echo "Failed to read [workspace.package] version from Cargo.toml"
             exit 1
           fi
-          CHANGED_CRATES="feagi-observability feagi-structures feagi-config feagi-npu-neural feagi-npu-runtime feagi-serialization feagi-state-manager feagi-npu-burst-engine feagi-npu-plasticity feagi-evolutionary feagi-brain-development feagi-sensorimotor feagi-services feagi-io feagi-agent feagi-api feagi-hal feagi"
+          CHANGED_CRATES="feagi"
           echo "current_version=$CURRENT" >> "$GITHUB_OUTPUT"
           echo "changed_crates=$CHANGED_CRATES" >> "$GITHUB_OUTPUT"
           echo "Publishing exact workspace version: $CURRENT (no sync, no bump)"
@@ -198,23 +198,6 @@ jobs:
               changed = [c for c in raw.replace("(", " ").replace(")", " ").split() if c]
           
               crate_paths = {
-                  "feagi-observability": "crates/feagi-observability",
-                  "feagi-structures": "crates/feagi-structures",
-                  "feagi-config": "crates/feagi-config",
-                  "feagi-npu-neural": "crates/feagi-npu/neural",
-                  "feagi-npu-runtime": "crates/feagi-npu/runtime",
-                  "feagi-serialization": "crates/feagi-serialization",
-                  "feagi-state-manager": "crates/feagi-state-manager",
-                  "feagi-npu-burst-engine": "crates/feagi-npu/burst-engine",
-                  "feagi-npu-plasticity": "crates/feagi-npu/plasticity",
-                  "feagi-evolutionary": "crates/feagi-evolutionary",
-                  "feagi-brain-development": "crates/feagi-brain-development",
-                  "feagi-io": "crates/feagi-io",
-                  "feagi-sensorimotor": "crates/feagi-sensorimotor",
-                  "feagi-services": "crates/feagi-services",
-                  "feagi-api": "crates/feagi-api",
-                  "feagi-agent": "crates/feagi-agent",
-                  "feagi-hal": "crates/feagi-hal",
                   "feagi": ".",
               }
           
@@ -393,10 +376,10 @@ jobs:
         run: cargo clippy --workspace --lib --tests -- -D warnings
 
       - name: Run tests (lib only)
-        run: cargo test --workspace --lib --verbose -- --skip brain_server::tests::live_data::
+        run: 'cargo test --workspace --lib --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp -- --skip brain_server::tests::live_data::'
 
       - name: Run tests in release mode (lib only)
-        run: cargo test --workspace --lib --release --verbose -- --skip brain_server::tests::live_data::
+        run: 'cargo test --workspace --lib --release --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp -- --skip brain_server::tests::live_data::'
 
       - name: Build release
         run: cargo build --release --lib --verbose
@@ -474,23 +457,6 @@ jobs:
               versions = data.get("versions", {})
           
               crate_paths = {
-                  "feagi-observability": "crates/feagi-observability",
-                  "feagi-structures": "crates/feagi-structures",
-                  "feagi-config": "crates/feagi-config",
-                  "feagi-npu-neural": "crates/feagi-npu/neural",
-                  "feagi-npu-runtime": "crates/feagi-npu/runtime",
-                  "feagi-serialization": "crates/feagi-serialization",
-                  "feagi-state-manager": "crates/feagi-state-manager",
-                  "feagi-npu-burst-engine": "crates/feagi-npu/burst-engine",
-                  "feagi-npu-plasticity": "crates/feagi-npu/plasticity",
-                  "feagi-evolutionary": "crates/feagi-evolutionary",
-                  "feagi-brain-development": "crates/feagi-brain-development",
-                  "feagi-io": "crates/feagi-io",
-                  "feagi-sensorimotor": "crates/feagi-sensorimotor",
-                  "feagi-services": "crates/feagi-services",
-                  "feagi-api": "crates/feagi-api",
-                  "feagi-agent": "crates/feagi-agent",
-                  "feagi-hal": "crates/feagi-hal",
                   "feagi": ".",
               }
           
@@ -522,108 +488,6 @@ jobs:
           if __name__ == "__main__":
               main()
           PY
-      - name: Publish feagi-observability
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-observability
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-structures
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-structures
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-config
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-config
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-npu-neural
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-npu-neural
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-npu-runtime
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-npu-runtime
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-serialization
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-serialization
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-state-manager
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-state-manager
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-npu-burst-engine
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-npu-burst-engine
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-npu-plasticity
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-npu-plasticity
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-evolutionary
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-evolutionary
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-brain-development
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-brain-development
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-sensorimotor
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-sensorimotor
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-services
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-services
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-io
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-io
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-agent
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-agent
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-api
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-api
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
-      - name: Publish feagi-hal
-        env:
-          PUBLISH_SINGLE_CRATE: feagi-hal
-        run: |
-          chmod +x scripts/publish-crates-smart.sh
-          ./scripts/publish-crates-smart.sh
       - name: Publish feagi
         env:
           PUBLISH_SINGLE_CRATE: feagi
