@@ -63,6 +63,8 @@ use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcess
 use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
 use feagi_genome::basis::modulator::ModulatorID;
+use feagi_genome::data::containers::modulator::ModulatorContainer;
+use feagi_connectome::connectome_basis::modulation::{ModulatorStrength, ModulatorTiming};
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1191,12 +1193,37 @@ fn digest_of(
         digest.text(settings);
     }
     // Nothing is added for a genome without modulators either
-    let mut modulators: Vec<String> = genome.get_modulators().iter().map(|(id, modulator)| format!("{id} {modulator:?}")).collect();
-    modulators.sort();
+    let mut modulators: Vec<(String, &ModulatorContainer)> = genome.get_modulators().iter().map(|(id, modulator)| (id.to_string(), modulator)).collect();
+    modulators.sort_by(|a, b| a.0.cmp(&b.0));
+    for (id, modulator) in modulators {
+        digest.text(&id);
+        digest_modulator(&mut digest, modulator);
+    }
     let mut lists: Vec<String> = users_of_modulators(genome).map(|(user, list)| format!("{user} {list:?}")).collect();
     lists.sort();
-    modulators.iter().chain(&lists).for_each(|text| digest.text(text));
+    lists.iter().for_each(|text| digest.text(text));
     Ok(digest.finish())
+}
+
+/// Field by field, as the Debug text of the driver holds a type path, which changes when the type moves
+fn digest_modulator(digest: &mut ResultDigest, modulator: &ModulatorContainer) {
+    digest.text(modulator.get_name());
+    let settings = modulator.get_settings();
+    // Genome files hold the number of a kind, so it stays
+    digest.number(settings.kind() as u64);
+    digest.float(settings.magnitude_percent());
+    match settings.strength() {
+        ModulatorStrength::Fixed => digest.flag(false),
+        ModulatorStrength::Graded { full_scale } => {
+            digest.flag(true);
+            digest.float(full_scale);
+        }
+    }
+    let ModulatorTiming { duration_bursts, pause_bursts } = settings.timing();
+    digest.number(u64::from(duration_bursts));
+    digest.number(u64::from(pause_bursts));
+    // An id is never empty, so no driver is told apart
+    digest.text(&modulator.get_driver().map(|driver| driver.to_string()).unwrap_or_default());
 }
 
 /// Everything of a genome that lists modulators, by a name of its own, with its list

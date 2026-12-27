@@ -735,3 +735,84 @@ fn a_converted_genome_with_modulators_survives_its_file() {
     assert_ne!(digest(old(100.0, &["reward"])), digest(old(50.0, &["reward"])));
     assert_ne!(digest(old(100.0, &["reward"])), digest(old(100.0, &[])));
 }
+
+//region The report's digest
+
+/// Sensor and motor areas and fixed connections, no modulator
+fn plain() -> Old {
+    // A sensor and a motor id: the direction, the code of the unit, the coding and the group
+    let sensor = STANDARD.encode(*b"iinf\0\0\0\0");
+    let motor = STANDARD.encode(*b"omot\x05\0\x01\0");
+    Old::new()
+        .area(sensor, area("Sensor"))
+        .area(motor, area("Motor"))
+        .connect(&custom(A), &custom(B), rule(&[]))
+}
+
+fn learns() -> Old {
+    Old::new()
+        .area(old_id(b'm', 9), with(area("M"), &[("is_mem_type", json!(true))]))
+        .connect(&custom(A), &custom(B), learning(&[]))
+        .connect(&old_id(b'm', 9), &custom(B), learned(&[]))
+}
+
+/// One gate on the connection from A to B
+fn gated(changes: &[(&str, Value)], driver: &str) -> Old {
+    Old::new()
+        .modulator("gate", with(modulator("synaptic.gate", 50.0, driver), changes))
+        .connect(&custom(A), &custom(B), rule(&["gate"]))
+}
+
+fn digest(old: Old) -> String {
+    old.convert().0.report.digest
+}
+
+/// A digest must not change with the place or name of a Rust type, so it is recorded here
+#[test]
+fn the_digest_of_a_genome_stays_the_same() {
+    let none = custom(9);
+    let digests = [plain(), learns(), gated(&[], &none), gated(&[], &custom(C))].map(digest);
+    assert_eq!(
+        digests,
+        [
+            "c686956265a5fc913fac16c5af79f3c61feec41541e84adc87925920ce7c0199",
+            "e6bca462ecfa5d72041040fdb3e0d819eb307c25e2c6bc19b1c2d6502a04c99e",
+            "08e17d3168bc6e40b76f93211343013ffe515859fa5628c3226644b4524c9c42",
+            "8470923de68a7feeb710913f230c97765e4b6a117549e1c5b91dc7f319e9589f",
+        ]
+    );
+}
+
+/// The digest takes a modulator field by field. A new field shows here, and has to go into `digest_modulator`
+#[test]
+fn the_digest_knows_every_field_of_a_modulator() {
+    let converted = gated(&[], &custom(9)).convert();
+    assert_eq!(
+        format!("{:?}", converted.modulator("gate")),
+        "ModulatorContainer { name: \"gate\", settings: ModulatorSettings { kind: Gate, magnitude_percent: 50.0, strength: Fixed, \
+         timing: ModulatorTiming { duration_bursts: 1, pause_bursts: 0 } }, driver: None }"
+    );
+}
+
+#[test]
+fn another_driver_or_setting_of_a_modulator_gives_another_digest() {
+    let graded = |full_scale: f64| gated(&[("graded", json!(true)), ("full_scale_potential", json!(full_scale))], &custom(C));
+    let own = |limit, rest| gated(&[], &driver(1)).area(driver(1), driver_area(limit, rest));
+    let digests = [
+        gated(&[], &custom(9)),
+        gated(&[], &custom(C)),
+        gated(&[], &custom(B)),
+        gated(&[("magnitude_percent", json!(60.0))], &custom(C)),
+        gated(&[("type", json!("synaptic.transmission_gain"))], &custom(C)),
+        graded(2.0),
+        graded(3.0),
+        own(2, 1),
+        own(3, 1),
+        own(2, 4),
+    ]
+    .map(digest);
+    let different: std::collections::BTreeSet<&String> = digests.iter().collect();
+    assert_eq!(different.len(), digests.len(), "{digests:?}");
+}
+
+//endregion
