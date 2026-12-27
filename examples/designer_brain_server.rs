@@ -3,7 +3,7 @@
 //! until the process is ended with Ctrl+C.
 //!
 //! Run with:
-//! `cargo run --example designer_brain_server`
+//! `cargo run --example designer_brain_server --features runtime_feagi_design_server,old-formats`
 
 use std::net::SocketAddr;
 

@@ -373,16 +373,16 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy (lib and tests only)
-        run: cargo clippy --workspace --lib --tests -- -D warnings
+        run: cargo clippy --workspace --lib --tests --features feagi-core/runtime_feagi_design_server,feagi-core/old-formats -- -D warnings
 
       - name: Run tests (lib only)
-        run: 'cargo test --workspace --lib --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp -- --skip brain_server::tests::live_data::'
+        run: 'cargo test --workspace --lib --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats -- --skip brain_server::tests::live_data::'
 
       - name: Run tests in release mode (lib only)
-        run: 'cargo test --workspace --lib --release --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp -- --skip brain_server::tests::live_data::'
+        run: 'cargo test --workspace --lib --release --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats -- --skip brain_server::tests::live_data::'
 
       - name: Build release
-        run: cargo build --release --lib --verbose
+        run: cargo build --release --lib --verbose --features runtime_feagi_design_server,old-formats
 
       - name: Set release SHA (ref being published; no commit)
         id: release_sha

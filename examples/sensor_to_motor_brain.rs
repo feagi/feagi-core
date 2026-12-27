@@ -1,7 +1,7 @@
 //! A brain server with one proximity sensor that moves one servo, for the example `simple_agent`. With
 //! a file name it writes that genome instead, for any other brain server.
 //!
-//! cargo run --example sensor_to_motor_brain -- [genome file]
+//! cargo run --example sensor_to_motor_brain --features runtime_feagi_design_server,old-formats -- [genome file]
 
 use core::net::AddrParseError;
 use feagi_core::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
@@ -60,7 +60,7 @@ fn main() -> Result<(), ExampleError> {
     };
     // Kept so that the brain server keeps running
     let (_brain_server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ())?;
-    println!("Running. Start the agent with: cargo run --example simple_agent");
+    println!("Running. Start the agent with: cargo run --example simple_agent --features zenoh");
     loop {
         std::thread::park();
     }

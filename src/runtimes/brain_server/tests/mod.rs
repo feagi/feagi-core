@@ -49,7 +49,7 @@ mod genome_changes_over_rest;
 mod genome_load_over_rest;
 #[cfg(feature = "runtime_feagi_design_server")]
 mod genome_that_does_not_load;
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", feature = "old-formats"))]
 mod legacy_registration;
 #[cfg(feature = "runtime_feagi_design_server")]
 mod live_data;

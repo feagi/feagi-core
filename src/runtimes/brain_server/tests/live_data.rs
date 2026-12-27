@@ -8,6 +8,7 @@
 mod agent_questions;
 #[path = "live_data/area_kinds.rs"]
 mod area_kinds;
+#[cfg(feature = "old-formats")]
 #[path = "live_data/area_creation.rs"]
 mod area_creation;
 #[path = "live_data/area_locks.rs"]

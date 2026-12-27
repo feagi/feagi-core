@@ -1,7 +1,7 @@
 //! Manual test: runs the std REST server as a worker until stopped by hand.
 //!
 //! Run with:
-//! `cargo test --lib feagi_interop::tests::rest_server_manual:: -- --ignored --nocapture`
+//! `cargo test --features runtime_feagi_design_server,old-formats --lib feagi_interop::tests::rest_server_manual:: -- --ignored --nocapture`
 //!
 //! Press Enter to stop the server cleanly through the worker's `stop` and `join`, or Ctrl+C to end the
 //! process. The server binds `127.0.0.1:8000`, the HTTP port Brain Visualizer uses by default.

@@ -1,5 +1,5 @@
-//! A minimal agent with a proximity sensor and a servo; needs a brain with both, such as `cargo run --example sensor_to_motor_brain`.
-//! `cargo run --example simple_agent -- [brain address] [agent name]`
+//! A minimal agent with a proximity sensor and a servo; needs a brain with both, such as `cargo run --example sensor_to_motor_brain --features runtime_feagi_design_server,old-formats`.
+//! `cargo run --example simple_agent --features zenoh -- [brain address] [agent name]`
 
 use core::net::AddrParseError;
 use core::time::Duration;

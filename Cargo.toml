@@ -25,11 +25,16 @@ repository.workspace = true
 homepage.workspace = true
 documentation.workspace = true
 
+# docs.rs shows the server and the ESP32 engine besides the basics
+[package.metadata.docs.rs]
+features = ["runtime_feagi_design_server", "old-formats", "burst-esp32"]
+
 [lints]
 workspace = true
 
 [features]
-default = ["std", "runtime_feagi_design_server", "old-formats"]
+# Only the basics: the brain server and the old programs' REST forms are asked for by name
+default = ["std"]
 # js for WASM support
 std = ["alloc", "thiserror/std", "serde/std", "serde_json?/std", "half/std", "uuid/std", "uuid/v7", "uuid/js", "base64/std", "thingbuf/std", "dep:ahash", "ahash/std", "dep:rand", "rand/serde", "rand/std", "rand/alloc", "rand/thread_rng", "tracing?/std", "postcard?/use-std", "picoserve?/std", "serde-json-core?/std"]
 alloc = ["dep:serde_json", "serde/alloc", "serde_json/alloc", "serde_arrays/alloc", "thingbuf/alloc", "half/alloc", "heapless/alloc", "picoserve?/alloc"]

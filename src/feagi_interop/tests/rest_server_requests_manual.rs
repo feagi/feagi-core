@@ -2,7 +2,7 @@
 //! document and the Swagger UI, until the process is ended with Ctrl+C.
 //!
 //! Run with:
-//! `cargo test --lib feagi_interop::tests::rest_server_requests_manual:: -- --ignored --nocapture`
+//! `cargo test --features runtime_feagi_design_server,old-formats --lib feagi_interop::tests::rest_server_requests_manual:: -- --ignored --nocapture`
 
 #![cfg(all(feature = "std", feature = "rest_swagger_ui"))]
 

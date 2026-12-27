@@ -697,7 +697,7 @@ fn a_full_genome_cannot_be_saved_yet() {
 #[test]
 fn the_stored_file_still_loads_with_the_same_values() {
     let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE).unwrap_or_else(|error| {
-        panic!("The stored file no longer loads ({error}). The layout of the genome file changed: make the file again with {WRITE_STORED_FILE_VARIABLE}=1 and cargo test write_the_stored_file -- --ignored")
+        panic!("The stored file no longer loads ({error}). The layout of the genome file changed: make the file again with {WRITE_STORED_FILE_VARIABLE}=1 and cargo test --features genome write_the_stored_file -- --ignored")
     });
     support::assert_same_genome(&made_up_genome(), &loaded);
     assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");

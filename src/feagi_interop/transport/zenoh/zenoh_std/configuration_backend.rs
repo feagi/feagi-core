@@ -202,7 +202,7 @@ mod tests {
         }
     }
 
-    /// Measures one picture at a time from one session to another: `SHM=0 PICTURE=6220800 cargo test --release
+    /// Measures one picture at a time from one session to another: `SHM=0 PICTURE=6220800 cargo test --features zenoh --release
     /// measure_pictures -- --ignored --nocapture`, with `/usr/bin/time -l` around the test program for processor time
     #[test]
     #[ignore = "a measurement, not a check"]

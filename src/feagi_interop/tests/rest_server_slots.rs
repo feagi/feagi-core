@@ -2,7 +2,7 @@
 //! let go.
 //!
 //! Run with:
-//! `cargo test --lib feagi_interop::tests::rest_server_slots::`
+//! `cargo test --features runtime_feagi_design_server,old-formats --lib feagi_interop::tests::rest_server_slots::`
 
 #![cfg(all(feature = "std", feature = "rest_server"))]
 
