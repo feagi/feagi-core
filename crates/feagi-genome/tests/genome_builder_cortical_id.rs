@@ -3,6 +3,7 @@
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
@@ -168,6 +169,7 @@ fn only_a_full_export_keeps_stored_neuron_data() {
     // A builder with an area whose stored neurons differ from each other
     let builder = || {
         let defaults = <NM as CorticalSubTypeNM<CST>>::spawn_neurogenesis_generator::<FIQ, <CST as CorticalSubType>::NeuronLayoutDefault<FIQ>>();
+        let start = defaults.start_data();
         let storage = NeurogenesisByStorage::<FIQ, NM>::new(
             defaults.neuron_layout,
             defaults.universal_properties,
@@ -175,6 +177,7 @@ fn only_a_full_export_keeps_stored_neuron_data() {
             defaults.cortical_internal,
             defaults.cortical_variance,
             [Period::QUANT_ZERO, Period::QUANT_ONE].map(|refractory_countdown| NMFeagiSimpleDataNeuronInternal { refractory_countdown }).to_vec(),
+            start,
         );
         let stored_text = format!("{storage:?}");
         let (mut builder, _, inner_id) = builder_with_regions();

@@ -191,12 +191,10 @@ impl<P: NMPayloadTag> From<NMFeagiLegacyQuantEnum<P>> for CSTFoundationSignalNME
 // Neuron Model: Feagi Legacy
 pub mod feagi_legacy {
     use crate::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CSTFoundationSignalNMEnum};
-    use crate::basis::cortical_area::CorticalSubType;
     use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
     use feagi_basis::neurons::CorticalAreaNeuronPotential;
     use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -247,15 +245,6 @@ pub mod feagi_legacy {
 
         fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTFoundationSignalNMEnum<P> {
             CSTFoundationSignalNMEnum::FeagiLegacy(<Self as NeuronModel>::wrap::<P>(data))
-        }
-
-        /// Storage is converted using this cortical subtype's default neuron internal data
-        fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-            <Self as CorticalSubTypeNM<CSTFoundationSignal>>::spawn_neurogenesis_generator::<
-                FIQ,
-                <CSTFoundationSignal as CorticalSubType>::NeuronLayoutDefault<FIQ>,
-            >()
-            .neuron_internal
         }
     }
 }

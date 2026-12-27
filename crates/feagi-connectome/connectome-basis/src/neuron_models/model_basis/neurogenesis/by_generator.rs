@@ -4,6 +4,8 @@ use crate::neuron_models::model_basis::model_data::NeuronModelEditableCorticalPr
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 
 
 /// The saveable data a cortical area is generated from, rather than read back from storage. Its
@@ -18,8 +20,10 @@ where
     /// Replaces everything that can be edited at the cortical level
     fn set_editable_cortical_properties(&mut self, properties: NeuronModelEditableCorticalProperties<NM>);
 
-    /// Any other fields needed to create this from a storage generator
-    type OtherDataNeededForFromStorage;
+    /// The start data of this generator, which a storage made from it keeps
+    type OtherDataNeededForFromStorage: Clone + core::fmt::Debug + Serialize + DeserializeOwned + Send + Sync;
+
+    fn start_data(&self) -> Self::OtherDataNeededForFromStorage;
 
     #[cfg(feature = "alloc")]
     fn new_from_storage(

@@ -18,6 +18,7 @@ use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelNeuronQuantIndex;
 use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
 use connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisStartData;
 use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
@@ -210,6 +211,10 @@ impl Rig {
                 .into_iter()
                 .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(countdown)))
                 .collect(),
+            NeurogenesisStartData {
+                cortical_internal: Default::default(),
+                neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::QUANT_ONE },
+            },
         );
         self.add_area(
             NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage))),

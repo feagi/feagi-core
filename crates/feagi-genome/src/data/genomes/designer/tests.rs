@@ -442,6 +442,10 @@ impl TestBrain {
     }
 
     fn load_limited(genome: GenomeStorageLite<F>, fate: Option<Fate>, most_bytes: u64) -> Result<Self, LoadGenomeError<F>> {
+        Self::load_storage(GenomeStorageLiteOrFull::Lite(genome), fate, most_bytes)
+    }
+
+    fn load_storage(genome: GenomeStorageLiteOrFull<F>, fate: Option<Fate>, most_bytes: u64) -> Result<Self, LoadGenomeError<F>> {
         let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
         let (counts_sender, counts) = channel();
         let (fates, fates_receiver) = channel();
@@ -458,7 +462,7 @@ impl TestBrain {
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();
-        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester))?;
+        let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(genome, requester))?;
         block_on_thread(designer.resume_connectome()).unwrap();
         Ok(Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) })
     }
@@ -2829,3 +2833,211 @@ mod board;
 mod ports;
 mod add_block;
 mod missing_units;
+
+//region Learned Forms
+
+use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnectNMEnum;
+use crate::basis::cortical_area::processing::memory::CSTProcessingMemoryNMEnum;
+use crate::basis::cortical_area::processing::CTProcessingEnum;
+use crate::basis::cortical_area::CorticalTypedEnum;
+use crate::data::genomes::file::{GenomeFileKind, GenomeFileLoadError, StoredDataPlace};
+use crate::data::genomes::genome_builder::tests::{counters_not_default, neuron_not_default};
+use crate::data::genomes::storage::GenomeStorageFull;
+use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisStorageOrGenerator};
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyDataNeuronInternal;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataCorticalInternal;
+use feagi_connectome::connectome_basis::synapse_models::plasticity::SynapseLearning;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
+    VoxelToVoxelInternalData, VoxelToVoxelSynapseInternalStorage, VoxelToVoxelSynaptogenesisStorage,
+};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator as SynapticStorageOrGenerator;
+
+/// [`genome`] with a plastic mapping from D to E. `rest` is what a new neuron of an interconnect area starts with: 0 as
+/// converted genomes have it, or the 1 of built ones
+fn keeps_learned_forms_genome(converted: bool) -> (GenomeStorageLite<F>, Ids) {
+    let (mut builder, ids) = builder_without_mappings(false, &[]);
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 4]), layout([2, 3, 1]), ()).unwrap().into_enum();
+    let mut properties = associative(3, PlasticityMode::CoFiring);
+    properties.rule.is_associative = false;
+    let generator = VoxelToVoxelSynaptogenesisGenerator::new(mapper, plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap());
+    builder
+        .add_cortical_mapping_entry_voxel_to_voxel(ids.d, ids.e, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
+        .unwrap();
+    let mut genome = builder.export_as_storage_genome_lite();
+    if converted {
+        for area in genome.cortical_areas.values_mut() {
+            if let CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(CSTProcessingInterconnectNMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(generator)))) =
+                &mut area.neurogenesis
+            {
+                generator.neuron_internal.refractory_countdown = Period::QUANT_ZERO;
+            }
+        }
+    }
+    (genome, ids)
+}
+
+/// The genome with learned data: in memory areas and plastic connections, and in a connectome everywhere. `missing` values are
+/// left out of the data of the area or connection it names
+fn keeps_learned_forms_full(genome: GenomeStorageLite<F>, connectome: bool, missing: (u32, u32)) -> GenomeStorageFull<F> {
+    let (missing_neurons, missing_synapses) = missing;
+    let cortical_areas = genome
+        .cortical_areas
+        .into_iter()
+        .map(|(id, area)| {
+            let CorticalAreaContainer { metadata, positioning, parent_region, neurogenesis, unit_area, modulators, visible, sub_group, _p } = area;
+            let mut neurogenesis = neurogenesis.into_storage_or_generator::<F>();
+            match &mut neurogenesis {
+                CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(method)))) => {
+                    let NeurogenesisStorageOrGenerator::Generator(generator) = method else { panic!("not a generator") };
+                    let count = u32::try_from(generator.neuron_layout.get_number_neurons_to_allocate_for().quant_to_usize()).unwrap();
+                    let mut neurons: Vec<_> = (0..count).map(|_| generator.neuron_internal.clone()).collect();
+                    neurons[0] = neuron_not_default();
+                    let internal = NMFeagiLegacyMemoryDataCorticalInternal::new(counters_not_default(), true);
+                    let storage = NeurogenesisByStorage::from_generator(generator, internal, neurons).unwrap();
+                    *method = NeurogenesisStorageOrGenerator::Storage(storage);
+                }
+                CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(CSTProcessingInterconnectNMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(method))))
+                    if connectome =>
+                {
+                    let NeurogenesisStorageOrGenerator::Generator(generator) = method else { panic!("not a generator") };
+                    let count = u32::try_from(generator.neuron_layout.get_number_neurons_to_allocate_for().quant_to_usize()).unwrap() - missing_neurons;
+                    let neurons = (0..count).map(|_| NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new(3.0) }).collect();
+                    let storage = NeurogenesisByStorage::new(
+                        generator.neuron_layout.clone(),
+                        generator.universal_properties,
+                        generator.cortical_properties.clone(),
+                        generator.cortical_internal.clone(),
+                        generator.cortical_variance.clone(),
+                        neurons,
+                        generator.start_data(),
+                    );
+                    *method = NeurogenesisStorageOrGenerator::Storage(storage);
+                }
+                _ => {}
+            }
+            let mut copy = CorticalAreaContainer::new(metadata, positioning, parent_region, neurogenesis, unit_area, modulators);
+            copy.visible = visible;
+            copy.sub_group = sub_group;
+            (id, copy)
+        })
+        .collect();
+    let mappings_voxel_to_voxel = genome
+        .mappings_voxel_to_voxel
+        .into_iter()
+        .map(|(id, mapping)| {
+            let mut entries = HashMap::new();
+            for (entry_id, entry) in mapping.get_mappings() {
+                let synapse = match entry.synapse_model_parameters() {
+                    SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => {
+                        let count = u32::try_from(generator.get_number_synapses_to_allocate().quant_to_usize()).unwrap() - missing_synapses;
+                        let mut learned = SynapseLearning::new(0.25);
+                        learned.trace = 0.5;
+                        let data = VoxelToVoxelInternalData {
+                            synapses: VoxelToVoxelSynapseInternalStorage((0..count).map(|_| learned).collect()),
+                            axon_bundle: SMV2VPlasticDataAxonBundleInternal { is_frozen: true },
+                        };
+                        let storage = VoxelToVoxelSynaptogenesisStorage::new(
+                            generator.connectivity_rule().clone(),
+                            feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorageParameters {
+                                synapse_internal_data: data.synapses,
+                                axon_bundle_properties: generator.axon_bundle_properties().clone(),
+                                axon_bundle_internal: data.axon_bundle,
+                                axon_bundle_scratch: *generator.axon_bundle_scratch(),
+                                axon_bundle_variance: *generator.axon_bundle_variance(),
+                            },
+                        );
+                        SMV2VPlasticQuantEnum::Float32(SynapticStorageOrGenerator::Storage(storage)).into()
+                    }
+                    SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) if connectome => {
+                        let count = u32::try_from(generator.get_number_synapses_to_allocate().quant_to_usize()).unwrap();
+                        let data = VoxelToVoxelInternalData {
+                            synapses: VoxelToVoxelSynapseInternalStorage((0..count).map(|_| ()).collect()),
+                            axon_bundle: *generator.axon_bundle_internal(),
+                        };
+                        let storage = VoxelToVoxelSynaptogenesisStorage::from_generator(generator, data).unwrap();
+                        SMV2VMultiplierQuantEnum::Float32(SynapticStorageOrGenerator::Storage(storage)).into()
+                    }
+                    SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => {
+                        SMV2VMultiplierQuantEnum::Float32(SynapticStorageOrGenerator::Generator(generator.copy_as_generator())).into()
+                    }
+                };
+                entries.insert(*entry_id, CorticalMappingEntryContainer::new(entry.connectivity_rule_id(), synapse, entry.delay(), entry.modulators().to_vec()));
+            }
+            (id, CorticalMappingVoxelToVoxelContainer::new(entries))
+        })
+        .collect();
+    GenomeStorageFull {
+        target_frequency: genome.target_frequency,
+        root_brain_region: genome.root_brain_region,
+        inner_brain_regions: genome.inner_brain_regions,
+        cortical_areas,
+        connectivity_rules: genome.connectivity_rules,
+        mappings_voxel_to_voxel,
+        memory_inputs: genome.memory_inputs,
+        learned_mappings: genome.learned_mappings,
+        modulators: genome.modulators,
+    }
+}
+
+fn keeps_learned_forms_loaded(full: GenomeStorageFull<F>) -> TestBrain {
+    TestBrain::load_storage(GenomeStorageLiteOrFull::Full(full), None, CPURayonBurstEngineInitParameters::default().most_bytes).unwrap()
+}
+
+#[test]
+fn keeps_learned_forms_a_genome_plus_and_a_connectome_keep_the_rules_of_their_genome() {
+    for converted in [true, false] {
+        let original = GenomeStorageLiteOrFull::Lite(keeps_learned_forms_genome(converted).0).to_file_bytes().unwrap();
+        for (kind, connectome) in [(GenomeFileKind::GenomePlus, false), (GenomeFileKind::Connectome, true)] {
+            // Region IDs are random, so the learned genome is made from the same file as the original
+            let GenomeStorageLiteOrFull::Lite(genome) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&original).unwrap() else { panic!("lite") };
+            let full = keeps_learned_forms_full(genome, connectome, (0, 0));
+            let bytes = full.to_learned_file_bytes(kind).unwrap();
+            let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&bytes, kind).unwrap();
+            assert!(loaded.to_learned_file_bytes(kind).unwrap() == bytes, "the learned data is not kept");
+            let brain = keeps_learned_forms_loaded(loaded);
+            let designed = GenomeStorageLiteOrFull::Lite(brain.designer.to_storage()).to_file_bytes().unwrap();
+            assert!(designed == original, "{kind:?}, converted {converted}: the genome is not the original one");
+            brain.stop();
+        }
+    }
+}
+
+#[test]
+fn keeps_learned_forms_a_learned_connection_and_a_memory_source_can_be_edited_after_loading() {
+    let (genome, ids) = keeps_learned_forms_genome(false);
+    let mut brain = keeps_learned_forms_loaded(keeps_learned_forms_full(genome, false, (0, 0)));
+    brain.replace(ids.d, ids.e, &[rule(2.0)]).unwrap();
+    // A memory area itself can't be resized, so its source is, and it forgets
+    block_on_thread(brain.designer.resize_cortical_area(&ids.s, [3, 1, 2], None, None, None, ResizeMemories::Forget)).unwrap();
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn keeps_learned_forms_each_loader_refuses_the_other_kinds_and_data_that_does_not_fit() {
+    let genome = || keeps_learned_forms_genome(false).0;
+    let lite = GenomeStorageLiteOrFull::Lite(genome()).to_file_bytes().unwrap();
+    let plus = keeps_learned_forms_full(genome(), false, (0, 0)).to_learned_file_bytes(GenomeFileKind::GenomePlus).unwrap();
+    let connectome = keeps_learned_forms_full(genome(), true, (0, 0)).to_learned_file_bytes(GenomeFileKind::Connectome).unwrap();
+    let full = |bytes: &[u8], kind| GenomeStorageFull::<F>::from_learned_file_bytes(bytes, kind).err();
+    assert!(matches!(GenomeStorageLiteOrFull::<F>::from_file_bytes(&plus), Err(GenomeFileLoadError::IsAGenomePlus)));
+    assert!(matches!(GenomeStorageLiteOrFull::<F>::from_file_bytes(&connectome), Err(GenomeFileLoadError::IsAConnectome)));
+    assert!(matches!(full(&lite, GenomeFileKind::GenomePlus), Some(GenomeFileLoadError::IsAGenome)));
+    assert!(matches!(full(&lite, GenomeFileKind::Connectome), Some(GenomeFileLoadError::IsAGenome)));
+    assert!(matches!(full(&plus, GenomeFileKind::Connectome), Some(GenomeFileLoadError::IsAGenomePlus)));
+    assert!(matches!(full(&connectome, GenomeFileKind::GenomePlus), Some(GenomeFileLoadError::IsAConnectome)));
+
+    for (missing, is_area) in [((1, 0), true), ((0, 1), false)] {
+        let bytes = keeps_learned_forms_full(genome(), true, missing).to_learned_file_bytes(GenomeFileKind::Connectome).unwrap();
+        let Some(GenomeFileLoadError::StoredDataMismatch(place)) = full(&bytes, GenomeFileKind::Connectome) else { panic!("loaded") };
+        assert_eq!(matches!(place, StoredDataPlace::Area(_)), is_area, "{place}");
+    }
+}
+
+//endregion

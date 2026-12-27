@@ -27,7 +27,9 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_lega
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::{
+    NeurogenesisGeneratorUniformDefault, NeurogenesisStartData,
+};
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
@@ -132,6 +134,12 @@ fn add_player_area(engine: &mut Engine, countdowns: Vec<f32>, areas_before: usiz
             .into_iter()
             .map(|countdown| NMFeagiLegacyDataNeuronInternal::new(Period::new(countdown)))
             .collect(),
+        NeurogenesisStartData {
+            cortical_internal: Default::default(),
+            neuron_internal: NMFeagiLegacyDataNeuronInternal {
+                refractory_countdown: Period::QUANT_ONE,
+            },
+        },
     );
     add_area(
         engine,

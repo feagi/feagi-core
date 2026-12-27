@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::quantization_levels::FeagiIndexQuantization;
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::VoxelToVoxelSynaptogenesisStorage;
+use crate::synapse_models::voxel_to_voxel::synaptogenesis::storage::{VoxelToVoxelInternalData, VoxelToVoxelSynaptogenesisStorage};
 #[cfg(feature = "alloc")]
 use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
 use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
@@ -63,6 +63,16 @@ impl<FIQ: FeagiIndexQuantization> SMV2VDataTag for SMVoxelToVoxelSynaptogenesisS
 
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> SynaptogenesisTag<FIQ> for SMVoxelToVoxelSynaptogenesisStorageTag<FIQ>{}
+
+/// Tag selecting only what was learned: the internal data of an axon bundle and of its synapses
+#[cfg(feature = "alloc")]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SMV2VInternalDataTag;
+
+#[cfg(feature = "alloc")]
+impl SMV2VDataTag for SMV2VInternalDataTag {
+    type Of<SM: SynapseV2VModelDefinition> = VoxelToVoxelInternalData<SM>;
+}
 
 /// Tag selecting the stored synapse data or the synaptogenesis generator of a voxel to voxel
 /// mapping entry

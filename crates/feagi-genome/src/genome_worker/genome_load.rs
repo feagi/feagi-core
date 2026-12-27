@@ -134,7 +134,7 @@ fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageL
             GenomeFileLoadError::WrongMarker => GenomeLoadError::NotAGenome,
             GenomeFileLoadError::UnsupportedSchema { found, expected } => GenomeLoadError::UnsupportedVersion { found, expected },
             GenomeFileLoadError::IndexSizeLevelMismatch { found, expected } => GenomeLoadError::WrongIndexSize { found, expected },
-            GenomeFileLoadError::FullGenomeNotSupported => GenomeLoadError::IsAGenomePlus,
+            GenomeFileLoadError::IsAGenomePlus => GenomeLoadError::IsAGenomePlus,
             _ => GenomeLoadError::FileDamaged,
         }
     })

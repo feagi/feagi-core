@@ -1,5 +1,4 @@
 use core::marker::PhantomData;
-use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use crate::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
@@ -40,10 +39,7 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisG
         NeurogenesisStorageOrGenerator::Generator(data)
     }
 
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &NM::NeurogenesisByGenerator<FIQ>,
-        _other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ> {
+    fn copy_as_generator<NM: NeuronModel>(data: &NM::NeurogenesisByGenerator<FIQ>) -> NM::NeurogenesisByGenerator<FIQ> {
         data.clone()
     }
 }
@@ -71,11 +67,8 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisS
         NeurogenesisStorageOrGenerator::Storage(data)
     }
 
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &NeurogenesisByStorage<FIQ, NM>,
-        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ> {
-        data.to_generator(other_data())
+    fn copy_as_generator<NM: NeuronModel>(data: &NeurogenesisByStorage<FIQ, NM>) -> NM::NeurogenesisByGenerator<FIQ> {
+        data.to_generator()
     }
 }
 
@@ -112,14 +105,8 @@ impl<FIQ: FeagiIndexQuantization> NMNeurogenesisTagType<FIQ> for NMNeurogenesisS
         data
     }
 
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &NeurogenesisStorageOrGenerator<FIQ, NM>,
-        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ> {
-        match data {
-            NeurogenesisStorageOrGenerator::Storage(storage) => storage.to_generator(other_data()),
-            NeurogenesisStorageOrGenerator::Generator(generator) => generator.clone(),
-        }
+    fn copy_as_generator<NM: NeuronModel>(data: &NeurogenesisStorageOrGenerator<FIQ, NM>) -> NM::NeurogenesisByGenerator<FIQ> {
+        data.copy_as_generator()
     }
 }
 

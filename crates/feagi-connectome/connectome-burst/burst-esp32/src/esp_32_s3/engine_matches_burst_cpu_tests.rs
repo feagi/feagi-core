@@ -37,7 +37,7 @@ use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Perio
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::{NeurogenesisGeneratorUniformDefault, NeurogenesisStartData};
 use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
@@ -262,6 +262,10 @@ fn stored_legacy(random: &mut Random, properties: NeuronModelEditableCorticalPro
         Default::default(),
         properties.cortical_variance,
         rests.collect(),
+        NeurogenesisStartData {
+            cortical_internal: Default::default(),
+            neuron_internal: NMFeagiLegacyDataNeuronInternal { refractory_countdown: Period::new(1.0) },
+        },
     );
     NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage)))
 }

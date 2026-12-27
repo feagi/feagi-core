@@ -15,6 +15,7 @@ use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
@@ -266,6 +267,7 @@ fn a_memory_area_with_stored_neuron_data_keeps_all_of_it() {
         internal.clone(),
         default.cortical_variance.clone(),
         vec![neuron_not_default(), NMFeagiLegacyMemoryDataNeuronInternal::default(), neuron_not_default()],
+        default.start_data(),
     );
     let neurogenesis = CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(
         NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Storage(storage)),

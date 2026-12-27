@@ -17,6 +17,7 @@ use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalArea
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use std::collections::HashSet;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use core::num::NonZeroU16;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
@@ -785,8 +786,8 @@ fn damaged_headers_are_errors() {
         Err(GenomeFileLoadError::IndexSizeLevelMismatch { .. })
     ));
     let mut changed = file.clone();
-    changed[KIND_OFFSET] = GENOME_FILE_KIND_FULL;
-    assert!(matches!(load(&changed), Err(GenomeFileLoadError::FullGenomeNotSupported)));
+    changed[KIND_OFFSET] = GenomeFileKind::GenomePlus.byte();
+    assert!(matches!(load(&changed), Err(GenomeFileLoadError::IsAGenomePlus)));
     changed[KIND_OFFSET] = 77;
     assert!(matches!(load(&changed), Err(GenomeFileLoadError::UnknownKind(77))));
     let mut changed = file.clone();
@@ -1554,6 +1555,7 @@ fn clone_mapping(mapping: &SavedMappingEntry<Fiq>) -> SavedMappingEntry<Fiq> {
         synapse: mapping.synapse.clone(),
         delay: mapping.delay,
         modulators: mapping.modulators.clone(),
+        stored: (),
     }
 }
 

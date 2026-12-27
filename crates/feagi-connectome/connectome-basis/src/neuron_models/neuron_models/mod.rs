@@ -9,7 +9,6 @@ pub mod feagi_legacy_memory;
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 use crate::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutEnum, NeuronLayoutParameters};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
@@ -120,11 +119,7 @@ pub trait NMNeurogenesisTagType<FIQ: FeagiIndexQuantization>: NMPayloadTag {
     #[cfg(feature = "alloc")]
     fn neurogenesis_to_storage_or_generator<NM: NeuronModel>(data: Self::Of<NM>) -> NeurogenesisStorageOrGenerator<FIQ, NM>;
 
-    /// `other_data` is only called if a storage is being converted
-    fn copy_as_generator<NM: NeuronModel>(
-        data: &Self::Of<NM>,
-        other_data: impl FnOnce() -> NeurogenesisOtherDataForStorageOf<FIQ, NM>,
-    ) -> NM::NeurogenesisByGenerator<FIQ>;
+    fn copy_as_generator<NM: NeuronModel>(data: &Self::Of<NM>) -> NM::NeurogenesisByGenerator<FIQ>;
 }
 
 #[cfg(feature = "alloc")]

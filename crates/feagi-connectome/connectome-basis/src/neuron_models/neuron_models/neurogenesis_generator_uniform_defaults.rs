@@ -10,6 +10,14 @@ use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
 use crate::neuron_models::model_basis::NeuronModel;
 use crate::quantization_levels::FeagiIndexQuantization;
 
+/// What a `NeurogenesisGeneratorUniformDefault` starts a new area and its neurons with
+#[derive(Clone, Debug, ::serde::Serialize, ::serde::Deserialize)]
+#[serde(bound = "")]
+pub struct NeurogenesisStartData<NM: NeuronModel> {
+    pub cortical_internal: NM::CorticalDataInternal,
+    pub neuron_internal: NM::NeuronDataInternal,
+}
+
 /// Probably the most common shared cortical area generator. Every neuron starts with the same
 /// internal data. Its scratch and variance data come from the model's
 /// `NeuronModel::NeurogenesisScratchVarianceDefaults`
@@ -74,18 +82,24 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisByGenerator<FIQ, 
         self.cortical_variance = properties.cortical_variance;
     }
 
-    /// The internal data every neuron starts with
-    type OtherDataNeededForFromStorage = NM::NeuronDataInternal;
+    type OtherDataNeededForFromStorage = NeurogenesisStartData<NM>;
+
+    fn start_data(&self) -> NeurogenesisStartData<NM> {
+        NeurogenesisStartData {
+            cortical_internal: self.cortical_internal.clone(),
+            neuron_internal: self.neuron_internal.clone(),
+        }
+    }
 
     #[cfg(feature = "alloc")]
-    fn new_from_storage(storage: &NeurogenesisByStorage<FIQ, NM>, default_neuron_internal: Self::OtherDataNeededForFromStorage) -> Self {
+    fn new_from_storage(storage: &NeurogenesisByStorage<FIQ, NM>, start: Self::OtherDataNeededForFromStorage) -> Self {
         Self {
             universal_properties: storage.get_universal_cortical_properties().clone(),
             neuron_layout: storage.get_neuron_layout().clone(),
             cortical_properties: storage.get_model_cortical_properties().clone(),
-            cortical_internal: storage.get_model_cortical_internal().clone(),
+            cortical_internal: start.cortical_internal,
             cortical_variance: storage.get_model_cortical_variance().clone(),
-            neuron_internal: default_neuron_internal,
+            neuron_internal: start.neuron_internal,
         }
     }
 }

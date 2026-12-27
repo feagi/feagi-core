@@ -38,6 +38,33 @@ impl<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> VoxelToVoxelSyn
         }
     }
 
+    /// The rule and bundle of `generator` holding this learned data. One value per synapse of the rule, or an error
+    pub fn from_generator(
+        generator: &VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>,
+        data: VoxelToVoxelInternalData<SM>,
+    ) -> Result<Self, VoxelToVoxelSynaptogenesisValidationError> {
+        let storage = Self::new(
+            generator.connectivity_rule().clone(),
+            VoxelToVoxelSynaptogenesisStorageParameters {
+                synapse_internal_data: data.synapses,
+                axon_bundle_properties: generator.axon_bundle_properties().clone(),
+                axon_bundle_internal: data.axon_bundle,
+                axon_bundle_scratch: generator.axon_bundle_scratch().clone(),
+                axon_bundle_variance: generator.axon_bundle_variance().clone(),
+            },
+        );
+        storage.check_against_rule()?;
+        Ok(storage)
+    }
+
+    /// A copy of what was learned, leaving the rule and what its generator says
+    pub fn copy_internal_data(&self) -> VoxelToVoxelInternalData<SM> {
+        VoxelToVoxelInternalData {
+            synapses: self.parameters.synapse_internal_data.clone(),
+            axon_bundle: self.parameters.axon_bundle_internal.clone(),
+        }
+    }
+
     /// Converts to a generator with the same connectivity rule and axon bundle data. The stored
     /// per synapse data is dropped
     pub fn into_generator(self) -> VoxelToVoxelSynaptogenesisGenerator<FIQ, SM> {
@@ -139,4 +166,47 @@ impl<SM: SynapseV2VModelDefinition> PartialEq for VoxelToVoxelSynapseInternalSto
     }
 }
 
+/// What an axon bundle and its synapses hold beyond what its generator says
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct VoxelToVoxelInternalData<SM: SynapseV2VModelDefinition> {
+    pub synapses: VoxelToVoxelSynapseInternalStorage<SM>,
+    pub axon_bundle: SM::AxonBundleDataInternal,
+}
 
+//region Tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::neuron_layout::voxel::NeuronLayoutVoxel;
+    use crate::quantization_levels::FeagiIndexQuantizationStandard as Fiq;
+    use crate::synapse_models::plasticity::SynapseLearning;
+    use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
+    use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+    use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition as Model;
+    use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
+    use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+    use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+
+    #[test]
+    fn keeps_learned_forms_synapse_data_is_kept_and_counted_against_the_rule() {
+        let layout = || {
+            NeuronLayoutVoxel::<Fiq>::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([2, 1, 1, 1]))
+        };
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout(), layout(), ()).unwrap().into_enum();
+        let generator = Model::default_voxel_to_voxel_synaptogenesis(mapper);
+        let data = |count: u32| VoxelToVoxelInternalData::<Model> {
+            synapses: VoxelToVoxelSynapseInternalStorage((0..count).map(|_| SynapseLearning::new(0.25)).collect()),
+            axon_bundle: SMV2VPlasticDataAxonBundleInternal { is_frozen: true },
+        };
+        assert!(matches!(
+            VoxelToVoxelSynaptogenesisStorage::from_generator(&generator, data(3)),
+            Err(VoxelToVoxelSynaptogenesisValidationError::StorageSizeMismatch { expected: 4, actual: 3 })
+        ));
+        let kept = VoxelToVoxelSynaptogenesisStorage::from_generator(&generator, data(4)).unwrap().copy_internal_data();
+        assert!(kept.axon_bundle.is_frozen && kept.synapses == data(4).synapses);
+    }
+}
+
+//endregion
