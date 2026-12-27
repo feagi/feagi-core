@@ -4,7 +4,7 @@ use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
-use feagi_io_units::{GridLayout, PercentageLayout, ServoState, SlidersState, Voxel};
+use feagi_io_units::{GazeState, GridLayout, PercentageLayout, ServoState, SlidersState, Voxel};
 use std::time::Instant;
 
 pub(super) struct MotorArea {
@@ -42,6 +42,7 @@ impl UnitState {
                 states.fill(ServoState::new());
                 changed.fill(false);
             }
+            Self::Gaze { states, .. } => states.fill(GazeState::new()),
             Self::Sliders { start, state, .. } => *state = *start,
         }
     }
@@ -115,6 +116,19 @@ impl UnitState {
                     .decode(voxels(0), voxels(1), voxels(2), scratch, states, changed)
                     .expect("the buffers were made for this layout");
             }
+            Self::Gaze {
+                areas,
+                layout,
+                states,
+                changed,
+                scratch,
+            } => {
+                read_voxels(areas);
+                let voxels = |area: usize| areas.get(area).map_or(&[][..], |area| &area.voxels).iter();
+                layout
+                    .decode(voxels(0), voxels(1), scratch, states, changed)
+                    .expect("the buffers were made for this layout");
+            }
             Self::Sliders {
                 areas,
                 layout,
@@ -144,7 +158,7 @@ impl FeagiAgent {
             UnitState::Servo { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Servo {
                 channels: layout.channels().get(),
             }),
-            UnitState::Sensor { .. } | UnitState::Sliders { .. } => None,
+            UnitState::Sensor { .. } | UnitState::Gaze { .. } | UnitState::Sliders { .. } => None,
         }
     }
 
@@ -155,6 +169,7 @@ impl FeagiAgent {
             UnitState::Percentages { areas, .. }
             | UnitState::Grids { areas, .. }
             | UnitState::Servo { areas, .. }
+            | UnitState::Gaze { areas, .. }
             | UnitState::Sliders { areas, .. } => areas.len(),
         })
     }
@@ -219,8 +234,20 @@ impl FeagiAgent {
     pub fn changed_channels(&self, unit: usize) -> Option<&[bool]> {
         match self.open_unit(unit)? {
             UnitState::Percentages { changed, .. } | UnitState::Grids { changed, .. } | UnitState::Servo { changed, .. } => Some(changed),
-            UnitState::Sensor { .. } | UnitState::Sliders { .. } => None,
+            UnitState::Sensor { .. } | UnitState::Gaze { .. } | UnitState::Sliders { .. } => None,
         }
+    }
+
+    /// One channel of a gaze, and if x, y and the size got a command since the last take: apply only those. A later frame may
+    /// bring a missed one from the same permission, none from before it. None without permission, a gaze or the channel
+    pub fn take_gaze(&mut self, unit: usize, channel: u16) -> Option<(GazeState, [bool; 3])> {
+        self.open_unit(unit)?;
+        let UnitState::Gaze { states, .. } = self.state.units.get_mut(unit)? else {
+            return None;
+        };
+        let state = states.get_mut(usize::from(channel))?;
+        let fired = state.take_fired();
+        Some((*state, fired))
     }
 
     /// The image sliders of a unit, with which of them got a command since the last take: apply only those. Only received
@@ -265,7 +292,11 @@ impl AgentState {
                         }
                     }
                 }
-                UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Sliders { .. } => {}
+                UnitState::Sensor { .. }
+                | UnitState::Percentages { .. }
+                | UnitState::Grids { .. }
+                | UnitState::Gaze { .. }
+                | UnitState::Sliders { .. } => {}
             }
         }
     }
@@ -283,7 +314,11 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
         };
         starts.push(match unit {
             UnitState::Servo { states, .. } => vec![add(states.len())],
-            UnitState::Sensor { .. } | UnitState::Percentages { .. } | UnitState::Grids { .. } | UnitState::Sliders { .. } => Vec::new(),
+            UnitState::Sensor { .. }
+            | UnitState::Percentages { .. }
+            | UnitState::Grids { .. }
+            | UnitState::Gaze { .. }
+            | UnitState::Sliders { .. } => Vec::new(),
         });
     }
     (slots, starts)
@@ -302,7 +337,7 @@ mod tests {
     use core::time::Duration;
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, Unit};
+    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
 
     const SIZE: [u32; 3] = [3, 1, 10];
 
@@ -437,4 +472,195 @@ mod tests {
         let two = request().with_channels(2.try_into().unwrap());
         assert_eq!(agent_of(two).err(), Some(FeagiAgentError::NotSupportedYet { unit: 0 }));
     }
+
+    //region Gaze
+
+    /// Both areas of a gaze of two channels
+    struct Gaze {
+        agent: FeagiAgent,
+        centre: [u32; 3],
+        burst: u32,
+    }
+
+    const SIZE_AREA: [u32; 3] = [2, 1, 10];
+    const PLANE: [u32; 3] = [16, 8, 1];
+    const COLUMNS: [u32; 3] = [4, 1, 10];
+    const NOTHING: [bool; 3] = [false; 3];
+
+    impl Gaze {
+        fn new(centre: [u32; 3]) -> Self {
+            let [width, height, depth] = centre;
+            let request = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze))
+                .with_channels(2.try_into().unwrap())
+                .with_channel_size(0, [width / 2, height, depth])
+                .unwrap();
+            let mut gaze = Self {
+                agent: agent_of(request).unwrap(),
+                centre,
+                burst: 100,
+            };
+            gaze.register();
+            gaze
+        }
+
+        fn register(&mut self) {
+            let node = FeagiNodeID::new_random();
+            let registration = AcceptedRegistration {
+                skipped_kinds: 0,
+                session: core::num::NonZeroU32::MIN,
+                time_ms: 0,
+                areas: [(0, self.centre), (1, SIZE_AREA)]
+                    .map(|(area, size)| RegisteredArea { unit: 0, area, size })
+                    .into_iter()
+                    .collect(),
+                stimulated_areas: Default::default(),
+                has_death_signal: false,
+                created: Default::default(),
+            };
+            let registered = Registered {
+                sensor_key: sensor_key(node, node),
+                registration,
+            };
+            self.agent.state.registered(registered, Instant::now());
+        }
+
+        /// The next burst, with the newest first: age, area and place of each voxel, those of an area together
+        fn frame(&mut self, state: BrainState, fired: &[(u8, u16, [u32; 3])]) -> Option<AgentEvent> {
+            self.burst += 10;
+            let header = BrainHeader {
+                state,
+                session: 1,
+                burst: self.burst,
+                sensor_note: SensorNote::Used(1),
+                refused: None,
+                microseconds_between_bursts: 10_000,
+                has_motor_values: true,
+                time_ms: 0,
+            };
+            let mut buffer = [0; 256];
+            let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
+            let mut open = None;
+            for (age, area, place) in fired {
+                let size = if *area == 0 { self.centre } else { SIZE_AREA };
+                if open.replace((*age, *area)) != Some((*age, *area)) {
+                    writer.start_repeated_area(*area, *age).expect("room");
+                }
+                writer.write_voxel(place_of(*place, size).expect("in the area"), 1.0).expect("room");
+            }
+            let length = writer.finish().len();
+            let now = Instant::now();
+            self.agent.state.motion.sent(1, self.agent.state.time(now));
+            let event = self.agent.state.on_frame(&buffer[..length], now);
+            if let Some(event @ AgentEvent::Lost(_)) = event {
+                self.agent.keep(event);
+                return None;
+            }
+            event
+        }
+
+        fn allow(&mut self) {
+            self.frame(BrainState::Running, &[]);
+            assert!(self.agent.allow_motion());
+        }
+
+        /// x, y and size of a channel, and which were commanded
+        fn take(&mut self, channel: u16) -> ([f32; 3], [bool; 3]) {
+            let (state, fired) = self.agent.take_gaze(0, channel).expect("a gaze");
+            ([state.x(), state.y(), state.size()], fired)
+        }
+    }
+
+    #[test]
+    fn an_incremental_gaze_is_refused_and_an_absolute_one_taken() {
+        let gaze = |frames| CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze)).with_frames(frames);
+        assert_eq!(
+            agent_of(gaze(Frames::Incremental)).err(),
+            Some(FeagiAgentError::NotSupportedYet { unit: 0 })
+        );
+        assert!(agent_of(gaze(Frames::Absolute)).is_ok());
+    }
+
+    #[test]
+    fn a_plane_centre_is_averaged_for_every_channel_and_the_size_is_of_one() {
+        let mut gaze = Gaze::new(PLANE);
+        gaze.allow();
+        gaze.frame(BrainState::Running, &[(0, 0, [15, 7, 0]), (0, 1, [1, 0, 0])]);
+        assert_eq!(gaze.take(0), ([1.0, 1.0, 0.5], [true, true, false]));
+        assert_eq!(gaze.take(1), ([1.0, 1.0, 1.0], [true, true, true]));
+        assert_eq!(gaze.take(1), ([1.0, 1.0, 1.0], NOTHING), "given once");
+        // A silent burst, and a double frame
+        gaze.frame(BrainState::Running, &[]);
+        assert_eq!(gaze.take(0).1, NOTHING);
+        gaze.burst -= 10;
+        assert!(gaze.frame(BrainState::Running, &[(0, 0, [0, 0, 0])]).is_none());
+        assert_eq!(gaze.take(0), ([1.0, 1.0, 0.5], NOTHING));
+        assert_eq!(gaze.agent.take_gaze(0, 2), None);
+        assert_eq!(gaze.agent.take_gaze(1, 0), None);
+        assert_eq!(gaze.agent.take_sliders(0), None);
+    }
+
+    #[test]
+    fn two_deep_columns_command_each_number_of_each_channel_on_its_own() {
+        let mut gaze = Gaze::new(COLUMNS);
+        gaze.allow();
+        // x of the first channel, then before the take y of the second
+        gaze.frame(BrainState::Running, &[(0, 0, [0, 0, 0])]);
+        gaze.frame(BrainState::Running, &[(0, 0, [3, 0, 9])]);
+        assert_eq!(gaze.take(0), ([1.0, 0.5, 0.5], [true, false, false]));
+        assert_eq!(gaze.take(1), ([0.5, 0.0, 0.5], [false, true, false]));
+        gaze.frame(BrainState::Running, &[(0, 1, [0, 0, 9])]);
+        assert_eq!(gaze.take(0), ([1.0, 0.5, 0.0], [false, false, true]));
+        assert_eq!(gaze.take(1).1, NOTHING);
+    }
+
+    #[test]
+    fn nothing_is_given_without_the_permission_and_nothing_from_before_after_it() {
+        for centre in [PLANE, COLUMNS] {
+            let mut gaze = Gaze::new(centre);
+            let command = [(0, 0, [0, 0, 0]), (0, 0, [1, 0, 0]), (0, 1, [0, 0, 0])];
+            let denied = |gaze: &mut Gaze| assert_eq!(gaze.agent.take_gaze(0, 0), None);
+            let fresh = ([0.5; 3], NOTHING);
+
+            gaze.frame(BrainState::Running, &command);
+            denied(&mut gaze);
+            gaze.allow();
+            assert_eq!(gaze.take(0), fresh, "denied commands");
+
+            // A pause with a command not yet taken
+            gaze.frame(BrainState::Running, &command);
+            gaze.frame(BrainState::Paused, &[]);
+            denied(&mut gaze);
+            gaze.frame(BrainState::Running, &command);
+            denied(&mut gaze);
+            gaze.allow();
+            assert_eq!(gaze.take(0), fresh, "after a pause");
+
+            // A permission that runs out
+            gaze.frame(BrainState::Running, &command);
+            while gaze.agent.may_move() {
+                std::thread::yield_now();
+            }
+            denied(&mut gaze);
+            gaze.allow();
+            assert_eq!(gaze.take(0), fresh, "after the permission ran out");
+
+            // The first frame after allowing gives its own burst only. Later ones give what was missed
+            gaze.frame(BrainState::Running, &[(2, 1, [0, 0, 0])]);
+            assert_eq!(gaze.take(0).1, NOTHING, "from before allowing");
+            gaze.frame(BrainState::Running, &[(2, 1, [0, 0, 0])]);
+            assert_eq!(gaze.take(0).1, [false, false, true], "missed while allowed");
+            gaze.frame(BrainState::Paused, &[]);
+            gaze.allow();
+            gaze.frame(BrainState::Running, &command);
+            assert_eq!(gaze.take(0).1, [true; 3], "fresh after a resume");
+
+            gaze.frame(BrainState::Running, &command);
+            gaze.register();
+            denied(&mut gaze);
+            gaze.allow();
+            assert_eq!(gaze.take(0), fresh, "after a new registration");
+        }
+    }
+
+    //endregion
 }

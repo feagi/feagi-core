@@ -24,7 +24,8 @@ use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::Feagi
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use feagi_io_units::{
-    AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, ServoLayout, ServoState, SlidersLayout, SlidersState, Unit, UnitCoder,
+    AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, ServoLayout, ServoState, SlidersLayout, SlidersState,
+    Unit, UnitCoder,
 };
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
@@ -212,6 +213,14 @@ enum UnitState {
         changed: Vec<bool>,
         scratch: Vec<Column>,
     },
+    Gaze {
+        areas: Vec<MotorArea>,
+        layout: GazeLayout,
+        states: Vec<GazeState>,
+        /// The decoder marks the channels here. The program reads the flags of each state
+        changed: Vec<bool>,
+        scratch: Vec<Column>,
+    },
     Sliders {
         areas: Vec<MotorArea>,
         layout: SlidersLayout,
@@ -316,6 +325,14 @@ impl UnitState {
                 changed: vec![false; channels],
                 scratch,
             }),
+            // The layout only resolves absolute values
+            (Unit::Motor(_), UnitCoder::Gaze(layout)) if request.frames() == Frames::Absolute => Ok(Self::Gaze {
+                areas: motor_areas(),
+                layout,
+                states: vec![GazeState::new(); channels],
+                changed: vec![false; channels],
+                scratch,
+            }),
             // An area of sliders has no columns for a second channel
             (Unit::Motor(_), UnitCoder::Sliders(layout)) if channels == 1 => Ok(Self::Sliders {
                 areas: motor_areas(),
@@ -328,12 +345,12 @@ impl UnitState {
         }
     }
 
-    /// If it can move something, so that it needs the permission. Servos always do
+    /// If it can move something, so that it needs the permission. Servos and gazes always do
     fn is_movable(&self) -> bool {
         match self {
             Self::Sensor { .. } | Self::Sliders { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
-            Self::Servo { .. } => true,
+            Self::Servo { .. } | Self::Gaze { .. } => true,
         }
     }
 
@@ -341,9 +358,11 @@ impl UnitState {
         let area = usize::from(area);
         let slot = match self {
             Self::Sensor { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
-            Self::Percentages { areas, .. } | Self::Grids { areas, .. } | Self::Servo { areas, .. } | Self::Sliders { areas, .. } => {
-                areas.get_mut(area).map(|area| &mut area.number)
-            }
+            Self::Percentages { areas, .. }
+            | Self::Grids { areas, .. }
+            | Self::Servo { areas, .. }
+            | Self::Gaze { areas, .. }
+            | Self::Sliders { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
         };
         if let Some(slot) = slot {
             *slot = Some(number);

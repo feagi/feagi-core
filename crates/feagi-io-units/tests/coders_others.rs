@@ -249,6 +249,39 @@ fn gaze_centre_as_two_columns_and_a_size() {
 }
 
 #[test]
+fn gaze_says_which_numbers_were_commanded_until_it_is_taken() {
+    let l = GazeLayout::new(channels(1), Placement::Linear, [2, 1, 10], 10).unwrap();
+    let mut run = GazeRun::new(1);
+    run.decode(&l, &voxels(&[(0, 0)]), &[]);
+    run.decode(&l, &[], &voxels(&[(0, 0)]));
+    assert_eq!(run.states[0].take_fired(), [true, false, true]);
+    assert_eq!(run.states[0].take_fired(), [false; 3]);
+    run.decode(&l, &voxels(&[(1, 0)]), &[]);
+    assert_eq!(run.states[0].take_fired(), [false, true, false]);
+    assert_eq!((run.states[0].x(), run.states[0].y(), run.states[0].size()), (1.0, 1.0, 1.0));
+}
+
+#[test]
+fn gaze_states_are_equal_by_their_numbers_whatever_was_commanded() {
+    let l = GazeLayout::new(channels(1), Placement::Linear, [2, 1, 10], 10).unwrap();
+    let mut run = GazeRun::new(1);
+    run.decode(&l, &voxels(&[(0, 0), (1, 9)]), &voxels(&[(0, 0)]));
+    let mut before = run.states[0];
+    assert_eq!(run.states[0].take_fired(), [true; 3]);
+    assert_eq!(run.states[0], before, "one with flags, one without");
+    assert_eq!(before.take_fired(), [true; 3]);
+    assert_eq!(run.states[0], before);
+    assert_eq!(run.states[0], GazeState::from_numbers(1.0, 0.0, 1.0));
+    // One number differs, with the same flags
+    for (centre, size) in [([(0, 9), (1, 9)], 0), ([(0, 0), (1, 0)], 0), ([(0, 0), (1, 9)], 9)] {
+        let mut other = GazeRun::new(1);
+        other.decode(&l, &voxels(&centre), &voxels(&[(0, size)]));
+        assert_ne!(other.states[0], run.states[0]);
+        assert_eq!(other.states[0].take_fired(), [true; 3]);
+    }
+}
+
+#[test]
 fn gaze_centre_as_a_plane_averages_the_places_for_every_channel() {
     let l = GazeLayout::new(channels(2), Placement::Linear, [5, 3, 1], 10).unwrap();
     assert!(l.centre_is_plane());

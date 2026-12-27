@@ -12,13 +12,25 @@ const START_VALUE: f32 = 0.5;
 const COLUMNS_PER_CHANNEL: usize = 3;
 /// Columns a centre written as two columns is wide.
 const CENTRE_COLUMNS: u32 = 2;
+/// Which numbers had something fire since they were last taken
+const FIRED_X: u8 = 1;
+const FIRED_Y: u8 = 2;
+const FIRED_SIZE: u8 = 4;
 
 /// What the decoder keeps of one gaze channel between bursts.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug)]
 pub struct GazeState {
     x: f32,
     y: f32,
     size: f32,
+    fired: u8,
+}
+
+/// Two gazes are the same if their numbers are, whatever was commanded since it was last taken
+impl PartialEq for GazeState {
+    fn eq(&self, other: &Self) -> bool {
+        (self.x, self.y, self.size) == (other.x, other.y, other.size)
+    }
 }
 
 impl GazeState {
@@ -27,13 +39,14 @@ impl GazeState {
             x: START_VALUE,
             y: START_VALUE,
             size: START_VALUE,
+            fired: 0,
         }
     }
 
     /// A gaze from three numbers, for a caller that has them from somewhere other than a decode.
     /// They are not checked here: a segmentation refuses what is not a number from 0 to 1.
     pub const fn from_numbers(x: f32, y: f32, size: f32) -> Self {
-        Self { x, y, size }
+        Self { x, y, size, fired: 0 }
     }
 
     /// The centre across, 0 to 1.
@@ -49,6 +62,12 @@ impl GazeState {
     /// The size, 0 to 1.
     pub const fn size(&self) -> f32 {
         self.size
+    }
+
+    /// If x, y and the size got something since the last call, which forgets it. The numbers stay
+    pub fn take_fired(&mut self) -> [bool; 3] {
+        let fired = core::mem::take(&mut self.fired);
+        [FIRED_X, FIRED_Y, FIRED_SIZE].map(|flag| fired & flag != 0)
     }
 }
 
@@ -143,16 +162,20 @@ impl GazeLayout {
             if let Some((x, y)) = plane_centre {
                 state.x = x;
                 state.y = y;
+                state.fired |= FIRED_X | FIRED_Y;
             } else {
                 if across.has_voxels() {
                     state.x = across.unsigned_value(self.placement, depth);
+                    state.fired |= FIRED_X;
                 }
                 if down.has_voxels() {
                     state.y = down.unsigned_value(self.placement, depth);
+                    state.fired |= FIRED_Y;
                 }
             }
             if wide.has_voxels() {
                 state.size = wide.unsigned_value(self.placement, self.size_depth.get());
+                state.fired |= FIRED_SIZE;
             }
         }
         Ok(())
