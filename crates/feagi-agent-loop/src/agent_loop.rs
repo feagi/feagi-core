@@ -99,6 +99,9 @@ struct Link {
     motor_burst: Option<u32>,
     /// After a connect or a pause only what fires in a frame's own burst is applied
     new_only: bool,
+    /// Frames were lost or too old since [`AgentLoop::take_gap`] was last asked
+    #[cfg(feature = "std")]
+    gap: bool,
     /// Of late frames, for the next report: neither is said again
     late_death: bool,
     late_refused: Option<(u32, FrameError)>,
@@ -196,6 +199,12 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         self.motor_rate_hz = motor_rate_hz;
     }
 
+    /// If frames were lost or too old since this was last asked: what is shown is from before them
+    #[cfg(feature = "std")]
+    pub(crate) fn take_gap(&mut self) -> bool {
+        self.link.as_mut().is_some_and(|link| core::mem::take(&mut link.gap))
+    }
+
     pub fn motor_rate(&self) -> Option<f32> {
         self.motor_rate_hz
     }
@@ -285,6 +294,8 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             last_burst: None,
             motor_burst: None,
             new_only: true,
+            #[cfg(feature = "std")]
+            gap: false,
             late_death: false,
             late_refused: None,
             resend_due: false,
@@ -314,6 +325,10 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         // Whatever the stop timer: a longer one tells no silence in this gap
         let (is_after_gap, is_held_back) = link.held_back.take(came, header.time_ms);
         link.new_only |= is_after_gap || is_held_back;
+        #[cfg(feature = "std")]
+        {
+            link.gap |= is_after_gap || is_held_back;
+        }
         // A burst is shown by its motor values, or by a number not heard before
         let is_burst = header.has_motor_values || link.last_burst.is_some_and(|last| last != header.burst);
         // A frame of a standing or busy brain repeats the number. One of a person's pause says that the brain is there

@@ -499,3 +499,6 @@ fn a_brain_stops_while_a_registration_over_rest_waits() {
 
 #[path = "pose_identity.rs"]
 mod pose_identity;
+
+#[path = "display_only.rs"]
+mod display_only;

@@ -426,13 +426,19 @@ impl FeagiAgent {
     /// A unit that may give something: not one that can move something while the brain may not move the body
     fn open_unit(&self, unit: usize) -> Option<&UnitState> {
         let found = self.state.units.get(unit)?;
-        (!found.is_movable() || self.may_move()).then_some(found)
+        let is_open = match self.state.shown {
+            // Nothing is shown of before a pause or a lost brain
+            Some(has_new) => has_new,
+            None => !found.is_movable() || self.may_move(),
+        };
+        is_open.then_some(found)
     }
 
     /// The values of all channels of an area, if the unit is a motor other than a servo or pointer and doesn't move in steps.
     /// An agent can't read a motor that moves in steps yet.
     /// While the brain is silent they stay those of the last burst (with a stop timer, None): while
     /// [`Self::is_connected`] is false keep the output in its safe state, whatever this gives.
+    /// An agent of [`Self::display_only`] gives None then, and after a pause or a stall.
     ///
     /// A rotary motor that takes speeds reads 0 after its stop time, see [`Self::set_rotary_stop_time`]. Call
     /// [`Self::next_event`] at least every 50 ms and read it after every return, also when nothing happened.
@@ -466,7 +472,8 @@ impl FeagiAgent {
 
     /// The joints of a channel of a pose motor. A joint that is None must not be moved, and neither may any joint while
     /// the whole answer is None: until the brain gives the channel a joint, during a pause, after a new connection and without
-    /// permission. No speed limit holds the joints back. Without a stop timer a silent brain leaves the joints as they are
+    /// permission. No speed limit holds the joints back. Without a stop timer a silent brain leaves the joints as they are.
+    /// An agent of [`Self::display_only`] needs no permission, and shows nothing of before a pause, a loss or a stall
     pub fn read_pose(&self, unit: usize, channel: u16) -> Option<&[Option<Joint>]> {
         match self.open_unit(unit)? {
             UnitState::Poses {

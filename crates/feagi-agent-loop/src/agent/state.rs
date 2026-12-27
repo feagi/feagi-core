@@ -26,6 +26,8 @@ pub(super) struct AgentState {
     pub(super) link: AgentLoop<Vec<Slot>>,
     pub(super) motion: Motion,
     pub(super) units: Vec<UnitState>,
+    /// Set for an agent whose motor values are only shown and move nothing: if a burst came that may be shown
+    pub(super) shown: Option<bool>,
     /// Where each unit's areas begin in the gate
     pub(super) motor_slots: Vec<Vec<usize>>,
     /// Of the registration in force
@@ -53,6 +55,7 @@ impl AgentState {
             link: AgentLoop::new(gate, Duration::ZERO, Duration::from_millis(ZenohLinkTx::default().lease)),
             motion: Motion::new(),
             units,
+            shown: None,
             motor_slots,
             motor_rate_hz: None,
             motor_frame_came: None,
@@ -64,6 +67,28 @@ impl AgentState {
             sensor_key: None,
             brain_keys: None,
         }
+    }
+
+    /// From here on the motor values are only shown
+    pub(super) fn show_only(&mut self) {
+        self.shown = Some(false);
+    }
+
+    /// What is only shown is older than what was missed, so none of it is kept
+    fn end_showing(&mut self) {
+        if self.shows_only() {
+            self.units.iter_mut().for_each(UnitState::forget_values);
+            self.shown = Some(false);
+        }
+    }
+
+    fn shows_only(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// If the unit can move something and the permission to move guards it
+    pub(super) fn needs_permission(&self, unit: &UnitState) -> bool {
+        !self.shows_only() && unit.is_movable()
     }
 
     /// The sensor frame `sequence` went out, with `unit` having its oldest new value
@@ -144,11 +169,13 @@ impl AgentState {
     pub(super) fn registered(&mut self, registered: Registered, now: Instant) {
         let Registered { sensor_key, brain_keys, registration } = registered;
         self.units.iter_mut().for_each(UnitState::forget_values);
+        self.shown = self.shown.map(|_| false);
+        let shows_only = self.shows_only();
         let mut movable = AreaSet::default();
         for (number, area) in registration.areas.iter().enumerate() {
             if let Some(unit) = self.units.get_mut(usize::from(area.unit)) {
                 unit.set_area_number(area.area, number as u16);
-                if unit.is_movable() {
+                if unit.is_movable() && !shows_only {
                     movable.insert(number as u16);
                 }
             }
@@ -179,15 +206,24 @@ impl AgentState {
         let (came, now) = (self.time(came), self.time(now));
         let event = self.link.on_frame(payload, came, now, &mut self.motion);
         let may_move = self.motion.may_move(came);
+        if self.link.take_gap() {
+            self.end_showing();
+        }
+        let shows_only = self.shows_only();
         if !may_move {
             self.forget_movable();
         }
         let said = event.map(|event| match event {
             LoopEvent::Burst(report, areas) => {
                 // What can move gets nothing of the brain while it may not
-                let is_read = |(_, unit): &(usize, &mut UnitState)| may_move || !unit.is_movable();
+                let is_read = |(_, unit): &(usize, &mut UnitState)| may_move || shows_only || !unit.is_movable();
                 // What waited unread this long is too old to act on
                 let waited = now.saturating_sub(came) >= SILENCE;
+                if waited {
+                    self.end_showing();
+                } else {
+                    self.shown = self.shown.map(|_| true);
+                }
                 // Burst by burst, so that every command passes the gate in the order it fired in
                 for (pass, age) in areas.ages().enumerate().filter(|_| !waited) {
                     let of_burst = areas.clone().of_age(age);
@@ -224,11 +260,13 @@ impl AgentState {
     }
 
     pub(super) fn has_movable(&self) -> bool {
-        self.units.iter().any(UnitState::is_movable)
+        self.units.iter().any(|unit| self.needs_permission(unit))
     }
 
     fn silence(&mut self) {
+        // What is only shown ends with a pause and with a lost brain
         self.units.iter_mut().for_each(UnitState::silence);
+        self.end_showing();
     }
 
     fn lost(&mut self, reason: super::LostReason) -> AgentEvent {
@@ -238,7 +276,8 @@ impl AgentState {
 
     /// Back to what a motor holds before its first burst. Servos keep their speed: a program can take none as full speed
     fn forget_movable(&mut self) {
-        for unit in self.units.iter_mut().filter(|unit| unit.is_movable()) {
+        let shows_only = self.shows_only();
+        for unit in self.units.iter_mut().filter(|unit| !shows_only && unit.is_movable()) {
             if let UnitState::Servo { fired, changed, .. } = unit {
                 fired.fill(false);
                 changed.fill(false);
@@ -1333,6 +1372,34 @@ mod tests {
                 assert!(commands >= 12, "{what}: {commands}");
             }
         }
+    }
+
+    #[test]
+    fn nothing_old_is_shown_after_a_stall_or_a_gap() {
+        let pose = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PoseEstimation))
+            .with_channel_size(0, [4, 1, 2])
+            .expect("an area");
+        let mut agent = Moving::with(&[pose], 100);
+        // As an agent that only shows: no stop timer, and registered without anything that may move
+        agent.state.show_only();
+        agent.state.motion = Motion::new();
+        agent.register();
+        let joints = |agent: &mut Moving| as_program(agent, |program| program.read_pose(0, 0).map(<[_]>::to_vec));
+        agent.after(10, 100, true, &[(0, 0, 1, true)]);
+        assert!(joints(&mut agent).is_some());
+
+        // A frame that waited unread
+        let frame = agent.frame_bytes(BrainState::Running, 101, true, &[]);
+        let came = agent.now;
+        agent.now += Duration::from_millis(450);
+        agent.state.on_frame(&frame, came, agent.now);
+        assert_eq!(joints(&mut agent), None);
+
+        agent.after(10, 102, true, &[(0, 0, 1, true)]);
+        assert!(joints(&mut agent).is_some());
+        // Frames that never came
+        agent.after(3000, 400, true, &[]);
+        assert_eq!(joints(&mut agent), None);
     }
 
     #[test]

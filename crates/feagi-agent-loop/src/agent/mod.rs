@@ -62,6 +62,10 @@ pub enum FeagiAgentError {
     TooManyUnits,
     #[error("Unit {unit} is of a kind agents can't handle yet")]
     NotSupportedYet { unit: u8 },
+    #[error("Unit {unit} (counting from 0) can't be used here, because this agent only shows what the brain gives. Use only poses and miscellaneous outputs here, and a normal agent for the others")]
+    NotForDisplay { unit: u8 },
+    #[error("An agent that only shows what the brain gives moves nothing, so it has no stop time to set")]
+    DisplayMovesNothing,
     #[error("The agent has no such sensor")]
     NoSuchSensor,
     #[error("This sensor can't take that kind of value. Send the kind it was made for: numbers, picture, sound, text or on/off.")]
@@ -568,6 +572,25 @@ impl FeagiAgent {
         })
     }
 
+    /// An agent that only shows poses and miscellaneous outputs, without permission to move. Never connect these values to
+    /// anything that moves or switches: for that use [`Self::new`] and [`Self::allow_motion`], which is always false here.
+    /// A pose stays until the brain gives another, see [`Self::changed_channels`]. An `agent_id` of a robot replaces the robot
+    pub fn display_only(
+        zenoh_config: ZenohConfiguration,
+        agent_id: impl Into<Option<FeagiAgentIdentifier>>,
+        units: &[CorticalUnitSpawnRequest],
+    ) -> Result<Self, FeagiAgentError> {
+        let is_shown = |request: &CorticalUnitSpawnRequest| {
+            matches!(request.unit(), Unit::Motor(MotorUnit::PoseEstimation | MotorUnit::MiscOutput))
+        };
+        if let Some(unit) = units.iter().position(|request| !is_shown(request)) {
+            return Err(FeagiAgentError::NotForDisplay { unit: u8::try_from(unit).map_err(|_| FeagiAgentError::TooManyUnits)? });
+        }
+        let mut agent = Self::new(zenoh_config, agent_id, units, SafeStop::LeftToController)?;
+        agent.state.show_only();
+        Ok(agent)
+    }
+
     pub fn is_connected(&self) -> bool {
         self.state.link.is_connected()
     }
@@ -619,12 +642,15 @@ impl FeagiAgent {
     pub fn allow_motion(&mut self) -> bool {
         self.read_waiting();
         let now = self.state.time(Instant::now());
-        self.state.motion.allow(now)
+        self.state.shown.is_none() && self.state.motion.allow(now)
     }
 
     /// Stops the body once it is `after` without its brain (off by default, 0.5 s suggested, from 0.45 s to the lease).
     /// Ends the permission to move. Needs 6 bursts a second or more up to 0.5 s, else 3 bursts or more within `after`
     pub fn stop_without_brain(&mut self, after: Duration) -> Result<(), FeagiAgentError> {
+        if self.state.shown.is_some() {
+            return Err(FeagiAgentError::DisplayMovesNothing);
+        }
         let longest = self.state.link.lease();
         if !(SILENCE..=longest).contains(&after) {
             let longest_ms = u32::try_from(longest.as_millis()).unwrap_or(u32::MAX);
