@@ -116,6 +116,7 @@ impl WriteRefusal<GenomeLoadError> for OldFormats {
             E::UnsupportedVersion { .. } => (400, "UnsupportedVersion"),
             E::WrongIndexSize { .. } => (400, "WrongIndexSize"),
             E::IsAGenomePlus => (400, "IsAGenomePlus"),
+            E::IsAConnectome => (400, "IsAConnectome"),
             E::GenomeWithoutCorticalAreas => (400, "GenomeWithoutCorticalAreas"),
             E::FileTooLarge => (413, "FileTooLarge"),
             E::BuiltInGenomeMissing => (400, "BuiltInGenomeMissing"),

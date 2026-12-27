@@ -6,7 +6,6 @@ pub mod scratch_variance_defaults;
 pub mod validation;
 
 use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
-use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use crate::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
@@ -83,10 +82,10 @@ where
     FIQ: FeagiIndexQuantization,
     NM: NeuronModel,
 {
-    /// Copies this as a generator. Storage is converted using `other_data`, a generator is cloned
-    pub fn copy_as_generator(&self, other_data: NeurogenesisOtherDataForStorageOf<FIQ, NM>) -> NM::NeurogenesisByGenerator<FIQ> {
+    /// Copies this as a generator. Storage gives the generator it was made from, a generator is cloned
+    pub fn copy_as_generator(&self) -> NM::NeurogenesisByGenerator<FIQ> {
         match self {
-            Self::Storage(storage) => storage.to_generator(other_data),
+            Self::Storage(storage) => storage.to_generator(),
             Self::Generator(generator) => generator.clone(),
         }
     }

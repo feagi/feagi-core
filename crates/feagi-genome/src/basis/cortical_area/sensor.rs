@@ -353,10 +353,9 @@ pub mod unit_area {
     // Neuron Model: Feagi Advanced
     pub mod feagi_advanced {
         use crate::basis::cortical_area::sensor::unit_area::{CSTSensorUnitArea, CSTSensorUnitAreaNMEnum};
-        use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+        use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
@@ -399,25 +398,15 @@ pub mod unit_area {
             fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorUnitAreaNMEnum<P> {
                 CSTSensorUnitAreaNMEnum::FeagiAdvanced(<Self as NeuronModel>::wrap::<P>(data))
             }
-
-            /// Storage is converted using this cortical subtype's default neuron internal data
-            fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-                <Self as CorticalSubTypeNM<CSTSensorUnitArea>>::spawn_neurogenesis_generator::<
-                    FIQ,
-                    <CSTSensorUnitArea as CorticalSubType>::NeuronLayoutDefault<FIQ>,
-                >()
-                .neuron_internal
-            }
         }
     }
 
     // Neuron Model: Feagi Simple
     pub mod feagi_simple {
         use crate::basis::cortical_area::sensor::unit_area::{CSTSensorUnitArea, CSTSensorUnitAreaNMEnum};
-        use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+        use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
@@ -453,25 +442,15 @@ pub mod unit_area {
             fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorUnitAreaNMEnum<P> {
                 CSTSensorUnitAreaNMEnum::FeagiSimple(<Self as NeuronModel>::wrap::<P>(data))
             }
-
-            /// Storage is converted using this cortical subtype's default neuron internal data
-            fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-                <Self as CorticalSubTypeNM<CSTSensorUnitArea>>::spawn_neurogenesis_generator::<
-                    FIQ,
-                    <CSTSensorUnitArea as CorticalSubType>::NeuronLayoutDefault<FIQ>,
-                >()
-                .neuron_internal
-            }
         }
     }
 
     // Neuron Model: Feagi Legacy
     pub mod feagi_legacy {
         use crate::basis::cortical_area::sensor::unit_area::{CSTSensorUnitArea, CSTSensorUnitAreaNMEnum};
-        use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+        use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
         use feagi_basis::neurons::CorticalAreaNeuronPotential;
         use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
         use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
         use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
         use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -518,15 +497,6 @@ pub mod unit_area {
 
             fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTSensorUnitAreaNMEnum<P> {
                 CSTSensorUnitAreaNMEnum::FeagiLegacy(<Self as NeuronModel>::wrap::<P>(data))
-            }
-
-            /// Storage is converted using this cortical subtype's default neuron internal data
-            fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-                <Self as CorticalSubTypeNM<CSTSensorUnitArea>>::spawn_neurogenesis_generator::<
-                    FIQ,
-                    <CSTSensorUnitArea as CorticalSubType>::NeuronLayoutDefault<FIQ>,
-                >()
-                .neuron_internal
             }
         }
     }

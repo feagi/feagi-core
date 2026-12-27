@@ -15,7 +15,8 @@ pub use crate::basis::cortical_mapping::MappingEnd;
 use crate::data::containers::brain_region::BrainRegionContainer;
 use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
-use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly};
+use crate::data::genomes::storage::{GenomeStorage, GenomeStorageFull, GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::basis::modulator::ModulatorID;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
 use feagi_basis::target_frequency::TargetFrequency;
@@ -24,7 +25,6 @@ use feagi_io_units::UnitArea;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
@@ -32,10 +32,7 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connecti
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
-    SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag,
-};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use core::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -49,11 +46,44 @@ pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
 /// when it changes, until the first launch
 pub const GENOME_FILE_SCHEMA: u16 = 11;
 
-/// The kind byte of a genome that holds generators only
-const GENOME_FILE_KIND_LITE: u8 = 0;
+/// Which form of a brain a genome file holds, told by its kind byte
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenomeFileKind {
+    /// Generators only
+    Genome,
+    /// A genome with what was learned
+    GenomePlus,
+    /// A genome with the stored data of every area and connection
+    Connectome,
+}
 
-/// The kind byte reserved for a genome that can hold stored neuron data
-const GENOME_FILE_KIND_FULL: u8 = 1;
+impl GenomeFileKind {
+    const fn byte(self) -> u8 {
+        match self {
+            Self::Genome => 0,
+            Self::GenomePlus => 1,
+            Self::Connectome => 2,
+        }
+    }
+
+    const fn of_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Genome),
+            1 => Some(Self::GenomePlus),
+            2 => Some(Self::Connectome),
+            _ => None,
+        }
+    }
+
+    /// The error of a file of this kind where another one is expected
+    const fn refusal(self) -> GenomeFileLoadError {
+        match self {
+            Self::Genome => GenomeFileLoadError::IsAGenome,
+            Self::GenomePlus => GenomeFileLoadError::IsAGenomePlus,
+            Self::Connectome => GenomeFileLoadError::IsAConnectome,
+        }
+    }
+}
 
 const MARKER_LENGTH: usize = GENOME_FILE_MARKER.len();
 const SCHEMA_LENGTH: usize = core::mem::size_of::<u16>();
@@ -83,10 +113,26 @@ impl core::fmt::Display for MappingEntryLocation {
     }
 }
 
+/// The part of a genome whose stored data does not fit its rule or layout
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StoredDataPlace {
+    Area(CorticalIdentifier),
+    Entry(MappingEntryLocation),
+}
+
+impl core::fmt::Display for StoredDataPlace {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Area(area) => write!(f, "cortical area {area}"),
+            Self::Entry(entry) => entry.fmt(f),
+        }
+    }
+}
+
 /// Why a genome could not be saved as a file
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeFileSaveError {
-    #[error("Saving a full genome (one that can hold stored neuron data) is not supported yet")]
+    #[error("This brain can hold learned data, so it can't be saved as a genome. Save it as a Genome+ or a connectome")]
     FullGenomeNotSupported,
     #[error("Brain region {0} cannot be reached from the root region, so it cannot be put in order, parents first")]
     UnreachableBrainRegion(BrainRegionID),
@@ -123,8 +169,14 @@ pub enum GenomeFileLoadError {
     UnsupportedSchema { found: u16, expected: u16 },
     #[error("The file was made for index size level {found}, but this core reads level {expected}")]
     IndexSizeLevelMismatch { found: u8, expected: u8 },
-    #[error("The file holds a full genome (one that can hold stored neuron data), which is not supported yet")]
-    FullGenomeNotSupported,
+    #[error("This file is a genome, which can't be used here. Choose another file")]
+    IsAGenome,
+    #[error("This file is a Genome+, which can't be used here. Choose another file")]
+    IsAGenomePlus,
+    #[error("This file is a connectome, which can't be used here. Choose another file")]
+    IsAConnectome,
+    #[error("The data saved for {0} doesn't fit the brain in this file. Choose another file")]
+    StoredDataMismatch(StoredDataPlace),
     #[error("The file is of unknown kind {0}")]
     UnknownKind(u8),
     #[error("The checksum of the file is {computed:#010x}, but it says {stored:#010x}, so the file is damaged")]
@@ -191,27 +243,30 @@ struct SavedInnerRegion {
 
 /// A cortical area as saved
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "")]
-struct SavedArea<FIQ: FeagiIndexQuantization> {
+#[serde(bound(
+    serialize = "CorticalTypedEnum<CSTNeurogenesisTag<Density::NeurogenesisTag<FIQ>>>: Serialize",
+    deserialize = "CorticalTypedEnum<CSTNeurogenesisTag<Density::NeurogenesisTag<FIQ>>>: Deserialize<'de>"
+))]
+struct SavedArea<FIQ: FeagiIndexQuantization, Density: GenesisDensity = GenesisDensityGeneratorOnly> {
     id: CorticalIdentifier,
     metadata: GenomeObjectMetadata,
     positioning: GenomeObjectPositioning,
     parent: BrainRegionID,
-    neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>>,
+    neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<Density::NeurogenesisTag<FIQ>>>,
     unit_area: Option<UnitArea>,
     modulators: Vec<ModulatorID>,
     visible: bool,
     sub_group: Option<String>,
 }
 
-impl<FIQ: FeagiIndexQuantization> SavedArea<FIQ> {
-    fn of(id: CorticalIdentifier, area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> Self {
+impl<FIQ: FeagiIndexQuantization, Density: GenesisDensity> SavedArea<FIQ, Density> {
+    fn of(id: CorticalIdentifier, area: &CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>) -> Self {
         Self {
             id,
             metadata: area.metadata.clone(),
             positioning: area.positioning,
             parent: area.parent_region,
-            neurogenesis: area.neurogenesis.clone(),
+            neurogenesis: Density::copy_neurogenesis::<FIQ>(&area.neurogenesis),
             unit_area: area.unit_area,
             modulators: area.modulators.clone(),
             visible: area.visible,
@@ -232,7 +287,7 @@ struct SavedRule<FIQ: FeagiIndexQuantization> {
 /// Fields are stored by position, so changing them changes the genome file.
 #[derive(Serialize, Deserialize)]
 #[serde(bound = "")]
-struct SavedMappingEntry<FIQ: FeagiIndexQuantization> {
+struct SavedMappingEntry<FIQ: FeagiIndexQuantization, Density: GenesisDensity = GenesisDensityGeneratorOnly> {
     source: CorticalIdentifier,
     destination: CorticalIdentifier,
     entry: MappingEntryID,
@@ -244,9 +299,11 @@ struct SavedMappingEntry<FIQ: FeagiIndexQuantization> {
     synapse: SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
     delay: SynapticDelay,
     modulators: Vec<ModulatorID>,
+    /// Nothing in a genome
+    stored: Density::SavedSynapses,
 }
 
-impl<FIQ: FeagiIndexQuantization> SavedMappingEntry<FIQ> {
+impl<FIQ: FeagiIndexQuantization, Density: GenesisDensity> SavedMappingEntry<FIQ, Density> {
     fn location(&self) -> MappingEntryLocation {
         MappingEntryLocation { source: self.source, destination: self.destination, entry: self.entry }
     }
@@ -274,8 +331,8 @@ struct SavedLearnedMapping {
 /// A modulator as saved. The fields are stored by position, so a change of the fields changes the genome file. So does the order of the
 /// kinds, so new ones go at the end
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "")]
-struct SavedModulator<FIQ: FeagiIndexQuantization> {
+#[serde(bound(serialize = "SavedModulatorDriver<FIQ, Density>: Serialize", deserialize = "SavedModulatorDriver<FIQ, Density>: Deserialize<'de>"))]
+struct SavedModulator<FIQ: FeagiIndexQuantization, Density: GenesisDensity = GenesisDensityGeneratorOnly> {
     id: ModulatorID,
     name: String,
     kind: ModulatorKind,
@@ -283,23 +340,23 @@ struct SavedModulator<FIQ: FeagiIndexQuantization> {
     /// The charge of the driver at which a graded modulator has its full strength. None for one that isn't graded
     graded: Option<f32>,
     timing: ModulatorTiming,
-    driver: SavedModulatorDriver<FIQ>,
+    driver: SavedModulatorDriver<FIQ, Density>,
 }
 
 /// What a modulator watches, as saved
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "")]
+#[serde(bound(serialize = "SavedArea<FIQ, Density>: Serialize", deserialize = "SavedArea<FIQ, Density>: Deserialize<'de>"))]
 #[allow(clippy::large_enum_variant)] // Most of them are the large one
-enum SavedModulatorDriver<FIQ: FeagiIndexQuantization> {
+enum SavedModulatorDriver<FIQ: FeagiIndexQuantization, Density: GenesisDensity = GenesisDensityGeneratorOnly> {
     /// Nothing, as the area it watched was deleted
     Nothing,
     /// An area of the genome that is there for something else too
     Area(CorticalIdentifier),
     /// The area it made for itself, which is saved only here, so neither can be without the other
-    Own(SavedArea<FIQ>),
+    Own(SavedArea<FIQ, Density>),
 }
 
-impl<FIQ: FeagiIndexQuantization> SavedModulator<FIQ> {
+impl<FIQ: FeagiIndexQuantization, Density: GenesisDensity> SavedModulator<FIQ, Density> {
     /// The settings, checked
     fn settings(&self) -> Result<ModulatorSettings, GenomeFileLoadError> {
         let strength = self.graded.map_or(ModulatorStrength::Fixed, |full_scale| ModulatorStrength::Graded { full_scale });
@@ -310,17 +367,20 @@ impl<FIQ: FeagiIndexQuantization> SavedModulator<FIQ> {
 
 /// What a genome file holds, sorted by the `postcard` bytes of IDs (inner regions parents first), so bytes are deterministic.
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "")]
-struct GenomeStorageSaved<FIQ: FeagiIndexQuantization> {
+#[serde(bound(
+    serialize = "SavedArea<FIQ, Density>: Serialize, SavedMappingEntry<FIQ, Density>: Serialize, SavedModulator<FIQ, Density>: Serialize",
+    deserialize = "SavedArea<FIQ, Density>: Deserialize<'de>, SavedMappingEntry<FIQ, Density>: Deserialize<'de>, SavedModulator<FIQ, Density>: Deserialize<'de>"
+))]
+struct GenomeStorageSaved<FIQ: FeagiIndexQuantization, Density: GenesisDensity = GenesisDensityGeneratorOnly> {
     target_frequency: TargetFrequency,
     root_region: SavedRootRegion,
     inner_regions: Vec<SavedInnerRegion>,
-    areas: Vec<SavedArea<FIQ>>,
+    areas: Vec<SavedArea<FIQ, Density>>,
     rules: Vec<SavedRule<FIQ>>,
-    mappings: Vec<SavedMappingEntry<FIQ>>,
+    mappings: Vec<SavedMappingEntry<FIQ, Density>>,
     memory_inputs: Vec<SavedMemoryInput>,
     learned_mappings: Vec<SavedLearnedMapping>,
-    modulators: Vec<SavedModulator<FIQ>>,
+    modulators: Vec<SavedModulator<FIQ, Density>>,
 }
 
 //endregion
@@ -395,9 +455,9 @@ fn voxel_dimensions<FIQ: FeagiIndexQuantization>(
     }
 }
 
-impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
+impl<FIQ: FeagiIndexQuantization, Density: GenesisDensity> GenomeStorageSaved<FIQ, Density> {
     /// Makes the saved form of a genome, checking that every mapping entry can be rebuilt from it
-    fn from_lite(genome: &GenomeStorageLite<FIQ>) -> Result<Self, GenomeFileSaveError> {
+    fn from_storage(genome: &GenomeStorage<FIQ, Density>) -> Result<Self, GenomeFileSaveError> {
         // Taken apart, so that a new part of a region doesn't compile until it is saved or left out here
         let BrainRegionContainer {
             ancestor_id,
@@ -481,9 +541,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
     }
 
     /// The inner regions, parents first, and by their keys within the same depth
-    fn ordered_inner_regions(genome: &GenomeStorageLite<FIQ>) -> Result<Vec<SavedInnerRegion>, GenomeFileSaveError> {
+    fn ordered_inner_regions(genome: &GenomeStorage<FIQ, Density>) -> Result<Vec<SavedInnerRegion>, GenomeFileSaveError> {
         let by_key = sorted_by_key("a brain region", genome.inner_brain_regions.iter())?;
-        let ordered = GenomeStorageLite::<FIQ>::inner_regions_parents_first(genome.get_root_brain_region_id(), by_key).map_err(GenomeFileSaveError::UnreachableBrainRegion)?;
+        let ordered = GenomeStorage::<FIQ, Density>::inner_regions_parents_first(genome.get_root_brain_region_id(), by_key).map_err(GenomeFileSaveError::UnreachableBrainRegion)?;
         Ok(ordered
             .into_iter()
             .map(|(_, id, region)| {
@@ -508,22 +568,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
     /// The saved form of one mapping entry, after checking that its rule and its two layouts
     /// rebuild the same connected pairs as its mapper
     fn saved_mapping_entry(
-        genome: &GenomeStorageLite<FIQ>,
+        genome: &GenomeStorage<FIQ, Density>,
         identifier: &CorticalMappingVoxelToVoxelIdentifier,
         entry_id: MappingEntryID,
-        container: &CorticalMappingEntryContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
-    ) -> Result<SavedMappingEntry<FIQ>, GenomeFileSaveError> {
+        container: &CorticalMappingEntryContainer<FIQ, Density::SynaptogenesisTag<FIQ>>,
+    ) -> Result<SavedMappingEntry<FIQ, Density>, GenomeFileSaveError> {
         let (rule_id, synapse) = (container.connectivity_rule_id(), container.synapse_model_parameters());
         let entry = MappingEntryLocation { source: identifier.source, destination: identifier.destination, entry: entry_id };
-        let mapper = match synapse {
-            SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => generator.connectivity_rule(),
-            SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => {
-                if generator.axon_bundle_properties().rule.is_associative {
-                    return Err(GenomeFileSaveError::AssociativeMappingNotSupported { entry });
-                }
-                generator.connectivity_rule()
+        let properties = Density::properties::<FIQ>(synapse);
+        if let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(plastic)) = &properties {
+            if plastic.rule.is_associative {
+                return Err(GenomeFileSaveError::AssociativeMappingNotSupported { entry });
             }
-        };
+        }
+        let mapper = Density::mapper::<FIQ>(synapse);
 
         let area_context = |area: &CorticalIdentifier| {
             genome
@@ -562,9 +620,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
             rule: rule_id,
             source_layout: mapper.source_layout().clone(),
             destination_layout: mapper.destination_layout().clone(),
-            synapse: synapse.copy_properties(),
+            synapse: properties,
             delay: container.delay(),
             modulators: container.modulators().to_vec(),
+            stored: Density::saved_synapses::<FIQ>(synapse),
         })
     }
 }
@@ -573,10 +632,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
 
 //region Loading
 
-impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
+impl<FIQ: FeagiIndexQuantization, Density: GenesisDensity> GenomeStorageSaved<FIQ, Density> {
     /// Builds the genome through [`GenomeBuilder`], which checks every object. Nothing here trusts
     /// the file: the mappers are made again from the rules and the layouts
-    fn into_lite(self) -> Result<GenomeStorageLite<FIQ>, GenomeFileLoadError> {
+    fn into_storage(self) -> Result<GenomeStorage<FIQ, Density>, GenomeFileLoadError> {
         let root_id = self.root_region.id;
         // Given to the regions once the areas they name are there
         let mut region_ports = vec![(root_id, self.root_region.ports)];
@@ -603,6 +662,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
         let mut area_contexts: HashMap<CorticalIdentifier, CorticalLayoutContextEnum<FIQ>> = HashMap::new();
         let mut area_lists: Vec<(CorticalIdentifier, Vec<ModulatorID>)> = Vec::new();
         for area in self.areas {
+            if !Density::neurons_match_layout::<FIQ>(&area.neurogenesis) {
+                return Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Area(area.id)));
+            }
             let context = area.neurogenesis.get_layout_cortical_context::<FIQ>();
             builder
                 .add_area(
@@ -627,6 +689,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                 SavedModulatorDriver::Nothing => builder.add_modulator(Some(id), modulator.name, settings, None).map_err(refused)?,
                 SavedModulatorDriver::Area(area) => builder.add_modulator(Some(id), modulator.name, settings, Some(area)).map_err(refused)?,
                 SavedModulatorDriver::Own(area) => {
+                    if !Density::neurons_match_layout::<FIQ>(&area.neurogenesis) {
+                        return Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Area(area.id)));
+                    }
                     area_contexts.insert(area.id, area.neurogenesis.get_layout_cortical_context::<FIQ>());
                     area_lists.push((area.id, area.modulators));
                     let neurogenesis = area.neurogenesis.into_storage_or_generator::<FIQ>();
@@ -688,7 +753,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                 .synapse
                 .into_generator_with_mapper(mapper)
                 .map_err(|error| GenomeFileLoadError::MappingPlasticSettings { entry, error })?;
-            let synaptogenesis = SMV2VData::<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>::from(generator);
+            let synaptogenesis = Density::load_synaptogenesis::<FIQ>(generator, mapping.stored)
+                .map_err(|_| GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Entry(entry)))?;
             builder
                 .add_cortical_mapping_entry_voxel_to_voxel(mapping.source, mapping.destination, mapping.rule, synaptogenesis, Some(mapping.entry), mapping.delay)
                 .and_then(|_| builder.set_mapping_entry_modulators(mapping.source, mapping.destination, mapping.entry, mapping.modulators))
@@ -710,13 +776,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
                 .map_err(|error| GenomeFileLoadError::LearnedMapping { source_area: learned.source, destination: learned.destination, error })?;
         }
 
-        Ok(builder.export_as_storage_genome_lite())
+        Ok(builder.export_as_storage_genome::<Density>())
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> Serialize for GenomeStorageLite<FIQ> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        GenomeStorageSaved::from_lite(self)
+        GenomeStorageSaved::from_storage(self)
             .map_err(serde::ser::Error::custom)?
             .serialize(serializer)
     }
@@ -724,8 +790,8 @@ impl<FIQ: FeagiIndexQuantization> Serialize for GenomeStorageLite<FIQ> {
 
 impl<'de, FIQ: FeagiIndexQuantization> Deserialize<'de> for GenomeStorageLite<FIQ> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        GenomeStorageSaved::<FIQ>::deserialize(deserializer)?
-            .into_lite()
+        GenomeStorageSaved::<FIQ, GenesisDensityGeneratorOnly>::deserialize(deserializer)?
+            .into_storage()
             .map_err(serde::de::Error::custom)
     }
 }
@@ -738,67 +804,115 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
     /// Genome file bytes: `FEAGIGEN`, schema (2 bytes LE), index size level, kind, CRC-32 (4 bytes LE), then `postcard`; deterministic.
     /// Fails for a full genome and for mapping entries that could not be rebuilt.
     pub fn to_file_bytes(&self) -> Result<Vec<u8>, GenomeFileSaveError> {
-        let genome = match self {
-            GenomeStorageLiteOrFull::Lite(genome) => genome,
-            GenomeStorageLiteOrFull::Full(_) => return Err(GenomeFileSaveError::FullGenomeNotSupported),
-        };
-        let content = postcard::to_allocvec(&GenomeStorageSaved::from_lite(genome)?).map_err(GenomeFileSaveError::Encode)?;
-        let mut bytes = Vec::with_capacity(GENOME_FILE_HEADER_LENGTH + content.len());
-        bytes.extend_from_slice(&GENOME_FILE_MARKER);
-        bytes.extend_from_slice(&GENOME_FILE_SCHEMA.to_le_bytes());
-        bytes.push(FIQ::LEVEL as u8);
-        bytes.push(GENOME_FILE_KIND_LITE);
-        bytes.extend_from_slice(&crc32fast::hash(&content).to_le_bytes());
-        bytes.extend_from_slice(&content);
-        Ok(bytes)
+        match self {
+            GenomeStorageLiteOrFull::Lite(genome) => file_bytes(GenomeFileKind::Genome, genome),
+            GenomeStorageLiteOrFull::Full(_) => Err(GenomeFileSaveError::FullGenomeNotSupported),
+        }
     }
 
     /// Reads bytes of [`Self::to_file_bytes`], checking header, checksum and contents through [`GenomeBuilder`]. Never panics.
     pub fn from_file_bytes(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
-        Ok(GenomeStorageLiteOrFull::Lite(GenomeStorageSaved::<FIQ>::read(bytes)?.into_lite()?))
+        Ok(GenomeStorageLiteOrFull::Lite(decode(file_content::<FIQ>(bytes, GenomeFileKind::Genome)?)?))
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> GenomeStorageFull<FIQ> {
+    /// The bytes of a Genome+ or connectome file, laid out as [`GenomeStorageLiteOrFull::to_file_bytes`]
+    pub fn to_learned_file_bytes(&self, kind: GenomeFileKind) -> Result<Vec<u8>, GenomeFileSaveError> {
+        match kind {
+            GenomeFileKind::Genome => Err(GenomeFileSaveError::FullGenomeNotSupported),
+            GenomeFileKind::GenomePlus | GenomeFileKind::Connectome => file_bytes(kind, self),
+        }
+    }
+
+    /// Reads a file of the `expected` learned form, refusing the other kinds by name. Never panics
+    pub fn from_learned_file_bytes(bytes: &[u8], expected: GenomeFileKind) -> Result<Self, GenomeFileLoadError> {
+        let content = file_content::<FIQ>(bytes, expected)?;
+        match expected {
+            GenomeFileKind::Genome => Err(GenomeFileLoadError::IsAGenome),
+            GenomeFileKind::GenomePlus | GenomeFileKind::Connectome => decode(content),
+        }
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
-    /// Checks header and checksum and decodes the saved form. The objects are not checked against each other
+    /// The saved form of a genome file. Its objects are not checked against each other
     fn read(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
-        if bytes.len() < GENOME_FILE_HEADER_LENGTH {
-            return Err(GenomeFileLoadError::TooShort { length: bytes.len() });
-        }
-        if bytes[..MARKER_LENGTH] != GENOME_FILE_MARKER {
-            return Err(GenomeFileLoadError::WrongMarker);
-        }
-        let found_schema = u16::from_le_bytes([bytes[MARKER_LENGTH], bytes[MARKER_LENGTH + 1]]);
-        if found_schema != GENOME_FILE_SCHEMA {
-            return Err(GenomeFileLoadError::UnsupportedSchema { found: found_schema, expected: GENOME_FILE_SCHEMA });
-        }
-        let expected_level = FIQ::LEVEL as u8;
-        if bytes[INDEX_SIZE_OFFSET] != expected_level {
-            return Err(GenomeFileLoadError::IndexSizeLevelMismatch { found: bytes[INDEX_SIZE_OFFSET], expected: expected_level });
-        }
-        match bytes[KIND_OFFSET] {
-            GENOME_FILE_KIND_LITE => {}
-            GENOME_FILE_KIND_FULL => return Err(GenomeFileLoadError::FullGenomeNotSupported),
-            other => return Err(GenomeFileLoadError::UnknownKind(other)),
-        }
-        let stored = u32::from_le_bytes([
-            bytes[CHECKSUM_OFFSET],
-            bytes[CHECKSUM_OFFSET + 1],
-            bytes[CHECKSUM_OFFSET + 2],
-            bytes[CHECKSUM_OFFSET + 3],
-        ]);
-        let content = &bytes[GENOME_FILE_HEADER_LENGTH..];
-        let computed = crc32fast::hash(content);
-        if stored != computed {
-            return Err(GenomeFileLoadError::ChecksumMismatch { stored, computed });
-        }
-
-        let (saved, left_over) = postcard::take_from_bytes::<Self>(content).map_err(GenomeFileLoadError::Decode)?;
-        if !left_over.is_empty() {
-            return Err(GenomeFileLoadError::TrailingBytes(left_over.len()));
-        }
-        Ok(saved)
+        saved_form(file_content::<FIQ>(bytes, GenomeFileKind::Genome)?)
     }
+}
+
+/// The header and the saved form of a genome
+fn file_bytes<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(
+    kind: GenomeFileKind,
+    genome: &GenomeStorage<FIQ, Density>,
+) -> Result<Vec<u8>, GenomeFileSaveError>
+where
+    GenomeStorageSaved<FIQ, Density>: Serialize,
+{
+    let content = postcard::to_allocvec(&GenomeStorageSaved::from_storage(genome)?).map_err(GenomeFileSaveError::Encode)?;
+    let mut bytes = Vec::with_capacity(GENOME_FILE_HEADER_LENGTH + content.len());
+    bytes.extend_from_slice(&GENOME_FILE_MARKER);
+    bytes.extend_from_slice(&GENOME_FILE_SCHEMA.to_le_bytes());
+    bytes.push(FIQ::LEVEL as u8);
+    bytes.push(kind.byte());
+    bytes.extend_from_slice(&crc32fast::hash(&content).to_le_bytes());
+    bytes.extend_from_slice(&content);
+    Ok(bytes)
+}
+
+/// The content of a file of the `expected` kind, after checking its header and checksum
+fn file_content<FIQ: FeagiIndexQuantization>(bytes: &[u8], expected: GenomeFileKind) -> Result<&[u8], GenomeFileLoadError> {
+    if bytes.len() < GENOME_FILE_HEADER_LENGTH {
+        return Err(GenomeFileLoadError::TooShort { length: bytes.len() });
+    }
+    if bytes[..MARKER_LENGTH] != GENOME_FILE_MARKER {
+        return Err(GenomeFileLoadError::WrongMarker);
+    }
+    let found_schema = u16::from_le_bytes([bytes[MARKER_LENGTH], bytes[MARKER_LENGTH + 1]]);
+    if found_schema != GENOME_FILE_SCHEMA {
+        return Err(GenomeFileLoadError::UnsupportedSchema { found: found_schema, expected: GENOME_FILE_SCHEMA });
+    }
+    let expected_level = FIQ::LEVEL as u8;
+    if bytes[INDEX_SIZE_OFFSET] != expected_level {
+        return Err(GenomeFileLoadError::IndexSizeLevelMismatch { found: bytes[INDEX_SIZE_OFFSET], expected: expected_level });
+    }
+    let found = GenomeFileKind::of_byte(bytes[KIND_OFFSET]).ok_or(GenomeFileLoadError::UnknownKind(bytes[KIND_OFFSET]))?;
+    if found != expected {
+        return Err(found.refusal());
+    }
+    let stored = u32::from_le_bytes([
+        bytes[CHECKSUM_OFFSET],
+        bytes[CHECKSUM_OFFSET + 1],
+        bytes[CHECKSUM_OFFSET + 2],
+        bytes[CHECKSUM_OFFSET + 3],
+    ]);
+    let content = &bytes[GENOME_FILE_HEADER_LENGTH..];
+    let computed = crc32fast::hash(content);
+    if stored != computed {
+        return Err(GenomeFileLoadError::ChecksumMismatch { stored, computed });
+    }
+    Ok(content)
+}
+
+/// Decodes the saved form of a genome and builds it, checking every object
+fn decode<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(content: &[u8]) -> Result<GenomeStorage<FIQ, Density>, GenomeFileLoadError>
+where
+    GenomeStorageSaved<FIQ, Density>: serde::de::DeserializeOwned,
+{
+    saved_form::<FIQ, Density>(content)?.into_storage()
+}
+
+/// The saved form as decoded, with nothing left over
+fn saved_form<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(content: &[u8]) -> Result<GenomeStorageSaved<FIQ, Density>, GenomeFileLoadError>
+where
+    GenomeStorageSaved<FIQ, Density>: serde::de::DeserializeOwned,
+{
+    let (saved, left_over) = postcard::take_from_bytes::<GenomeStorageSaved<FIQ, Density>>(content).map_err(GenomeFileLoadError::Decode)?;
+    if !left_over.is_empty() {
+        return Err(GenomeFileLoadError::TrailingBytes(left_over.len()));
+    }
+    Ok(saved)
 }
 
 //endregion

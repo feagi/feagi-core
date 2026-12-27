@@ -17,3 +17,6 @@ pub mod neuron_layout;
 
 pub mod modulation;
 pub mod spike_train;
+
+#[cfg(feature = "alloc")]
+mod zero_size_list_serde;

@@ -82,6 +82,8 @@ pub enum GenomeLoadError {
     AmalgamationAlreadyPending,
     #[error("Files that hold learned data (Genome+) can't be loaded yet. The brain is unchanged")]
     IsAGenomePlus,
+    #[error("Connectome files can't be loaded yet. The brain is unchanged")]
+    IsAConnectome,
     #[error("The file has no cortical areas. Choose another file. The brain is unchanged")]
     GenomeWithoutCorticalAreas,
     #[error("The file is larger than the limit of 16 MB. The brain is unchanged")]

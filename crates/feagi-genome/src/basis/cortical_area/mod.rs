@@ -13,7 +13,6 @@ use crate::basis::cortical_area::motor::{CTMotorEnum, CTMotorKind};
 use core::marker::PhantomData;
 use cortical_identifiers::inner::CorticalIdentifierInner;
 use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -189,9 +188,6 @@ pub trait CorticalSubTypeNM<CST: CorticalSubType>: NeuronModel {
 
     /// Wraps data of this neuron model in the subtype's enum
     fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CST::SubTypeNMEnum<P>;
-
-    /// The data a generator needs beyond what a storage holds, as this subtype defaults it
-    fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self>;
 
     //region Default Impls
 
@@ -792,15 +788,62 @@ impl<P: NMPayloadTag> CSTPayloadTag for CSTNeurogenesisTag<P> {
     type Of<CST: CorticalSubType> = CST::SubTypeNMEnum<P>;
 }
 
-/// Copies any neurogenesis source as a generator. Storage is converted using the defaults the
-/// subtype sets for the neuron model
+/// Copies any neurogenesis source as a generator. Storage gives the generator it was made from
 struct NMMapCopyAsGenerator;
 
 impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType<FIQ>> CSTNMMapRef<CST, P, NMNeurogenesisGeneratorTag<FIQ>>
     for NMMapCopyAsGenerator
 {
     fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &P::Of<NM>) -> NM::NeurogenesisByGenerator<FIQ> {
-        <P as NMNeurogenesisTagType<FIQ>>::copy_as_generator::<NM>(data, || NM::storage_other_data::<FIQ>())
+        <P as NMNeurogenesisTagType<FIQ>>::copy_as_generator::<NM>(data)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>> {
+    /// False if this holds stored neuron data that does not have one value per neuron of its layout
+    pub(crate) fn stored_neurons_match_layout(&self) -> bool {
+        let mut matches = true;
+        let _: CorticalTypedEnum<CSTNeurogenesisTag<NMNothingTag>> = self.map_ref(CSTMapCheckStored::<FIQ>(&mut matches, PhantomData));
+        matches
+    }
+}
+
+/// Selects no data, for a walk over neurogenesis that only reads
+#[cfg(feature = "alloc")]
+struct NMNothingTag;
+
+#[cfg(feature = "alloc")]
+impl NMPayloadTag for NMNothingTag {
+    type Of<NM: NeuronModel> = ();
+}
+
+#[cfg(feature = "alloc")]
+struct CSTMapCheckStored<'a, FIQ>(&'a mut bool, PhantomData<FIQ>);
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization>
+    CSTMapRef<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>, CSTNeurogenesisTag<NMNothingTag>> for CSTMapCheckStored<'_, FIQ>
+{
+    fn map_ref<CST: CorticalSubType>(
+        self,
+        data: &CST::SubTypeNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
+    ) -> CST::SubTypeNMEnum<NMNothingTag> {
+        CST::map_nm_payload_ref::<NMNeurogenesisStorageOrGeneratorTag<FIQ>, NMNothingTag, _>(data, NMMapCheckStored::<FIQ>(self.0, PhantomData))
+    }
+}
+
+#[cfg(feature = "alloc")]
+struct NMMapCheckStored<'a, FIQ>(&'a mut bool, PhantomData<FIQ>);
+
+#[cfg(feature = "alloc")]
+impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization> CSTNMMapRef<CST, NMNeurogenesisStorageOrGeneratorTag<FIQ>, NMNothingTag>
+    for NMMapCheckStored<'_, FIQ>
+{
+    fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &NeurogenesisStorageOrGenerator<FIQ, NM>) {
+        if let NeurogenesisStorageOrGenerator::Storage(storage) = data {
+            *self.0 &= storage.check_against_layout(storage.get_neuron_layout()).is_ok();
+        }
     }
 }
 

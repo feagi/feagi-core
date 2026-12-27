@@ -189,18 +189,61 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 // TODO this seems redudant?
 pub(crate) mod sealed {
     use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMV2VInternalDataTag, SMVoxelToVoxelSynaptogenesisPropertiesTag};
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{VoxelToVoxelSynaptogenesisStorage};
+    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{
+        VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator, VoxelToVoxelSynaptogenesisValidationError,
+    };
+    use serde::de::DeserializeOwned;
+    use serde::Serialize;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
     use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
     use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SynaptogenesisTag};
 
+    /// Stored synapse data is of another model than its entry, or not one value per synapse of its rule
+    pub struct StoredSynapsesMismatch;
+
+    impl From<VoxelToVoxelSynaptogenesisValidationError> for StoredSynapsesMismatch {
+        fn from(_: VoxelToVoxelSynaptogenesisValidationError) -> Self {
+            Self
+        }
+    }
+
     /// Defines the forms of neurogenesis allowed, as the tag selecting them
     pub trait GenesisDensity {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization>: NMNeurogenesisTagType<FIQ>;
         type SynaptogenesisTag<FIQ: FeagiIndexQuantization>: SynaptogenesisTag<FIQ>;
-        
-        
+        /// What a genome file saves of a mapping entry besides its rule, layouts and properties
+        type SavedSynapses: Serialize + DeserializeOwned;
+
+        fn copy_neurogenesis<FIQ: FeagiIndexQuantization>(
+            neurogenesis: &CorticalTypedEnum<CSTNeurogenesisTag<Self::NeurogenesisTag<FIQ>>>,
+        ) -> CorticalTypedEnum<CSTNeurogenesisTag<Self::NeurogenesisTag<FIQ>>>;
+
+        /// False if stored neuron data does not have one value per neuron
+        fn neurons_match_layout<FIQ: FeagiIndexQuantization>(
+            neurogenesis: &CorticalTypedEnum<CSTNeurogenesisTag<Self::NeurogenesisTag<FIQ>>>,
+        ) -> bool;
+
+        fn mapper<FIQ: FeagiIndexQuantization>(synaptogenesis: &SMV2VData<Self::SynaptogenesisTag<FIQ>>) -> &ConnectivityRuleMapperEnum<FIQ>;
+
+        fn properties<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: &SMV2VData<Self::SynaptogenesisTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag>;
+
+        fn saved_synapses<FIQ: FeagiIndexQuantization>(synaptogenesis: &SMV2VData<Self::SynaptogenesisTag<FIQ>>) -> Self::SavedSynapses;
+
+        /// The synaptogenesis of a loaded entry. Refuses stored data that does not fit the generator
+        fn load_synaptogenesis<FIQ: FeagiIndexQuantization>(
+            generator: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+            saved: Self::SavedSynapses,
+        ) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>, StoredSynapsesMismatch>;
+
         /// Converts neurogenesis to the form this density holds. May drop per neuron data
         fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(
             neurogenesis: CorticalTypedStorageOrGenerator<FIQ>,
@@ -223,6 +266,73 @@ pub(crate) mod sealed {
     impl GenesisDensity for GenesisDensityStorageOrGenerator {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisStorageOrGeneratorTag<FIQ>;
         type SynaptogenesisTag<FIQ: FeagiIndexQuantization> = SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>;
+        type SavedSynapses = Option<SMV2VData<SMV2VInternalDataTag>>;
+
+        fn copy_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: &CorticalTypedStorageOrGenerator<FIQ>) -> CorticalTypedStorageOrGenerator<FIQ> {
+            neurogenesis.clone()
+        }
+
+        fn neurons_match_layout<FIQ: FeagiIndexQuantization>(neurogenesis: &CorticalTypedStorageOrGenerator<FIQ>) -> bool {
+            neurogenesis.stored_neurons_match_layout()
+        }
+
+        fn mapper<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        ) -> &ConnectivityRuleMapperEnum<FIQ> {
+            match synaptogenesis {
+                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(v)) => v.connectivity_rule(),
+                SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(v)) => v.connectivity_rule(),
+            }
+        }
+
+        fn properties<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+            match synaptogenesis {
+                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(v)) => {
+                    SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(v.axon_bundle_properties().clone()))
+                }
+                SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(v)) => {
+                    SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(v.axon_bundle_properties().clone()))
+                }
+            }
+        }
+
+        fn saved_synapses<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
+        ) -> Self::SavedSynapses {
+            use VoxelToVoxelSynaptogenesisStorageOrGenerator::{Generator, Storage};
+            match synaptogenesis {
+                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(v)) => match v {
+                    Generator(_) => None,
+                    Storage(storage) => Some(SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(storage.copy_internal_data()))),
+                },
+                SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(v)) => match v {
+                    Generator(_) => None,
+                    Storage(storage) => Some(SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(storage.copy_internal_data()))),
+                },
+            }
+        }
+
+        fn load_synaptogenesis<FIQ: FeagiIndexQuantization>(
+            generator: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+            saved: Self::SavedSynapses,
+        ) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>, StoredSynapsesMismatch> {
+            let Some(saved) = saved else {
+                return Ok(generator.into());
+            };
+            match (generator, saved) {
+                (SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)), SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(data))) => {
+                    let storage = VoxelToVoxelSynaptogenesisStorage::from_generator(&generator, data)?;
+                    Ok(SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage))))
+                }
+                (SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)), SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(data))) => {
+                    let storage = VoxelToVoxelSynaptogenesisStorage::from_generator(&generator, data)?;
+                    Ok(SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage))))
+                }
+                (SMV2VData::Multiplier(_), SMV2VData::Plastic(_)) | (SMV2VData::Plastic(_), SMV2VData::Multiplier(_)) => Err(StoredSynapsesMismatch),
+            }
+        }
 
         fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: CorticalTypedStorageOrGenerator<FIQ>) -> CorticalTypedStorageOrGenerator<FIQ> {
             neurogenesis
@@ -248,6 +358,39 @@ pub(crate) mod sealed {
     impl GenesisDensity for GenesisDensityGeneratorOnly {
         type NeurogenesisTag<FIQ: FeagiIndexQuantization> = NMNeurogenesisGeneratorTag<FIQ>;
         type SynaptogenesisTag<FIQ: FeagiIndexQuantization> = SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>;
+        type SavedSynapses = ();
+
+        fn copy_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: &CorticalTypedGenerator<FIQ>) -> CorticalTypedGenerator<FIQ> {
+            neurogenesis.clone()
+        }
+
+        fn neurons_match_layout<FIQ: FeagiIndexQuantization>(_: &CorticalTypedGenerator<FIQ>) -> bool {
+            true
+        }
+
+        fn mapper<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+        ) -> &ConnectivityRuleMapperEnum<FIQ> {
+            match synaptogenesis {
+                SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(v)) => v.connectivity_rule(),
+                SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(v)) => v.connectivity_rule(),
+            }
+        }
+
+        fn properties<FIQ: FeagiIndexQuantization>(
+            synaptogenesis: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+        ) -> SMV2VData<SMVoxelToVoxelSynaptogenesisPropertiesTag> {
+            synaptogenesis.copy_properties()
+        }
+
+        fn saved_synapses<FIQ: FeagiIndexQuantization>(_: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) {}
+
+        fn load_synaptogenesis<FIQ: FeagiIndexQuantization>(
+            generator: SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+            _: (),
+        ) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>, StoredSynapsesMismatch> {
+            Ok(generator.into())
+        }
 
         fn convert_neurogenesis<FIQ: FeagiIndexQuantization>(neurogenesis: CorticalTypedStorageOrGenerator<FIQ>) -> CorticalTypedGenerator<FIQ> {
             neurogenesis.copy_neurogenesis_as_generator()

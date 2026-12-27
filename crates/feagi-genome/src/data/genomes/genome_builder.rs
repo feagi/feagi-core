@@ -937,7 +937,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     //region Internal
     
-    fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
+    pub(crate) fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
         let mut cortical_areas = HashMap::new();
         for (cortical_id, area) in self.cortical_areas {
             let mut container = CorticalAreaContainer::new(

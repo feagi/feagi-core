@@ -14,7 +14,6 @@ use feagi_basis::neurons::CorticalAreaNeuronPotential;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
 use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisOtherDataForStorageOf;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -227,15 +226,6 @@ impl CorticalSubTypeNM<CSTProcessingModulatorDriver> for NMFeagiLegacyQuantStand
 
     fn wrap_for_subtype<P: NMPayloadTag>(data: P::Of<Self>) -> CSTProcessingModulatorDriverNMEnum<P> {
         CSTProcessingModulatorDriverNMEnum::FeagiLegacy(<Self as NeuronModel>::wrap::<P>(data))
-    }
-
-    /// Storage is converted using this cortical subtype's default neuron internal data
-    fn storage_other_data<FIQ: FeagiIndexQuantization>() -> NeurogenesisOtherDataForStorageOf<FIQ, Self> {
-        <Self as CorticalSubTypeNM<CSTProcessingModulatorDriver>>::spawn_neurogenesis_generator::<
-            FIQ,
-            <CSTProcessingModulatorDriver as CorticalSubType>::NeuronLayoutDefault<FIQ>,
-        >()
-        .neuron_internal
     }
 }
 
