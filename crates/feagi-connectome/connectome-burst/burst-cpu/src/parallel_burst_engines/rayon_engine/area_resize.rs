@@ -2,7 +2,8 @@
 
 use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::parallel_burst_engines::rayon_engine::connectome::{
-    with_neurogenesis, RayonConnectome, RayonNeuronModel, RayonPhase3Visualization, RayonVisualizedAreaKind,
+    with_neurogenesis, with_neuron_model, RayonConnectome, RayonNeuronModel, RayonPhase3Visualization, RayonSynapseModel,
+    RayonTableAxonBundleElement, RayonVisualizedAreaKind,
 };
 use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{fits, number_neurons};
@@ -11,6 +12,20 @@ use burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler,
 };
+use burst_basis::connectome_reshaping::{
+    ConnectomeReshapeResultantAxonBundleReadOut, ConnectomeReshapeResultantCorticalAreaReadOut, ConnectomeReshapeStepAxonBundleReadOut,
+    ConnectomeReshapeStepCorticalAreaReadOut,
+};
+use connectome_basis::neuron_models::model_basis::payload_tag::{NMInternalDataTag, NeuronModelInternalData};
+use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelCorticalQuantIndex;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum};
+use connectome_basis::synapse_models::voxel_to_voxel::implementations::{SMV2VData, SMV2VDefinition};
+use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{VoxelToVoxelInternalData, VoxelToVoxelSynapseInternalStorage};
+use connectome_basis::synapse_models::voxel_to_voxel::SynapseModelSynapseQuantIndex;
+use core::ops::Range;
 use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
 use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
@@ -169,3 +184,97 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         Ok(placed.visualization_start)
     }
 }
+
+//region Read Out
+
+/// Copies what areas and their neurons hold. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaReadOut<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepCorticalAreaReadOut<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<ConnectomeReshapeResultantCorticalAreaReadOut, ConnectomeReshapeError<FIQ>> {
+        let mut areas = Vec::with_capacity(step.areas.len());
+        for area in step.areas {
+            let details = self.area_details(&area)?;
+            let cortical = details.neuron_model_cortical_level_data_index.ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            let (start, end) = details.occupied_model_neuron_slots;
+            let read = with_neuron_model!(
+                details.neuron_model,
+                NM => read_area::<FIQ, NM>(cortical, start..end, data)?,
+                _ => return Err(ConnectomeReshapeError::UnknownFailure)
+            );
+            areas.push(read);
+        }
+        Ok(ConnectomeReshapeResultantCorticalAreaReadOut { areas })
+    }
+}
+
+fn read_area<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
+    cortical: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
+    neurons: Range<NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>>,
+    data: &mut RayonConnectome<FIQ>,
+) -> Result<NMEnum<NMInternalDataTag>, ConnectomeReshapeError<FIQ>> {
+    let collections = NM::collections_mut(data);
+    let element = collections.cortical.get(cortical).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+    let neurons = collections.neurons.subslice(neurons).map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
+    let internal = NeuronModelInternalData::<NM> {
+        cortical: element.internal.clone(),
+        neurons: neurons.iter().map(|neuron| neuron.internal.clone()).collect(),
+    };
+    Ok(NM::wrap::<NMInternalDataTag>(internal).into())
+}
+
+/// Copies what ranges of synapses and their axon bundles hold. Changes nothing
+impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepAxonBundleReadOut<FIQ>, RayonConnectome<FIQ>>
+    for RayonConnectomeAllocator<FIQ>
+{
+    async fn handle_reshape(
+        &mut self,
+        step: ConnectomeReshapeStepAxonBundleReadOut<FIQ>,
+        data: &mut RayonConnectome<FIQ>,
+    ) -> Result<ConnectomeReshapeResultantAxonBundleReadOut, ConnectomeReshapeError<FIQ>> {
+        let mut ranges = Vec::with_capacity(step.ranges.len());
+        for range in step.ranges {
+            self.bundle_details(&range.bundle)?;
+            let table = data.table_axon_bundle.axon_bundle_lookups.get(range.bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            let first = range.first.quant_to_usize();
+            // The ranges come from the connectivity rule, so one outside does not match the bundle
+            let end = first
+                .checked_add(range.count.quant_to_usize())
+                .filter(|end| *end <= table.number_synapses.quant_to_usize())
+                .ok_or(ConnectomeReshapeError::InvalidSynaptogenesis)?;
+            ranges.push(match table.synapse_model_quant_identifier {
+                SMV2VDefinition::Multiplier(SMV2VMultiplierQuantDefinition::Float32(_)) => SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(
+                    read_range::<FIQ, SMV2VMultiplierFloat32Definition>(table, first..end, data)?,
+                )),
+                SMV2VDefinition::Plastic(SMV2VPlasticQuantDefinition::Float32(_)) => SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(
+                    read_range::<FIQ, SMV2VPlasticFloat32Definition>(table, first..end, data)?,
+                )),
+            });
+        }
+        Ok(ConnectomeReshapeResultantAxonBundleReadOut { ranges })
+    }
+}
+
+/// These synapses of a bundle, and what the bundle holds
+fn read_range<FIQ: FeagiIndexQuantization, SM: RayonSynapseModel>(
+    table: &RayonTableAxonBundleElement<FIQ>,
+    synapses: Range<usize>,
+    data: &RayonConnectome<FIQ>,
+) -> Result<VoxelToVoxelInternalData<SM>, ConnectomeReshapeError<FIQ>> {
+    let start = table.model_synapse_quant_start.quant_to_usize();
+    let range = SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(start + synapses.start)
+        ..SynapseModelSynapseQuantIndex::quant_from_usize_unchecked(start + synapses.end);
+    let synapses = SM::synapses(&data.synapse_model_data).subslice(range).map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
+    let bundles = SM::axon_bundles(&data.axon_bundle_model_data);
+    let element = bundles.get(table.model_axon_bundle_quant_start).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+    Ok(VoxelToVoxelInternalData {
+        synapses: VoxelToVoxelSynapseInternalStorage(synapses.iter().map(|synapse| synapse.internal.clone()).collect()),
+        axon_bundle: element.internal.clone(),
+    })
+}
+
+//endregion

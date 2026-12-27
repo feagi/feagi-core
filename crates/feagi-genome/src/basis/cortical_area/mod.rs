@@ -15,6 +15,10 @@ use cortical_identifiers::inner::CorticalIdentifierInner;
 use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 #[cfg(feature = "alloc")]
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+#[cfg(feature = "alloc")]
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
@@ -806,6 +810,121 @@ impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeuroge
         let mut matches = true;
         let _: CorticalTypedEnum<CSTNeurogenesisTag<NMNothingTag>> = self.map_ref(CSTMapCheckStored::<FIQ>(&mut matches, PhantomData));
         matches
+    }
+}
+
+/// Reads if the neuron model learns, as the model says
+#[cfg(feature = "alloc")]
+struct CSTReadIsTrainable;
+
+#[cfg(feature = "alloc")]
+impl<P: NMPayloadTag> CSTRead<CSTNeurogenesisTag<P>> for CSTReadIsTrainable {
+    type Out = bool;
+
+    fn visit<CST: CorticalSubType>(self, data: &CST::SubTypeNMEnum<P>) -> bool {
+        let mut is_trainable = false;
+        CST::map_nm_payload_ref::<P, NMNothingTag, _>(data, NMReadIsTrainable(&mut is_trainable));
+        is_trainable
+    }
+}
+
+#[cfg(feature = "alloc")]
+struct NMReadIsTrainable<'a>(&'a mut bool);
+
+#[cfg(feature = "alloc")]
+impl<CST: CorticalSubType, P: NMPayloadTag> CSTNMMapRef<CST, P, NMNothingTag> for NMReadIsTrainable<'_> {
+    fn map_ref<NM: CorticalSubTypeNM<CST>>(self, _data: &P::Of<NM>) {
+        *self.0 = NM::IS_TRAINABLE;
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>> {
+    /// If the neurons of this hold something learned
+    pub(crate) fn is_trainable(&self) -> bool {
+        self.read(CSTReadIsTrainable)
+    }
+
+    /// The bytes of what its area and neurons hold beyond this
+    pub(crate) fn internal_data_bytes(&self) -> usize {
+        self.read(CSTReadInternalDataBytes)
+    }
+
+    /// This holding `data` instead of its start data. None if the data is of another neuron model, or not one value per neuron
+    pub(crate) fn with_internal_data(
+        &self,
+        data: NMEnum<NMInternalDataTag>,
+    ) -> Option<CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>> {
+        let mut joined = true;
+        let neurogenesis = self.map_ref(CSTMapJoinInternalData(data, &mut joined));
+        joined.then_some(neurogenesis)
+    }
+}
+
+#[cfg(feature = "alloc")]
+struct CSTReadInternalDataBytes;
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization> CSTRead<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>> for CSTReadInternalDataBytes {
+    type Out = usize;
+
+    fn visit<CST: CorticalSubType>(self, data: &CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>>) -> usize {
+        let mut bytes = 0;
+        CST::map_nm_payload_ref::<NMNeurogenesisGeneratorTag<FIQ>, NMNothingTag, _>(data, NMReadInternalDataBytes(&mut bytes));
+        bytes
+    }
+}
+
+#[cfg(feature = "alloc")]
+struct NMReadInternalDataBytes<'a>(&'a mut usize);
+
+#[cfg(feature = "alloc")]
+impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization> CSTNMMapRef<CST, NMNeurogenesisGeneratorTag<FIQ>, NMNothingTag>
+    for NMReadInternalDataBytes<'_>
+{
+    fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &NM::NeurogenesisByGenerator<FIQ>) {
+        let neurons = data.get_neuron_layout().get_number_neurons_to_allocate_for().quant_to_usize();
+        *self.0 = neurons
+            .saturating_mul(core::mem::size_of::<NM::NeuronDataInternal>())
+            .saturating_add(core::mem::size_of::<NM::CorticalDataInternal>());
+    }
+}
+
+#[cfg(feature = "alloc")]
+struct CSTMapJoinInternalData<'a>(NMEnum<NMInternalDataTag>, &'a mut bool);
+
+#[cfg(feature = "alloc")]
+impl<FIQ: FeagiIndexQuantization>
+    CSTMapRef<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>, CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>
+    for CSTMapJoinInternalData<'_>
+{
+    fn map_ref<CST: CorticalSubType>(
+        self,
+        data: &CST::SubTypeNMEnum<NMNeurogenesisGeneratorTag<FIQ>>,
+    ) -> CST::SubTypeNMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> {
+        CST::map_nm_payload_ref::<NMNeurogenesisGeneratorTag<FIQ>, NMNeurogenesisStorageOrGeneratorTag<FIQ>, _>(data, self)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization>
+    CSTNMMapRef<CST, NMNeurogenesisGeneratorTag<FIQ>, NMNeurogenesisStorageOrGeneratorTag<FIQ>> for CSTMapJoinInternalData<'_>
+{
+    fn map_ref<NM: CorticalSubTypeNM<CST>>(self, data: &NM::NeurogenesisByGenerator<FIQ>) -> NeurogenesisStorageOrGenerator<FIQ, NM> {
+        let neurons = data.get_neuron_layout().get_number_neurons_to_allocate_for().quant_to_usize();
+        let storage = NM::QuantEnum::<NMInternalDataTag>::try_from(self.0)
+            .ok()
+            .and_then(|read| NM::try_unwrap::<NMInternalDataTag>(read).ok())
+            // Counted here too, as a storage takes one item without bytes for all neurons
+            .filter(|read| read.neurons.len() == neurons)
+            .and_then(|read| NeurogenesisByStorage::from_generator(data, read.cortical, read.neurons).ok());
+        match storage {
+            Some(storage) => NeurogenesisStorageOrGenerator::Storage(storage),
+            None => {
+                *self.1 = false;
+                NeurogenesisStorageOrGenerator::Generator(data.clone())
+            }
+        }
     }
 }
 

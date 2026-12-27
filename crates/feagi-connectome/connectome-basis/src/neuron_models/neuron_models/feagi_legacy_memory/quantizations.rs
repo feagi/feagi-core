@@ -30,6 +30,8 @@ pub mod quant_standard_32_bit {
     }
 
     impl NeuronModel for NMFeagiLegacyMemoryQuantStandard32Bit {
+        const IS_TRAINABLE: bool = true;
+
         type NeuronLayoutTag = NeuronLayoutTagLinear;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = FeagiLegacyMemoryScratchVarianceDefaults<FIQ, Self>;
