@@ -41,6 +41,10 @@ mod delayed_inputs;
 mod neuron_io;
 mod kept_charges;
 mod firing;
+mod fire_record;
+mod neuron_inspection;
+#[cfg(all(test, feature = "allow-reshape-edits"))]
+mod fire_record_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod plastic_synapses_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
@@ -123,7 +127,7 @@ impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationWriter<FIQ>> Burs
        Ok(Self {
            visualizer_transmitter,
            rayon_data: Default::default(),
-           connectome_allocator: RayonConnectomeAllocator::with_most_bytes(parameters.most_bytes),
+           connectome_allocator: RayonConnectomeAllocator::with_most_bytes(parameters.most_bytes).with_most_fire_record_bytes(parameters.most_fire_record_bytes),
            burst_engine_index: engine_index,
            // Engines number their neurons alike, so without its own index two of them would be in step
            run_random: SeededRandom::from_seed(parameters.run_seed).with(CHANCE_OF_NEURONS).with(u32::from(engine_index.0)),
@@ -183,6 +187,8 @@ const CHANCE_OF_NEURONS: u32 = 0x6E65_7572;
 // TODO put some thread allocation in here or something
 /// What the arrays of the engine may hold in all, unless the init parameters say otherwise
 pub const DEFAULT_MOST_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// What the records of past fires may hold together, unless the init parameters say otherwise
+pub const DEFAULT_MOST_FIRE_RECORD_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CPURayonBurstEngineInitParameters {
@@ -192,11 +198,13 @@ pub struct CPURayonBurstEngineInitParameters {
     /// The most bytes the arrays of the engine may hold. Adding an area, adding a mapping and resizing an area are refused before the
     /// first change when they would need more. This is where a device with little memory is given less than the default
     pub most_bytes: u64,
+    /// The most bytes the records of past fires may hold together, apart from `most_bytes`. A record that would pass it is shorter than asked
+    pub most_fire_record_bytes: u64,
 }
 
 impl Default for CPURayonBurstEngineInitParameters {
     fn default() -> Self {
-        Self { run_seed: 0, most_bytes: DEFAULT_MOST_BYTES }
+        Self { run_seed: 0, most_bytes: DEFAULT_MOST_BYTES, most_fire_record_bytes: DEFAULT_MOST_FIRE_RECORD_BYTES }
     }
 }
 

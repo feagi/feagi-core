@@ -1,4 +1,5 @@
 use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::parallel_burst_engines::rayon_engine::fire_record::FireRecorder;
 use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
 use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
 use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
@@ -91,6 +92,8 @@ pub struct RayonConnectome<FIQ: FeagiIndexQuantization> {
 
     pub(super) delayed_inputs: RayonDelayedInputs<FIQ>,
     pub(super) firing: RayonFiring<FIQ>,
+    /// Who fired in past bursts of the areas tools asked for
+    pub(super) fire_record: FireRecorder<FIQ>,
     pub(super) areas_with_charges: AreasWithCharges<FIQ>,
 }
 
@@ -156,6 +159,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectome<FIQ> {
             },
             delayed_inputs: RayonDelayedInputs::default(),
             firing: RayonFiring::default(),
+            fire_record: Default::default(),
             areas_with_charges: Default::default(),
         }
     }
@@ -526,9 +530,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
     /// The firing phase (`firing.rs`): what the neurons did, worked out once for everyone. Must run in every burst, right
     /// after the neuron dynamics. `visualization` is a slot to fill, if a visualization is due and one is free
     pub(super) fn burst_phase_3_firing(&mut self, visualization: Option<&mut BurstVisualizationData<FIQ>>) {
-        let RayonConnectome { phase_3_visualization: layout, firing, phase_2_neuron_dynamics, table_cortical, modulation, .. } = self;
+        let RayonConnectome { phase_3_visualization: layout, firing, fire_record, phase_2_neuron_dynamics, table_cortical, modulation, .. } = self;
         let table_cortical = &*table_cortical;
         firing.record(&phase_2_neuron_dynamics.neuron_flags, |area| table_cortical.cortical_lookups.get(*area).unwrap().first_group);
+        // Does nothing unless a tool asked for the fires of an area
+        fire_record.push(table_cortical, firing);
 
         // Only modulators and a visualization read how many fired in an area. Without either, nothing is counted
         if visualization.is_none() && modulation.is_empty() {

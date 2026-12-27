@@ -8,7 +8,11 @@ use crate::memory_inspection::{
     ConnectomeEditResultantQueryMemories, ConnectomeEditResultantQueryMemory, ConnectomeEditResultantQueryMemoryLinks,
     ConnectomeEditResultantQueryMemoryNeurons,
 };
+use crate::fire_record::{
+    ConnectomeEditQueryFireRecord, ConnectomeEditResultantQueryFireRecord, ConnectomeEditResultantSetFireRecording, ConnectomeEditSetFireRecording,
+};
 use crate::metrics::BurstEngineMetrics;
+use crate::neuron_inspection::{ConnectomeEditQueryNeuronState, ConnectomeEditResultantQueryNeuronState};
 use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
@@ -146,16 +150,21 @@ create_step_and_result_enums! {
     LearningSwitch: ConnectomeEditLearningSwitch<FIQ> => ConnectomeEditResultantLearningSwitch,
     ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
     AreaReset: ConnectomeEditAreaReset<FIQ> => ConnectomeEditResultantAreaReset<FIQ>,
+    SetFireRecording: ConnectomeEditSetFireRecording<FIQ> => ConnectomeEditResultantSetFireRecording,
+    QueryFireRecord: ConnectomeEditQueryFireRecord<FIQ> => ConnectomeEditResultantQueryFireRecord<FIQ>,
+    QueryNeuronState: ConnectomeEditQueryNeuronState<FIQ> => ConnectomeEditResultantQueryNeuronState,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
-    /// Only commands that change nothing may return false. Lists every command, so a new one has to decide
+    /// Only commands that change nothing a burst reads may return false. Lists every command, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
             Self::QueryMetrics(_) | Self::CheckAxonBundleRemoval(_) | Self::QueryLearnedMapping(_) | Self::QueryLearnedSynapseCounts(_) | Self::QueryMemoryArea(_) => {
                 false
             }
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
+            // The record of fires is read by nothing in a burst
+            Self::SetFireRecording(_) | Self::QueryFireRecord(_) | Self::QueryNeuronState(_) => false,
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) | Self::AreaReset(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(step) => step.pauses_bursting(),

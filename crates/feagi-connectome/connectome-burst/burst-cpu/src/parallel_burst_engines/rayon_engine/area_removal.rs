@@ -255,6 +255,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         let first_group = data.table_cortical.cortical_lookups.get(area).ok_or(ConnectomeReshapeError::UnknownFailure)?.first_group;
         let number_groups = number_neurons.div_ceil(NEURONS_PER_GROUP);
         data.firing.remove_area(area, first_group, number_groups, engine_end, number_neurons);
+        data.fire_record.drop_area(area);
         let (freed_start, freed_bytes) = data
             .phase_3_visualization
             .remove_area(area, number_groups)

@@ -58,12 +58,23 @@ pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
     pub(super) input_slots_free: Vec<(DecimalQuantizationLevel, Vec<Range<usize>>)>,
     /// The most bytes the arrays of the engine may hold. Adding an area, adding a mapping and resizing refuse before they would pass it
     most_bytes: u64,
+    /// The most bytes the records of past fires may hold together
+    most_fire_record_bytes: u64,
 }
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// An allocator of an engine that may hold `most_bytes` in its arrays
     pub(super) fn with_most_bytes(most_bytes: u64) -> Self {
         Self { most_bytes, ..Self::default() }
+    }
+
+    pub(super) fn with_most_fire_record_bytes(mut self, most_bytes: u64) -> Self {
+        self.most_fire_record_bytes = most_bytes;
+        self
+    }
+
+    pub(super) fn most_fire_record_bytes(&self) -> u64 {
+        self.most_fire_record_bytes
     }
 
     pub(super) fn most_bytes(&self) -> u64 {
@@ -172,6 +183,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
             axon_bundle_model_free_slots: vec![],
             input_slots_free: vec![],
             most_bytes: crate::parallel_burst_engines::rayon_engine::DEFAULT_MOST_BYTES,
+            most_fire_record_bytes: crate::parallel_burst_engines::rayon_engine::DEFAULT_MOST_FIRE_RECORD_BYTES,
         }
     }
 }

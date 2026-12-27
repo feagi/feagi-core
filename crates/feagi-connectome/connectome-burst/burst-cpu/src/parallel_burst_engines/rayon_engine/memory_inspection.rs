@@ -1,5 +1,6 @@
 //! Answers what each memory of a memory area is, what it saw and what it is linked to, between bursts. Changes nothing
 
+use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryNeuronDynamics;
 use crate::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayPool;
 use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
@@ -125,6 +126,18 @@ fn birth_in_slot<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area:
         NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
             let memories = Memories::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>::of(data, area)?;
             memories.in_slot(slot).map(|memory| memory.birth_number)
+        }
+    }
+}
+
+/// The birth number of the memory that fired in `slot` in the burst `back` bursts before the newest one. None if the slot is empty, or the
+/// memory in it now was born after that burst
+pub(super) fn birth_that_fired<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ>, slot: u32, back: u32) -> Option<u32> {
+    match data.memory_areas.kind_of(area)? {
+        NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
+            let memories = Memories::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>::of(data, area)?;
+            let memory = memories.in_slot(slot)?;
+            memory.was_created_before(memories.counters.clock.wrapping_sub(back)).then_some(memory.birth_number)
         }
     }
 }
