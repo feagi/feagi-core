@@ -11,7 +11,7 @@
 //! cargo run --example migrate_genome --features legacy-genomes -- <file> [--out <genome file>] [--dump <out.json>]
 //! ```
 
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_core::genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use std::fs::File;
 use std::io::BufWriter;
 use std::process::ExitCode;
@@ -41,7 +41,7 @@ fn run() -> Result<(), String> {
     }
 
     let bytes = std::fs::read(&file).map_err(|error| format!("cannot read {file}: {error}"))?;
-    let mut migrated = feagi_migrator::migrate_genome(&bytes).map_err(|error| format!("cannot convert {file}: {error}"))?;
+    let mut migrated = feagi_core::migrator::migrate_genome(&bytes).map_err(|error| format!("cannot convert {file}: {error}"))?;
     println!(
         "{}",
         migrated.report.to_json().map_err(|error| format!("cannot write the report: {error}"))?

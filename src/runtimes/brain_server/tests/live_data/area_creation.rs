@@ -1,10 +1,10 @@
 //! An agent that registers gets the areas the genome lacks, all of them or none
 
 use super::*;
-use feagi_core::runtimes::brain_server::old_formats::registration::LegacyRegistration;
-use feagi_core::runtimes::brain_server::agent_unit::AgentUnit;
+use crate::runtimes::brain_server::old_formats::registration::LegacyRegistration;
+use crate::runtimes::brain_server::agent_unit::AgentUnit;
 use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
-use feagi_core::pns::agent::SpectrumColumn;
+use crate::pns::agent::SpectrumColumn;
 use feagi_agent_loop::description::{ChannelDescription, CommandStep, DescriptionRecord, PhysicalRange, UnitDescription};
 use serde_json::{json, Value};
 use std::io::{Read, Write};

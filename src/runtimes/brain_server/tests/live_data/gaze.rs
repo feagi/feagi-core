@@ -3,7 +3,7 @@
 use super::genome::connected_genome;
 use super::manual_stimulation::call;
 use super::*;
-use feagi_core::io_units::{CorticalUnitSpawnRequest, GazeCommands, MotorUnit, SensorUnit, Unit};
+use crate::io_units::{CorticalUnitSpawnRequest, GazeCommands, MotorUnit, SensorUnit, Unit};
 
 /// After the sensors that drive its centre and its size
 const GAZE: usize = 2;

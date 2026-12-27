@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU16;
 
-use feagi_io_units::{Column, GridLayout, PercentageLayout, Placement, ValueCount, Voxel};
+use feagi_core::io_units::{Column, GridLayout, PercentageLayout, Placement, ValueCount, Voxel};
 
 use crate::error::TrainerError;
 

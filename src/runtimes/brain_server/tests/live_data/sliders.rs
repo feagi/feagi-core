@@ -2,7 +2,7 @@
 
 use super::genome::connected_genome;
 use super::*;
-use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, SlidersState, Unit};
+use crate::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, SlidersState, Unit};
 
 const SENSOR: usize = 0;
 const SLIDERS: usize = 1;

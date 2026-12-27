@@ -110,8 +110,7 @@ fn an_old_value_does_not_reach_a_brain_that_was_frozen() {
     use std::process::{Command, Stdio};
 
     let address = free_address();
-    let mut brain = Command::new(std::env::current_exe().expect("this program"))
-        .args(["old_data::serve_a_brain_to_freeze", "--exact"])
+    let mut brain = child_test(module_path!(), "serve_a_brain_to_freeze")
         .env("FEAGI_TEST_BRAIN", address.to_string())
         .stdout(Stdio::null())
         .spawn()

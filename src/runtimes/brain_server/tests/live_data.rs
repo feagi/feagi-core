@@ -47,16 +47,20 @@ mod slow_genome_manager;
 #[path = "live_data/stimulation.rs"]
 mod stimulation;
 
-#[path = "common/ports.rs"]
-mod ports;
+use super::ports;
 
-use ports::free_address;
+use crate::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use core::time::Duration;
+use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
+use feagi_agent_loop::connection::{Connection, ConnectionError};
+use feagi_agent_loop::frames::is_newer;
+use feagi_agent_loop::frames::{read_brain_frame, FrameError, FrameWriter, SensorHeader};
+use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
+use feagi_agent_loop::safe_stop::SafeStop;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
@@ -64,17 +68,31 @@ use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
 use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohWorkerBuilder, ZenohWorkerRequests};
 use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohQueryReply;
-use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
-use feagi_agent_loop::connection::{Connection, ConnectionError};
-use feagi_agent_loop::frames::{read_brain_frame, FrameError, FrameWriter, SensorHeader};
-use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
-use feagi_agent_loop::frames::is_newer;
-use feagi_agent_loop::safe_stop::SafeStop;
 use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
+use ports::free_address;
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::Instant;
+
+/// This test program again, to run one test of the module `module` in a process of its own
+fn child_test(module: &str, test: &str) -> std::process::Command {
+    let (_, module) = module.split_once("::").expect("the crate and the module");
+    let name = format!("{module}::{test}");
+    let program = std::env::current_exe().expect("this program");
+    let command = || {
+        let mut command = std::process::Command::new(&program);
+        command.args([name.as_str(), "--exact"]);
+        command
+    };
+    // A name that matches nothing would end at once and leave the parent to time out
+    let listed = command().arg("--list").output().expect("the list of tests").stdout;
+    assert!(
+        String::from_utf8_lossy(&listed).contains(&format!("{name}: test")),
+        "no test {name} for the child process"
+    );
+    command()
+}
 
 const BURSTS_PER_SECOND: f64 = 30.0;
 const PROXIMITY: usize = 0;

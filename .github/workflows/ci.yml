@@ -58,7 +58,12 @@ jobs:
         run: cargo build --workspace --locked
 
       - name: Run all tests
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast -- --skip brain_server::tests::live_data::
+
+      # Real brains with time limits, which the other tests of the same program slow down too much
+      - name: Run the tests with a running brain
+        if: ${{ !cancelled() }}
+        run: cargo test -p feagi-core --lib brain_server::tests::live_data:: --locked
 
       # Needs the old crates, to read the circuit's genome, so it is not part of the tests above
       - name: Compare firing with a recording of the old core

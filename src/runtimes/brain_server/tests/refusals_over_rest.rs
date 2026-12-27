@@ -2,13 +2,10 @@
 //! messages, compared byte for byte with `refusals_over_rest/recorded.txt`. The errors are made here and answered by a
 //! responder, so no brain runs
 
-#![cfg(feature = "old-formats")]
-#![cfg(feature = "runtime_feagi_design_server")]
 // Building the list is one call per variant
 #![allow(clippy::vec_init_then_push)]
 
-#[path = "common/ports.rs"]
-mod ports;
+use super::ports;
 
 use ports::free_address;
 use std::collections::VecDeque;
@@ -16,6 +13,8 @@ use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 
+use crate::runtimes::brain_server::old_formats::{OldCalls, OldFormats};
+use crate::runtimes::brain_server::peripheral_worker::create_agent_question_channels;
 use feagi_basis::feagi_basis_proc_common::define_request_message_category;
 use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
 use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiUnexpectedError;
@@ -23,15 +22,13 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_core::runtimes::brain_server::old_formats::{OldCalls, OldFormats};
-use feagi_core::runtimes::brain_server::peripheral_worker::create_agent_question_channels;
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::basis::cortical_mapping::MappingEnd;
 use feagi_genome::basis::error_words::{error_words, ErrorWords};
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{MemoryAreaToForget, ModulatorUserInfo};
 use feagi_genome::genome_worker::genome_server::requests::categories::region::{RequiredRegionField, UnsupportedRegionField};
-use feagi_genome::genome_worker::genome_server::requests::categories::{genome_file, 
-    burst_engine, connectome, cortical_area, genome, prelude, region, stub_errors,
+use feagi_genome::genome_worker::genome_server::requests::categories::{
+    burst_engine, connectome, cortical_area, genome, genome_file, prelude, region, stub_errors,
 };
 use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
 use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
@@ -545,7 +542,7 @@ fn every_refusal_is_answered_as_recorded() {
 
     let recorded = include_str!("refusals_over_rest/recorded.txt");
     if replies != recorded {
-        let written = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("refusals.txt");
+        let written = std::env::temp_dir().join("refusals.txt");
         std::fs::write(&written, &replies).unwrap();
         let first = replies.lines().zip(recorded.lines()).find(|(reply, expected)| reply != expected);
         panic!(

@@ -13,36 +13,17 @@ use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use feagi_core::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_core::feagi_basis::parallelism::block_on_thread;
+use feagi_core::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_core::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_core::genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_core::interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi_core::interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount};
+use feagi_core::pns::connection::Connection;
+use feagi_core::pns::registration::FeagiAgentIdentifier;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
-use feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
-use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
-use feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
-use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PercentageLayout, Placement, SensorUnit, Unit, ValueCount};
-use feagi_agent_loop::connection::Connection;
-use feagi_agent_loop::frames::{BrainHeader, FrameAreas};
-use feagi_agent_loop::registration::FeagiAgentIdentifier;
 use feagi_trainer::adapters::TimeSeriesPackageAdapter;
 use feagi_trainer::binding::run_units::{count_output_units, join_units, population_encoder_units};
 use feagi_trainer::binding::{
@@ -98,62 +79,12 @@ fn misc_changes_input() -> CorticalUnitSpawnRequest {
 }
 
 fn genome() -> GenomeStorageLiteOrFull<Fiq> {
-    let metadata = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
-    let mut builder = GenomeBuilder::<Fiq>::init_void(
-        metadata("Count in, count out"),
-        TargetFrequency::new_from_frequency(BURSTS_PER_SECOND).unwrap(),
-        BrainRegionIDBuilder::default(),
-    );
-    let root = *builder.get_root_region_id();
-    let region = builder
-        .add_brain_region(
-            metadata("Region"),
-            GenomeObjectPositioning::default(),
-            root,
-            BrainRegionIDBuilder::default(),
-        )
-        .unwrap();
-    let mut add = |unit| {
-        let origin = GenomeObjectCoordinate3D::new_from_array([0, 0, 0]);
-        let added = builder.add_cortical_unit(unit, origin, region).unwrap();
-        added.generated_cortical_identifiers()[0]
-    };
-    let (sensor, motor) = (add(count_input()), add(count_output()));
-    add(misc_changes_input());
+    saved_genome(include_bytes!("remote_runtime_live/count_in_count_out.genome"))
+}
 
-    let layout = || {
-        let size = [usize::from(CLASSES), 1, BINS as usize, 1];
-        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size))
-    };
-    let sensor_to_motor = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
-        .unwrap()
-        .into_enum();
-    let pleasure = CSTFoundationSignal::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(CoreSignal::Pleasure);
-    let pleasure = builder
-        .add_cortical_area_with_spawning_request(metadata("Pleasure"), Default::default(), root, pleasure)
-        .unwrap();
-    let one_neuron =
-        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1; 4]));
-    let pleasure_to_motor = ConnectivityRuleMapperFirstToLast::init_generator(one_neuron, layout(), ())
-        .unwrap()
-        .into_enum();
-    for (from, rule, mapper) in [
-        (sensor, ConnectivityRuleIdentifier::Projector, sensor_to_motor),
-        (pleasure, ConnectivityRuleIdentifier::FirstToLast, pleasure_to_motor),
-    ] {
-        let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-        builder
-            .add_cortical_mapping_entry_voxel_to_voxel(
-                from,
-                motor,
-                rule,
-                SMV2VMultiplierQuantEnum::Float32(synapses).into(),
-                None,
-                SynapticDelay::SHORTEST,
-            )
-            .unwrap();
-    }
-    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+/// The files are built in feagi-core, `src/runtimes/brain_server/tests/trainer_live_genomes.rs`
+fn saved_genome(file: &[u8]) -> GenomeStorageLiteOrFull<Fiq> {
+    GenomeStorageLiteOrFull::from_file_bytes(file).unwrap()
 }
 
 fn start_brain(address: SocketAddr) -> DesignerBrainServerWorker {
@@ -339,24 +270,23 @@ impl Onlooker {
         let (sender, outputs) = channel();
         thread::spawn(move || {
             let size = connection.registration().areas[0].size;
-            let read = |header: BrainHeader, areas: FrameAreas<'_>| {
-                let mut output = Output {
-                    burst: header.burst,
-                    is_rewarded: false,
-                    class: None,
-                };
-                for voxel in areas.flat_map(|area| area.voxels_in(size)) {
-                    let [class, _, bin] = voxel.xyz();
-                    if voxel.xyz() == REWARDED {
-                        output.is_rewarded = true;
-                    } else if bin < WEAK_BINS {
-                        output.class = Some(class as usize);
-                    }
-                }
-                output
-            };
             loop {
-                match connection.read_next(read) {
+                match connection.read_next(|header, areas| {
+                    let mut output = Output {
+                        burst: header.burst,
+                        is_rewarded: false,
+                        class: None,
+                    };
+                    for voxel in areas.flat_map(|area| area.voxels_in(size)) {
+                        let [class, _, bin] = voxel.xyz();
+                        if voxel.xyz() == REWARDED {
+                            output.is_rewarded = true;
+                        } else if bin < WEAK_BINS {
+                            output.class = Some(class as usize);
+                        }
+                    }
+                    output
+                }) {
                     Ok(Some(output)) => {
                         // The test has ended
                         if sender.send(output).is_err() {
@@ -743,66 +673,6 @@ fn a_sensor_another_program_feeds_is_refused_until_it_leaves() {
 /// Voxels along z of the areas in these runs.
 const LEVELS: u32 = 10;
 
-fn misc(unit: Unit, group: u16) -> CorticalUnitSpawnRequest {
-    CorticalUnitSpawnRequest::new(unit)
-        .with_group(group)
-        .with_channel_size(0, [1, 1, LEVELS])
-        .unwrap()
-}
-
-/// One value in, along z. The same voxel of the motor answers.
-fn one_value_genome(motor: CorticalUnitSpawnRequest) -> GenomeStorageLiteOrFull<Fiq> {
-    let metadata = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
-    let mut builder = GenomeBuilder::<Fiq>::init_void(
-        metadata("One value"),
-        TargetFrequency::new_from_frequency(BURSTS_PER_SECOND).unwrap(),
-        BrainRegionIDBuilder::default(),
-    );
-    let root = *builder.get_root_region_id();
-    let region = builder
-        .add_brain_region(
-            metadata("Region"),
-            GenomeObjectPositioning::default(),
-            root,
-            BrainRegionIDBuilder::default(),
-        )
-        .unwrap();
-    let mut add = |unit| {
-        let origin = GenomeObjectCoordinate3D::new_from_array([0, 0, 0]);
-        let added = builder.add_cortical_unit(unit, origin, region).unwrap();
-        added.generated_cortical_identifiers()[0]
-    };
-    let sensor = add(misc(Unit::Sensor(SensorUnit::MiscInput), 0));
-    // The class teacher of a time series
-    add(misc(Unit::Sensor(SensorUnit::MiscInput), 1));
-    let motor = add(motor);
-    for signal in [CoreSignal::Pleasure, CoreSignal::Pain] {
-        let area = CSTFoundationSignal::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(signal);
-        builder
-            .add_cortical_area_with_spawning_request(metadata("Signal"), Default::default(), root, area)
-            .unwrap();
-    }
-    let layout = || {
-        let size = [1, 1, LEVELS as usize, 1];
-        NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size))
-    };
-    let mapper = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
-        .unwrap()
-        .into_enum();
-    let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
-    builder
-        .add_cortical_mapping_entry_voxel_to_voxel(
-            sensor,
-            motor,
-            ConnectivityRuleIdentifier::Projector,
-            SMV2VMultiplierQuantEnum::Float32(synapses).into(),
-            None,
-            SynapticDelay::SHORTEST,
-        )
-        .unwrap();
-    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
-}
-
 fn one_value_encoder(stream: Option<StreamBinding>) -> EncoderBindingProfile {
     EncoderBindingProfile {
         cortical_area_id: "misc_input".to_string(),
@@ -928,7 +798,7 @@ fn time_series_run() -> RunConfig {
 #[test]
 fn a_time_series_run_scores_every_hold() {
     let address = free_address();
-    let brain = start_brain_of(one_value_genome(misc(Unit::Motor(MotorUnit::MiscOutput), 0)), address, free_address());
+    let brain = start_brain_of(saved_genome(include_bytes!("remote_runtime_live/one_value_misc_output.genome")), address, free_address());
     let config = time_series_run();
     config.validate_supported().unwrap();
     let manifest: DatasetManifest = serde_json::from_value(json!({
@@ -1023,7 +893,7 @@ fn a_run_with_a_goal_acts_on_what_it_sees() {
     let decoder_profile = one_value_decoder(decoder.channel_count());
     let motor = count_output_units(decoder.channel_count(), LEVELS).unwrap();
     let address = free_address();
-    let brain = start_brain_of(one_value_genome(motor[0]), address, free_address());
+    let brain = start_brain_of(saved_genome(include_bytes!("remote_runtime_live/one_value_count_output.genome")), address, free_address());
     let units = join_units([population_encoder_units(&encoder_profile).unwrap(), motor]).unwrap();
     let mut runtime = connect_as("trainer-test", address, units, &[AffectChannel::Pleasure, AffectChannel::Pain]).unwrap();
     let mut track = Track { position: 0.5, steps: 0 };

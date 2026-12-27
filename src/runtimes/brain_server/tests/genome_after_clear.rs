@@ -1,6 +1,5 @@
 //! A brain loaded into an engine that was cleared fires as in a FEAGI that was started with it. The reference genomes are
 //! outside the repository: `FEAGI_REFERENCE_SET` names their folder
-#![cfg(feature = "legacy-genomes")]
 
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;

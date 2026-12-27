@@ -1,18 +1,16 @@
 //! The real designer brain server, called over HTTP while its bursts run at 1,000 Hz: creating, moving, resizing and deleting cortical
 //! areas. Every reply has the fields of the old interface, the lists agree afterwards, and the bursts go on
-#![cfg(feature = "runtime_feagi_design_server")]
 
-#[path = "common/ports.rs"]
-mod ports;
+use super::ports;
 
-use ports::free_address;
+use crate::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use core::time::Duration;
+use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi_basis::target_frequency::TargetFrequency;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -21,7 +19,6 @@ use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizat
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
     ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters,
 };
-use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::brain_region_ports::RegionPorts;
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
@@ -32,6 +29,7 @@ use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteO
 use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{KEYS_NOT_OF_MEMORY_AREAS, MEMORY_AREA_KEYS};
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+use ports::free_address;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};

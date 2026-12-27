@@ -79,8 +79,7 @@ impl Drop for Process {
 
 fn serve(address: SocketAddr, rate: f64) -> Process {
     Process(
-        Command::new(std::env::current_exe().expect("this program"))
-            .args(["freeze::serve_a_body", "--exact"])
+        child_test(module_path!(), "serve_a_body")
             .env("FEAGI_TEST_BODY_BRAIN", format!("{address} {rate}"))
             .stdout(Stdio::null())
             .spawn()

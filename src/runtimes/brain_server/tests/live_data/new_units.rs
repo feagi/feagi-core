@@ -3,8 +3,8 @@
 use super::area_locks::Brain;
 use super::genome::connected_genome;
 use super::*;
-use feagi_core::io_units::MotorUnit;
-use feagi_core::pns::agent::{Joint, SpectrumColumn};
+use crate::io_units::MotorUnit;
+use crate::pns::agent::{Joint, SpectrumColumn};
 
 #[test]
 fn each_new_unit_is_sent_and_read_once() {

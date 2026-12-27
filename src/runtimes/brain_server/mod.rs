@@ -29,3 +29,6 @@ mod served;
 mod rest_registration;
 #[cfg(feature = "std")]
 mod waiting_input;
+
+#[cfg(test)]
+mod tests;

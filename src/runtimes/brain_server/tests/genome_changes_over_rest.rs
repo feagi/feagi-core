@@ -1,10 +1,8 @@
 //! The record of genome changes over HTTP against the real designer brain server
-#![cfg(feature = "runtime_feagi_design_server")]
 
-#[path = "common/ports.rs"]
-mod ports;
+use super::ports;
 
-use ports::free_address;
+use crate::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
 use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -14,7 +12,6 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
 use feagi_genome::data::containers::GenomeObjectMetadata;
@@ -22,6 +19,7 @@ use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBu
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+use ports::free_address;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};

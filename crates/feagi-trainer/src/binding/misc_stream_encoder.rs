@@ -1,6 +1,6 @@
 //! Misc encoder for amplitude (`N×1×bins`) and class teacher (`1×N×C`, slot on Y, class on Z, P = 1.0).
 
-use feagi_io_units::Voxel;
+use feagi_core::io_units::Voxel;
 
 use crate::binding::coder_calls::grid_voxels;
 use crate::binding::encoder::TickEncoder;

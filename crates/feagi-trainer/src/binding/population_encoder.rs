@@ -1,7 +1,7 @@
 //! Snapshot encoder onto Misc IPU: population fires `(feature, 0, bin)`, value writes `(feature, 0, 0)` unclamped.
 //! The class teacher is written on Train only.
 
-use feagi_io_units::{SensorUnit, Unit, Voxel};
+use feagi_core::io_units::{SensorUnit, Unit, Voxel};
 
 use crate::binding::coder_calls::grid_voxels;
 use crate::binding::encoder::{EncoderPlugin, ObservationEncoder};

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 
-use feagi_io_units::{MotorUnit, PercentageLayout, Placement, Unit, ValueCount, Voxel};
+use feagi_core::io_units::{MotorUnit, PercentageLayout, Placement, Unit, ValueCount, Voxel};
 use feagi_trainer::binding::{
     AreaPlace, BinSpacing, ClassDecoder, DecoderBindingProfile, DecoderPlugin, EncoderBindingProfile, EncoderPlugin, EncodingScheme,
     PopulationEncoder, VoxelFrame,

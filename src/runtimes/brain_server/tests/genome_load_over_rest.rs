@@ -1,11 +1,9 @@
 //! Loading another genome into a running brain over HTTP. The tests of the reference genomes need a folder outside the
 //! repository: `FEAGI_REFERENCE_SET` names it, with `genomes/`
-#![cfg(all(feature = "runtime_feagi_design_server", feature = "legacy-genomes"))]
 
-#[path = "common/ports.rs"]
-mod ports;
+use super::ports;
 
-use ports::free_address;
+use crate::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use core::time::Duration;
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -17,7 +15,6 @@ use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
 use feagi_genome::data::containers::GenomeObjectMetadata;
@@ -27,12 +24,12 @@ use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
 use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_migrator::migrate_genome;
+use ports::free_address;
 use serde_json::{json, Value};
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 type FIQ = FeagiIndexQuantizationLegacy;
@@ -514,51 +511,6 @@ fn every_reference_genome_loads() {
         }
     }
     println!("{loaded} loads");
-    brain.stop();
-}
-
-/// Counts the bytes the process holds on the heap. Resident memory also counts freed blocks the system's allocator keeps
-struct Counting;
-static HELD: AtomicIsize = AtomicIsize::new(0);
-
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        HELD.fetch_add(layout.size() as isize, Ordering::Relaxed);
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        HELD.fetch_sub(layout.size() as isize, Ordering::Relaxed);
-        unsafe { System.dealloc(pointer, layout) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
-#[test]
-#[ignore = "takes long, and measures the heap of the whole process: run it alone"]
-fn a_thousand_loads_in_a_row() {
-    let genomes = reference_genomes();
-    let files: Vec<&Vec<u8>> = genomes
-        .iter()
-        .filter(|(name, _)| name.starts_with("shipped_core"))
-        .map(|(_, bytes)| bytes)
-        .collect();
-    assert_eq!(files.len(), 2);
-    let brain = Brain::started();
-    let mut first_ten = 0;
-    for number in 0..1000 {
-        let (status, reply) = upload(brain.address, files[number % 2]);
-        assert_eq!(status, 200, "load {number}: {reply}");
-        if number < 10 {
-            first_ten = first_ten.max(HELD.load(Ordering::Relaxed));
-        }
-    }
-    let end = HELD.load(Ordering::Relaxed);
-    println!("1000 loads answered. Heap: {first_ten} bytes at most in the first ten, {end} at the end");
-    assert!(end <= first_ten + first_ten / 10, "{end} bytes against {first_ten}");
-    assert_eq!(health(brain.address)["genome_num"], json!(1001));
     brain.stop();
 }
 

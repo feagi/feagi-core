@@ -5,17 +5,17 @@
 mod ports;
 
 use core::time::Duration;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_core::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi_core::feagi_basis::parallelism::block_on_thread;
+use feagi_core::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi_core::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi_core::feagi_basis::target_frequency::TargetFrequency;
+use feagi_core::genome::data::genomes::genome_builder::GenomeBuilder;
+use feagi_core::genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi_core::genome::genome_worker::genome_load::BuiltInGenomes;
+use feagi_core::interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi_core::interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi_core::runtimes::brain_server::designer_brain_server::DesignerBrainServerWorkerBuilder;
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
-use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
-use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use ports::free_address;
 use serde_json::Value;
 use std::io::{Read, Write};

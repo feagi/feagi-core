@@ -1,6 +1,6 @@
 //! Misc OPU class decoder: argmax over Z, slot on Y.
 
-use feagi_io_units::{MotorUnit, Unit};
+use feagi_core::io_units::{MotorUnit, Unit};
 
 use crate::binding::decoder::{class_from_scores, DecoderPlugin, SlotDecoder};
 use crate::binding::profile::DecoderBindingProfile;
@@ -84,7 +84,7 @@ impl SlotDecoder for MiscClassDecoder {
 
 #[cfg(test)]
 mod tests {
-    use feagi_io_units::Voxel;
+    use feagi_core::io_units::Voxel;
 
     use super::*;
     use crate::contracts::prediction_record::ClassReadout;

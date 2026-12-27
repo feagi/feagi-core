@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU16;
 
-use feagi_io_units::{GridLayout, MotorUnit, Unit};
+use feagi_core::io_units::{GridLayout, MotorUnit, Unit};
 
 use crate::binding::class_potential::decode_class_potential;
 use crate::binding::coder_calls::config_error;
@@ -86,7 +86,7 @@ impl DecoderPlugin for SegmentationMaskDecoder {
 
 #[cfg(test)]
 mod tests {
-    use feagi_io_units::Voxel;
+    use feagi_core::io_units::Voxel;
 
     use super::*;
     use crate::binding::class_potential::encode_class_potential;

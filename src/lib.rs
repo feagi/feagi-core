@@ -1,10 +1,6 @@
 // Copyright 2025 Neuraville Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// TODO instead of directly externing crates, we should use named modules and feature gates to more
-// properly expose internals
-
-
 // The REST server's router type nests deeply (one level per route and layer), and the compiler needs
 // more than the default depth to lay out its async body
 #![recursion_limit = "256"]
@@ -12,7 +8,39 @@
 
 #[cfg(feature = "runtime_feagi_design_server")]
 pub mod runtimes;
-pub extern crate feagi_basis;
+
+/// What a program takes of `feagi-basis`: to start a brain server and to name a node
+pub mod feagi_basis {
+    pub mod parallelism {
+        #[cfg(feature = "std")]
+        pub use ::feagi_basis::parallelism::block_on_thread;
+
+        pub mod feagi_worker {
+            pub mod feagi_worker_builder {
+                pub use ::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+            }
+
+            #[cfg(feature = "std")]
+            pub mod worker_internals {
+                pub mod worker_spawner_implementation {
+                    pub mod impl_std {
+                        pub use ::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+                    }
+                }
+            }
+        }
+    }
+
+    pub mod target_frequency {
+        pub use ::feagi_basis::target_frequency::TargetFrequency;
+    }
+
+    pub mod feagi_id {
+        pub mod feagi_id {
+            pub use ::feagi_basis::feagi_id::feagi_id::FeagiID;
+        }
+    }
+}
 
 // What programs outside this repository use of the inner crates. A module has the name of its crate without
 // `feagi_`, keeps the paths of that crate, and holds only what a program uses today. `io_units` and
@@ -75,18 +103,24 @@ pub mod connectome {
     }
 }
 
-/// Genome files, their storage and how to build one
-#[cfg(feature = "std")]
+/// Genome files, their storage and how to build one. Without `std` only the ids of cortical areas
+#[cfg(feature = "genome")]
 pub mod genome {
     pub mod basis {
         pub mod cortical_area {
             pub mod cortical_identifiers {
-                pub use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+                pub use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
             }
         }
     }
 
+    #[cfg(feature = "std")]
     pub mod genome_worker {
+        /// The genomes a brain server has ready to load
+        pub mod genome_load {
+            pub use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
+        }
+
         pub mod genome_server {
             pub mod brain_summary {
                 pub use feagi_genome::genome_worker::genome_server::brain_summary::{
@@ -108,6 +142,7 @@ pub mod genome {
         }
     }
 
+    #[cfg(feature = "std")]
     pub mod data {
         pub mod genomes {
             pub use feagi_genome::data::genomes::{file, genome_builder, storage};
@@ -142,8 +177,9 @@ pub mod interop {
 #[cfg(feature = "feagi-io-units")]
 pub mod io_units {
     pub use feagi_io_units::{
-        AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeCommands, GazeState, MotorUnit,
-        Placement, RequestError, SensorUnit, SinkFull, SlidersState, Unit, UnitArea, UnitAreaError, UnitCoder, Voxel,
+        AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, ColourSpace, Colours, Column, CorticalUnitSpawnRequest, Frames,
+        GazeCommands, GazeState, GridLayout, MotorUnit, PercentageLayout, PictureLayout, PictureShape, Placement, RequestError, Segmentation,
+        SensorUnit, SinkFull, SlidersState, Unit, UnitArea, UnitAreaError, UnitCoder, ValueCount, Voxel,
     };
 }
 
@@ -163,11 +199,14 @@ pub mod pns {
     }
 
     pub mod connection {
-        pub use feagi_agent_loop::connection::ConnectionError;
+        pub use feagi_agent_loop::connection::{Connection, ConnectionError};
     }
 
     pub mod frames {
-        pub use feagi_agent_loop::frames::FrameError;
+        pub use feagi_agent_loop::frames::{
+            areas_bytes, is_newer, place_of, read_sensor_frame, BrainHeader, BrainState, FrameError, FrameWriter, SensorHeader, SensorNote,
+            SENSOR_HEADER_BYTES,
+        };
     }
 
     /// What an agent can say about its units, for [`agent::FeagiAgent::describe`]
@@ -178,7 +217,10 @@ pub mod pns {
     }
 
     pub mod registration {
-        pub use feagi_agent_loop::registration::{FeagiAgentIdentifier, RegistrationRefusal};
+        pub use feagi_agent_loop::registration::{
+            check_units, AcceptedRegistration, CorticalIdBytes, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, StimulatedAreas,
+            MAX_STIMULATED_AREAS_OF_AGENT, MAX_UNITS_OF_AGENT,
+        };
     }
 
     pub mod safe_stop {

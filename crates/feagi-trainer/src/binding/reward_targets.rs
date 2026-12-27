@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use feagi_core::genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 
 use crate::binding::reward::AffectChannel;
 use crate::error::TrainerError;

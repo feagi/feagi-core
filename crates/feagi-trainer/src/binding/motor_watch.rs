@@ -1,8 +1,8 @@
 //! Motor output answering the current sample: the newest burst with firing motors (or first silent one after), once the sensor frame was used.
 //! Silence after a burst with no new frame replaces no answer; the sample counts as interrupted.
 
-use feagi_agent_loop::frames::is_newer;
-use feagi_agent_loop::frames::{BrainHeader, SensorNote, BrainState, FrameError};
+use feagi_core::pns::frames::is_newer;
+use feagi_core::pns::frames::{BrainHeader, SensorNote, BrainState, FrameError};
 
 use crate::binding::voxel_frame::VoxelFrame;
 use crate::error::TrainerError;
@@ -143,7 +143,7 @@ impl MotorWatch {
 
 #[cfg(test)]
 mod tests {
-    use feagi_io_units::{MotorUnit, Unit, Voxel};
+    use feagi_core::io_units::{MotorUnit, Unit, Voxel};
 
     use super::*;
     use crate::binding::voxel_frame::AreaPlace;

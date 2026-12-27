@@ -1,6 +1,6 @@
 //! Class decoder over the percentage coder (`CountOutput`), argmax of one channel per class at unit 0; the OPU area must match that size.
 
-use feagi_io_units::{MotorUnit, Unit};
+use feagi_core::io_units::{MotorUnit, Unit};
 
 use crate::binding::coder_calls::count_output_values;
 use crate::binding::decoder::{class_from_scores, DecoderPlugin};

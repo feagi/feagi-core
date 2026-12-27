@@ -393,10 +393,10 @@ jobs:
         run: cargo clippy --workspace --lib --tests -- -D warnings
 
       - name: Run tests (lib only)
-        run: cargo test --workspace --lib --verbose
+        run: cargo test --workspace --lib --verbose -- --skip brain_server::tests::live_data::
 
       - name: Run tests in release mode (lib only)
-        run: cargo test --workspace --lib --release --verbose
+        run: cargo test --workspace --lib --release --verbose -- --skip brain_server::tests::live_data::
 
       - name: Build release
         run: cargo build --release --lib --verbose

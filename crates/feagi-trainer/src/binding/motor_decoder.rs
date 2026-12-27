@@ -1,6 +1,6 @@
 //! Continuous motor decoder giving a normalized action in `[-1, 1]`; the executor scales it to actuator ranges.
 
-use feagi_io_units::{MotorUnit, Unit};
+use feagi_core::io_units::{MotorUnit, Unit};
 
 use crate::binding::coder_calls::count_output_values;
 use crate::binding::decoder::DecoderPlugin;

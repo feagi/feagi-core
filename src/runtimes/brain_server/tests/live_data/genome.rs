@@ -1,4 +1,5 @@
-//! A brain of one proximity sensor and one servo, for the live tests and the example `sensor_to_motor_brain`
+//! A brain of one proximity sensor and one servo, for the live tests. The example `sensor_to_motor_brain` loads it from a file:
+//! `cargo test -p feagi-core --lib write_the_example_genome -- --ignored` writes that file again
 
 use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
@@ -12,8 +13,10 @@ use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implemen
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use feagi_genome::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+use feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
 use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
 use feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
@@ -61,10 +64,27 @@ pub fn connected_builder(
     units: &[CorticalUnitSpawnRequest],
     connections: &[(usize, usize)],
 ) -> (GenomeBuilder<Fiq>, Vec<CorticalIdentifier>) {
+    builder_with_ids(bursts_per_second, units, connections, false)
+}
+
+/// With `fixed`, the IDs of regions and mapping entries are the same at every build. Those of areas are always rolled anew
+fn builder_with_ids(
+    bursts_per_second: f64,
+    units: &[CorticalUnitSpawnRequest],
+    connections: &[(usize, usize)],
+    fixed: bool,
+) -> (GenomeBuilder<Fiq>, Vec<CorticalIdentifier>) {
+    let region_ids = |number: u8| match fixed {
+        true => {
+            let id = BrainRegionID::new_from_unix_millis(1_700_000_000_000, &[number; 10]);
+            BrainRegionIDBuilder::Specific(id, BrainRegionAncestryID::from(id))
+        }
+        false => BrainRegionIDBuilder::default(),
+    };
     let mut builder = GenomeBuilder::<Fiq>::init_void(
         GenomeObjectMetadata::new("Sensor to motor".to_string(), String::new()),
         TargetFrequency::new_from_frequency(bursts_per_second).expect("a valid burst rate"),
-        BrainRegionIDBuilder::default(),
+        region_ids(1),
     );
     let root = *builder.get_root_region_id();
     let region = builder
@@ -72,7 +92,7 @@ pub fn connected_builder(
             GenomeObjectMetadata::new("Body".to_string(), String::new()),
             GenomeObjectPositioning::default(),
             root,
-            BrainRegionIDBuilder::default(),
+            region_ids(2),
         )
         .expect("the region is valid");
     let mut areas = Vec::new();
@@ -84,7 +104,7 @@ pub fn connected_builder(
         areas.extend(added.generated_cortical_identifiers().iter().copied().zip(sizes));
     }
 
-    for (source, destination) in connections {
+    for (number, (source, destination)) in connections.iter().enumerate() {
         let ((source, size), (destination, _)) = (areas[*source], areas[*destination]);
         let [x, y, z] = size.map(|side| side as usize);
         let layout = || {
@@ -102,10 +122,35 @@ pub fn connected_builder(
                 destination,
                 ConnectivityRuleIdentifier::Projector,
                 SMV2VMultiplierQuantEnum::Float32(synapses).into(),
-                None,
+                fixed.then(|| MappingEntryID::from_id_bytes([number as u8 + 1; 8])),
                 SynapticDelay::SHORTEST,
             )
             .expect("the connection is valid");
     }
     (builder, areas.into_iter().map(|(id, _)| id).collect())
+}
+
+/// The file of the example, at its burst rate
+fn example_genome_file() -> Vec<u8> {
+    let (builder, _) = builder_with_ids(30.0, &[proximity(), count_motor()], &[(0, 1)], true);
+    GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
+        .to_file_bytes()
+        .unwrap()
+}
+
+const EXAMPLE_GENOME: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/sensor_to_motor_brain.genome");
+
+#[test]
+fn the_saved_example_genome_is_what_the_builder_makes() {
+    let saved = std::fs::read(EXAMPLE_GENOME).unwrap();
+    assert_eq!(
+        super::super::brain_by_area_names(&saved),
+        super::super::brain_by_area_names(&example_genome_file())
+    );
+}
+
+#[test]
+#[ignore = "writes the genome file of the example"]
+fn write_the_example_genome() {
+    std::fs::write(EXAMPLE_GENOME, example_genome_file()).unwrap();
 }

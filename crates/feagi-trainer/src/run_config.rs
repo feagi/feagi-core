@@ -511,7 +511,7 @@ pub struct RemoteRunOutcome {
 impl RunConfig {
     /// Every FEAGI unit of this run. [`TrainerError::Config`] for a bad profile,
     /// [`TrainerError::Unsupported`] for an adapter without a remote path.
-    pub fn units(&self) -> Result<Vec<feagi_io_units::CorticalUnitSpawnRequest>, TrainerError> {
+    pub fn units(&self) -> Result<Vec<feagi_core::io_units::CorticalUnitSpawnRequest>, TrainerError> {
         use crate::adapters::{ImageFolderSegmentationAdapter, TimeSeriesPackageAdapter};
         use crate::binding::run_units::{
             count_output_units, image_encoder_units, join_units, misc_class_decoder_units, population_encoder_units, segmentation_decoder_units,

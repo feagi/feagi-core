@@ -1,6 +1,6 @@
 //! The voxels of one frame, area by area, areas named by place in their unit rather than cortical ID.
 
-use feagi_io_units::{Unit, Voxel};
+use feagi_core::io_units::{Unit, Voxel};
 
 /// Which area of which unit a set of voxels belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,7 +83,7 @@ impl VoxelFrame {
 
 #[cfg(test)]
 mod tests {
-    use feagi_io_units::{MotorUnit, SensorUnit};
+    use feagi_core::io_units::{MotorUnit, SensorUnit};
 
     use super::*;
 

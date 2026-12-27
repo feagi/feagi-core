@@ -1,7 +1,7 @@
 //! Image-frame encoder: picture or segmentation coder, plus optional segmentation mask (`(class_id + 1) / class_count`).
 //! Class teachers are written on Train only.
 
-use feagi_io_units::{
+use feagi_core::io_units::{
     ColourSpace, Colours, CorticalUnitSpawnRequest, Frames, GazeState, PictureLayout, PictureShape, Segmentation, SensorUnit, Unit, UnitCoder, Voxel,
 };
 use image::{DynamicImage, ImageFormat};

@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU16;
 
-use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, SensorUnit, Unit};
+use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, SensorUnit, Unit};
 
 use crate::binding::coder_calls::{config_error, unit_channels};
 use crate::binding::encoding_scheme::EncodingScheme;

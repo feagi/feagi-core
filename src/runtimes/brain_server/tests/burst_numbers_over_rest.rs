@@ -2,12 +2,7 @@
 //! While the burst numbers are read in a row, a call to another request category must answer as fast as without them,
 //! as the REST server handles one connection at a time and a read that waited for a burst would hold up every call
 
-// As the library does: the types of a REST server nest once per category
-#![recursion_limit = "256"]
-#![cfg(feature = "runtime_feagi_design_server")]
-
-#[path = "common/ports.rs"]
-mod ports;
+use super::ports;
 
 use ports::free_address;
 use core::time::Duration;
@@ -23,7 +18,7 @@ use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuro
 use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
 use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
 use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-use feagi_core::runtimes::brain_server::request_system::{ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses};
+use crate::runtimes::brain_server::request_system::{ReadCorticalAreaVisualizationSkipRateFeagiRequestMessageResponse, SystemRequestCategory, SystemRequests, SystemResponses};
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};

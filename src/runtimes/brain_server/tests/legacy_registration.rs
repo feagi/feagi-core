@@ -1,9 +1,8 @@
 //! The `device_registrations` JSON of the old core against the requests for units it stands for
-#![cfg(feature = "std")]
 
+use crate::runtimes::brain_server::agent_unit::{AgentChannel, AgentRange, AgentUnit};
+use crate::runtimes::brain_server::old_formats::registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas};
 use core::num::NonZeroU16;
-use feagi_core::runtimes::brain_server::agent_unit::{AgentChannel, AgentRange, AgentUnit};
-use feagi_core::runtimes::brain_server::old_formats::registration::{LegacyImport, LegacyRefusal, LegacyRegistration, LegacyUnitAreas};
 use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 use feagi_io_units::{GivenName, NewArea};
 use serde_json::{json, Value};

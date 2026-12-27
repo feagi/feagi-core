@@ -6,7 +6,7 @@ mod cases;
 use cases::{
     motor_cases, sample_cases, spectral_cases, tick_cases, AreaValues, MotorCase, MotorDecoder, PredictionValues, RecordedValues, SampleEncoder,
 };
-use feagi_io_units::{MotorUnit, SensorUnit, Unit, Voxel};
+use feagi_core::io_units::{MotorUnit, SensorUnit, Unit, Voxel};
 use feagi_trainer::binding::{
     AreaPlace, ClassDecoder, ContinuousDecodeScheme, ContinuousMotorDecoder, DecoderPlugin, EncoderPlugin, ImageFrameEncoder, MiscClassDecoder,
     MiscStreamEncoder, PopulationEncoder, SegmentationMaskDecoder, SlotDecoder, TickEncoder, VoxelFrame,

@@ -155,29 +155,14 @@ required-features = ["runtime_feagi_design_server"]
 name = "sensor_to_motor_brain"
 required-features = ["runtime_feagi_design_server"]
 
-# A sensor value into a running brain, and a motor value back out
-[[test]]
-name = "live_data"
-required-features = ["runtime_feagi_design_server"]
-
 [[example]]
 name = "migrate_genome"
 required-features = ["legacy-genomes"]
 
-# Loading another genome into a running brain
+# Counts the heap of its whole process
 [[test]]
-name = "genome_load_over_rest"
+name = "genome_load_heap"
 required-features = ["legacy-genomes", "runtime_feagi_design_server"]
-
-# A genome loaded into a cleared engine fires as in one started with it
-[[test]]
-name = "genome_after_clear"
-required-features = ["legacy-genomes"]
-
-# The real REST server in front of a genome manager and a burst worker that is slow or hangs
-[[test]]
-name = "burst_numbers_over_rest"
-required-features = ["runtime_feagi_design_server"]
 
 [[test]]
 name = "stubs_over_rest"
@@ -198,10 +183,6 @@ required-features = ["runtime_feagi_design_server"]
 [[test]]
 name = "genome_files_over_rest"
 required-features = ["runtime_feagi_design_server", "legacy-genomes"]
-
-[[test]]
-name = "refusals_over_rest"
-required-features = ["runtime_feagi_design_server"]
 
 
 # ============================================================================
