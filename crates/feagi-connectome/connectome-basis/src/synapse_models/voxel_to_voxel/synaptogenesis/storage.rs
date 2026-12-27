@@ -183,14 +183,6 @@ pub struct VoxelToVoxelInternalData<SM: SynapseV2VModelDefinition> {
     pub axon_bundle: SM::AxonBundleDataInternal,
 }
 
-/// Part of the `VoxelToVoxelInternalData` of an axon bundle, for reading it out without a long hold up
-#[derive(Clone, Debug)]
-pub struct VoxelToVoxelInternalPage<SM: SynapseV2VModelDefinition> {
-    pub synapses: Vec<SM::SynapseDataInternal>,
-    /// Only the last page has it
-    pub axon_bundle: Option<SM::AxonBundleDataInternal>,
-}
-
 //region Tests
 
 #[cfg(test)]

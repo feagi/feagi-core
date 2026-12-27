@@ -2,23 +2,25 @@
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use std::collections::HashMap;
+use std::ops::Range;
 use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityStorageOrGenerator};
 use crate::data::genomes::storage::GenomeStorageFull;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeStepAxonBundleReadOut, ConnectomeReshapeStepCorticalAreaReadOut, ConnectomeReshapeStepResultantEnum,
+    AxonBundleSynapseRange, ConnectomeReshapeStepAxonBundleReadOut, ConnectomeReshapeStepCorticalAreaReadOut,
+    ConnectomeReshapeStepResultantEnum,
 };
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMV2VInternalDataTag, SMV2VInternalPageTag};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VInternalDataTag;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
-    VoxelToVoxelInternalData, VoxelToVoxelInternalPage, VoxelToVoxelSynapseInternalStorage,
+    VoxelToVoxelInternalData,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseV2VModelDefinition};
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseV2VModelDefinition};
 use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::data::containers::brain_region::BrainRegionContainer;
 use crate::data::containers::cortical_area::CorticalAreaContainer;
@@ -161,41 +163,114 @@ fn synapses_read(data: &SMV2VData<SMV2VInternalDataTag>) -> usize {
     }
 }
 
-/// Puts `next` after `pages`. False if they are of different models
-fn add_page(pages: &mut SMV2VData<SMV2VInternalPageTag>, next: SMV2VData<SMV2VInternalPageTag>) -> bool {
-    fn append<SM: SynapseV2VModelDefinition>(pages: &mut VoxelToVoxelInternalPage<SM>, mut next: VoxelToVoxelInternalPage<SM>) {
-        pages.synapses.append(&mut next.synapses);
-        pages.axon_bundle = next.axon_bundle;
+/// A bundle to read, with the rule of its entry
+type WantedBundle<'a, FIQ> = (
+    EngineAxonBundleIndex<<FIQ as FeagiIndexQuantization>::AxonBundleIndexCountQuant>,
+    &'a SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+);
+
+/// The bytes one synapse of the entry holds
+fn bytes_per_synapse<FIQ: FeagiIndexQuantization>(synapse: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>) -> usize {
+    match synapse {
+        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(_)) => size_of::<<SMV2VMultiplierFloat32Definition as SynapseV2VModelDefinition>::SynapseDataInternal>(),
+        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(_)) => size_of::<<SMV2VPlasticFloat32Definition as SynapseV2VModelDefinition>::SynapseDataInternal>(),
     }
-    match (pages, next) {
-        (SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(pages)), SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(next))) => append(pages, next),
-        (SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(pages)), SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(next))) => append(pages, next),
-        (SMV2VData::Multiplier(_), SMV2VData::Plastic(_)) | (SMV2VData::Plastic(_), SMV2VData::Multiplier(_)) => return false,
+}
+
+/// Puts the data of the next range of a bundle after the data so far. False if it is not of the model of the rule, or has not
+/// `count` synapses
+fn add_range<FIQ: FeagiIndexQuantization>(
+    rule: &SMV2VData<SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
+    so_far: &mut Option<SMV2VData<SMV2VInternalDataTag>>,
+    next: SMV2VData<SMV2VInternalDataTag>,
+    count: usize,
+) -> bool {
+    fn append<SM: SynapseV2VModelDefinition>(so_far: &mut VoxelToVoxelInternalData<SM>, mut next: VoxelToVoxelInternalData<SM>) {
+        so_far.synapses.0.append(&mut next.synapses.0);
+        so_far.axon_bundle = next.axon_bundle;
+    }
+    let is_of_rule = matches!(
+        (rule, &next),
+        (SMV2VData::Multiplier(_), SMV2VData::Multiplier(_)) | (SMV2VData::Plastic(_), SMV2VData::Plastic(_))
+    );
+    if !is_of_rule || synapses_read(&next) != count {
+        return false;
+    }
+    match (so_far, next) {
+        (so_far @ None, next) => *so_far = Some(next),
+        (Some(SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(so_far))), SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(next))) => append(so_far, next),
+        (Some(SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(so_far))), SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(next))) => append(so_far, next),
+        (Some(SMV2VData::Multiplier(_)), SMV2VData::Plastic(_)) | (Some(SMV2VData::Plastic(_)), SMV2VData::Multiplier(_)) => return false,
     }
     true
 }
 
-/// If the last page is among the pages
-fn is_complete(pages: &SMV2VData<SMV2VInternalPageTag>) -> bool {
-    match pages {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(page)) => page.axon_bundle.is_some(),
-        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(page)) => page.axon_bundle.is_some(),
+//region Planning the steps of a read out
+
+/// The most bytes one step reads out, as the next burst waits for the copy
+pub(super) const MOST_BYTES_PER_STEP: usize = 2 * 1024 * 1024;
+/// What each area or range of a step counts besides its data, so that many tiny ones are bounded too
+pub(super) const BYTES_PER_ITEM: usize = 64;
+
+/// The areas of each step, from the bytes of each area: as many whole ones as fit, and at least one
+pub(super) fn plan_areas(bytes: &[usize]) -> Vec<Range<usize>> {
+    let mut steps = Vec::new();
+    let (mut start, mut used) = (0, 0_usize);
+    for (area, bytes) in bytes.iter().enumerate() {
+        let cost = bytes.saturating_add(BYTES_PER_ITEM);
+        if area > start && used.saturating_add(cost) > MOST_BYTES_PER_STEP {
+            steps.push(start..area);
+            (start, used) = (area, 0);
+        }
+        used = used.saturating_add(cost);
     }
+    if start < bytes.len() {
+        steps.push(start..bytes.len());
+    }
+    steps
 }
 
-/// The pages of a whole bundle as its internal data. None if the last page is missing
-fn joined(pages: SMV2VData<SMV2VInternalPageTag>) -> Option<SMV2VData<SMV2VInternalDataTag>> {
-    fn whole<SM: SynapseV2VModelDefinition>(page: VoxelToVoxelInternalPage<SM>) -> Option<VoxelToVoxelInternalData<SM>> {
-        Some(VoxelToVoxelInternalData {
-            synapses: VoxelToVoxelSynapseInternalStorage(page.synapses),
-            axon_bundle: page.axon_bundle?,
-        })
-    }
-    Some(match pages {
-        SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(page)) => SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(whole(page)?)),
-        SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(page)) => SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(whole(page)?)),
-    })
+/// Synapses of the bundle at this place in the list
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PlannedRange {
+    pub(super) bundle: usize,
+    pub(super) first: usize,
+    pub(super) count: usize,
 }
+
+/// The ranges of each step, from the synapses of each bundle and the bytes of one. A bundle that doesn't fit is split, and each
+/// bundle has at least one range, also without synapses
+pub(super) fn plan_ranges(bundles: &[(usize, usize)]) -> Vec<Vec<PlannedRange>> {
+    let mut steps = Vec::new();
+    let mut step = Vec::new();
+    let mut room = MOST_BYTES_PER_STEP;
+    for (bundle, &(synapses, each)) in bundles.iter().enumerate() {
+        let mut first = 0;
+        loop {
+            // Synapses without data all fit
+            let fit = room.saturating_sub(BYTES_PER_ITEM).checked_div(each).unwrap_or(usize::MAX);
+            if !step.is_empty() && (room < BYTES_PER_ITEM || (fit == 0 && first < synapses)) {
+                steps.push(std::mem::take(&mut step));
+                room = MOST_BYTES_PER_STEP;
+                continue;
+            }
+            // At least one, so that it always gets further
+            let count = (synapses - first).min(fit.max(1));
+            step.push(PlannedRange { bundle, first, count });
+            room = room.saturating_sub(count.saturating_mul(each).saturating_add(BYTES_PER_ITEM));
+            first += count;
+            if first == synapses {
+                break;
+            }
+        }
+    }
+    if !step.is_empty() {
+        steps.push(step);
+    }
+    steps
+}
+
+//endregion
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// The genome with what the engine holds: what was learned for a Genome+, and for a `connectome` every area and connection.
@@ -213,7 +288,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (id, area) in &areas {
             if connectome || area.neurogenesis.is_trainable() {
                 let (_, context) = self.cortical_areas.get(id).ok_or(ReadOutError::Mismatch)?;
-                wanted.push(context.cortical_area_index);
+                wanted.push((context.cortical_area_index, area.neurogenesis.internal_data_bytes()));
             }
         }
         let mut areas_read = self.read_areas(wanted).await?.into_iter();
@@ -223,7 +298,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let CorticalAreaContainer { metadata, positioning, parent_region, neurogenesis, unit_area, modulators, visible, sub_group, _p } = area;
             let neurogenesis = if connectome || neurogenesis.is_trainable() {
                 let data = areas_read.next().ok_or(ReadOutError::OtherAnswer)?;
-                neurogenesis.with_internal_data(data).ok_or(ReadOutError::Mismatch)?
+                neurogenesis.with_internal_data(data).ok_or(ReadOutError::OtherAnswer)?
             } else {
                 neurogenesis.into_storage_or_generator::<FIQ>()
             };
@@ -240,7 +315,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             for (entry_id, entry) in mapping.get_mappings() {
                 if connectome || learns(entry.synapse_model_parameters()) {
                     let bundle = self.mappings_voxel_to_voxel.get(id).and_then(|(_, context)| context.axon_bundle_indexes.get(entry_id));
-                    wanted.push(*bundle.ok_or(ReadOutError::Mismatch)?);
+                    wanted.push((*bundle.ok_or(ReadOutError::Mismatch)?, entry.synapse_model_parameters()));
                 }
             }
         }
@@ -253,9 +328,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let generator = copy_of(entry.synapse_model_parameters());
                 let synapse = if connectome || learns(&generator) {
                     let data = bundles_read.next().ok_or(ReadOutError::OtherAnswer)?;
-                    if synapses_read(&data) != synapses_of_rule(&generator) {
-                        return Err(ReadOutError::Mismatch);
-                    }
                     GenesisDensityStorageOrGenerator::load_synaptogenesis(generator, Some(data)).map_err(|_| ReadOutError::Mismatch)?
                 } else {
                     generator.into()
@@ -279,67 +351,58 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         })
     }
 
-    /// What each of these areas holds, in their order. Several areas per step, as many as the engine copies between two bursts
+    /// What each of these areas, given with the bytes it holds, holds, in their order
     async fn read_areas(
         &mut self,
-        mut areas: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
+        areas: Vec<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, usize)>,
     ) -> Result<Vec<NMEnum<NMInternalDataTag>>, ReadOutError<FIQ>> {
+        let (areas, bytes): (Vec<_>, Vec<_>) = areas.into_iter().unzip();
         let mut read = Vec::with_capacity(areas.len());
-        while !areas.is_empty() {
-            let step = ConnectomeReshapeStepCorticalAreaReadOut { areas: areas.clone() };
+        for planned in plan_areas(&bytes) {
+            let asked = planned.len();
+            let step = ConnectomeReshapeStepCorticalAreaReadOut { areas: areas[planned].to_vec() };
             let answer = self.request_edit(step.into()).await.map_err(ReadOutError::Connectome)?;
             let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CorticalAreaReadOut(answer)) = answer else {
                 return Err(ReadOutError::OtherAnswer);
             };
-            if answer.areas.is_empty() || answer.areas.len() > areas.len() {
+            if answer.areas.len() != asked {
                 return Err(ReadOutError::OtherAnswer);
             }
-            areas.drain(..answer.areas.len());
             read.extend(answer.areas);
         }
         Ok(read)
     }
 
-    /// What each of these bundles holds, in their order. Page by page, so that no burst waits for more than one full page
+    /// What each of these bundles, given with the rule of its entry, holds, in their order
     async fn read_bundles(
         &mut self,
-        mut bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
+        bundles: Vec<WantedBundle<'_, FIQ>>,
     ) -> Result<Vec<SMV2VData<SMV2VInternalDataTag>>, ReadOutError<FIQ>> {
-        let mut read = Vec::with_capacity(bundles.len());
-        // The pages so far of the first bundle of the list
-        let mut pages: Option<SMV2VData<SMV2VInternalPageTag>> = None;
-        let mut first = AxonBundleLocalSynapseIndex::quant_from_usize_unchecked(0);
-        while !bundles.is_empty() {
-            let step = ConnectomeReshapeStepAxonBundleReadOut { bundles: bundles.clone(), first };
+        let sizes: Vec<_> = bundles.iter().map(|(_, rule)| (synapses_of_rule(rule), bytes_per_synapse(rule))).collect();
+        let mut read: Vec<Option<SMV2VData<SMV2VInternalDataTag>>> = bundles.iter().map(|_| None).collect();
+        for planned in plan_ranges(&sizes) {
+            let ranges = planned
+                .iter()
+                .map(|range| AxonBundleSynapseRange {
+                    bundle: bundles[range.bundle].0,
+                    first: AxonBundleLocalSynapseIndex::quant_from_usize_unchecked(range.first),
+                    count: AxonBundleLocalSynapseCount::quant_from_usize_unchecked(range.count),
+                })
+                .collect();
+            let step = ConnectomeReshapeStepAxonBundleReadOut { ranges };
             let answer = self.request_edit(step.into()).await.map_err(ReadOutError::Connectome)?;
             let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::AxonBundleReadOut(answer)) = answer else {
                 return Err(ReadOutError::OtherAnswer);
             };
-            let done_before = read.len();
-            for copied in answer.bundles {
-                let so_far = match pages.take() {
-                    None => copied.page,
-                    Some(mut so_far) => {
-                        if !add_page(&mut so_far, copied.page) {
-                            return Err(ReadOutError::OtherAnswer);
-                        }
-                        so_far
-                    }
-                };
-                if is_complete(&so_far) {
-                    read.push(joined(so_far).ok_or(ReadOutError::OtherAnswer)?);
-                } else {
-                    pages = Some(so_far);
-                }
-            }
-            let done = read.len() - done_before;
-            // Without progress this would ask forever
-            if done == 0 && answer.next.quant_to_usize() <= first.quant_to_usize() {
+            if answer.ranges.len() != planned.len() {
                 return Err(ReadOutError::OtherAnswer);
             }
-            bundles.drain(..done.min(bundles.len()));
-            first = answer.next;
+            for (range, data) in planned.into_iter().zip(answer.ranges) {
+                if !add_range(bundles[range.bundle].1, &mut read[range.bundle], data, range.count) {
+                    return Err(ReadOutError::OtherAnswer);
+                }
+            }
         }
-        Ok(read)
+        read.into_iter().map(|data| data.ok_or(ReadOutError::OtherAnswer)).collect()
     }
 }

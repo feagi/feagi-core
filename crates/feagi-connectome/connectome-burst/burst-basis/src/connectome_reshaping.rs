@@ -17,7 +17,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_pla
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMV2VInternalPageTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
+use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMV2VInternalDataTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use connectome_basis::visualization::{NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
@@ -133,7 +133,7 @@ create_step_and_result_enums! {
     LearnedMappingSettingsReplace: ConnectomeReshapeStepLearnedMappingSettingsReplace<FIQ> => ConnectomeReshapeResultantLearnedMappingSettingsReplace,
     MemoriesForget: ConnectomeReshapeStepMemoriesForget<FIQ> => ConnectomeReshapeResultantMemoriesForget,
     CorticalAreaReadOut: ConnectomeReshapeStepCorticalAreaReadOut<FIQ> => ConnectomeReshapeResultantCorticalAreaReadOut,
-    AxonBundleReadOut: ConnectomeReshapeStepAxonBundleReadOut<FIQ> => ConnectomeReshapeResultantAxonBundleReadOut<FIQ>,
+    AxonBundleReadOut: ConnectomeReshapeStepAxonBundleReadOut<FIQ> => ConnectomeReshapeResultantAxonBundleReadOut,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepEnum<FIQ> {
@@ -251,45 +251,36 @@ pub struct ConnectomeReshapeResultantAxonBundlePlasticityReplace;
 
 //region Read Out
 
-/// The most bytes one read out copies, so that a burst is never held up for long. 262,144 synapses that learn
-pub const MOST_BYTES_PER_READ_OUT: u32 = 2_097_152;
-
-/// Copies what areas and their neurons hold, between two bursts: from the first on, as many as the engine copies before the next
-/// burst, and at least one. Changes nothing
+/// Copies what areas and their neurons hold, between two bursts. The asker chooses how many, as the next burst waits for the copy.
+/// Changes nothing
 pub struct ConnectomeReshapeStepCorticalAreaReadOut<FIQ: FeagiIndexQuantization> {
-    /// The areas still to read
     pub areas: Vec<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
 }
 
 #[derive(Debug)]
 pub struct ConnectomeReshapeResultantCorticalAreaReadOut {
-    /// One per area copied, in the order of the step
+    /// One per area of the step, in its order
     pub areas: Vec<NMEnum<NMInternalDataTag>>,
 }
 
-/// Copies what axon bundles and their synapses hold, between two bursts, up to [`MOST_BYTES_PER_READ_OUT`]. Each bundle also counts
-/// a little, so that many tiny ones are bounded too. Changes nothing
+/// Copies what ranges of synapses and their axon bundles hold, between two bursts. The asker chooses the ranges, as the next burst
+/// waits for the copy. Changes nothing
 pub struct ConnectomeReshapeStepAxonBundleReadOut<FIQ: FeagiIndexQuantization> {
-    /// The bundles still to read
-    pub bundles: Vec<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>>,
-    /// Where the page of the first bundle starts
+    pub ranges: Vec<AxonBundleSynapseRange<FIQ>>,
+}
+
+/// Synapses of one axon bundle, in the order of their synapse index
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AxonBundleSynapseRange<FIQ: FeagiIndexQuantization> {
+    pub bundle: EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>,
     pub first: AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant>,
+    pub count: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
 }
 
 #[derive(Debug)]
-pub struct ConnectomeReshapeResultantAxonBundleReadOut<FIQ: FeagiIndexQuantization> {
-    /// One per bundle copied from, in the order of the step. Only the last may be unfinished
-    pub bundles: Vec<ReadOutPage<FIQ>>,
-    /// Where the page of the first unfinished bundle starts in the next step
-    pub next: AxonBundleLocalSynapseIndex<FIQ::SynapseIndexCountQuant>,
-}
-
-/// One page of an axon bundle
-#[derive(Debug)]
-pub struct ReadOutPage<FIQ: FeagiIndexQuantization> {
-    /// Synapses of the whole bundle
-    pub total: AxonBundleLocalSynapseCount<FIQ::SynapseIndexCountQuant>,
-    pub page: SMV2VData<SMV2VInternalPageTag>,
+pub struct ConnectomeReshapeResultantAxonBundleReadOut {
+    /// One per range of the step, in its order: exactly its synapses, and what their bundle holds
+    pub ranges: Vec<SMV2VData<SMV2VInternalDataTag>>,
 }
 
 //endregion

@@ -3238,7 +3238,7 @@ use feagi_basis::prelude::QuantizedDecimalTrait;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMInternalDataTag, NeuronModelInternalData};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::MOST_BYTES_PER_READ_OUT;
+use super::export::{plan_areas, plan_ranges, PlannedRange, BYTES_PER_ITEM, MOST_BYTES_PER_STEP};
 
 impl TestBrain {
     fn run(&mut self, bursts: u64) {
@@ -3429,15 +3429,15 @@ fn keeps_learned_forms_synapses_of_a_rule_from_one_voxel_keep_their_order() {
 
 #[test]
 fn keeps_learned_forms_a_connection_of_one_synapse_more_than_an_answer_comes_back_whole() {
-    let most = MOST_BYTES_PER_READ_OUT / u32::try_from(size_of::<SynapseLearning<f32>>()).unwrap();
-    assert_eq!(5 * 52_429, most + 1);
+    // More than the one step it starts in holds
+    assert!(5 * 52_429 > (MOST_BYTES_PER_STEP - BYTES_PER_ITEM) / size_of::<SynapseLearning<f32>>());
     keeps_learned_forms_numbered_synapses(5, 52_429, false);
 }
 
 #[test]
 fn keeps_learned_forms_read_outs_lose_no_burst() {
     const WINDOW: Duration = Duration::from_secs(3);
-    // Two connections that learn, of more than one page each
+    // Two connections that learn, of more than one step each
     let (mut builder, ids) = keeps_learned_forms_builder();
     let mut add = |number: u8| {
         let metadata = GenomeObjectMetadata::new(format!("Area {number}"), String::new());
@@ -3478,6 +3478,53 @@ fn keeps_learned_forms_read_outs_lose_no_burst() {
     // Half, so that other work on the computer does not fail it
     assert!(busy >= quiet / 2.0, "{busy:.1} bursts per second during read outs, {quiet:.1} without");
     brain.stop();
+}
+
+/// Each step is within the limit, and the ranges are every synapse of every bundle once, in order
+fn keeps_learned_forms_planned(bundles: &[(usize, usize)]) -> Vec<Vec<PlannedRange>> {
+    let steps = plan_ranges(bundles);
+    let mut next = vec![None; bundles.len()];
+    let mut order = Vec::new();
+    for step in &steps {
+        assert!(!step.is_empty());
+        assert!(step.iter().map(|range| BYTES_PER_ITEM + range.count * bundles[range.bundle].1).sum::<usize>() <= MOST_BYTES_PER_STEP);
+        for range in step {
+            assert_eq!(range.first, next[range.bundle].unwrap_or(0));
+            next[range.bundle] = Some(range.first + range.count);
+            order.push(range.bundle);
+        }
+    }
+    assert!(order.is_sorted());
+    assert!(next.iter().zip(bundles).all(|(read, (synapses, _))| *read == Some(*synapses)), "{next:?}");
+    steps
+}
+
+#[test]
+fn keeps_learned_forms_the_planned_ranges_lose_and_repeat_nothing() {
+    let fit = (MOST_BYTES_PER_STEP - BYTES_PER_ITEM) / 8;
+    let lengths = |steps: Vec<Vec<PlannedRange>>| steps.iter().map(Vec::len).collect::<Vec<_>>();
+    assert!(plan_ranges(&[]).is_empty());
+    assert_eq!(lengths(keeps_learned_forms_planned(&[(0, 8), (0, 0)])), vec![2]);
+    assert_eq!(lengths(keeps_learned_forms_planned(&[(fit, 8)])), vec![1]);
+    assert_eq!(lengths(keeps_learned_forms_planned(&[(fit + 1, 8)])), vec![1, 1]);
+    // Small ones share a step, also with the rest of a split one
+    assert_eq!(lengths(keeps_learned_forms_planned(&[(3, 8), (2 * fit, 8), (5, 8)])), vec![2, 1, 2]);
+    // Synapses without data count only as their range
+    assert_eq!(lengths(keeps_learned_forms_planned(&[(100_000_000, 0), (100_000_000, 0)])), vec![2]);
+    let most = MOST_BYTES_PER_STEP / BYTES_PER_ITEM;
+    assert_eq!(lengths(keeps_learned_forms_planned(&vec![(1, 0); most + 1])), vec![most, 1]);
+}
+
+#[test]
+fn keeps_learned_forms_the_planned_areas_are_whole_and_in_order() {
+    let fit = MOST_BYTES_PER_STEP - BYTES_PER_ITEM;
+    assert!(plan_areas(&[]).is_empty());
+    assert_eq!(plan_areas(&[fit]), vec![0..1]);
+    assert_eq!(plan_areas(&[fit - BYTES_PER_ITEM, 0, 0]), vec![0..2, 2..3]);
+    // One larger than a step goes alone
+    assert_eq!(plan_areas(&[1, 3 * MOST_BYTES_PER_STEP, 1, 1]), vec![0..1, 1..2, 2..4]);
+    let most = MOST_BYTES_PER_STEP / BYTES_PER_ITEM;
+    assert_eq!(plan_areas(&vec![0; most + 1]), vec![0..most, most..most + 1]);
 }
 
 #[test]
