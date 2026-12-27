@@ -7,3 +7,6 @@ pub mod esp_32;
 
 /// The ESP32-S3
 pub mod esp_32_s3;
+
+#[cfg(test)]
+mod tests;

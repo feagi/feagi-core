@@ -1,7 +1,7 @@
 #![cfg(feature = "std")]
 //! Rules that learn, through the genome manager with a real engine: BV's requests, kept weights, kept numbers and refusals.
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, RealBrain, WeightsOfBurst};
 use serde_json::{json, Value};
@@ -460,11 +460,11 @@ fn every_refused_field_has_its_own_error_and_changes_nothing() {
 /// genome with a plastic mapping, saved, loaded and started again, and read back as the brain that took the request reads them
 #[test]
 fn the_rule_read_back_is_the_same_after_a_genome_with_those_properties_is_saved_and_loaded() {
-    use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+    use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
         PlasticityMode, SMV2VPlasticDataAxonBundleProperties,
     };
-    use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+    use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 
     let (mut brain, ids) = brain();
     let (from, to) = unmapped_pair(&mut brain, &ids);

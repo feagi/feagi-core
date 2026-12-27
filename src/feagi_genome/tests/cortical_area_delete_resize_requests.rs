@@ -1,7 +1,7 @@
 #![cfg(feature = "std")]
 //! Area create, move, resize and delete through the genome manager with a real engine; refused calls change nothing.
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, Layout, RealBrain};
 use serde_json::json;
@@ -22,7 +22,7 @@ fn brain() -> (RealBrain, Layout) {
     (RealBrain::start(genome), layout)
 }
 
-fn text(id: &feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier) -> String {
+fn text(id: &crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier) -> String {
     base_64(id).as_str().to_string()
 }
 
@@ -102,7 +102,7 @@ fn every_call_works_and_answers_with_the_fields_of_the_old_interface() {
 fn every_refused_call_changes_nothing_and_leaves_the_engine_bursting() {
     let (mut brain, layout) = brain();
     let ids: Vec<String> = layout.areas.iter().map(|(id, _)| text(id)).collect();
-    let unknown = text(&common::real_brain::id::<feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect>(200, 0));
+    let unknown = text(&common::real_brain::id::<crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect>(200, 0));
     brain.check_counts();
     let before = brain.dump(&[layout.region, layout.root]);
     let bursting = |brain: &mut RealBrain| assert!(brain.is_bursting() && !brain.is_paused(), "the engine does not burst");

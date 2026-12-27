@@ -556,7 +556,7 @@ fn is_last_fire_of_a_memory_that_goes(difference: &Difference, all: &[Difference
 //endregion
 
 fn recordings() -> Recordings {
-    serde_json::from_str(include_str!("../../../../crates/feagi-connectome/connectome-basis/tests/memory_traces/memory_links.json")).unwrap()
+    serde_json::from_str(include_str!("../../../connectome_basis/tests/memory_traces/memory_links.json")).unwrap()
 }
 
 /// For each rig: how many differences there are. All are of the known kind above, and the other rigs have none

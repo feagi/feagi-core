@@ -3,12 +3,12 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_genome::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_io_units::Frames;
-use migrator_legacy_v7::chain::upgrade_to_v7;
-use migrator_legacy_v7::constants::*;
-use migrator_legacy_v7::{MigrateError, Migrated, migrate_to_feagi_v8_lite_or_full};
+use crate::feagi_genome::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_io_units::Frames;
+use crate::migrator_legacy_v7::chain::upgrade_to_v7;
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::{MigrateError, Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
 //region Helpers
@@ -66,7 +66,7 @@ fn ports_of<'a>(migrated: &'a Migrated, old_region: &str) -> &'a RegionPorts {
     region.get_ports()
 }
 
-fn names(migrated: &Migrated, areas: &[feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier]) -> Vec<String> {
+fn names(migrated: &Migrated, areas: &[crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier]) -> Vec<String> {
     areas
         .iter()
         .map(|area| {

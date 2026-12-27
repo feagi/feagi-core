@@ -36,3 +36,6 @@ pub use motors::MotorUnit;
 pub use request::{AreaName, CheckedUnit, CorticalUnitSpawnRequest, CreationFailure, NewArea, RequestError, MAX_AREAS};
 pub use sensors::SensorUnit;
 pub use unit_area::{Unit, UnitArea, UnitAreaError, UnitAreaRole};
+
+#[cfg(test)]
+mod tests;

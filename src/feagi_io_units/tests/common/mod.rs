@@ -1,7 +1,7 @@
 //! The values of the old core, read from the fixture, and helpers to find a unit by its old code.
 #![allow(dead_code)]
 
-use feagi_io_units::{MotorUnit, SensorUnit, Unit, Voxel};
+use crate::feagi_io_units::{MotorUnit, SensorUnit, Unit, Voxel};
 use serde::Deserialize;
 use serde_json::Value;
 

@@ -1,18 +1,18 @@
 #![cfg(feature = "std")]
 
-mod common;
+use super::common;
 
 use common::{stand_in_connectome, ConnectomeAsked, FIQ, VISUALIZATION_BYTES_PER_AREA};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
-use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
+use crate::feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 use std::collections::HashMap;
 
 type Requesters = GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>;
@@ -125,7 +125,7 @@ fn invalid_custom_areas_change_nothing() {
         }
         assert!(matches!(create(requesters, root, [1, 1, 1]), Err(Error::RegionNotAllowed)));
         assert!(matches!(create(requesters, "not a region".to_string(), [1, 1, 1]), Err(Error::RegionNotFound)));
-        let absent = feagi_genome::basis::brain_region::BrainRegionID::new_now().to_uuid_string();
+        let absent = crate::feagi_genome::basis::brain_region::BrainRegionID::new_now().to_uuid_string();
         assert!(matches!(create(requesters, absent, [1, 1, 1]), Err(Error::RegionNotFound)));
 
         let request = CorticalAreaRequests::ReadCorticalAreaNameList(ReadCorticalAreaNameListFeagiRequestMessage {});

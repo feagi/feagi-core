@@ -1,0 +1,25 @@
+#[allow(dead_code)]
+mod common;
+pub(super) mod analog_pins;
+pub(super) mod coders_against_old;
+pub(super) mod coders_inspect;
+pub(super) mod coders_others;
+pub(super) mod coders_percentage;
+pub(super) mod definitions;
+pub(super) mod file_format;
+pub(super) mod gpio_outputs;
+pub(super) mod grids;
+pub(super) mod grids_against_old;
+pub(super) mod memory_and_buffers;
+pub(super) mod no_panic;
+pub(super) mod picture_changes;
+pub(super) mod picture_changes_against_old;
+pub(super) mod pictures;
+pub(super) mod pictures_against_old;
+pub(super) mod placements;
+pub(super) mod poses;
+pub(super) mod requests;
+pub(super) mod segmentation;
+pub(super) mod sounds;
+pub(super) mod sounds_against_old;
+pub(super) mod unit_coders;

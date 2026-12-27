@@ -4,25 +4,25 @@
 //! running, while paused, when the connectome is gone, and before the first full second
 
 #[allow(dead_code)] // Only a part of it is used here
-mod common;
+use super::common;
 
 use common::{stand_in_connectome_with, StandInControls, FIQ};
 use core::time::Duration;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_burst::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_burst::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
     ReadBurstCounterFeagiRequestMessage, ReadFrequencyStatusFeagiRequestMessage, ReadFrequencyStatusFeagiRequestMessageResponse, ReadStatsFeagiRequestMessage, ReadStatsFeagiRequestMessageResponse,
     ReadStatusFeagiRequestMessage, ReadStatusFeagiRequestMessageResponse,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 use std::sync::atomic::Ordering;
 
 /// How long a test waits for a condition before it gives up. Only reached if something is broken
@@ -91,7 +91,7 @@ fn with_worker(genome: GenomeStorageLiteOrFull<FIQ>, controls: StandInControls, 
     connectome.join().unwrap();
 }
 
-type GenomeManagerRequesters = feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>;
+type GenomeManagerRequesters = crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>;
 
 /// 10 bursts in all, 30 in the last second that took 60 ms. 2 were late, by 3 ms in all
 fn running_metrics() -> BurstEngineMetrics {

@@ -60,7 +60,7 @@ fn main() -> Result<(), ExampleError> {
     };
     // Kept so that the brain server keeps running
     let (_brain_server, ()) = builder.build_worker(&FeagiStdThreadSpawner, ())?;
-    println!("Running. Start the agent with: cargo run -p feagi-agent-loop --features std --example simple_agent");
+    println!("Running. Start the agent with: cargo run --example simple_agent");
     loop {
         std::thread::park();
     }

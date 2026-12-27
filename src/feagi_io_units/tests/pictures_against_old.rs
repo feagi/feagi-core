@@ -4,12 +4,12 @@
 use core::num::NonZeroU16;
 
 use common::{same_voxels, strength, voxels};
-use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::{ColourSpace, CorticalUnitSpawnRequest, GazeState, Segmentation, SensorUnit, Unit, UnitCoder};
+use crate::feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
+use crate::feagi_io_units::{ColourSpace, CorticalUnitSpawnRequest, GazeState, Segmentation, SensorUnit, Unit, UnitCoder};
 use serde::Deserialize;
 use serde_json::Value;
 
-mod common;
+use super::common;
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -46,7 +46,7 @@ fn layout(width: u32, height: u32, colours: u32, channels: u32) -> PictureLayout
     PictureLayout::new(NonZeroU16::new(channels as u16).expect("channels"), shape).expect("layout")
 }
 
-fn segmentation(s: &Segment) -> Result<Segmentation, feagi_io_units::CoderError> {
+fn segmentation(s: &Segment) -> Result<Segmentation, crate::feagi_io_units::CoderError> {
     let mut request = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SegmentedVision));
     for (part, [w, h]) in s.parts.iter().enumerate() {
         let colours = if part == 4 { s.colours[0] } else { s.colours[1] };

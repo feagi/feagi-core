@@ -2,7 +2,7 @@
 //! What the Studio Trainer reads to change a setting of a mapping, through the genome manager with a real burst engine behind it: the rules
 //! in the area properties are those of the mapping calls, and the rule schema names exactly the values an edit accepts
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, RealBrain};
 use serde_json::{json, Value};

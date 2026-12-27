@@ -1,10 +1,9 @@
 //! The pattern index and the replay pool, one rule at a time
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use support::{pattern_of, Fiq, TestRng};
 
 #[test]

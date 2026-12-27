@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::{AreaCoder, CorticalUnitSpawnRequest, RequestError, SensorUnit, Unit, UnitCoder, Voxel};
+use crate::feagi_io_units::{AreaCoder, CorticalUnitSpawnRequest, RequestError, SensorUnit, Unit, UnitCoder, Voxel};
 
 const ANALOG: Unit = Unit::Sensor(SensorUnit::AnalogGpio);
 

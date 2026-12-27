@@ -461,7 +461,7 @@ fn kind_of(name: &str) -> ModulatorKind {
 /// The golden traces bit for bit through real bursts; recorded burst `b` is burst `b + FIRST_DRIVER_BURST` here.
 #[test]
 fn the_golden_traces_come_out_bit_for_bit_through_real_bursts() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/modulators-golden-traces.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/feagi_connectome/tests/data/modulators-golden-traces.json");
     let golden: Golden = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(golden.traces.len(), 4);
     let mut compared = 0;

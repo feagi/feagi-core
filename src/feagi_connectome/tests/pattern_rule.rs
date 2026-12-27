@@ -1,26 +1,26 @@
 //! The pattern connectivity rule, against what each of its elements is documented to mean and
 //! against what the old core connected
 
-use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::PatternElementValue::{self, *};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::PatternElementValue::{self, *};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
     ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperInitError};
-use feagi_basis::collections::spatial::writer::{SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperInitError};
+use crate::basis::collections::spatial::writer::{SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -60,12 +60,12 @@ fn pairs_of<F: FeagiIndexQuantization>(mapper: &impl ConnectivityRuleMapper<F>) 
 /// position, unlike the rule, which works with ranges
 fn connects(source_pattern: PatternElementValue, destination_pattern: PatternElementValue, source: i64, destination: i64) -> bool {
     let takes_part = match source_pattern {
-        Number(number) => source == number.into(),
+        Number(number) => source == i64::from(number),
         NumberRange(first, last) => (first.into()..=last.into()).contains(&source),
         _ => true,
     };
     takes_part && match destination_pattern {
-        Number(number) => destination == number.into(),
+        Number(number) => destination == i64::from(number),
         Wildcard => true,
         SameAsSource => destination == source,
         NumberRange(first, last) => (first.into()..=last.into()).contains(&destination),

@@ -1,7 +1,7 @@
 #![cfg(feature = "std")]
 //! The keys of `PUT cortical_area` for the constant leak, the leak that adjusts itself, and the hold of a sensor's last frame
 
-mod common;
+use super::common;
 
 use common::real_brain::{RealBrain, base_64, genome, unit_message};
 use serde_json::{Value, json};

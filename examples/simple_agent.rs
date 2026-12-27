@@ -1,14 +1,14 @@
 //! A minimal agent with a proximity sensor and a servo; needs a brain with both, such as `cargo run --example sensor_to_motor_brain`.
-//! `cargo run -p feagi-agent-loop --features std --example simple_agent -- [brain address] [agent name]`
+//! `cargo run --example simple_agent -- [brain address] [agent name]`
 
 use core::net::AddrParseError;
 use core::time::Duration;
-use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
-use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
-use feagi_agent_loop::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
-use feagi_agent_loop::motor_gate::SpeedLimit;
-use feagi_agent_loop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
-use feagi_agent_loop::safe_stop::SafeStop;
+use feagi_core::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
+use feagi_core::io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
+use feagi_core::pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
+use feagi_core::pns::motor_gate::SpeedLimit;
+use feagi_core::pns::registration::FeagiAgentIdentifier;
+use feagi_core::pns::safe_stop::SafeStop;
 
 const DEFAULT_BRAIN_ADDRESS: &str = "127.0.0.1:7446";
 const DEFAULT_AGENT_NAME: &str = "simple_agent";
@@ -22,8 +22,8 @@ const SERVO: usize = 1;
 enum ExampleError {
     #[error("The brain address can't be read: {0}. Write it like 127.0.0.1:7446")]
     Address(#[from] AddrParseError),
-    #[error(transparent)]
-    Name(#[from] FeagiAgentIdentifierError),
+    #[error("{0}")]
+    Name(String),
     #[error(transparent)]
     Network(#[from] ZenohConfigurationError),
     #[error(transparent)]
@@ -45,7 +45,7 @@ fn main() -> Result<(), ExampleError> {
     ];
     let mut agent = FeagiAgent::new(
         zenoh_config.build()?,
-        FeagiAgentIdentifier::try_new(&agent_name)?,
+        FeagiAgentIdentifier::try_new(&agent_name).map_err(|error| ExampleError::Name(error.to_string()))?,
         &units,
         SafeStop::LeftToController,
     )?;

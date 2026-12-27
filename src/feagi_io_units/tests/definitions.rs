@@ -1,7 +1,7 @@
-mod common;
+use super::common;
 
 use common::fixture;
-use feagi_io_units::{AllowedFrames, MotorUnit, Unit};
+use crate::feagi_io_units::{AllowedFrames, MotorUnit, Unit};
 
 /// The only allowed differences (U3): the analog pin sensor's 10 levels and depth up to 1024. To undo, remove this and lines marked `U3`.
 const ANALOG_PINS_DECIDED: [(&str, &str, &str); 2] = [
@@ -45,7 +45,7 @@ fn every_old_unit_is_in_the_table() {
     for old in &fixture.units {
         assert!(old.ported().is_some(), "{} {} is not in the table", old.direction, old.code);
     }
-    let table = feagi_io_units::SensorUnit::ALL.iter().map(|unit| Unit::Sensor(*unit));
+    let table = crate::feagi_io_units::SensorUnit::ALL.iter().map(|unit| Unit::Sensor(*unit));
     let table = table.chain(MotorUnit::ALL.iter().map(|unit| Unit::Motor(*unit)));
     let from_old: Vec<Unit> = fixture.units.iter().filter_map(|old| old.ported()).collect();
     for unit in table {

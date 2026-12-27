@@ -2,11 +2,11 @@
 //! Changing, renaming and deleting morphologies with a real burst engine behind the genome. The mappings that use one are connected anew, and
 //! the engine holds the synapses the genome says
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, Layout, RealBrain};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::parallelism::block_on_thread;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use serde_json::{json, Value};
 
 fn brain() -> (RealBrain, Layout) {

@@ -1,4 +1,4 @@
-use feagi_basis::quantization::quantizable::{
+use crate::basis::quantization::quantizable::{
     DataValueQuantizationError, PercentageSigned, PercentageUnsigned, QuantizedSignedPercentageTrait, QuantizedUnsignedPercentageTrait,
 };
 use half::{bf16, f16};

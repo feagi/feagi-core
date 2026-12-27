@@ -2,14 +2,14 @@
 //! The counts of the whole brain, which the genome answers, are those of a real burst engine, also after edits. And holding the bursts lasts
 //! through an edit, which itself needs them to stand still
 
-mod common;
+use super::common;
 
 use common::real_brain::{genome, Layout, RealBrain};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::BurstEngineAction;
+use crate::basis::parallelism::block_on_thread;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::BurstEngineAction;
 // Other categories have stats of their own, so this name is not unique in the prelude
-use feagi_genome::genome_worker::genome_server::requests::categories::connectome::ReadStatsFeagiRequestMessage as ReadConnectomeStats;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::ReadStatsFeagiRequestMessage as ReadConnectomeStats;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 
 fn brain() -> (RealBrain, Layout) {
     let (genome, layout) = genome(2, 1, |below| 1 % below);

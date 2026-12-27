@@ -2,12 +2,12 @@
 //! the old core
 #![cfg(feature = "std")]
 
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::PatternElementValue::{self, *};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{ConnectivityRulePatternPair, ConnectivityRulePatternParameters};
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingUserContainer};
-use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextElement, PatternTextElementError, PatternTexts};
-use feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::PatternElementValue::{self, *};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{ConnectivityRulePatternPair, ConnectivityRulePatternParameters};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingUserContainer};
+use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextElement, PatternTextElementError, PatternTexts};
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
 
 /// Every kind of element, how postcard writes it, and how clients and old genomes write it
 fn every_element() -> Vec<(PatternElementValue, Vec<u8>, serde_json::Value)> {

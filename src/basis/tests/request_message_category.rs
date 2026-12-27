@@ -1,12 +1,12 @@
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_basis::feagi_message::feagi_message_path::configurables::ConfigurableSlot;
-use feagi_basis::feagi_message::feagi_message_path::parameters::MessagePathSlotElement;
-use feagi_basis::feagi_message::feagi_message_path::FeagiMessagePath;
-use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
-use feagi_basis::feagi_message::request::feagi_request_message::FeagiRequestMessage;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::{NMDes, NNull};
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiMessageError, FeagiUnexpectedError};
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::feagi_message_path::configurables::ConfigurableSlot;
+use crate::basis::feagi_message::feagi_message_path::parameters::MessagePathSlotElement;
+use crate::basis::feagi_message::feagi_message_path::FeagiMessagePath;
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
+use crate::basis::feagi_message::request::feagi_request_message::FeagiRequestMessage;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use crate::basis::feagi_message::request::feagi_request_message_grouping::{NMDes, NNull};
+use crate::basis::feagi_message::request::feagi_request_response_payloads::{FeagiMessageError, FeagiUnexpectedError};
 
 //region Test Category
 
@@ -169,8 +169,8 @@ fn message_path_is_written_with_its_parameters() {
 
 #[test]
 fn messages_describe_their_paths_and_fields() {
-    use feagi_basis::feagi_message::feagi_message_description::{FeagiFieldDescription, FeagiFieldKind, FeagiMessagePathElementDescription};
-    use feagi_basis::feagi_message::feagi_message_path::configurables::FeagiMessagePathConfigurables;
+    use crate::basis::feagi_message::feagi_message_description::{FeagiFieldDescription, FeagiFieldKind, FeagiMessagePathElementDescription};
+    use crate::basis::feagi_message::feagi_message_path::configurables::FeagiMessagePathConfigurables;
 
     assert_eq!(
         ReadOrderFeagiRequestMessagePath::PATH_ELEMENTS,
@@ -222,7 +222,7 @@ fn messages_describe_their_paths_and_fields() {
 /// Decodes payloads from json text, as a transport would from its own source
 struct JsonText(&'static str);
 
-impl feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestPayloadDecoder for JsonText {
+impl crate::basis::feagi_message::request::feagi_request_message_category::FeagiRequestPayloadDecoder for JsonText {
     fn decode_payload<Payload: serde::de::DeserializeOwned>(self) -> Option<Payload> {
         serde_json::from_str(self.0).ok()
     }
@@ -233,7 +233,7 @@ fn match_path(method: FeagiMessageEnum, path: &str) -> Option<CoffeeShopPathMatc
     CoffeeShopRequestCategory::match_message_path(configurables(), method, &segments)
 }
 
-use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
 
 #[test]
 fn matcher_finds_the_message_of_the_method_at_a_path() {
@@ -355,7 +355,7 @@ fn errors_serialize_as_plain_serde_enums() {
 #[cfg(feature = "std")]
 #[test]
 fn category_requests_round_trip_through_the_category_channel() {
-    use feagi_basis::parallelism::block_on_thread;
+    use crate::basis::parallelism::block_on_thread;
 
     let (mut requester, responder) = CoffeeShopRequestCategory::spawn_alloc_requester_responser_pair(2);
     let worker = std::thread::spawn(move || {

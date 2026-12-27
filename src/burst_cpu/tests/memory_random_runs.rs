@@ -1,10 +1,9 @@
 //! 10,000 random bursts per setting against a naive model of the rules, comparing all state; a rebuilt copy is checked every 100 bursts.
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use support::{lifespan, pattern_of, settings, AreaStorage, Fiq, MemoryNeuron, MemorySettings, Removed, TestRng};
 
 const BURSTS: usize = 10_000;

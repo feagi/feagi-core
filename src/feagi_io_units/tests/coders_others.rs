@@ -2,13 +2,13 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::boolean::BooleanLayout;
-use feagi_io_units::coders::gaze::{GazeCommands, GazeLayout, GazeState};
-use feagi_io_units::coders::pointer::{PointerForm, PointerKind, PointerLayout, PointerState};
-use feagi_io_units::coders::servo::{ServoLayout, ServoState, DEFAULT_STEP};
-use feagi_io_units::coders::sliders::{SlidersLayout, SlidersState};
-use feagi_io_units::coders::{CoderError, Column, SinkFull, Voxel};
-use feagi_io_units::coding::{Frames, Placement};
+use crate::feagi_io_units::coders::boolean::BooleanLayout;
+use crate::feagi_io_units::coders::gaze::{GazeCommands, GazeLayout, GazeState};
+use crate::feagi_io_units::coders::pointer::{PointerForm, PointerKind, PointerLayout, PointerState};
+use crate::feagi_io_units::coders::servo::{ServoLayout, ServoState, DEFAULT_STEP};
+use crate::feagi_io_units::coders::sliders::{SlidersLayout, SlidersState};
+use crate::feagi_io_units::coders::{CoderError, Column, SinkFull, Voxel};
+use crate::feagi_io_units::coding::{Frames, Placement};
 
 fn channels(n: u16) -> NonZeroU16 {
     NonZeroU16::new(n).unwrap()

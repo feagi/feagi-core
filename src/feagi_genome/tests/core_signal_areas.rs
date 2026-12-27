@@ -2,30 +2,31 @@
 //! The core areas that stand for a signal (Death, Fatigue, Pain, Pleasure, Fear and Hope): their IDs, where they may be, and what the
 //! genome manager answers for them with a real burst engine behind it
 
-mod common;
+use super::common;
+#[path = "genome_file_support/mod.rs"]
 mod genome_file_support;
 
 use common::real_brain::{base_64, id, RealBrain};
 use common::{stored_synaptogenesis, FIQ};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_genome::basis::brain_region::BrainRegionID;
-use feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerParseError;
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64, CorticalIdentifierParseError};
-use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
-use feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
-use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalTypedSpawningRequest};
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerParseError;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64, CorticalIdentifierParseError};
+use crate::feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalTypedSpawningRequest};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use serde_json::{json, Value};
 
 /// The IDs the areas have in the genomes and tools of the old core

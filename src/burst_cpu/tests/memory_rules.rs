@@ -1,13 +1,12 @@
 //! The rules of memory neurons one by one: lowered limit, reused slot, due fires
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
     MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome, MEMORY_FIRE_DELAY_BURSTS,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
-use feagi_basis::prelude::QuantizedDecimalTrait;
-use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::basis::prelude::QuantizedDecimalTrait;
+use crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 use support::{pattern_of, settings, settings_of, AreaStorage, MemoryNeuron, Model, Small};
 
 /// A lifespan stops growing at the highest number its type counts in ones, and counts down from there

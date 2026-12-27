@@ -1,12 +1,12 @@
 //! The randomizer connectivity rule
 
-use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard, FeagiIndexQuantizationSupah};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperInitError};
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard, FeagiIndexQuantizationSupah};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperInitError};
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use std::collections::BTreeSet;
 
 type Fiq = FeagiIndexQuantizationStandard;

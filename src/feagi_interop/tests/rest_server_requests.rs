@@ -2,21 +2,21 @@
 //! thread, and makes HTTP requests to it.
 //!
 //! Run with:
-//! `cargo test -p feagi-interop --features std,transport_rest --test rest_server_requests`
+//! `cargo test --lib feagi_interop::tests::rest_server_requests::`
 
-#![cfg(all(feature = "std", feature = "transport_rest"))]
+#![cfg(all(feature = "std", feature = "rest_server"))]
 
-mod common;
+use super::common;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 
 use common::{start_coffee_shop, ShopGroup};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_interop::transport::rest::server::server_basis::{RestServerWorkerBuilder, HTTP_BUFFER_LEN};
-use feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_basis::{RestServerWorkerBuilder, HTTP_BUFFER_LEN};
+use crate::feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
 
 /// Fixed so the test can connect to it. Unlikely to be in use
 const LISTEN_ADDRESS: &str = "127.0.0.1:18731";
@@ -46,7 +46,7 @@ fn http_to(address: &str, method: &str, path: &str, body: Option<&str>) -> (u16,
 }
 
 /// The root redirects to the folder of the Swagger page, which serves the same page as its file name
-#[cfg(feature = "swagger_web_ui")]
+#[cfg(feature = "rest_swagger_ui")]
 fn check_swagger_paths() {
     let mut stream = TcpStream::connect(LISTEN_ADDRESS).expect("server accepts connections");
     write!(stream, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
@@ -61,7 +61,7 @@ fn check_swagger_paths() {
 }
 
 /// The served OpenAPI document lists every message, with configurables as path parameters
-#[cfg(feature = "open_api_endpoint")]
+#[cfg(feature = "rest_open_api")]
 fn check_open_api_document() {
     let (status, body) = http("GET", "/api-docs/openapi.json", None);
     assert_eq!(status, 200);
@@ -101,9 +101,9 @@ fn rest_server_sends_requests_through_category_channels() {
     let address: SocketAddr = LISTEN_ADDRESS.parse().unwrap();
     #[allow(unused_mut)]
     let mut builder = StdRestServerBuilder::<ShopGroup>::new(address);
-    #[cfg(feature = "open_api_endpoint")]
+    #[cfg(feature = "rest_open_api")]
     {
-        builder.open_api_json = Some(feagi_interop::feagi_open_api_json!(ShopGroup, common::Channels));
+        builder.open_api_json = Some(crate::feagi_interop::feagi_open_api_json!(ShopGroup, common::Channels));
     }
     let (mut server, ()) = builder
         .build_worker(&FeagiStdThreadSpawner, (group, configurables))
@@ -148,9 +148,9 @@ fn rest_server_sends_requests_through_category_channels() {
     let long = format!(r#"{{"{}":5}}"#, "a".repeat(HTTP_BUFFER_LEN));
     assert_eq!(http("PUT", "/shops/downtown/stock", Some(&long)).0, 400);
 
-    #[cfg(feature = "open_api_endpoint")]
+    #[cfg(feature = "rest_open_api")]
     check_open_api_document();
-    #[cfg(feature = "swagger_web_ui")]
+    #[cfg(feature = "rest_swagger_ui")]
     check_swagger_paths();
 
     block_on_thread(server.stop()).expect("REST server acknowledges stopping");

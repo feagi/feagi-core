@@ -1,5 +1,5 @@
 use core::time::Duration;
-use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
+use crate::basis::target_frequency::{TargetFrequency, TargetFrequencyError};
 
 #[test]
 fn valid_rates_round_trip() {

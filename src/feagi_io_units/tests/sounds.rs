@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::{
+use crate::feagi_io_units::{
     AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, MidiControl, MidiControls, MidiLayout, MotorUnit, PercentageLayout, Placement,
     SensorUnit, SinkFull, SpectrumColumn, SpectrumLayout, Unit, UnitCoder, ValueCount, Voxel, MAX_DEPTH,
 };

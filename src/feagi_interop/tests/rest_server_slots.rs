@@ -2,11 +2,12 @@
 //! let go.
 //!
 //! Run with:
-//! `cargo test -p feagi-interop --features std,transport_rest --test rest_server_slots`
+//! `cargo test --lib feagi_interop::tests::rest_server_slots::`
 
-#![cfg(all(feature = "std", feature = "transport_rest"))]
+#![cfg(all(feature = "std", feature = "rest_server"))]
 
-mod common;
+use super::common;
+use crate::test_ports as ports;
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -14,11 +15,11 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use common::{start_counting_coffee_shop, ShopGroup};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, CONNECTION_SLOTS};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, CONNECTION_SLOTS};
 
 const ORDER: &str = "GET /shops/downtown/orders/7 HTTP/1.1\r\nHost: localhost\r\n\r\n";
 
@@ -38,7 +39,7 @@ fn answer(mut stream: TcpStream) -> String {
 
 #[test]
 fn a_waiting_request_and_silent_connections_hold_up_nothing() {
-    let address = "127.0.0.1:18741";
+    let address = &ports::free_address().to_string();
     // Its responder is busy while the test holds back the answer: no responder reads this group yet
     let (requesters, responders) = common::ShopRequesters::create_alloc_channel_pairs(4);
     let configurables = Box::leak(Box::new(common::CoffeeShopConfigurables { shop_name: "downtown".try_into().unwrap() }));
@@ -62,7 +63,7 @@ fn a_waiting_request_and_silent_connections_hold_up_nothing() {
 
 #[test]
 fn silent_connections_are_let_go_and_a_cut_off_body_is_not_acted_on() {
-    let address = "127.0.0.1:18742";
+    let address = &ports::free_address().to_string();
     let (group, configurables, responder_thread, answered) = start_counting_coffee_shop("downtown");
     let (mut server, ()) = StdRestServerBuilder::<ShopGroup>::new(address.parse().unwrap())
         .build_worker(&FeagiStdThreadSpawner, (group, configurables))

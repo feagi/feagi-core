@@ -1,20 +1,20 @@
 //! The projector connectivity rule and its transposes
 
-use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xy::ConnectivityRuleMapperTransposeXY;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_yz::ConnectivityRuleMapperTransposeYZ;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xz::ConnectivityRuleMapperTransposeXZ;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationMini, FeagiIndexQuantizationStandard};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xy::ConnectivityRuleMapperTransposeXY;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_yz::ConnectivityRuleMapperTransposeYZ;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xz::ConnectivityRuleMapperTransposeXZ;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
     ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError};
 use core::ops::Range;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::voxels::CorticalAreaVoxelLinearIndex;
 use std::collections::BTreeSet;
 
 type Fiq = FeagiIndexQuantizationStandard;

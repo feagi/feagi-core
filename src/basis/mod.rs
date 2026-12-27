@@ -100,3 +100,6 @@ pub(crate) use quantization::create_wrapped_quantized_signed_integer;
 pub(crate) use quantization::create_wrapped_percentage_signed;
 pub(crate) use quantization::create_wrapped_quantized_unsigned_integer;
 pub(crate) use quantization::create_wrapped_percentage_unsigned;
+
+#[cfg(test)]
+mod tests;

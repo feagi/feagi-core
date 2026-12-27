@@ -32,7 +32,7 @@ pub mod seeded_random;
 pub mod spike_train;
 pub mod synapse_dynamics;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
-#[path = "../../../crates/feagi-connectome/connectome-burst/burst-esp32/tests/common/mod.rs"]
+#[path = "../tests/common/mod.rs"]
 mod test_brains;
 #[cfg(esp_32_s3_vector_instructions)]
 mod vector_instructions;

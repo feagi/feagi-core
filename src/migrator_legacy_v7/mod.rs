@@ -1315,3 +1315,6 @@ fn modulator_entries(genome: &GenomeV7, plan: &ModulatorPlan, built: &GenomeStor
 }
 
 //endregion
+
+#[cfg(test)]
+mod tests;

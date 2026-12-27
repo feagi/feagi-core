@@ -1,14 +1,13 @@
 //! Saves, loads and saves each reference genome; ignored in a plain test run.
-//! `FEAGI_REFERENCE_GENOMES=<folder> cargo test -p migrator-legacy-v7 --features legacy-genomes --test file_roundtrip -- --ignored`
+//! `FEAGI_REFERENCE_GENOMES=<folder> cargo test --lib --features legacy-genomes migrator_legacy_v7::tests::file_roundtrip:: -- --ignored`
 #![cfg(feature = "legacy-genomes")]
 
-#[path = "../../../feagi-genome/tests/genome_file_support/mod.rs"]
-mod genome_file_support;
+use super::genome_file_support;
 
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use migrator_legacy_v7::constants::Fiq;
-use migrator_legacy_v7::skip_reason::SkipReason;
-use migrator_legacy_v7::migrate_to_feagi_v8_lite_or_full;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::migrator_legacy_v7::constants::Fiq;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::migrate_to_feagi_v8_lite_or_full;
 
 const FOLDER_VARIABLE: &str = "FEAGI_REFERENCE_GENOMES";
 
@@ -27,7 +26,7 @@ fn every_reference_genome_survives_save_and_load() {
     for path in &files {
         let name = path.file_name().expect("file name").to_string_lossy().to_string();
         let original_bytes = std::fs::read(path).expect("read genome");
-        let upgraded = migrator_legacy_v7::chain::upgrade_to_v7(&original_bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let upgraded = crate::migrator_legacy_v7::chain::upgrade_to_v7(&original_bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
         let migrated =
             migrate_to_feagi_v8_lite_or_full(&upgraded.genome, &upgraded.header, upgraded.chain).unwrap_or_else(|error| panic!("{name}: {error}"));
 
@@ -41,14 +40,14 @@ fn every_reference_genome_survives_save_and_load() {
 }
 
 /// Converts, saves and reloads listed genomes (one path per line, `#` comments), counting learning connection outcomes by line number.
-/// `FEAGI_REFERENCE_GENOME_LIST=.. FEAGI_REFERENCE_GENOME_ROOT=.. cargo test .. --test file_roundtrip -- --ignored every_listed`
+/// `FEAGI_REFERENCE_GENOME_LIST=.. FEAGI_REFERENCE_GENOME_ROOT=.. cargo test .. --lib migrator_legacy_v7::tests::file_roundtrip::every_listed -- --ignored`
 #[test]
 #[ignore = "needs FEAGI_REFERENCE_GENOME_LIST and FEAGI_REFERENCE_GENOME_ROOT"]
 fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connections() {
-    use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull as Storage;
-    use migrator_legacy_v7::built::built_connections;
-    use migrator_legacy_v7::constants::{ASSOCIATIVE_RULE, FEEDING_RULES, NOTE_SECOND_LEARNED_RULE, REPLAY_RULES};
-    use migrator_legacy_v7::input::ConnectionV7;
+    use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull as Storage;
+    use crate::migrator_legacy_v7::built::built_connections;
+    use crate::migrator_legacy_v7::constants::{ASSOCIATIVE_RULE, FEEDING_RULES, NOTE_SECOND_LEARNED_RULE, REPLAY_RULES};
+    use crate::migrator_legacy_v7::input::ConnectionV7;
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -77,7 +76,7 @@ fn every_listed_genome_survives_save_and_load_and_counts_its_learning_connection
                     let outcome =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {
                             let bytes = std::fs::read(path).map_err(|error| format!("unreadable: {error}"))?;
-                            let upgraded = migrator_legacy_v7::chain::upgrade_to_v7(&bytes).map_err(|error| format!("chain refused: {error}"))?;
+                            let upgraded = crate::migrator_legacy_v7::chain::upgrade_to_v7(&bytes).map_err(|error| format!("chain refused: {error}"))?;
                             let migrated = migrate_to_feagi_v8_lite_or_full(&upgraded.genome, &upgraded.header, upgraded.chain)
                                 .map_err(|error| format!("migration failed: {error}"))?;
                             let first = migrated.genome.to_file_bytes().map_err(|error| format!("save: {error}"))?;

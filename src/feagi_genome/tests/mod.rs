@@ -1,0 +1,37 @@
+#[cfg(feature = "std")]
+#[allow(dead_code)]
+mod common;
+pub(super) mod area_placement_requests;
+pub(super) mod burst_engine_stalls;
+pub(super) mod burst_rate_requests;
+pub(super) mod burst_status_requests;
+pub(super) mod connectivity_rule_identifiers;
+pub(super) mod connectome_requests;
+pub(super) mod core_signal_areas;
+pub(super) mod cortical_area_clone_requests;
+pub(super) mod cortical_area_delete_resize_requests;
+pub(super) mod cortical_area_properties_requests;
+pub(super) mod cortical_identifier_base64;
+pub(super) mod cortical_mapping_requests;
+pub(super) mod cortical_units;
+pub(super) mod custom_cortical_area_requests;
+pub(super) mod genome_builder_cortical_id;
+pub(super) mod genome_builder_mappings;
+pub(super) mod genome_worker_start;
+pub(super) mod group_edit_requests;
+pub(super) mod learned_connection_requests;
+pub(super) mod learning_switch_requests;
+pub(super) mod mapping_learning_requests;
+pub(super) mod mapping_properties_requests;
+pub(super) mod mapping_rule_schema_requests;
+pub(super) mod memory_area_requests;
+pub(super) mod memory_areas;
+pub(super) mod memory_inspector_requests;
+pub(super) mod modulator_requests;
+pub(super) mod morphology_edit_requests;
+pub(super) mod morphology_requests;
+pub(super) mod old_edit_keys_requests;
+pub(super) mod parameter_schema_requests;
+pub(super) mod pattern_rule_formats;
+pub(super) mod random_area_edits;
+pub(super) mod sensor_motor_unit_requests;

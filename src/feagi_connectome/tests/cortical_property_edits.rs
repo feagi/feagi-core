@@ -1,28 +1,28 @@
 #![cfg(all(feature = "burst-cpu", feature = "allow-reshape-edits"))]
 
-use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
-use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::{NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-use connectome_burst::burst_basis::burst_engine::BurstEngine;
-use connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
-use connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum};
-use connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
-use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_basis::parallelism::block_on_thread;
+use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use crate::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use crate::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepResultantEnum};
+use crate::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
+use crate::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use crate::basis::parallelism::block_on_thread;
 
 type FIQ = FeagiIndexQuantizationStandard;
 type Engine = CPURayonBurstEngine<FIQ, ()>;

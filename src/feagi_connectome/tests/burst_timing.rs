@@ -11,24 +11,24 @@ fn millis(millis: u64) -> Duration {
 
 #[cfg(all(feature = "burst-cpu", feature = "allow-reshape-edits"))]
 mod commands {
-    use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-    use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
-    use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-    use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-    use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-    use connectome_basis::neuron_models::neuron_models::exclusive_power::{
+    use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+    use crate::connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+    use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+    use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+    use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+    use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::{
         NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal,
     };
-    use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use connectome_basis::neuron_models::neuron_models::NMEnum;
-    use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-    use connectome_burst::burst_basis::connectome_editing::{
+    use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+    use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+    use crate::connectome_burst::burst_basis::connectome_editing::{
         ConnectomeEditCorticalAreaProperties, ConnectomeEditEnum, ConnectomeEditNothing, ConnectomeEditQueryMetrics, ConnectomeEditTimeBudget,
     };
-    use connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepEnum};
-    use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-    use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-    use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+    use crate::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepEnum};
+    use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+    use crate::basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+    use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
     use super::*;
 
     type FIQ = FeagiIndexQuantizationStandard;
@@ -82,22 +82,22 @@ mod commands {
 #[cfg(feature = "burst-cpu")]
 mod loop_tests {
     use super::*;
-    use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-    use connectome_burst::burst_basis::burst_engine::BurstEngine;
-    use connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
-    use connectome_burst::burst_basis::connectome_editing::{
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+    use crate::connectome_burst::burst_basis::burst_engine::BurstEngine;
+    use crate::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
+    use crate::connectome_burst::burst_basis::connectome_editing::{
         ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditNothing, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum,
     };
-    use connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
-    use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
-    use connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-    use connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-    use feagi_basis::parallelism::block_on_thread;
-    use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-    use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-    use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-    use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-    use feagi_basis::target_frequency::TargetFrequency;
+    use crate::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+    use crate::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
+    use crate::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
+    use crate::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+    use crate::basis::parallelism::block_on_thread;
+    use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+    use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+    use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+    use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+    use crate::basis::target_frequency::TargetFrequency;
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::time::Instant;
 

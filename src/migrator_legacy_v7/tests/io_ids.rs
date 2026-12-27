@@ -1,9 +1,9 @@
 #![cfg(feature = "legacy-genomes")]
 
 use core::num::NonZeroU16;
-use feagi_genome::genome_worker::genome_server::requests::unit_codes;
-use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitAreaError, UnitAreaRole, ValueCount};
-use migrator_legacy_v7::io_ids::{IdLayout, LegacyIdError, code, unit_area_from_id, unit_from_code};
+use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;
+use crate::feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitAreaError, UnitAreaRole, ValueCount};
+use crate::migrator_legacy_v7::io_ids::{IdLayout, LegacyIdError, code, unit_area_from_id, unit_from_code};
 use serde::Deserialize;
 
 /// Signed, three values, incremental, fractional: coding 7 with bits 8 and 9
@@ -308,7 +308,7 @@ fn schema_named(name: &str) -> PoseSchema {
 
 #[test]
 fn the_ids_of_the_old_core_read_into_the_table() {
-    let fixture: Fixture = serde_json::from_str(include_str!("../../../feagi-io-units/tests/data/old_definitions.json")).expect("the fixture reads");
+    let fixture: Fixture = serde_json::from_str(include_str!("../../feagi_io_units/tests/data/old_definitions.json")).expect("the fixture reads");
     let mut compared = 0;
     let mut differences = Vec::new();
     for old in &fixture.units {

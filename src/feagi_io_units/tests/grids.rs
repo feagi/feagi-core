@@ -2,8 +2,8 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::text::MAX_TEXT_DEPTH;
-use feagi_io_units::{
+use crate::feagi_io_units::coders::text::MAX_TEXT_DEPTH;
+use crate::feagi_io_units::{
     AreaCoder, CoderError, CorticalUnitSpawnRequest, GridLayout, MotorUnit, SensorUnit, SinkFull, TextLayout, Unit, UnitCoder, Voxel,
 };
 

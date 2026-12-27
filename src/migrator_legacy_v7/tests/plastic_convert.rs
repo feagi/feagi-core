@@ -4,15 +4,15 @@
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use migrator_legacy_v7::built::{built_connections, BuiltConnection};
-use migrator_legacy_v7::constants::*;
-use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
-use migrator_legacy_v7::report::ChainSummary;
-use migrator_legacy_v7::skip_reason::SkipReason;
-use migrator_legacy_v7::{migrate_to_feagi_v8_lite_or_full, Migrated};
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::migrator_legacy_v7::built::{built_connections, BuiltConnection};
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
+use crate::migrator_legacy_v7::report::ChainSummary;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::{migrate_to_feagi_v8_lite_or_full, Migrated};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 

@@ -2,11 +2,11 @@
 
 #![cfg(feature = "std")]
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, unit_message, Layout, RealBrain};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::parallelism::block_on_thread;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -59,7 +59,7 @@ fn a_new_area_on_a_taken_position_moves_along_x() {
     let source = base_64(&layout.areas[0].0).as_str().to_string();
     let at = position(&mut brain, &source);
     let request = CorticalAreaRequests::CreateClone(
-        feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CreateCloneFeagiRequestMessage {
+        crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CreateCloneFeagiRequestMessage {
             source_area_id: source.parse().unwrap(),
             new_name: "Copy".to_string(),
             coordinates_3d: serde_json::from_value(at.clone()).unwrap(),

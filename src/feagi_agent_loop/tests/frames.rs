@@ -3,13 +3,13 @@
 #![cfg(feature = "alloc")]
 
 use core::num::{NonZeroU16, NonZeroU32, NonZeroU8};
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
-use feagi_agent_loop::description::Description;
-use feagi_agent_loop::frames::*;
-use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key, state_key};
-use feagi_agent_loop::registration::*;
-use feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, MAX_AGENTS};
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+use crate::feagi_agent_loop::description::Description;
+use crate::feagi_agent_loop::frames::*;
+use crate::feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key, state_key};
+use crate::feagi_agent_loop::registration::*;
+use crate::feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, MAX_AGENTS};
 
 const SESSION: u32 = 0x0403_0201;
 

@@ -2,7 +2,7 @@
 //! What the Studio Trainer and the MCP server read to change the settings of an area, through the genome manager with a real burst engine
 //! behind it: the list names exactly the keys and values an edit accepts
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, unit_message, RealBrain};
 use serde_json::{json, Value};
@@ -167,7 +167,7 @@ fn an_area_gets_what_an_edit_of_it_accepts() {
 /// Every key an edit knows is described. A key it doesn't know lands with the ones it refuses
 #[test]
 fn every_key_of_an_edit_is_described() {
-    use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
         CorticalAreaChanges, CorticalDimensions, CorticalPosition3d, LongTermEviction, WrittenNumber,
     };
     let (mut brain, _, _) = brain();

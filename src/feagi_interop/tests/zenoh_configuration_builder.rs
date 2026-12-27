@@ -1,12 +1,12 @@
 //! JSON5 output of a configured Zenoh node.
 
-#![cfg(feature = "serde_json")]
+#![cfg(feature = "alloc")]
 
-use feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::configuration_builder::ZenohSTDConfigurationBuilder;
-use feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::connect::ZenohTimeoutMs;
-use feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::error::ZenohConfigBuildError;
-use feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::id_generation_mode::ZenohIDGenerationMode;
-use feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::namespace::ZenohNamespace;
+use crate::feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::configuration_builder::ZenohSTDConfigurationBuilder;
+use crate::feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::connect::ZenohTimeoutMs;
+use crate::feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::error::ZenohConfigBuildError;
+use crate::feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::id_generation_mode::ZenohIDGenerationMode;
+use crate::feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::namespace::ZenohNamespace;
 
 #[test]
 fn connect_timeout_rejection_keeps_the_previous_value() {
@@ -37,7 +37,7 @@ fn client_json5_encodes_the_chosen_id_namespace_and_client_connect() {
     assert_eq!(value["transport"]["unicast"]["qos"]["enabled"], true);
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "zenoh")]
 #[test]
 fn peer_json5_waits_forever_and_listens_on_an_ephemeral_port() {
     let json = ZenohSTDConfigurationBuilder::default().into_peer().build_json5().expect("json5");

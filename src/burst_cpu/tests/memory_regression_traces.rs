@@ -1,14 +1,13 @@
 //! Replays the old `memory-regression` traces, comparing memory list, commands and (first five) memory and twin fires.
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{PatternWindow, PatternWindowPosition};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryNeuronDynamics, MemoryRemovalReason, MemoryStepOutcome};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{PatternWindow, PatternWindowPosition};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
-use feagi_basis::prelude::QuantizedDecimalTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::basis::prelude::QuantizedDecimalTrait;
 use support::{burst_of, parse_old_memory_line, settings_of, AreaStorage, Fiq, Model, Removed, Small};
 
 /// Slots of the area. The `cap_lru` trace limits the area by its setting, not by its slots

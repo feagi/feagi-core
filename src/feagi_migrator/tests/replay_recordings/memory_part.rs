@@ -3,16 +3,16 @@
 //! sources are played, and every fire of every twin must be where the old core had it. The
 //! recording keeps no more than a few fires of memory neurons, so those are only looked for.
 
-use crate::brain;
-use crate::player;
-use crate::recording::{RecordedFire, RecordedInput, Recording};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_migrator::areas::{classify, AreaKind};
-use feagi_migrator::constants::{Fiq, FEEDING_RULES, REPLAY_RULES};
-use feagi_migrator::input::{GenomeV7, Lenient, OriginalHeader};
-use feagi_migrator::memory::is_rule_of;
-use feagi_migrator::report::ChainSummary;
-use feagi_migrator::{migrate_to_feagi_v8_lite_or_full, Migrated};
+use crate::feagi_migrator::tests::replay_recordings::brain;
+use crate::feagi_migrator::tests::replay_recordings::player;
+use crate::feagi_migrator::tests::replay_recordings::recording::{RecordedFire, RecordedInput, Recording};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_migrator::areas::{classify, AreaKind};
+use crate::feagi_migrator::constants::{Fiq, FEEDING_RULES, REPLAY_RULES};
+use crate::feagi_migrator::input::{GenomeV7, Lenient, OriginalHeader};
+use crate::feagi_migrator::memory::is_rule_of;
+use crate::feagi_migrator::report::ChainSummary;
+use crate::feagi_migrator::{migrate_to_feagi_v8_lite_or_full, Migrated};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The id the old core gives its Power area
@@ -239,7 +239,7 @@ pub enum Control {
 
 /// Plays the memory part of `genome_bytes` with the fires of `recording`, and compares
 pub fn replay(name: &str, genome_bytes: &[u8], recording: &Recording, control: Control) -> Findings {
-    let upgraded = feagi_migrator::chain::upgrade_to_v7(genome_bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let upgraded = crate::feagi_migrator::chain::upgrade_to_v7(genome_bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
     let mut cut = cut(upgraded.genome);
     let twin_left_out = (control == Control::TwinLeftOut).then(|| cut.twins.iter().next().cloned().expect("the genome has a twin")).inspect(|twin| {
         cut.genome.blueprint.remove(twin);
@@ -289,7 +289,7 @@ pub fn replay(name: &str, genome_bytes: &[u8], recording: &Recording, control: C
         .chain(cut.memories.iter().cloned())
         .chain(recorded_twins.iter().cloned())
         .collect();
-    let actual = crate::play(name, migrated, &inputs, &compared, recording.last_burst);
+    let actual = crate::feagi_migrator::tests::replay_recordings::play(name, migrated, &inputs, &compared, recording.last_burst);
 
     let mut findings = Findings {
         memory_areas: cut.memories.len(),
@@ -330,7 +330,7 @@ pub fn replay(name: &str, genome_bytes: &[u8], recording: &Recording, control: C
 /// Plays the memory part of a recorded genome and prints what it found
 pub fn prove(set: &std::path::Path, name: &str) {
     let recording = Recording::read(&set.join("recordings").join(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
-    let path = crate::genome_path(set, &recording);
+    let path = crate::feagi_migrator::tests::replay_recordings::genome_path(set, &recording);
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
     let findings = replay(name, &bytes, &recording, Control::None);
     println!(

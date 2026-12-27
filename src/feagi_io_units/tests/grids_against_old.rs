@@ -1,11 +1,11 @@
 //! Grid, text and pose coders against old core answers in `data/old_grid_coders.json`, bit for bit.
 
-mod common;
+use super::common;
 
 use core::num::NonZeroU16;
 
 use common::{same_voxels, strength, voxels};
-use feagi_io_units::{GridLayout, JointScratch, PoseLayout, TextLayout, Voxel};
+use crate::feagi_io_units::{GridLayout, JointScratch, PoseLayout, TextLayout, Voxel};
 use serde::Deserialize;
 use serde_json::Value;
 

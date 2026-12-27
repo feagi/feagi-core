@@ -4,14 +4,14 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::synapse_models::plasticity::OneSidedFiring;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use migrator_legacy_v7::constants::*;
-use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
-use migrator_legacy_v7::report::ChainSummary;
-use migrator_legacy_v7::skip_reason::SkipReason;
-use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::OneSidedFiring;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
+use crate::migrator_legacy_v7::report::ChainSummary;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
 //region Helpers
@@ -129,7 +129,7 @@ fn reasons(migrated: &Migrated) -> Vec<Option<SkipReason>> {
     migrated.report.connections.iter().map(|entry| entry.skip_reason).collect()
 }
 
-fn lite(migrated: &Migrated) -> &feagi_genome::data::genomes::storage::GenomeStorageLite<Fiq> {
+fn lite(migrated: &Migrated) -> &crate::feagi_genome::data::genomes::storage::GenomeStorageLite<Fiq> {
     let GenomeStorageLiteOrFull::Lite(genome) = &migrated.genome else {
         panic!("lite")
     };
@@ -137,7 +137,7 @@ fn lite(migrated: &Migrated) -> &feagi_genome::data::genomes::storage::GenomeSto
 }
 
 /// The only learned mapping of the genome, as (mode, associative, window, constant, ltp, ltd, trace decay, eta, maximum, one sided, start weight, inhibits, delay, limit)
-fn the_only_mapping(migrated: &Migrated) -> feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMapping {
+fn the_only_mapping(migrated: &Migrated) -> crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMapping {
     let mappings = lite(migrated).get_learned_mappings();
     assert_eq!(mappings.len(), 1);
     mappings.values().next().unwrap().clone()

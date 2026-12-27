@@ -922,6 +922,7 @@ fn run_loop_case(case: u32, seen: &mut SeenByTheLoop) {
     let random = &mut Random(0x100F_u64 ^ u64::from(case).wrapping_mul(0xD6E8_FEB8_6659_FD93));
     let (both, is_legacy, _) = random_brain(random, Areas::Small, &mut Seen::default());
     let Both { mut cpu, s3, neurons } = both;
+    let _clock = crate::burst_esp32::tests::esp_32_s3_burst_loop::CLOCK.lock().unwrap_or_else(|error| error.into_inner());
     MockDriver::get().reset();
     let (mut requests, mut answers) = (slots::<S3Request<Fiq>>(), slots::<S3Answer<Fiq>>());
     let (mut input, mut output) = (slots::<Input>(), slots::<Output>());

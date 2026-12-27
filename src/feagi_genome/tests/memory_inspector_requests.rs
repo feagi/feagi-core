@@ -1,7 +1,7 @@
 #![cfg(feature = "std")]
 //! Looking at the memories of a memory area through the genome manager, with a real burst engine behind it that goes on bursting
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, Layout, RealBrain, Script, WAIT_LIMIT};
 use serde_json::{json, Value};
@@ -150,7 +150,7 @@ fn a_number_without_its_memory_is_a_clear_error_and_the_reads_never_stop_the_bur
     let (mut brain, layout) = brain();
     let source = base_64(&layout.areas[0].0).as_str().to_string();
     let nothing = base_64(&common::real_brain::id::<
-        feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect,
+        crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect,
     >(99, 1));
     let memory = create(&mut brain, &layout, [1, 1, 1], Some("MEMORY"));
     assert_eq!(brain.memory_neuron(&memory, 1, None).unwrap_err(), "MemoryNeverFormed");

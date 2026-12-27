@@ -1,11 +1,11 @@
 //! Nothing a robot or an old file can send may stop the program.
 
-use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::{
+use crate::feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
+use crate::feagi_io_units::{
     AllowedFrames, ColourSpace, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, JointScratch, MotorUnit,
     PercentageLayout, Placement, PoseLayout, Segmentation, SensorUnit, SinkFull, TextLayout, Unit, UnitArea, UnitCoder, ValueCount, Voxel,
 };
-use feagi_io_units::{MidiControl, MidiLayout, PictureChanges, SpectrumColumn, SpectrumLayout};
+use crate::feagi_io_units::{MidiControl, MidiLayout, PictureChanges, SpectrumColumn, SpectrumLayout};
 use std::fmt::Write;
 use std::num::NonZeroU16;
 
@@ -83,7 +83,7 @@ fn random_bytes_decode_without_a_panic() {
 }
 
 /// A random area size: within, at or next to a limit, or any number; `frames` gives about half the variant areas a variant width.
-fn random_size(random: &mut XorShift, area: &feagi_io_units::AreaDefinition, frames: Frames) -> [u32; 3] {
+fn random_size(random: &mut XorShift, area: &crate::feagi_io_units::AreaDefinition, frames: Frames) -> [u32; 3] {
     let mut size = [0u32; 3];
     let kind = random.below(10);
     for (axis, slot) in size.iter_mut().enumerate() {

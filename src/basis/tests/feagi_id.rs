@@ -1,6 +1,6 @@
-use feagi_basis::feagi_id::base_64::{FeagiIDBase64, FeagiIDBase64Error};
-use feagi_basis::feagi_id::feagi_id::{FeagiID, HasBase64};
-use feagi_basis::feagi_id::feagi_id;
+use crate::basis::feagi_id::base_64::{FeagiIDBase64, FeagiIDBase64Error};
+use crate::basis::feagi_id::feagi_id::{FeagiID, HasBase64};
+use crate::basis::feagi_id::feagi_id;
 
 /// Rejected ID bytes
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,8 +158,8 @@ fn from_converts_both_ways() {
 
 #[test]
 fn base_64_is_a_string_path_parameter() {
-    use feagi_basis::feagi_message::feagi_message_description::FeagiFieldKind;
-    use feagi_basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement;
+    use crate::basis::feagi_message::feagi_message_description::FeagiFieldKind;
+    use crate::basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement;
     assert_eq!(<Base64CheckedId as FeagiMessagePathParameterElement>::KIND, FeagiFieldKind::String);
     let encoded = CheckedId::try_from_id_bytes([1, 2, 3, 4]).expect("valid").to_base_64();
     let mut segment = String::new();
@@ -186,7 +186,7 @@ feagi_id! {
 
 #[test]
 fn uuid_constructors_make_their_version() {
-    use feagi_basis::feagi_id::uuid::FeagiUuidID;
+    use crate::basis::feagi_id::uuid::FeagiUuidID;
     assert_eq!(RandomUuidId::new_random().as_uuid().get_version(), Some(uuid::Version::Random));
     assert_eq!(RandomUuidId::new_from_random_bytes([0xFF; 16]).as_uuid().get_version(), Some(uuid::Version::Random));
     assert_eq!(SortedUuidId::new_now().as_uuid().get_version(), Some(uuid::Version::SortRand));
@@ -197,7 +197,7 @@ fn uuid_constructors_make_their_version() {
 
 #[test]
 fn uuid_check_rejects_other_versions() {
-    use feagi_basis::feagi_id::uuid::{FeagiUuidID, UuidVersionError};
+    use crate::basis::feagi_id::uuid::{FeagiUuidID, UuidVersionError};
     let v7 = SortedUuidId::new_now();
     assert!(matches!(
         RandomUuidId::try_from_id_bytes(v7.into_id_bytes()),
@@ -221,7 +221,7 @@ fn uuid_base_64_roundtrip() {
 
 #[test]
 fn uuid_string_roundtrip() {
-    use feagi_basis::feagi_id::uuid::UuidStringError;
+    use crate::basis::feagi_id::uuid::UuidStringError;
     const AT_EPOCH: SortedUuidId = SortedUuidId::new_from_unix_millis(0, &[0; 10]);
     assert_eq!(AT_EPOCH.to_uuid_string(), "00000000-0000-7000-8000-000000000000");
     let id = SortedUuidId::new_now();

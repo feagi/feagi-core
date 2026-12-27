@@ -1,30 +1,30 @@
 #![cfg(feature = "std")]
 //! Memory areas through the genome manager: how a genome holding them is loaded into the connectome, and what is read of them
 
-mod common;
+use super::common;
 
 use common::{stand_in_connectome, ConnectomeAsked, FIQ};
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalStdBackend};
-use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
-use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
-use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalStdBackend};
+use crate::basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 use serde_json::Value;
 
 type Requester = FeagiCategoryRequester<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>;

@@ -4,16 +4,16 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorStrength, ModulatorTiming};
-use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use feagi_genome::data::containers::modulator::ModulatorContainer;
-use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
-use migrator_legacy_v7::constants::*;
-use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
-use migrator_legacy_v7::report::{AreaEntry, ChainSummary, ConnectionEntry, ModulatorEntry};
-use migrator_legacy_v7::skip_reason::SkipReason;
-use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorStrength, ModulatorTiming};
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
+use crate::migrator_legacy_v7::report::{AreaEntry, ChainSummary, ConnectionEntry, ModulatorEntry};
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
 //region Helpers
@@ -221,7 +221,7 @@ impl Converted {
         self.names(entry.modulators())
     }
 
-    fn names(&self, list: &[feagi_genome::basis::modulator::ModulatorID]) -> Vec<&str> {
+    fn names(&self, list: &[crate::feagi_genome::basis::modulator::ModulatorID]) -> Vec<&str> {
         list.iter().map(|id| self.genome().get_modulators()[id].get_name()).collect()
     }
 }

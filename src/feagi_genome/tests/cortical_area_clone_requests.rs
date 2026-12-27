@@ -1,12 +1,12 @@
 #![cfg(feature = "std")]
 //! Cloning a cortical area with a real burst engine behind the genome. The engine holds the neurons and synapses the genome says
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, Layout, RealBrain, WAIT_LIMIT};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CreateCloneFeagiRequestMessage;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::parallelism::block_on_thread;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CreateCloneFeagiRequestMessage;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use serde_json::{json, Value};
 use std::time::Instant;
 

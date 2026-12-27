@@ -268,7 +268,8 @@ fn a_burst_held_silent_pauses_the_homeostat_of_the_neuron() {
 
 /// FNV-1a of the text of a value, in which two decimals only look the same if their bits are
 fn add_to(fingerprint: &mut u64, value: &impl core::fmt::Debug) {
-    for byte in format!("{value:?}").bytes() {
+    // `PhantomData` puts its type's path into the text, which now starts with the one crate's name
+    for byte in format!("{value:?}").replace("feagi_core::connectome_basis::", "connectome_basis::").bytes() {
         *fingerprint = (*fingerprint ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
 }

@@ -2,31 +2,31 @@
 
 #![cfg(feature = "burst-cpu")]
 
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-use connectome_burst::burst_basis::burst_engine::BurstEngine;
-use connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use crate::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use crate::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepClear;
-use connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
-use connectome_burst::burst_basis::neuron_io::{
+use crate::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepClear;
+use crate::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+use crate::connectome_burst::burst_basis::neuron_io::{
     create_neuron_io_channels, BurstEngineNeuronIo, BurstInputArea, BurstLoopState, BurstOutputChoice, NeuronIoError, NeuronSignal,
     PeripheralNeuronIo, WatchedArea, BURST_INPUT_CHANNEL_SLOTS,
 };
-use connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
-use connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-use connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest};
+use crate::connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
+use crate::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use crate::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
+use crate::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest};
 use core::time::Duration;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::target_frequency::TargetFrequency;
 use std::time::Instant;
 
 type Fiq = FeagiIndexQuantizationStandard;

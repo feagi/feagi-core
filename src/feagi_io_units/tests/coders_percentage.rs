@@ -2,9 +2,9 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::percentage::{half_power, Column};
-use feagi_io_units::coders::{CoderError, PercentageLayout, SinkFull, Voxel};
-use feagi_io_units::coding::{Placement, ValueCount};
+use crate::feagi_io_units::coders::percentage::{half_power, Column};
+use crate::feagi_io_units::coders::{CoderError, PercentageLayout, SinkFull, Voxel};
+use crate::feagi_io_units::coding::{Placement, ValueCount};
 
 fn channels(n: u16) -> NonZeroU16 {
     NonZeroU16::new(n).unwrap()

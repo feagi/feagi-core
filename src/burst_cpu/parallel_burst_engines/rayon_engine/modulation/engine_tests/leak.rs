@@ -122,7 +122,7 @@ struct Row {
 }
 
 fn load(name: &str) -> Golden {
-    let path = format!("{}/../../tests/data/{name}-golden-traces.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/src/feagi_connectome/tests/data/{name}-golden-traces.json", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 

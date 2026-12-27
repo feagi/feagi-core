@@ -1,6 +1,6 @@
-use feagi_basis::feagi_basis_proc_common::{define_request_category_group, define_request_message_category};
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::{FeagiConfiguredCategoryRequester, FeagiRequestCategoryGroup, NCat, NNull};
+use crate::basis::feagi_basis_proc_common::{define_request_category_group, define_request_message_category};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
+use crate::basis::feagi_message::request::feagi_request_message_grouping::{FeagiConfiguredCategoryRequester, FeagiRequestCategoryGroup, NCat, NNull};
 
 //region Test Categories
 
@@ -96,7 +96,7 @@ fn configurables_must_be_given_for_categories_that_declare_them() {
 
 #[test]
 fn group_nests_each_requester_with_its_configurables() {
-    use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend as Channels;
+    use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend as Channels;
 
     assert_same_type::<
         <PantryRequesters<Channels> as FeagiRequestCategoryGroup<Channels>>::NestedCategories,
@@ -121,7 +121,7 @@ fn group_nests_each_requester_with_its_configurables() {
 
 #[test]
 fn joined_groups_nest_as_one_flat_chain() {
-    use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend as Channels;
+    use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend as Channels;
 
     // A generated group joined with a lone category, as categories served by different workers are
     type Joined = (TeaOnlyRequesters<Channels>, FeagiCategoryRequester<ShelfRequestCategory, Channels>);
@@ -143,7 +143,7 @@ fn joined_groups_nest_as_one_flat_chain() {
 #[cfg(feature = "std")]
 #[test]
 fn unhandled_categories_are_answered_as_not_implemented() {
-    use feagi_basis::parallelism::block_on_thread;
+    use crate::basis::parallelism::block_on_thread;
 
     let (mut requester, responder) = TeaRequestCategory::spawn_alloc_requester_responser_pair(2);
     let worker = std::thread::spawn(move || {
@@ -162,7 +162,7 @@ fn unhandled_categories_are_answered_as_not_implemented() {
 #[cfg(feature = "std")]
 #[test]
 fn group_requesters_reach_their_responders() {
-    use feagi_basis::parallelism::block_on_thread;
+    use crate::basis::parallelism::block_on_thread;
 
     let (requesters, responders) = TeaOnlyRequesters::create_alloc_channel_pairs(2);
     // Requesters are cloned as a whole group

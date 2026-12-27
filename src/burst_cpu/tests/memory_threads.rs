@@ -1,12 +1,11 @@
 //! The final memory state of 16 areas after 500 bursts must be byte for byte equal for 1, 2 and 8 threads.
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryStepOutcome};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryStepOutcome};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
 use rayon::prelude::*;
 use serde::Serialize;
 use support::{settings, AreaStorage, Fiq, MemoryNeuron, MemorySettings};

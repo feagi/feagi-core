@@ -1,10 +1,9 @@
 //! Sizes of the stored types, and the basics of the fingerprints and the window
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayBlock;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayBlock;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
 use core::mem::size_of;
 use support::{burst_of, pattern_of, Fiq, MemoryNeuron};
 
@@ -20,7 +19,7 @@ fn fingerprint(tokens: &[u32]) -> FiringFingerprint {
 fn stored_types_have_the_planned_sizes() {
     assert_eq!(size_of::<MemoryNeuron>(), 40);
     assert_eq!(
-        size_of::<connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataNeuronInternal<connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit>>(
+        size_of::<crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataNeuronInternal<crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit>>(
         ),
         56
     );

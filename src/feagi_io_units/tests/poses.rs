@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::{AreaCoder, CoderError, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PoseLayout, Unit, UnitCoder, Voxel};
+use crate::feagi_io_units::{AreaCoder, CoderError, CorticalUnitSpawnRequest, Joint, JointScratch, MotorUnit, PoseLayout, Unit, UnitCoder, Voxel};
 
 fn channels(n: u16) -> NonZeroU16 {
     NonZeroU16::new(n).expect("not 0")

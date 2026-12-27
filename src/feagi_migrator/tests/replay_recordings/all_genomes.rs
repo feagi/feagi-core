@@ -2,11 +2,11 @@
 //! for 100 bursts. One genome is in memory at a time, and its engine is dropped before the next.
 //! Prints one line of JSON per genome.
 
-use crate::brain;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_migrator::constants::Fiq;
+use crate::feagi_migrator::tests::replay_recordings::brain;
+use crate::basis::parallelism::block_on_thread;
+use crate::feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_migrator::constants::Fiq;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
@@ -16,7 +16,7 @@ const BURSTS: usize = 100;
 /// Runs one genome. Returns the JSON line, or what failed
 fn run_one(root: &Path, relative: &str) -> Result<serde_json::Value, String> {
     let bytes = std::fs::read(root.join(relative)).map_err(|error| format!("cannot read: {error}"))?;
-    let migrated = feagi_migrator::migrate_genome(&bytes).map_err(|error| format!("cannot convert: {error}"))?;
+    let migrated = crate::feagi_migrator::migrate_genome(&bytes).map_err(|error| format!("cannot convert: {error}"))?;
     drop(bytes);
     let counts = &migrated.report.counts;
     let line = serde_json::json!({

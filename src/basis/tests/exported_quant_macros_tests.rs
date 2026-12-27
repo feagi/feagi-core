@@ -1,5 +1,5 @@
-use feagi_basis::quantization::prelude::*;
-use feagi_basis::quantization::quantizable::{
+use crate::basis::quantization::prelude::*;
+use crate::basis::quantization::quantizable::{
     DecimalQuantizationLevel, QuantizedUnsignedPercentageTrait, SignedIntegerQuantizationLevel, UnsignedIntegerQuantizationLevel,
     WrappedQuantizedDecimalEnum,
 };

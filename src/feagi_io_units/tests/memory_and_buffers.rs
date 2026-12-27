@@ -4,9 +4,9 @@
 use core::mem::size_of;
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::picture::{Colours, PictureShape};
-use feagi_io_units::coders::pointer::{PointerForm, PointerKind};
-use feagi_io_units::{
+use crate::feagi_io_units::coders::picture::{Colours, PictureShape};
+use crate::feagi_io_units::coders::pointer::{PointerForm, PointerKind};
+use crate::feagi_io_units::{
     AreaCoder, CoderError, Column, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, Joint, JointScratch, MidiLayout, MotorUnit,
     PercentageLayout, PictureChanges, PictureLayout, Placement, PointerLayout, PointerState, PoseLayout, RequestError, SensorUnit, ServoLayout,
     ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, TextLayout, Unit, UnitCoder, ValueCount, Voxel,

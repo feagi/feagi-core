@@ -3,8 +3,8 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::{ChangedShare, PictureChanges};
+use crate::feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
+use crate::feagi_io_units::{ChangedShare, PictureChanges};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

@@ -1,10 +1,10 @@
 //! Which connectivity rules are built in, and how the identifiers of all of them are saved
 #![cfg(feature = "std")]
 
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, UserDefinedConnectivityRuleID};
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, UserDefinedConnectivityRuleID};
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 
 const BUILT_IN: [(ConnectivityRuleIdentifier, &[u8], &str); 10] = [
     (ConnectivityRuleIdentifier::AllToAll, &[0], "All to All"),

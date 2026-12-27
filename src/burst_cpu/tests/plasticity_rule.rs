@@ -5,9 +5,9 @@
 #[path = "plasticity_rule/recorded.rs"]
 mod recorded;
 
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use burst_cpu::synapse_cpu_parallel_dynamics::plasticity::{
+use crate::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::plasticity::{
     learn_synapse, start_burst, step_size, AssociativePairs, BurstLearning, BurstSignal, PlasticBundleState, FiredInWindow, PairRule, PlainPairs, Punished, Rewarded, TracesOnly,
 };
 

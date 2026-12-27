@@ -3,20 +3,20 @@
 #![cfg(feature = "std")]
 
 use core::num::NonZeroU16;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_genome::basis::brain_region::BrainRegionID;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::basis::cortical_unit::{
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_unit::{
     AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount, MAX_AREAS,
 };
-use feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 
 type Fiq = FeagiIndexQuantizationLegacy;
 

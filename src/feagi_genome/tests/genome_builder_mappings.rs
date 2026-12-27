@@ -1,14 +1,14 @@
 #![cfg(feature = "std")]
 
-mod common;
+use super::common;
 
 use common::{builder_with_stored_mapping, MULTIPLIER};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierQuantEnum, V2VMultiplier};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierQuantEnum, V2VMultiplier};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{
     VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator,
 };
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
 
 #[test]
 fn lite_export_turns_stored_synapses_into_a_generator() {

@@ -1,11 +1,11 @@
 //! The channels between Embassy tasks behave as FEAGI's channel traits say, also with several slots claimed at once
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::{FeagiChannelReceiveError, FeagiChannelTransmitError};
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::FeagiChannelEmbassy;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::{FeagiChannelReceiveError, FeagiChannelTransmitError};
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::FeagiChannelEmbassy;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Waker};

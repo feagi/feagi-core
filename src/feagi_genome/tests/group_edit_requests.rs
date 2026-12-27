@@ -1,7 +1,7 @@
 #![cfg(feature = "std")]
 //! `group_id` on `PUT cortical_area`: the area of a unit goes to another group, keeping its ID
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, unit_message, RealBrain};
 use serde_json::{json, Value};

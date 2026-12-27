@@ -1,22 +1,22 @@
 //! Manual test: runs the std REST server as a worker until stopped by hand.
 //!
 //! Run with:
-//! `cargo test -p feagi-interop --features std,swagger_web_ui --test rest_server_manual -- --ignored --nocapture`
+//! `cargo test --lib feagi_interop::tests::rest_server_manual:: -- --ignored --nocapture`
 //!
 //! Press Enter to stop the server cleanly through the worker's `stop` and `join`, or Ctrl+C to end the
 //! process. The server binds `127.0.0.1:8000`, the HTTP port Brain Visualizer uses by default.
 
-#![cfg(all(feature = "std", feature = "transport_rest"))]
+#![cfg(all(feature = "std", feature = "rest_server"))]
 
 use std::io::BufRead;
 use std::net::SocketAddr;
 
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::NNull;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
+use crate::basis::feagi_message::request::feagi_request_message_grouping::NNull;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
 
 /// HTTP address Brain Visualizer connects to on launch.
 const LISTEN_ADDRESS: &str = "127.0.0.1:8000";
@@ -29,9 +29,9 @@ fn listen_address() -> SocketAddr {
 /// Prints the address and the routes enabled by the current features.
 fn print_routes(address: SocketAddr) {
     println!("FEAGI REST server listening on http://{address}");
-    #[cfg(feature = "open_api_endpoint")]
+    #[cfg(feature = "rest_open_api")]
     println!("  OpenAPI document: http://{address}/api-docs/openapi.json");
-    #[cfg(feature = "swagger_web_ui")]
+    #[cfg(feature = "rest_swagger_ui")]
     println!("  Swagger UI:       http://{address}/swagger-ui/feagi-server.html");
     println!("Press Enter to stop the server, or Ctrl+C to end the process.");
 }

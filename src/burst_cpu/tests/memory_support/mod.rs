@@ -1,16 +1,16 @@
 //! Helpers the memory tests share. Not a test of its own, because it is in a folder
 #![allow(dead_code)]
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryNeuronRemoved};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
-use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_basis::prelude::QuantizedDecimalTrait;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryNeuronRemoved};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use crate::basis::prelude::QuantizedDecimalTrait;
 use core::num::NonZeroU32;
 
 // The second quantization
@@ -57,7 +57,7 @@ pub fn settings_of<NM: NMFeagiLegacyMemoryTrait>(
         initial_lifespan: lifespan(non_zero(initial).get()),
         lifespan_growth: lifespan(growth),
         longterm_threshold: lifespan(non_zero(threshold).get()),
-        most_neurons: most.map(<NM::NeuronCount as feagi_basis::prelude::QuantizedUnsignedIntegerTrait>::from_quantization_unchecked),
+        most_neurons: most.map(<NM::NeuronCount as crate::basis::prelude::QuantizedUnsignedIntegerTrait>::from_quantization_unchecked),
         makes_room,
     }
 }

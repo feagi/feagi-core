@@ -2,8 +2,8 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::{
+use crate::feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
+use crate::feagi_io_units::{
     AreaCoder, AreaCoders, CoderError, ColourSpace, CorticalUnitSpawnRequest, GazeState, Segmentation, SensorUnit, Unit, UnitCoder, Voxel,
 };
 

@@ -21,3 +21,6 @@ pub fn migrate_genome(bytes: &[u8]) -> Result<Migrated, MigrateError> {
     let upgraded = crate::migrator_legacy_v7::chain::upgrade_to_v7(bytes)?;
     crate::migrator_legacy_v7::migrate_to_feagi_v8_lite_or_full(&upgraded.genome, &upgraded.header, upgraded.chain)
 }
+
+#[cfg(test)]
+mod tests;

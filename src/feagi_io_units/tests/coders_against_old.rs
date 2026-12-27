@@ -3,10 +3,10 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::boolean::BooleanLayout;
-use feagi_io_units::coders::{Column, Voxel};
-use feagi_io_units::inspect::{bin_for_value, voxel_meaning};
-use feagi_io_units::{
+use crate::feagi_io_units::coders::boolean::BooleanLayout;
+use crate::feagi_io_units::coders::{Column, Voxel};
+use crate::feagi_io_units::inspect::{bin_for_value, voxel_meaning};
+use crate::feagi_io_units::{
     Frames, GazeLayout, GazeState, PercentageLayout, Placement, PointerForm, PointerKind, PointerLayout, PointerState, ServoLayout, ServoState,
     SlidersLayout, SlidersState, ValueCount,
 };

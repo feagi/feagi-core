@@ -1,7 +1,7 @@
 //! The bytes that go into genome files. If one of these changes, old files stop reading right.
 
 use core::num::NonZeroU16;
-use feagi_io_units::{
+use crate::feagi_io_units::{
     AreaCoding, CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount,
 };
 use serde::Serialize;

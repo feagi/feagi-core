@@ -1,46 +1,47 @@
 //! The rules of the ESP32-S3 engine against those of `burst-cpu`, bit for bit (-0.0 equals 0.0), in areas with random
 //! settings and connections to themselves. The CPU side calls the rules per neuron and synapse, as its engine does
+#![cfg(feature = "burst-cpu")]
 
-use burst_cpu::modulator_dynamics::{ModulationLevels, ModulatorList};
-use burst_cpu::neuron_model_dynamics::feagi_legacy as cpu_legacy;
-use burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use burst_cpu::shared_structs as cpu;
-use burst_cpu::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
-use burst_esp32::esp_32_s3::neuron_block::{mark_neuron, NeuronMask, NEURONS_PER_BLOCK};
-use burst_esp32::esp_32_s3::neuron_model_dynamics as s3;
-use burst_esp32::esp_32_s3::neuron_model_dynamics::feagi_legacy as s3_legacy;
-use burst_esp32::esp_32_s3::neuron_model_dynamics::{NeuronS3Dynamics, S3NeuronDynamics};
-use burst_esp32::esp_32_s3::potential_loops::PotentialLoops;
-use burst_esp32::esp_32_s3::seeded_random::SeededRandom;
-use burst_esp32::esp_32_s3::spike_train::{add_burst, fires_in_a_row, fires_in_a_word, with_fires};
-use burst_esp32::esp_32_s3::synapse_dynamics::{AreaInputs, S3Row, S3SynapseDynamics, SynapseS3Dynamics};
-use connectome_basis::modulation::ModulatorListIndex;
-use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::{
+use crate::burst_cpu::modulator_dynamics::{ModulationLevels, ModulatorList};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy as cpu_legacy;
+use crate::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::burst_cpu::shared_structs as cpu;
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::burst_esp32::esp_32_s3::neuron_block::{mark_neuron, NeuronMask, NEURONS_PER_BLOCK};
+use crate::burst_esp32::esp_32_s3::neuron_model_dynamics as s3;
+use crate::burst_esp32::esp_32_s3::neuron_model_dynamics::feagi_legacy as s3_legacy;
+use crate::burst_esp32::esp_32_s3::neuron_model_dynamics::{NeuronS3Dynamics, S3NeuronDynamics};
+use crate::burst_esp32::esp_32_s3::potential_loops::PotentialLoops;
+use crate::burst_esp32::esp_32_s3::seeded_random::SeededRandom;
+use crate::burst_esp32::esp_32_s3::spike_train::{add_burst, fires_in_a_row, fires_in_a_word, with_fires};
+use crate::burst_esp32::esp_32_s3::synapse_dynamics::{AreaInputs, S3Row, S3SynapseDynamics, SynapseS3Dynamics};
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::{
     NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalScratch,
     NMExclusivePowerDataNeuronInternal, NMExclusivePowerDataNeuronScratch, NMExclusivePowerDataNeuronVariance,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalInternal, NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalScratch, NMFeagiLegacyDataNeuronInternal,
     NMFeagiLegacyDataNeuronScratch, NMFeagiLegacyDataNeuronVariance,
 };
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationStandard};
-use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationStandard};
+use crate::connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantDefinition, V2VMultiplier,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-use feagi_basis::BurstIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::BurstIndex;
 
 type Fiq = FeagiIndexQuantizationStandard;
 type Legacy = NMFeagiLegacyQuantStandard32Bit;
@@ -704,7 +705,7 @@ fn chance_and_fires_in_a_row_are_those_of_burst_cpu() {
         let most = random.below(96 / spacing + 1) as u16;
         assert_eq!(
             fires_in_a_row(train, spacing as f32, most),
-            burst_cpu::spike_train::fires_in_a_row(train, spacing as f32, most)
+            crate::burst_cpu::spike_train::fires_in_a_row(train, spacing as f32, most)
         );
     }
 }
@@ -727,7 +728,7 @@ fn trains_of_a_word_are_those_of_burst_cpu() {
         assert!(spacing * fires <= 32);
         let have_them = with_fires(&trains, some, bits);
         for (neuron, train) in trains.iter().enumerate() {
-            let in_a_row = burst_cpu::spike_train::fires_in_a_row(SpikeTrain::new(&[*train]), spacing as f32, fires as u16);
+            let in_a_row = crate::burst_cpu::spike_train::fires_in_a_row(SpikeTrain::new(&[*train]), spacing as f32, fires as u16);
             let expected = some.contains(neuron) && in_a_row as usize >= fires;
             assert_eq!(have_them.contains(neuron), expected, "{train:b}, {fires} fires {spacing} apart");
         }

@@ -63,17 +63,17 @@ use crate::basis::neurons::CorticalAreaNeuronPotential;
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use crate::feagi_genome::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
 
-#[path = "../../../../../crates/feagi-genome/tests/genome_file_support/mod.rs"]
+#[path = "../../../tests/genome_file_support/mod.rs"]
 mod support;
 
 type Fiq = FeagiIndexQuantizationLegacy;
 
 //region Made Up Genome
 
-const STORED_FILE: &[u8] = include_bytes!("../../../../../crates/feagi-genome/tests/data/made_up_genome.bin");
-const STORED_FILE_BEFORE_PLASTICITY: &[u8] = include_bytes!("../../../../../crates/feagi-genome/tests/data/made_up_genome_before_plasticity.bin");
-const STORED_FILE_BEFORE_UNIT_AREA: &[u8] = include_bytes!("../../../../../crates/feagi-genome/tests/data/made_up_genome_before_randomizer.bin");
-const STORED_FILE_PATH: &str = "tests/data/made_up_genome.bin";
+const STORED_FILE: &[u8] = include_bytes!("../../../tests/data/made_up_genome.bin");
+const STORED_FILE_BEFORE_PLASTICITY: &[u8] = include_bytes!("../../../tests/data/made_up_genome_before_plasticity.bin");
+const STORED_FILE_BEFORE_UNIT_AREA: &[u8] = include_bytes!("../../../tests/data/made_up_genome_before_randomizer.bin");
+const STORED_FILE_PATH: &str = "src/feagi_genome/tests/data/made_up_genome.bin";
 const WRITE_STORED_FILE_VARIABLE: &str = "FEAGI_WRITE_STORED_GENOME";
 const REGION_TIME: u64 = 1_700_000_000_000;
 

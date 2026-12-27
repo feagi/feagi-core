@@ -2,9 +2,9 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::percentage::Column;
-use feagi_io_units::coders::pointer::{PointerForm, PointerKind};
-use feagi_io_units::{
+use crate::feagi_io_units::coders::percentage::Column;
+use crate::feagi_io_units::coders::pointer::{PointerForm, PointerKind};
+use crate::feagi_io_units::{
     AreaCoder, AreaDefinition, CoderError, CoderRule, CorticalUnitSpawnRequest, Frames, GazeLayout, GazeState, GridLayout, MidiControl, MidiLayout,
     MotorUnit, PercentageLayout, Placement, PointerLayout, PoseLayout, RequestError, SensorUnit, ServoLayout, SlidersLayout, Unit, UnitCoder,
     ValueCount, Voxel, MAX_DEPTH,
@@ -87,7 +87,7 @@ fn every_unit_gets_the_coder_its_table_names_and_it_fits_its_areas() {
                             Err(RequestError::FramesNotAllowed { .. }) => {
                                 assert_eq!(
                                     (frames, definition.frames),
-                                    (Frames::Incremental, feagi_io_units::AllowedFrames::AbsoluteOnly),
+                                    (Frames::Incremental, crate::feagi_io_units::AllowedFrames::AbsoluteOnly),
                                     "{what}"
                                 );
                                 continue;
@@ -340,7 +340,7 @@ fn a_pointer_one_column_wide_is_the_speed_form() {
 
 #[test]
 fn the_table_rule_matches_the_codings_of_its_areas() {
-    use feagi_io_units::AreaCoding;
+    use crate::feagi_io_units::AreaCoding;
     for unit in every_unit() {
         let definition = unit.definition();
         for area in definition.areas {

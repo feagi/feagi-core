@@ -402,7 +402,7 @@ fn old_trace_differences(
     window_edit: Option<(usize, u16)>,
     twin_rows: usize,
 ) -> Vec<String> {
-    let golden: OldGolden = serde_json::from_str(include_str!("../../../../crates/feagi-connectome/connectome-burst/burst-cpu/tests/memory_traces/memory_regression.json")).unwrap();
+    let golden: OldGolden = serde_json::from_str(include_str!("../../tests/memory_traces/memory_regression.json")).unwrap();
     let trace = golden.traces.iter().find(|trace| trace.name == name).unwrap();
     let mut brain = scene(memory);
     brain.add_twin(TWIN, UP, MEM);

@@ -2,7 +2,7 @@
 //! Connections that a memory area makes itself, through the genome manager with a real burst engine behind it: adding, changing and removing
 //! them with the JSON the Brain Visualizer sends. A refused call changes nothing and leaves the engine bursting
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, Layout, RealBrain, WAIT_LIMIT};
 use serde_json::{json, Value};

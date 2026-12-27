@@ -8,3 +8,5 @@ pub mod modulator_dynamics;
 pub mod synapse_cpu_parallel_dynamics;
 pub mod spike_train;
 
+#[cfg(test)]
+mod tests;

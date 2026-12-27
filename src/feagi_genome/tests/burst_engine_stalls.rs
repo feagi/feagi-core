@@ -2,30 +2,30 @@
 
 //! A hung or panicking `run_burst` must not block reads; the burst count stands still and a genome load restarts it.
 
-mod common;
+use super::common;
 
 use common::{builder_with_stored_mapping, FIQ};
 use core::time::Duration;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
-use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
-use feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
-use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstEngineNeuronIo;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum};
+use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+use crate::feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
+use crate::feagi_connectome::connectome_burst::npu_workers::std_single_engine::NeuronProcessorSingleEngineWorkerBuilder;
+use crate::feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
     ReadBurstCounterFeagiRequestMessage, ReadFrequencyStatusFeagiRequestMessage, ReadStatsFeagiRequestMessage, ReadStatusFeagiRequestMessage,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -194,9 +194,9 @@ fn reads_answer_and_the_count_stands_still_after_the_engine_panics() {
 
 /// A worker of the real engine with nothing special, and a genome manager reading it
 struct RealBrain {
-    neural_processor: feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>,
-    genome_manager: feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>,
-    requesters: feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>,
+    neural_processor: crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>,
+    genome_manager: crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker<FeagiStdThreadSpawner, FeagiRequestResponseChannelsAllocBackend, (), ()>,
+    requesters: crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters<FeagiRequestResponseChannelsAllocBackend>,
 }
 
 impl RealBrain {

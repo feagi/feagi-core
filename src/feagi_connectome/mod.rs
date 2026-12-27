@@ -6,3 +6,6 @@
 
 pub(crate) use crate::connectome_basis;
 pub(crate) use crate::connectome_burst;
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,9 @@
 use core::ops::{IndexMut, Range};
 
-use feagi_basis::collections::quant_indexed::quant_indexed::{QuantIndexed, QuantIndexedArray, QuantIndexedSlice, QuantIndexedSliceMut};
-use feagi_basis::quantization::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::collections::quant_indexed::quant_indexed::{QuantIndexed, QuantIndexedArray, QuantIndexedSlice, QuantIndexedSliceMut};
+use crate::basis::quantization::prelude::QuantizedUnsignedIntegerTrait;
 
-feagi_basis::quantization::create_wrapped_quantized_unsigned_integer!(pub TestQuant);
+crate::basis::quantization::create_wrapped_quantized_unsigned_integer!(pub TestQuant);
 
 type Idx = TestQuant<u16>;
 
@@ -112,7 +112,7 @@ fn default_builds_empty_array_backing_store() {
 #[cfg(feature = "alloc")]
 mod vector_backend {
     use super::*;
-    use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+    use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
 
     #[test]
     fn vector_backend_new_uniform_from_vec_and_into_vec() {
@@ -174,7 +174,7 @@ mod vector_backend {
 #[cfg(feature = "heapless")]
 mod heapless_backend {
     use super::*;
-    use feagi_basis::collections::par_data::par_data::QuantIndexedHeaplessVec;
+    use crate::basis::collections::par_data::par_data::QuantIndexedHeaplessVec;
 
     #[test]
     fn heapless_backend_new_uniform_from_array_and_into_array() {

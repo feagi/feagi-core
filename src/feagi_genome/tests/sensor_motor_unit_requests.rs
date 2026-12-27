@@ -2,7 +2,7 @@
 //! Listing, making and resizing the areas of sensor and motor units through the genome manager, with a real burst engine behind it. After
 //! each call the engine has the neurons and synapses the genome says, and a refused call changes nothing
 
-mod common;
+use super::common;
 
 use common::real_brain::{genome, unit_message, Layout, RealBrain};
 use serde_json::{json, Value};

@@ -1,11 +1,10 @@
 //! The old `memory-formation` traces: events, lifespans, long-term flags and match counts of memory neurons, every burst
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryGate, MemoryRemovalReason, MemoryStepOutcome};
 use serde::Deserialize;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
-use feagi_basis::prelude::QuantizedDecimalTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::basis::prelude::QuantizedDecimalTrait;
 use support::{pattern_of, settings, settings_of, AreaStorage, Model, Small};
 
 /// The old traces run this many bursts

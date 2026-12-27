@@ -1,9 +1,8 @@
 //! The old `memory-window` traces: does a window of bursts give a new pattern, a seen one, or none
-#[path = "memory_support/mod.rs"]
-mod support;
+use super::support;
 
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{PatternWindow, PatternWindowPosition};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{PatternWindow, PatternWindowPosition};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
 use serde::Deserialize;
 use support::burst_of;
 

@@ -1,20 +1,19 @@
 //! Sensor and motor areas in the 7 to 8 step, on small made up genomes.
 #![cfg(feature = "legacy-genomes")]
 
-#[path = "../../../feagi-genome/tests/genome_file_support/mod.rs"]
-mod genome_file_support;
+use super::genome_file_support;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount};
-use migrator_legacy_v7::constants::*;
-use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
-use migrator_legacy_v7::report::{AreaEntry, ChainSummary};
-use migrator_legacy_v7::skip_reason::SkipReason;
-use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount};
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
+use crate::migrator_legacy_v7::report::{AreaEntry, ChainSummary};
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
 //region Helpers

@@ -1,9 +1,9 @@
 //! What modulators do, without an engine: the golden traces of the previous engine, how the signals of a list add up, and how long
 //! effects last
 
-use burst_cpu::modulator_dynamics::{modulator_signal, step_modulator, MappingModulation, ModulatedStrength, ModulationLevels, ModulatorSignal};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
-use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming};
+use crate::burst_cpu::modulator_dynamics::{modulator_signal, step_modulator, MappingModulation, ModulatedStrength, ModulationLevels, ModulatorSignal};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
+use crate::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -108,7 +108,7 @@ fn run_trace(trace: &Trace) -> Vec<(u32, u32, u32, u32)> {
 
 #[test]
 fn modulator_levels_match_the_golden_traces_bit_for_bit() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/modulators-golden-traces.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/feagi_connectome/tests/data/modulators-golden-traces.json");
     let golden: Golden = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(golden.traces.len(), 4);
     let mut compared = 0;
@@ -147,7 +147,7 @@ fn strength_from_factor() {
 
 #[test]
 fn settings_are_checked() {
-    use connectome_basis::modulation::ModulatorSettingsError as E;
+    use crate::connectome_basis::modulation::ModulatorSettingsError as E;
     let fixed = ModulatorStrength::Fixed;
     let follows = ModulatorTiming::EVERY_FIRE;
     let make = |kind, magnitude, strength, timing| ModulatorSettings::new(kind, magnitude, strength, timing);

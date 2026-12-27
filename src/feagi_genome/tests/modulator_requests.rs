@@ -1,15 +1,15 @@
 #![cfg(feature = "std")]
 //! Modulators in the requests about connections and areas, by name as Brain Visualizer sends them, with a real burst engine behind them
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, builder_with_learning, RealBrain};
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault};
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault};
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use serde_json::{json, Value};
 
 /// Four areas, of which the last is watched by the threshold modulator "Alert" and the reward "Treat". The gate "Door" has the driver it

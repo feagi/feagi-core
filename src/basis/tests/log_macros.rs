@@ -1,8 +1,8 @@
 //! The logging macros: with `log-tracing` they reach a `tracing` subscriber, without it they
 //! check their arguments and never evaluate them.
 
-use feagi_basis::observability::component;
-use feagi_basis::{feagi_debug, feagi_error, feagi_info, feagi_trace, feagi_warn};
+use crate::basis::observability::component;
+use crate::basis::{feagi_debug, feagi_error, feagi_info, feagi_trace, feagi_warn};
 
 #[cfg(feature = "log-tracing")]
 mod with_tracing {

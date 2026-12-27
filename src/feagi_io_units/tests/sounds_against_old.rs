@@ -1,11 +1,11 @@
 //! Spectrum and MIDI coders against old core answers in `data/old_sound_coders.json`, bit for bit.
 
-mod common;
+use super::common;
 
 use core::num::NonZeroU16;
 
 use common::{same_voxels, strength, voxels};
-use feagi_io_units::{Column, MidiControl, MidiControls, MidiLayout, Placement, SpectrumColumn, SpectrumLayout, Voxel};
+use crate::feagi_io_units::{Column, MidiControl, MidiControls, MidiLayout, Placement, SpectrumColumn, SpectrumLayout, Voxel};
 use serde::Deserialize;
 use serde_json::Value;
 

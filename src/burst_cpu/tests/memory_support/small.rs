@@ -1,21 +1,21 @@
 //! A second quantization of memory neurons, which exists only in the tests. Not a test of its own, because it is in a folder
 
-use connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
-use connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
-use connectome_basis::neuron_models::model_basis::NeuronModel;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::neurogenesis::FeagiLegacyMemoryScratchVarianceDefaults;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::{
+use crate::connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::neurogenesis::FeagiLegacyMemoryScratchVarianceDefaults;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::{
     NMFeagiLegacyMemoryQuantEnum, NMFeagiLegacyMemoryQuantKind,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
     NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalScratch,
     NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryDataNeuronScratch,
     NMFeagiLegacyMemoryDataNeuronVariance, NMFeagiLegacyMemoryTrait,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use connectome_basis::neuron_models::neuron_models::NeuronModelEnumConversionError;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::connectome_basis::neuron_models::neuron_models::NeuronModelEnumConversionError;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 use half::f16;
 
 /// `f16` potentials and periods

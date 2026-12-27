@@ -1,11 +1,12 @@
 //! A small memory area whose neurons are indexed by 16 bits: patterns are made, found again, given up for room and replayed
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryGate, MemoryStepOutcome};
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
-use burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
-use connectome_basis::quantization_levels::FeagiIndexQuantizationMini as Mini;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{MemoryArea, MemoryGate, MemoryStepOutcome};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryCounters;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationMini as Mini;
 
+#[path = "memory_support/mod.rs"]
 mod memory_support;
 use memory_support::{settings, MemoryNeuron};
 

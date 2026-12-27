@@ -1,23 +1,23 @@
 //! The number types of memory neurons come from their model: a long rest is kept in full, and another
 //! quantization, which exists only here, gets converted values or an error
 
-use burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use burst_cpu::shared_structs::{NeuronRandom, SeededRandom};
-use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryNeuron, MemoryNeuronState};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+use crate::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::burst_cpu::shared_structs::{NeuronRandom, SeededRandom};
+use crate::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryNeuron, MemoryNeuronState};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
     wrapped, NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalScratch,
     NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryDataNeuronScratch, NMFeagiLegacyMemoryDataNeuronVariance,
 };
-use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use crate::connectome_basis::spike_train::SpikeTrain;
 use core::num::NonZeroU16;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::DataValueQuantizationError;
-use feagi_basis::BurstDelta;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::DataValueQuantizationError;
+use crate::basis::BurstDelta;
 use half::f16;
 
 #[path = "memory_support/small.rs"]

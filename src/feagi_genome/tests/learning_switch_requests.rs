@@ -2,7 +2,7 @@
 //! Stopping and starting learning, giving weights back their start, and the counts of a memory area, through the genome manager with a real
 //! burst engine behind it. What the engine does is read from the weights and traces it reports around every burst
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, Layout, RealBrain, WAIT_LIMIT};
 use serde_json::{json, Value};
@@ -201,7 +201,7 @@ fn what_can_not_be_stopped_or_reset_is_refused_and_nothing_is_sent() {
     let (mut brain, layout) = brain();
     let area = fed(&layout);
     let nothing = base_64(&common::real_brain::id::<
-        feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect,
+        crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect,
     >(99, 1))
     .as_str()
     .to_string();

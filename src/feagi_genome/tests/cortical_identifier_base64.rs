@@ -1,6 +1,6 @@
 use core::str::FromStr;
-use feagi_basis::feagi_id::base_64::FeagiIDBase64Error;
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64, CorticalIdentifierParseError};
+use crate::basis::feagi_id::base_64::FeagiIDBase64Error;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64, CorticalIdentifierParseError};
 
 #[test]
 fn text_of_another_length_is_rejected() {

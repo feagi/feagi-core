@@ -3,17 +3,17 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRegulationSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_genome::basis::brain_region::BrainRegionID;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use migrator_legacy_v7::constants::*;
-use migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
-use migrator_legacy_v7::report::{ChainSummary, ConnectionEntry};
-use migrator_legacy_v7::skip_reason::SkipReason;
-use migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
+use crate::migrator_legacy_v7::report::{ChainSummary, ConnectionEntry};
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::{Migrated, migrate_to_feagi_v8_lite_or_full};
 use serde_json::{Value, json};
 
 //region Helpers
@@ -1209,7 +1209,7 @@ fn memory_area(name: &str) -> Value {
     memory
 }
 
-fn memory_areas_of(migrated: &Migrated) -> Vec<&migrator_legacy_v7::areas::MemoryAreaSettings> {
+fn memory_areas_of(migrated: &Migrated) -> Vec<&crate::migrator_legacy_v7::areas::MemoryAreaSettings> {
     migrated.areas.iter().filter_map(|area| area.settings.memory.as_ref()).collect()
 }
 
@@ -1294,7 +1294,7 @@ fn missing_and_zero_memory_settings_start_differently_and_an_uncapped_area_has_t
     let missing = run(&genome(vec![(memory_id(1), memory_area("M"))], json!({})));
     let settings = memory_areas_of(&missing)[0];
     assert_eq!((settings.temporal_depth, settings.initial_lifespan, settings.lifespan_growth, settings.longterm_threshold), (1, 9, 1, 100));
-    assert_eq!((settings.slots as usize, settings.most_neurons, settings.makes_room), (feagi_genome::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA, None, true));
+    assert_eq!((settings.slots as usize, settings.most_neurons, settings.makes_room), (crate::feagi_genome::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA, None, true));
     // The helper area has a firing threshold of 1.5, which the recall takes
     assert_eq!((settings.recall_threshold, settings.pattern_firing_potential), (1.5, 1.5));
     for growth in [json!(0), json!(-2.5)] {
@@ -1434,7 +1434,7 @@ fn an_episodic_input_without_a_twin_gets_one_made_and_other_inputs_do_not() {
     assert_eq!(made.len(), 1);
     assert_eq!((made[0].source.as_str(), made[0].memory.as_str()), (source_id.as_str(), memory.as_str()));
     let twin_old = made[0].twin.clone().expect("the twin");
-    assert_eq!(twin_old, migrator_legacy_v7::ids::made_twin_old_id(&memory, &source_id));
+    assert_eq!(twin_old, crate::migrator_legacy_v7::ids::made_twin_old_id(&memory, &source_id));
     let twin = migrated.areas.iter().find(|area| area.old_id == twin_old).expect("the twin is a converted area");
     assert_eq!((twin.dimensions, twin.name.as_str(), twin.kind), ([3, 1, 1], "Some_source_twin", KIND_MEMORY_TWIN));
     assert_eq!(migrated.report.ids.areas[&twin_old], twin.new_id);
@@ -1462,7 +1462,7 @@ fn making_a_twin_moves_no_other_area_id_and_its_id_is_new() {
     for (old, new) in &without.report.ids.areas {
         assert_eq!(with.report.ids.areas[old], *new, "the id of {old}");
     }
-    let twin_old = migrator_legacy_v7::ids::made_twin_old_id(&memory, &source_id);
+    let twin_old = crate::migrator_legacy_v7::ids::made_twin_old_id(&memory, &source_id);
     assert!(!without.report.ids.areas.values().any(|new| *new == with.report.ids.areas[&twin_old]));
 }
 

@@ -2,19 +2,19 @@
 //! document and the Swagger UI, until the process is ended with Ctrl+C.
 //!
 //! Run with:
-//! `cargo test -p feagi-interop --features std,swagger_web_ui --test rest_server_requests_manual -- --ignored --nocapture`
+//! `cargo test --lib feagi_interop::tests::rest_server_requests_manual:: -- --ignored --nocapture`
 
-#![cfg(all(feature = "std", feature = "swagger_web_ui"))]
+#![cfg(all(feature = "std", feature = "rest_swagger_ui"))]
 
-mod common;
+use super::common;
 
 use std::net::SocketAddr;
 
 use common::{start_coffee_shop, Channels, ShopGroup};
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
 
 const LISTEN_ADDRESS: &str = "127.0.0.1:8000";
 
@@ -25,7 +25,7 @@ fn rest_server_serves_coffee_shop_until_ended() {
     let address: SocketAddr = LISTEN_ADDRESS.parse().expect("listen address is a socket address");
     // Kept so the server keeps running, it is never stopped
     let mut builder = StdRestServerBuilder::<ShopGroup>::new(address);
-    builder.open_api_json = Some(feagi_interop::feagi_open_api_json!(ShopGroup, Channels));
+    builder.open_api_json = Some(crate::feagi_interop::feagi_open_api_json!(ShopGroup, Channels));
     let (_server, ()) = builder
         .build_worker(&FeagiStdThreadSpawner, (group, configurables))
         .expect("REST server failed to start");

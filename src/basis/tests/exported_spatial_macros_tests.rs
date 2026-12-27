@@ -1,8 +1,8 @@
-use feagi_basis::collections::spatial::spatial_indexer::{SpatialIndexerOfEnum, SpatialIndexerOfGeneric};
-use feagi_basis::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
-use feagi_basis::collections::spatial::SpatialIndexerError;
+use crate::basis::collections::spatial::spatial_indexer::{SpatialIndexerOfEnum, SpatialIndexerOfGeneric};
+use crate::basis::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
+use crate::basis::collections::spatial::SpatialIndexerError;
 
-feagi_basis::create_wrapped_unsigned_integer_spatial_dimensions!(
+crate::basis::create_wrapped_unsigned_integer_spatial_dimensions!(
     num_dimensions: 3;
     marker: pub TestMarker;
     linear: pub TestLinear;

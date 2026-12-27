@@ -92,7 +92,7 @@ fn play_with(recorded: &Recorded, way: Way) -> Vec<(usize, f32)> {
 }
 
 fn recordings() -> Vec<Recorded> {
-    serde_json::from_str(include_str!("../../../../crates/feagi-connectome/connectome-burst/burst-cpu/tests/data/twins-that-hold-charge.json")).unwrap()
+    serde_json::from_str(include_str!("../../tests/data/twins-that-hold-charge.json")).unwrap()
 }
 
 /// What the engine does otherwise than the previous one, which sets a replay beside the neuron: the charge and the input stay, a neuron

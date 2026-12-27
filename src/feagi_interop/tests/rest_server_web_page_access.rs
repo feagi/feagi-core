@@ -1,21 +1,21 @@
 //! HTTP tests of every web page access setting, with and without `Origin`.
-//! `cargo test -p feagi-interop --features std,transport_rest --test rest_server_web_page_access`
+//! `cargo test --lib feagi_interop::tests::rest_server_web_page_access::`
 
-#![cfg(all(feature = "std", feature = "transport_rest"))]
+#![cfg(all(feature = "std", feature = "rest_server"))]
 
-mod common;
+use super::common;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{start_counting_coffee_shop, ShopGroup};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
-use feagi_interop::transport::rest::server::web_page_access::{WebPageAccess, WebPageOrigins};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_std::StdRestServerBuilder;
+use crate::feagi_interop::transport::rest::server::web_page_access::{WebPageAccess, WebPageOrigins};
 
 /// A route added by the server itself, outside the message categories
 const STARTUP_ROUTE: &str = "/v1/cortical_area/classifiers";

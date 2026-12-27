@@ -1,6 +1,6 @@
 use core::num::NonZeroU16;
-use feagi_io_units::request::Axis;
-use feagi_io_units::{
+use crate::feagi_io_units::request::Axis;
+use crate::feagi_io_units::{
     AllowedFrames, AreaCoding, CorticalUnitSpawnRequest, Frames, GivenName, GivenNameError, MotorUnit, PercentageLayout, Placement,
     RequestError, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount, MAX_DEPTH, MAX_GIVEN_NAME_BYTES,
 };
@@ -11,7 +11,7 @@ fn request(unit: Unit) -> CorticalUnitSpawnRequest {
     CorticalUnitSpawnRequest::new(unit)
 }
 
-fn sized(unit: Unit, area: u8, size: [u32; 3]) -> Result<feagi_io_units::CheckedUnit, RequestError> {
+fn sized(unit: Unit, area: u8, size: [u32; 3]) -> Result<crate::feagi_io_units::CheckedUnit, RequestError> {
     request(unit).with_channel_size(area, size)?.check()
 }
 
@@ -191,7 +191,7 @@ fn the_width_of_a_form_is_the_default_for_its_frames() {
     let spatial = request(Unit::Motor(MotorUnit::SpatialPointer));
     let absolute = spatial.check().expect("defaults pass");
     let incremental = spatial.with_frames(Frames::Incremental).check().expect("defaults pass");
-    let sizes = |checked: feagi_io_units::CheckedUnit| checked.areas(0).map(|area| (area.size()[0], area.name().to_string())).collect::<Vec<_>>();
+    let sizes = |checked: crate::feagi_io_units::CheckedUnit| checked.areas(0).map(|area| (area.size()[0], area.name().to_string())).collect::<Vec<_>>();
     assert_eq!(sizes(absolute), [(3, "Spatial Pointer Absolute".to_string())]);
     assert_eq!(sizes(incremental), [(6, "Spatial Pointer Incremental".to_string())]);
 }
@@ -253,7 +253,7 @@ fn only_sensors_can_hold_the_last_frame() {
 
 #[test]
 fn every_unit_with_defaults_passes_and_gives_its_areas() {
-    let all = feagi_io_units::SensorUnit::ALL
+    let all = crate::feagi_io_units::SensorUnit::ALL
         .iter()
         .map(|u| Unit::Sensor(*u))
         .chain(MotorUnit::ALL.iter().map(|u| Unit::Motor(*u)));

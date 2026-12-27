@@ -1,27 +1,26 @@
 //! The zenoh worker over websocket on localhost: announcing itself, and being reached.
 
-#![cfg(all(feature = "std", feature = "transport_ws"))]
+#![cfg(all(feature = "zenoh", feature = "zenoh_ws"))]
 
-#[path = "../../../tests/common/ports.rs"]
-mod ports;
+use crate::test_ports as ports;
 
 use ports::free_address;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
-use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
-use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
-use feagi_interop::transport::zenoh::zenoh_liveliness_path::{FeagiNodeLivelinessPath, FeagiNodeLivelinessPathConfigurables};
-use feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
-use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
-use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohWorkerBuilder;
-use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohItem;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
+use crate::feagi_interop::transport::zenoh::zenoh_liveliness_path::{FeagiNodeLivelinessPath, FeagiNodeLivelinessPathConfigurables};
+use crate::feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
+use crate::feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohWorkerBuilder;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohItem;
 use zenoh::Wait;
 
 fn flags(role: FeagiRole) -> FeagiNodeFlags {

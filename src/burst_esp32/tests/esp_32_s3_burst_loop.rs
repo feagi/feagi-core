@@ -1,50 +1,52 @@
 //! The burst loop of the ESP32-S3 on a clock that the test moves: its schedule, its messages and its requests. That it fires as
 //! `burst-cpu` does is tested in `engine_matches_burst_cpu_tests`
+#![cfg(all(feature = "embassy", feature = "allow-reshape-edits"))]
 
-use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditEnum, ConnectomeEditError};
-use burst_basis::multi_engine::BurstEngineIndex;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputChoice, NeuronSignal};
-use burst_esp32::esp_32_s3::burst_loop::{run_burst_loop, S3Answer, S3BurstLoopChannels, S3Request};
-use burst_esp32::esp_32_s3::engine::S3BurstEngine;
-use burst_esp32::esp_32_s3::input_output::{S3BurstInput, S3BurstOutput, S3InputArea, S3OutputArea, S3WaitingInput};
-use burst_esp32::esp_32_s3::on_computer::{self, S3ConnectomeFiller};
-use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+use crate::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditEnum, ConnectomeEditError};
+use crate::burst_basis::multi_engine::BurstEngineIndex;
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputChoice, NeuronSignal};
+use crate::burst_esp32::esp_32_s3::burst_loop::{run_burst_loop, S3Answer, S3BurstLoopChannels, S3Request};
+use crate::burst_esp32::esp_32_s3::engine::S3BurstEngine;
+use crate::burst_esp32::esp_32_s3::input_output::{S3BurstInput, S3BurstOutput, S3InputArea, S3OutputArea, S3WaitingInput};
+use crate::burst_esp32::esp_32_s3::on_computer::{self, S3ConnectomeFiller};
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Waker};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, MockDriver};
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::{
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::{
     FeagiChannelEmbassy, FeagiEmbassyReceiver, FeagiEmbassyTransmitter,
 };
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::target_frequency::TargetFrequency;
 use std::sync::{Mutex, MutexGuard};
 
+#[path = "common/mod.rs"]
 mod common;
 use common::{add_area, add_mapping};
 
@@ -164,11 +166,13 @@ fn start(hz: f64) -> (Outside, impl Future<Output = core::convert::Infallible>) 
     start_with(hz, &mut vec![S3WaitingInput::new()].leak()[0])
 }
 
+/// One clock for every test that moves it
+pub static CLOCK: Mutex<()> = Mutex::new(());
+
 fn start_with(
     hz: f64,
     waiting_input: &mut S3WaitingInput<Fiq, AREAS, SIGNALS>,
 ) -> (Outside, impl Future<Output = core::convert::Infallible> + use<'_>) {
-    static CLOCK: Mutex<()> = Mutex::new(());
     fn channel<T: Recyclable>() -> &'static mut Channel<T> {
         let slots = [(); SLOTS].map(|()| &mut vec![T::new_for_recycler()].leak()[0]);
         &mut vec![Channel::new(slots)].leak()[0]

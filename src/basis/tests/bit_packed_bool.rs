@@ -1,8 +1,8 @@
 use core::ops::Range;
 
-use feagi_basis::collections::bit_packed_bool::bit_batch_word::{BitBatchWord, BitBatchWordSize};
-use feagi_basis::collections::bit_packed_bool::par_data::{BitBatchParDataArray, BitBatchParDataSlice, BitBatchParDataSliceMut};
-use feagi_basis::quantization::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::collections::bit_packed_bool::bit_batch_word::{BitBatchWord, BitBatchWordSize};
+use crate::basis::collections::bit_packed_bool::par_data::{BitBatchParDataArray, BitBatchParDataSlice, BitBatchParDataSliceMut};
+use crate::basis::quantization::prelude::QuantizedUnsignedIntegerTrait;
 
 //region BitBatchWord
 
@@ -72,7 +72,7 @@ fn u64_from_usize_roundtrip_preserves_low_bits() {
 
 //region BitBatchParData
 
-feagi_basis::quantization::create_wrapped_quantized_unsigned_integer!(pub TestQuant);
+crate::basis::quantization::create_wrapped_quantized_unsigned_integer!(pub TestQuant);
 
 type WordIdx = TestQuant<u8>;
 type BoolIdx = TestQuant<u8>;
@@ -246,7 +246,7 @@ fn number_valid_bools_for_word_range_clamps_to_collection_bounds() {
 #[cfg(feature = "alloc")]
 mod vector_backend {
     use super::*;
-    use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
+    use crate::basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
 
     #[test]
     fn vector_backend_new_uniform_from_vec_and_into_vec() {
@@ -289,7 +289,7 @@ mod vector_backend {
 #[cfg(feature = "heapless")]
 mod heapless_backend {
     use super::*;
-    use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataHeaplessVec;
+    use crate::basis::collections::bit_packed_bool::par_data::BitBatchParDataHeaplessVec;
 
     #[test]
     fn heapless_backend_new_uniform_and_from_array_store() {

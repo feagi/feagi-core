@@ -3,8 +3,8 @@
 use core::num::NonZeroU16;
 use core::ops::Range;
 
-use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::{
+use crate::feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
+use crate::feagi_io_units::{
     AreaCoder, ChangedShare, CoderError, ColourSpace, CorticalUnitSpawnRequest, GazeState, PictureChanges, Segmentation, SensorUnit, SinkFull, Unit,
     UnitCoder, Voxel,
 };

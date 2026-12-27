@@ -1,8 +1,8 @@
 //! The layout of a genome's sensor and motor IDs, one made-up genome for each step of the rule.
 #![cfg(feature = "legacy-genomes")]
 
-use migrator_legacy_v7::io_ids::{IdLayout, LegacyIdError, unit_area_from_id};
-use migrator_legacy_v7::io_layout::{FoundLayout, LayoutError, Undecided, find_layout};
+use crate::migrator_legacy_v7::io_ids::{IdLayout, LegacyIdError, unit_area_from_id};
+use crate::migrator_legacy_v7::io_layout::{FoundLayout, LayoutError, Undecided, find_layout};
 
 /// An ID from its direction and letters, the two flag bytes and the two bytes after them
 fn id(kind: &[u8; 4], flags: u16, byte_six: u8, byte_seven: u8) -> [u8; 8] {

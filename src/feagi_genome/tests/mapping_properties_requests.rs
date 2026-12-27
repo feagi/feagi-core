@@ -1,7 +1,7 @@
 #![cfg(feature = "std")]
 //! Mapping rule replacement with a real engine: BV defaults accepted, unsupported fields refused, reads return what was sent.
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, genome, RealBrain};
 use serde_json::{json, Value};
@@ -116,7 +116,7 @@ fn every_field_the_genome_cannot_hold_is_refused_by_name_and_changes_nothing() {
         assert_eq!(brain.dump(&[]), before, "{name} changed the genome");
     }
     // An unknown area, in each place
-    let unknown = base_64(&common::real_brain::id::<feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect>(250, 0)).as_str().to_string();
+    let unknown = base_64(&common::real_brain::id::<crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect>(250, 0)).as_str().to_string();
     assert_eq!(brain.edit_mapping_properties(&unknown, &ids[1], json!([rule(json!({}))])).unwrap_err(), json!("CorticalAreaNotFound"));
     assert_eq!(brain.edit_mapping_properties(&ids[0], &unknown, json!([])).unwrap_err(), json!("CorticalAreaNotFound"));
     assert_eq!(brain.dump(&[]), before);

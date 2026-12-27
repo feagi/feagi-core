@@ -2,17 +2,17 @@
 //! Memory areas through the genome manager, with a real burst engine behind it: creating them, and reading and changing their settings, with
 //! the JSON the Brain Visualizer sends. A refused call changes nothing and leaves the engine bursting
 
-mod common;
+use super::common;
 
 use common::real_brain::{base_64, builder_with_learning, genome, id, unit_message, RealBrain};
 use common::FIQ;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use feagi_genome::basis::brain_region_ports::RegionPorts;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 

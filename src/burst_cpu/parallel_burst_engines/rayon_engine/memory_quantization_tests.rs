@@ -35,7 +35,7 @@ use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalInde
 use crate::basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use crate::basis::BurstDelta;
 
-#[path = "../../../../crates/feagi-connectome/connectome-burst/burst-cpu/tests/memory_support/small.rs"]
+#[path = "../../tests/memory_support/small.rs"]
 mod small;
 
 impl NeuronCPUAreaState for small::Small {

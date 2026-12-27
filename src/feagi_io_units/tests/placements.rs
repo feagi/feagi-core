@@ -1,8 +1,8 @@
-mod common;
+use super::common;
 
 use common::fixture;
 use core::num::NonZeroU16;
-use feagi_io_units::{CorticalUnitSpawnRequest, Frames};
+use crate::feagi_io_units::{CorticalUnitSpawnRequest, Frames};
 
 fn frames(name: &str) -> Frames {
     if name == "Absolute" {

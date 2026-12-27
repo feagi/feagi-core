@@ -22,3 +22,6 @@ pub mod registry;
 pub mod agent;
 #[cfg(feature = "zenoh")]
 pub mod connection;
+
+#[cfg(test)]
+mod tests;

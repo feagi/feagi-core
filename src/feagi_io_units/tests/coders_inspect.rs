@@ -2,9 +2,9 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::{CoderError, PercentageLayout};
-use feagi_io_units::coding::{Placement, ValueCount};
-use feagi_io_units::inspect::{bin_for_value, voxel_meaning};
+use crate::feagi_io_units::coders::{CoderError, PercentageLayout};
+use crate::feagi_io_units::coding::{Placement, ValueCount};
+use crate::feagi_io_units::inspect::{bin_for_value, voxel_meaning};
 
 fn layout(n: u16, values: ValueCount, signed: bool, placement: Placement, depth: u32) -> PercentageLayout {
     PercentageLayout::new(NonZeroU16::new(n).unwrap(), values, signed, placement, depth).unwrap()

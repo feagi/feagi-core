@@ -2,8 +2,8 @@
 
 use core::num::NonZeroU16;
 
-use feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
-use feagi_io_units::{AreaCoder, CoderError, CorticalUnitSpawnRequest, MotorUnit, SensorUnit, SinkFull, Unit, UnitCoder, Voxel};
+use crate::feagi_io_units::coders::picture::{Colours, PictureLayout, PictureShape};
+use crate::feagi_io_units::{AreaCoder, CoderError, CorticalUnitSpawnRequest, MotorUnit, SensorUnit, SinkFull, Unit, UnitCoder, Voxel};
 
 fn channels(n: u16) -> NonZeroU16 {
     NonZeroU16::new(n).expect("not 0")

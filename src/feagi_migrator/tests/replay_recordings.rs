@@ -19,9 +19,9 @@ mod player;
 mod recording;
 
 use brain::Brain;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
-use feagi_migrator::{migrate_genome, Migrated};
+use crate::basis::parallelism::block_on_thread;
+use crate::feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use crate::feagi_migrator::{migrate_genome, Migrated};
 use recording::{genome_path, RecordedFire, RecordedInput, Recording};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -322,7 +322,7 @@ const FIRING_RULES_CIRCUIT: &str = "firing_rules";
 const CORE_AREAS_CIRCUIT: &str = "core_areas";
 
 fn circuit_folder(circuit: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/replay_recordings").join(circuit)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/feagi_migrator/tests/replay_recordings").join(circuit)
 }
 
 fn read_circuit(circuit: &str) -> (String, Recording) {
@@ -711,7 +711,7 @@ fn genomes_with_memory_load() {
 
 /// A small old genome: a source of three voxels, a memory area (depth 1) fed by it, and no twin in the
 /// file, so the converter makes one
-fn memory_genome() -> feagi_migrator::input::GenomeV7 {
+fn memory_genome() -> crate::feagi_migrator::input::GenomeV7 {
     const SOURCE: &str = "Y1NvdXJjZV8=";
     const MEMORY: &str = "bU1lbW9yeV8=";
     let source = serde_json::json!({

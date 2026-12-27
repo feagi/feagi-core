@@ -1,11 +1,11 @@
 //! Writing and parsing the liveliness token path of a node.
 
-use feagi_basis::feagi_message::feagi_message_description::FeagiMessagePathElementDescription;
-use feagi_basis::feagi_message::feagi_message_path::FeagiMessagePath;
-use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
-use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
-use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
-use feagi_interop::transport::zenoh::zenoh_liveliness_path::{
+use crate::basis::feagi_message::feagi_message_description::FeagiMessagePathElementDescription;
+use crate::basis::feagi_message::feagi_message_path::FeagiMessagePath;
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
+use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
+use crate::feagi_interop::transport::zenoh::zenoh_liveliness_path::{
     FeagiNodeLivelinessPath, FeagiNodeLivelinessPathConfigurables, LIVELINESS_KEY_LEN, LIVELINESS_WILDCARD_KEY_LEN,
 };
 
