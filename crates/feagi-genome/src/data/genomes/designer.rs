@@ -82,6 +82,7 @@ mod clone;
 mod delete;
 mod export;
 mod insert_parts;
+mod fire_record;
 mod learned_mapping_edit;
 mod learning_edit;
 mod mapping_edit;

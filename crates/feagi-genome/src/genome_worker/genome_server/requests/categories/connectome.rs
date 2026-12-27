@@ -61,6 +61,53 @@ pub(crate) struct MemoryLinksItem {
     pub links: Vec<MemoryLinkItem>,
 }
 
+pub type ReadNeuronStateFeagiRequestMessageError = crate::genome_worker::genome_server::requests::categories::burst_engine::FireRecordError;
+
+/// The fields of a neuron state reply, by the names tools know from the previous engine
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeuronStateField {
+    MembranePotential,
+    Threshold,
+    ThresholdLimit,
+    LeakCoefficient,
+    RestingPotential,
+    NeuronType,
+    RefractoryPeriod,
+    RefractoryCountdown,
+    Excitability,
+    ConsecutiveFireCount,
+    ConsecutiveFireLimit,
+    SnoozePeriod,
+    MpChargeAccumulation,
+    RateEma,
+    RateTarget,
+    HomeostatRegulated,
+    HomeostaticLeakCurrent,
+}
+
+impl NeuronStateField {
+    pub const ALL: [Self; 17] = [
+        Self::MembranePotential,
+        Self::Threshold,
+        Self::ThresholdLimit,
+        Self::LeakCoefficient,
+        Self::RestingPotential,
+        Self::NeuronType,
+        Self::RefractoryPeriod,
+        Self::RefractoryCountdown,
+        Self::Excitability,
+        Self::ConsecutiveFireCount,
+        Self::ConsecutiveFireLimit,
+        Self::SnoozePeriod,
+        Self::MpChargeAccumulation,
+        Self::RateEma,
+        Self::RateTarget,
+        Self::HomeostatRegulated,
+        Self::HomeostaticLeakCurrent,
+    ];
+}
+
 define_request_message_category! {
     category_name: "Connectome",
     base_path: "v1/connectome",
@@ -143,6 +190,30 @@ define_request_message_category! {
             response: {
                 properties: HashMap<CorticalIdentifierBase64, serde_json::Value>,
             },
+        },
+        "NeuronState": {
+            path: "cortical_area/:cortical_id<String>/neuron_state",
+            path_item_descriptions: {
+                cortical_id: "Base64 ID of the cortical area",
+            },
+            description: "Get the state of the neurons of a cortical area, as columns. A reply holds as many neurons as fit in 18 kB",
+            alloc_only: true,
+            payload: {
+                fields: Option<String>, "Names separated by commas. All fields if left out",
+                skip: Option<u32>, "Neurons of earlier pages, as `next_skip` gave",
+                limit: Option<u32>, "The most neurons wanted",
+            },
+            response: {
+                cortical_id: String,
+                count: u32, "Neurons in this reply",
+                total: u32, "Neurons of the area that can be read. 0 for a memory area",
+                next_skip: Option<u32>, "`skip` of the next page, if there is one",
+                x: Vec<u32>,
+                y: Vec<u32>,
+                z: Vec<u32>,
+                fields: std::collections::BTreeMap<NeuronStateField, Vec<Option<f32>>>, "By name, aligned with x, y and z. null where the neuron has no such value",
+            },
+            error: ReadNeuronStateFeagiRequestMessageError,
         },
         "MemoryNeuron": {
             path: "memory_neuron",

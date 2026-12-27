@@ -6,6 +6,8 @@ pub mod connectome;
 mod change_apply;
 pub mod cortical_area;
 pub mod cortical_mapping;
+pub(crate) mod fire_history;
+mod neuron_state;
 pub mod genome;
 pub(crate) mod learned_rule;
 mod learning;

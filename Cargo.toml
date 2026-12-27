@@ -176,6 +176,10 @@ required-features = ["legacy-genomes"]
 
 # The real REST server in front of a genome manager and a burst worker that is slow or hangs
 [[test]]
+name = "fire_history_over_rest"
+required-features = ["runtime_feagi_design_server"]
+
+[[test]]
 name = "burst_numbers_over_rest"
 required-features = ["runtime_feagi_design_server"]
 

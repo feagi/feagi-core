@@ -7,7 +7,7 @@ use feagi_basis::feagi_message::request::feagi_request_response_payloads::{Feagi
 use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use feagi_genome::basis::cortical_mapping::MappingEnd;
 use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
-    BurstNotRespondingError, CreateSimulationTimestepFeagiRequestMessageError, EditConfigFeagiRequestMessageError,
+    BurstNotRespondingError, CreateSimulationTimestepFeagiRequestMessageError, EditConfigFeagiRequestMessageError, FireRecordError,
 };
 use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{
     CreateUploadFeagiRequestMessageError, ReadLearningFrozenFeagiRequestMessageError, ReadMemoryNeuronFeagiRequestMessageError,
@@ -143,6 +143,10 @@ without_data! {
     }
     EditConfigFeagiRequestMessageError {
         EditConfigFeagiRequestMessageError::ConnectomeNotResponding => 500,
+    }
+    // Fire history, window sizes and neuron state
+    FireRecordError {
+        FireRecordError::EngineUnavailable => 500,
     }
     // Connectome
     ReadMemoryNeuronFeagiRequestMessageError {}

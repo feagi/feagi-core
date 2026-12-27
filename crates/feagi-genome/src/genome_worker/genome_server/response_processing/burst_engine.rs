@@ -7,6 +7,9 @@ use crate::data::genomes::designer::{DesignerGenomeState, GenomeConnectomeEditEr
 use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
 use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation};
 use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
+use crate::genome_worker::genome_server::response_processing::fire_history::{
+    delete_fire_history, read_fire_history, read_window_size, set_window_size, FireSubscriptions,
+};
 // Other categories have a stats, status and so on of their own, so these names are not unique in the prelude
 use crate::genome_worker::genome_server::requests::categories::burst_engine::{
     ReadBurstCounterFeagiRequestMessageResponse, ReadFrequencyStatusFeagiRequestMessageResponse, ReadStatsFeagiRequestMessageResponse, ReadStatusFeagiRequestMessageResponse,
@@ -20,6 +23,7 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
     burst_metrics: &BurstMetricsAsker<FIQ>,
     changes: &mut ChangeLog,
     unit_areas: Option<&UnitAreasResponder<FIQ>>,
+    fire_subscriptions: &mut FireSubscriptions,
 ) -> bool {
 
     responder.try_process_next(
@@ -134,6 +138,16 @@ pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
                         Err(_) => Err(CreateResumeFeagiRequestMessageError::ConnectomeNotResponding),
                         Ok(()) => Ok(CreateResumeFeagiRequestMessageResponse { message: "Burst engine resumed successfully".to_string() }),
                     })
+                }
+                BurstEngineRequests::ReadFireHistory(m) => BurstEngineResponses::ReadFireHistory(read_fire_history(graph, fire_subscriptions, m).await),
+                BurstEngineRequests::DeleteFireHistory(m) => {
+                    BurstEngineResponses::DeleteFireHistory(delete_fire_history(graph, fire_subscriptions, m).await)
+                }
+                BurstEngineRequests::ReadFireLedgerAreaWindowSize(m) => {
+                    BurstEngineResponses::ReadFireLedgerAreaWindowSize(read_window_size(graph, m).await)
+                }
+                BurstEngineRequests::EditFireLedgerAreaWindowSize(m) => {
+                    BurstEngineResponses::EditFireLedgerAreaWindowSize(set_window_size(graph, fire_subscriptions, m).await)
                 }
                 BurstEngineRequests::EditConfig(m) => {
                     let before = timestep_of(graph);
