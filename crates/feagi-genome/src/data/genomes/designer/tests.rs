@@ -2895,14 +2895,14 @@ fn keeps_learned_forms_genome(converted: bool) -> (GenomeStorageLite<F>, Ids) {
 /// The genome with learned data: in memory areas and plastic connections, and in a connectome everywhere. `missing` values are
 /// left out of the data of the area or connection it names
 fn keeps_learned_forms_full(genome: GenomeStorageLite<F>, connectome: bool, missing: (u32, u32)) -> GenomeStorageFull<F> {
-    keeps_learned_forms_changed(genome, connectome, missing, |_, _| {})
+    keeps_learned_forms_changed(genome, connectome, missing, true, |_, _| {})
 }
 
 type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
 type MemoryChange = fn(&mut NeurogenesisGeneratorUniformDefault<F, MemoryModel>, &mut Vec<NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel>>);
 
-/// [`keeps_learned_forms_full`], with `change` made to the start data and the neurons of each memory area
-fn keeps_learned_forms_changed(genome: GenomeStorageLite<F>, connectome: bool, missing: (u32, u32), change: MemoryChange) -> GenomeStorageFull<F> {
+/// [`keeps_learned_forms_full`], with learning `frozen` or not, and `change` made to the start data and the neurons of each memory area
+fn keeps_learned_forms_changed(genome: GenomeStorageLite<F>, connectome: bool, missing: (u32, u32), frozen: bool, change: MemoryChange) -> GenomeStorageFull<F> {
     let (missing_neurons, missing_synapses) = missing;
     let cortical_areas = genome
         .cortical_areas
@@ -2916,7 +2916,7 @@ fn keeps_learned_forms_changed(genome: GenomeStorageLite<F>, connectome: bool, m
                     let count = u32::try_from(generator.neuron_layout.get_number_neurons_to_allocate_for().quant_to_usize()).unwrap();
                     let mut neurons: Vec<_> = (0..count).map(|_| generator.neuron_internal.clone()).collect();
                     neurons[0] = neuron_not_default();
-                    let internal = NMFeagiLegacyMemoryDataCorticalInternal::new(counters_not_default(), true);
+                    let internal = NMFeagiLegacyMemoryDataCorticalInternal::new(counters_not_default(), frozen);
                     let mut start = generator.clone();
                     change(&mut start, &mut neurons);
                     let storage = NeurogenesisByStorage::from_generator(&start, internal, neurons).unwrap();
@@ -2968,7 +2968,7 @@ fn keeps_learned_forms_changed(genome: GenomeStorageLite<F>, connectome: bool, m
                         learned.trace = 0.5;
                         let data = VoxelToVoxelInternalData {
                             synapses: VoxelToVoxelSynapseInternalStorage((0..count).map(|_| learned).collect()),
-                            axon_bundle: SMV2VPlasticDataAxonBundleInternal { is_frozen: true },
+                            axon_bundle: SMV2VPlasticDataAxonBundleInternal { is_frozen: frozen },
                         };
                         let storage = VoxelToVoxelSynaptogenesisStorage::new(
                             generator.connectivity_rule().clone(),
@@ -3142,79 +3142,69 @@ fn keeps_learned_forms_changed_bytes_and_huge_counts_end_quickly() {
     });
 }
 
-#[test]
-fn keeps_learned_forms_a_weight_no_learning_makes_is_refused() {
-    let [_, (kind, file)] = keeps_learned_forms_files();
-    let content = &file[GENOME_FILE_HEADER_LENGTH..];
-    // The first synapse's weight and trace
-    let learned: Vec<u8> = [0.25f32.to_le_bytes(), 0.5f32.to_le_bytes()].concat();
-    let at = content.windows(learned.len()).position(|window| window == learned).unwrap();
-    for (offset, value) in [(0, f32::NAN), (0, -1.0), (4, f32::NAN)] {
-        let mut damaged = content.to_vec();
-        damaged[at + offset..at + offset + 4].copy_from_slice(&value.to_le_bytes());
-        let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&keeps_learned_forms_resealed(&file, &damaged), kind);
-        assert!(matches!(loaded, Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Entry(_)))), "{offset} {value}");
-    }
-}
-
-/// If the connectome of the test genome with this change is refused for one of its areas
-fn keeps_learned_forms_refuses(change: MemoryChange) -> bool {
-    let full = keeps_learned_forms_changed(keeps_learned_forms_genome(false).0, true, (0, 0), change);
-    let bytes = full.to_learned_file_bytes(GenomeFileKind::Connectome).unwrap();
-    let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&bytes, GenomeFileKind::Connectome);
-    matches!(loaded, Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Area(_))))
-}
-
-#[test]
-fn keeps_learned_forms_memory_neurons_no_save_writes_are_refused() {
-    assert!(!keeps_learned_forms_refuses(|_, _| {}));
-    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].memory.lifespan = MemoryPeriod::new(f32::NAN)));
-    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].memory.initial_lifespan = MemoryPeriod::new(-1.0)));
-    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].refractory_countdown = MemoryPeriod::new(0.5)));
-    // Two neurons of one pattern
-    assert!(keeps_learned_forms_refuses(|_, neurons| {
+/// A connectome with numbers no healthy brain holds: in memory neurons, countdowns, weights and traces. Two memory neurons in
+/// use have one pattern
+fn keeps_learned_forms_odd_numbers() -> (Vec<u8>, Ids) {
+    let (genome, ids) = keeps_learned_forms_genome(false);
+    let full = keeps_learned_forms_changed(genome, true, (0, 0), false, |start, neurons| {
         neurons[0].memory.state = MemoryNeuronState::ShortTerm;
+        neurons[0].memory.lifespan = MemoryPeriod::new(f32::NAN);
+        neurons[0].memory.lifespan_growth = MemoryPeriod::new(f32::NEG_INFINITY);
+        neurons[0].memory.initial_lifespan = MemoryPeriod::new(-1.0);
+        neurons[0].charge = CorticalAreaNeuronPotential::new(f32::NAN);
+        neurons[0].refractory_countdown = MemoryPeriod::new(f32::NAN);
         neurons[1] = neurons[0].clone();
-    }));
-}
-
-#[test]
-fn keeps_learned_forms_a_long_countdown_is_loaded() {
-    assert!(!keeps_learned_forms_refuses(|_, neurons| neurons[0].refractory_countdown = MemoryPeriod::new(1e9)));
-    // The engine starts a countdown from both periods together
-    assert!(!keeps_learned_forms_refuses(|start, neurons| {
-        start.cortical_properties.refractory_period = MemoryPeriod::new(1e7);
-        start.cortical_properties.snooze_period = MemoryPeriod::new(1e7);
-        neurons[0].refractory_countdown = MemoryPeriod::new(2e7);
-    }));
-}
-
-#[test]
-fn keeps_learned_forms_a_memory_charge_that_is_no_number_is_refused() {
-    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].charge = CorticalAreaNeuronPotential::new(f32::NAN)));
-    assert!(!keeps_learned_forms_refuses(|_, neurons| neurons[0].charge = CorticalAreaNeuronPotential::new(f32::INFINITY)));
-}
-
-#[test]
-fn keeps_learned_forms_an_interconnect_countdown_that_is_no_number_is_refused() {
-    let [_, (kind, file)] = keeps_learned_forms_files();
-    let content = &file[GENOME_FILE_HEADER_LENGTH..];
-    // Two neurons side by side, each with the test countdown
-    let countdowns: Vec<u8> = [3.0f32.to_le_bytes(), 3.0f32.to_le_bytes()].concat();
-    let at = content.windows(countdowns.len()).position(|window| window == countdowns).unwrap();
-    for (value, refused) in [(f32::NAN, true), (f32::INFINITY, false)] {
-        let mut changed = content.to_vec();
-        changed[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&keeps_learned_forms_resealed(&file, &changed), kind);
-        assert_eq!(matches!(loaded, Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Area(_)))), refused, "{value}");
-        assert_eq!(loaded.is_ok(), !refused, "{value}");
+        neurons[1].memory.lifespan = MemoryPeriod::new(0.5);
+        neurons[2] = neurons[0].clone();
+        neurons[2].memory.state = MemoryNeuronState::LongTerm;
+        neurons[2].memory.lifespan = MemoryPeriod::new(f32::INFINITY);
+        neurons[2].charge = CorticalAreaNeuronPotential::new(f32::INFINITY);
+        neurons[2].refractory_countdown = MemoryPeriod::new(f32::INFINITY);
+        start.neuron_internal = neurons[0].clone();
+    });
+    let file = full.to_learned_file_bytes(GenomeFileKind::Connectome).unwrap();
+    let mut content = file[GENOME_FILE_HEADER_LENGTH..].to_vec();
+    let pair = |first: f32, second: f32| [first.to_le_bytes(), second.to_le_bytes()].concat();
+    // Every other neuron keeps its countdown, so that areas still fire and their synapses are used
+    let countdowns = [pair(f32::NAN, 3.0), pair(f32::INFINITY, 3.0), pair(-1.0, 3.0)];
+    let synapses = [pair(f32::NAN, 0.5), pair(f32::INFINITY, f32::NAN), pair(f32::NEG_INFINITY, f32::INFINITY), pair(-1.0, -1.0)];
+    for (saved, odd) in [(pair(3.0, 3.0), &countdowns[..]), (pair(0.25, 0.5), &synapses[..])] {
+        let mut found = 0;
+        let mut at = 0;
+        while at + saved.len() <= content.len() {
+            if content[at..at + saved.len()] == saved[..] {
+                content[at..at + saved.len()].copy_from_slice(&odd[found % odd.len()]);
+                found += 1;
+                at += saved.len();
+            } else {
+                at += 1;
+            }
+        }
+        assert!(found >= odd.len(), "{found}");
     }
+    (keeps_learned_forms_resealed(&file, &content), ids)
 }
 
 #[test]
-fn keeps_learned_forms_a_start_no_save_writes_is_refused() {
-    assert!(keeps_learned_forms_refuses(|start, _| start.cortical_internal.is_learning_frozen = true));
-    assert!(keeps_learned_forms_refuses(|start, _| start.neuron_internal.consecutive_fires = 1));
+fn keeps_learned_forms_numbers_are_kept_as_saved() {
+    let (bytes, _) = keeps_learned_forms_odd_numbers();
+    let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&bytes, GenomeFileKind::Connectome).unwrap();
+    assert!(loaded.to_learned_file_bytes(GenomeFileKind::Connectome).unwrap() == bytes, "the numbers are not kept");
+}
+
+#[test]
+fn keeps_learned_forms_a_brain_with_odd_numbers_bursts() {
+    let (bytes, ids) = keeps_learned_forms_odd_numbers();
+    let mut brain = keeps_learned_forms_loaded(GenomeStorageFull::<F>::from_learned_file_bytes(&bytes, GenomeFileKind::Connectome).unwrap());
+    // Makes the source of the plastic connection fire
+    brain.replace(ids.power, ids.d, &[rule(1.0)]).unwrap();
+    let end = brain.bursts() + 50;
+    let started = Instant::now();
+    while brain.bursts() < end {
+        assert!(started.elapsed() < Duration::from_secs(60), "the engine does not burst");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    brain.stop();
 }
 
 //endregion

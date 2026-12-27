@@ -9,7 +9,7 @@ use serde::Serialize;
 
 
 /// The saveable data a cortical area is generated from, rather than read back from storage. Its
-/// defaults are set by the cortical type, not the neuron model
+/// start data is the generator's own, not set by the cortical type
 pub trait NeurogenesisByGenerator<FIQ, NM>: NeurogenesisMethod<FIQ, NM>
 where
     FIQ: FeagiIndexQuantization,

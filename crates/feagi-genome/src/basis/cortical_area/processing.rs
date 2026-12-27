@@ -169,18 +169,6 @@ pub mod interconnect {
     use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
     use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
     use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
-    #[cfg(feature = "alloc")]
-    use crate::basis::cortical_area::{CorticalTypedEnum, CorticalTypedStorageOrGenerator};
-    #[cfg(feature = "alloc")]
-    use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-    #[cfg(feature = "alloc")]
-    use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
-    #[cfg(feature = "alloc")]
-    use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
     //region CorticalSubType
 
     /// Cortical SubType for general processing. Each variant is a neuron model (and its quantization)
@@ -535,47 +523,6 @@ pub mod interconnect {
     }
 
     //endregion
-
-    //region Checks Of A Stored Interconnect Area
-
-    /// If no stored countdown is NaN. The layout and the neuron count must fit already
-    #[cfg(feature = "alloc")]
-    pub(crate) fn stored_interconnect_is_possible<FIQ: FeagiIndexQuantization>(neurogenesis: &CorticalTypedStorageOrGenerator<FIQ>) -> bool {
-        let CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(model)) = neurogenesis else {
-            return true;
-        };
-        match model {
-            CSTProcessingInterconnectNMEnum::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(method)) => {
-                countdowns_are_numbers::<FIQ, NMFeagiAdvancedQuantStandard32Bit>(method, |neuron| neuron.refractory_countdown.quant_to_f64())
-            }
-            CSTProcessingInterconnectNMEnum::FeagiSimple(NMFeagiSimpleQuantEnum::Standard32Bit(method)) => {
-                countdowns_are_numbers::<FIQ, NMFeagiSimpleQuantStandard32Bit>(method, |neuron| neuron.refractory_countdown.quant_to_f64())
-            }
-            CSTProcessingInterconnectNMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(method)) => {
-                countdowns_are_numbers::<FIQ, NMFeagiLegacyQuantStandard32Bit>(method, |neuron| neuron.refractory_countdown.quant_to_f64())
-            }
-        }
-    }
-
-    #[cfg(feature = "alloc")]
-    fn countdowns_are_numbers<FIQ: FeagiIndexQuantization, NM: NeuronModel>(
-        method: &NeurogenesisStorageOrGenerator<FIQ, NM>,
-        countdown: fn(&NM::NeuronDataInternal) -> f64,
-    ) -> bool {
-        let NeurogenesisStorageOrGenerator::Storage(storage) = method else {
-            return true;
-        };
-        let layout = storage.get_neuron_layout();
-        (0..layout.get_number_neurons_to_allocate_for().quant_to_usize()).all(|place| {
-            let Ok(number) = <FIQ::NeuronIndexCountQuant>::quant_try_from_usize(place) else {
-                return false;
-            };
-            let (neuron, _) = storage.spawn_neuron_data_at(layout, &CorticalAreaNeuronLocalIndex::new(number));
-            !countdown(&neuron).is_nan()
-        })
-    }
-
-    //endregion
 }
 
 pub mod modulator_driver;
@@ -594,10 +541,6 @@ pub mod memory {
     #[cfg(feature = "alloc")]
     use crate::basis::cortical_area::CorticalTypedStorageOrGenerator;
     use core::num::NonZeroU16;
-    #[cfg(feature = "alloc")]
-    use std::collections::HashSet;
-    #[cfg(feature = "alloc")]
-    use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
     use feagi_basis::neurons::CorticalAreaNeuronPotential;
     use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
     #[cfg(feature = "alloc")]
@@ -870,54 +813,6 @@ pub mod memory {
                 prepare_legacy_memory::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(method)
             }
         }
-    }
-
-    /// If a stored memory area holds only what saving one can write. The layout and the neuron count must fit already
-    #[cfg(feature = "alloc")]
-    pub(crate) fn stored_memory_is_possible<FIQ: FeagiIndexQuantization>(neurogenesis: &CorticalTypedStorageOrGenerator<FIQ>) -> bool {
-        let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(model)) = neurogenesis else {
-            return true;
-        };
-        match model {
-            CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(method)) => {
-                stored_legacy_memory_is_possible::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>(method)
-            }
-        }
-    }
-
-    #[cfg(feature = "alloc")]
-    fn stored_legacy_memory_is_possible<FIQ: FeagiIndexQuantization, NM>(method: &NeurogenesisStorageOrGenerator<FIQ, NM>) -> bool
-    where
-        NM: NMFeagiLegacyMemoryTrait + NeuronModel<NeurogenesisByGenerator<FIQ> = NeurogenesisGeneratorUniformDefault<FIQ, NM>>,
-    {
-        let NeurogenesisStorageOrGenerator::Storage(storage) = method else {
-            return true;
-        };
-        // A genome's generator is reset when its area is added, so saving only writes a reset start
-        let start = storage.to_generator();
-        if start.cortical_internal != Default::default() || start.neuron_internal != Default::default() {
-            return false;
-        }
-        let most_bursts = <NM::Period as QuantizedDecimalUnwrappedTrait>::MAX_CONSECUTIVE_INTEGER.quant_to_f64();
-        // NaN is in no range
-        let is_counted = |bursts: f64| (0.0..=most_bursts).contains(&bursts) && bursts % 1.0 == 0.0;
-        // As the periods, whose sum it starts from
-        let is_whole = |bursts: f64| bursts.is_finite() && bursts >= 0.0 && bursts % 1.0 == 0.0;
-        let layout = storage.get_neuron_layout();
-        let mut patterns = HashSet::new();
-        (0..layout.get_number_neurons_to_allocate_for().quant_to_usize()).all(|place| {
-            let Ok(number) = <FIQ::NeuronIndexCountQuant>::quant_try_from_usize(place) else {
-                return false;
-            };
-            let index = CorticalAreaNeuronLocalIndex::new(number);
-            let (neuron, _) = storage.spawn_neuron_data_at(layout, &index);
-            let memory = neuron.memory;
-            [memory.lifespan, memory.lifespan_growth, memory.initial_lifespan].map(|lifespan| lifespan.quant_to_f64()).into_iter().all(is_counted)
-                && is_whole(neuron.refractory_countdown.quant_to_f64())
-                && !neuron.charge.quant_to_f64().is_nan()
-                // One neuron per pattern
-                && (!memory.is_in_use() || patterns.insert(memory.pattern))
-        })
     }
 
     #[cfg(feature = "alloc")]
