@@ -3,7 +3,7 @@
 use super::genome::connected_genome;
 use super::manual_stimulation::call;
 use super::*;
-use feagi_core::io_units::{CorticalUnitSpawnRequest, GazeState, MotorUnit, SensorUnit, Unit};
+use feagi_core::io_units::{CorticalUnitSpawnRequest, GazeCommands, MotorUnit, SensorUnit, Unit};
 
 /// After the sensors that drive its centre and its size
 const GAZE: usize = 2;
@@ -47,15 +47,15 @@ fn pass(agent: &mut FeagiAgent) {
     }
 }
 
-fn numbers(state: GazeState) -> [f32; 3] {
-    [state.x(), state.y(), state.size()]
+fn numbers(commands: GazeCommands) -> [Option<f32>; 3] {
+    [commands.x, commands.y, commands.size]
 }
 
 fn assert_quiet(agent: &mut FeagiAgent) {
     for _ in 0..BURSTS_THROUGH {
         for channel in 0..2 {
-            let (state, fired) = agent.take_gaze(GAZE, channel).expect("may move");
-            assert_eq!((numbers(state), fired), ([0.5; 3], [false; 3]));
+            let commands = agent.take_gaze(GAZE, channel).expect("may move");
+            assert_eq!(numbers(commands), [None; 3]);
         }
         next_burst(agent);
     }
@@ -67,12 +67,12 @@ fn command(agent: &mut FeagiAgent, centre: [u32; 3], voxels: &[usize], expected:
     let start = Instant::now();
     loop {
         next_burst(agent);
-        let (first, fired) = agent.take_gaze(GAZE, 0).expect("may move");
-        if fired == [true; 3] {
-            let (second, second_fired) = agent.take_gaze(GAZE, 1).expect("may move");
-            let [x, y] = expected;
-            assert_eq!(numbers(first), [x, y, 1.0]);
-            assert_eq!((numbers(second), second_fired), ([x, y, 0.5], [true, true, false]));
+        let first = numbers(agent.take_gaze(GAZE, 0).expect("may move"));
+        if first.iter().all(Option::is_some) {
+            let second = agent.take_gaze(GAZE, 1).expect("may move");
+            let [x, y] = expected.map(Some);
+            assert_eq!(first, [x, y, Some(1.0)]);
+            assert_eq!(numbers(second), [x, y, None]);
             return;
         }
         assert!(start.elapsed() < LIMIT, "no command");

@@ -3,7 +3,7 @@
 use core::num::NonZeroU16;
 
 use feagi_io_units::coders::boolean::BooleanLayout;
-use feagi_io_units::coders::gaze::{GazeLayout, GazeState};
+use feagi_io_units::coders::gaze::{GazeCommands, GazeLayout, GazeState};
 use feagi_io_units::coders::pointer::{PointerForm, PointerKind, PointerLayout, PointerState};
 use feagi_io_units::coders::servo::{ServoLayout, ServoState, DEFAULT_STEP};
 use feagi_io_units::coders::sliders::{SlidersLayout, SlidersState};
@@ -248,16 +248,22 @@ fn gaze_centre_as_two_columns_and_a_size() {
     assert_eq!(run.changed, [false]);
 }
 
+/// What was commanded, as x, y and size
+fn taken(state: &mut GazeState) -> [Option<f32>; 3] {
+    let GazeCommands { x, y, size } = state.take_commands();
+    [x, y, size]
+}
+
 #[test]
 fn gaze_says_which_numbers_were_commanded_until_it_is_taken() {
     let l = GazeLayout::new(channels(1), Placement::Linear, [2, 1, 10], 10).unwrap();
     let mut run = GazeRun::new(1);
     run.decode(&l, &voxels(&[(0, 0)]), &[]);
     run.decode(&l, &[], &voxels(&[(0, 0)]));
-    assert_eq!(run.states[0].take_fired(), [true, false, true]);
-    assert_eq!(run.states[0].take_fired(), [false; 3]);
+    assert_eq!(taken(&mut run.states[0]), [Some(1.0), None, Some(1.0)]);
+    assert_eq!(taken(&mut run.states[0]), [None; 3]);
     run.decode(&l, &voxels(&[(1, 0)]), &[]);
-    assert_eq!(run.states[0].take_fired(), [false, true, false]);
+    assert_eq!(taken(&mut run.states[0]), [None, Some(1.0), None]);
     assert_eq!((run.states[0].x(), run.states[0].y(), run.states[0].size()), (1.0, 1.0, 1.0));
 }
 
@@ -267,9 +273,9 @@ fn gaze_states_are_equal_by_their_numbers_whatever_was_commanded() {
     let mut run = GazeRun::new(1);
     run.decode(&l, &voxels(&[(0, 0), (1, 9)]), &voxels(&[(0, 0)]));
     let mut before = run.states[0];
-    assert_eq!(run.states[0].take_fired(), [true; 3]);
+    assert_eq!(taken(&mut run.states[0]), [Some(1.0), Some(0.0), Some(1.0)]);
     assert_eq!(run.states[0], before, "one with flags, one without");
-    assert_eq!(before.take_fired(), [true; 3]);
+    assert_eq!(taken(&mut before), [Some(1.0), Some(0.0), Some(1.0)]);
     assert_eq!(run.states[0], before);
     assert_eq!(run.states[0], GazeState::from_numbers(1.0, 0.0, 1.0));
     // One number differs, with the same flags
@@ -277,7 +283,7 @@ fn gaze_states_are_equal_by_their_numbers_whatever_was_commanded() {
         let mut other = GazeRun::new(1);
         other.decode(&l, &voxels(&centre), &voxels(&[(0, size)]));
         assert_ne!(other.states[0], run.states[0]);
-        assert_eq!(other.states[0].take_fired(), [true; 3]);
+        assert!(taken(&mut other.states[0]).iter().all(Option::is_some));
     }
 }
 

@@ -4,7 +4,7 @@ use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
 use crate::frames::FrameAreas;
 use crate::motor_gate::{Command, MotorGateError, Slot};
-use feagi_io_units::{GazeState, GridLayout, PercentageLayout, ServoState, SlidersState, Voxel};
+use feagi_io_units::{GazeCommands, GazeState, GridLayout, PercentageLayout, ServoState, SlidersState, Voxel};
 use std::time::Instant;
 
 pub(super) struct MotorArea {
@@ -238,16 +238,14 @@ impl FeagiAgent {
         }
     }
 
-    /// One channel of a gaze, and if x, y and the size got a command since the last take: apply only those. A later frame may
-    /// bring a missed one from the same permission, none from before it. None without permission, a gaze or the channel
-    pub fn take_gaze(&mut self, unit: usize, channel: u16) -> Option<(GazeState, [bool; 3])> {
+    /// What one channel was commanded since the last take. A later frame may bring a missed command of the same permission,
+    /// none from before it. None without permission, a gaze or the channel
+    pub fn take_gaze(&mut self, unit: usize, channel: u16) -> Option<GazeCommands> {
         self.open_unit(unit)?;
         let UnitState::Gaze { states, .. } = self.state.units.get_mut(unit)? else {
             return None;
         };
-        let state = states.get_mut(usize::from(channel))?;
-        let fired = state.take_fired();
-        Some((*state, fired))
+        Some(states.get_mut(usize::from(channel))?.take_commands())
     }
 
     /// The sliders of a unit and which got a command since the last take: apply only those, missed bursts aren't replayed.
@@ -356,19 +354,14 @@ mod tests {
         )
     }
 
-    fn register(agent: &mut FeagiAgent) {
+    /// Registers the areas of the one unit, in the order of their sizes
+    fn register(agent: &mut FeagiAgent, sizes: &[[u32; 3]]) {
         let node = FeagiNodeID::new_random();
         let registration = AcceptedRegistration {
             skipped_kinds: 0,
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
-            areas: [RegisteredArea {
-                unit: 0,
-                area: 0,
-                size: SIZE,
-            }]
-            .into_iter()
-            .collect(),
+            areas: (0..).zip(sizes).map(|(area, &size)| RegisteredArea { unit: 0, area, size }).collect(),
             stimulated_areas: Default::default(),
             has_death_signal: false,
             created: Default::default(),
@@ -380,13 +373,21 @@ mod tests {
         agent.state.registered(registered, Instant::now());
     }
 
-    /// `fired`: age and column, each at the highest value
-    fn frame(agent: &mut FeagiAgent, state: BrainState, burst: u32, fired: &[(u8, u32)]) -> Option<AgentEvent> {
+    /// Hands the agent a burst, with the newest first: age, area and place of each voxel, those of an area together
+    fn frame(
+        agent: &mut FeagiAgent,
+        state: BrainState,
+        burst: u32,
+        sensor_note: SensorNote,
+        sizes: &[[u32; 3]],
+        fired: &[(u8, u16, [u32; 3])],
+        now: Instant,
+    ) -> Option<AgentEvent> {
         let header = BrainHeader {
             state,
             session: 1,
             burst,
-            sensor_note: SensorNote::Nothing,
+            sensor_note,
             refused: None,
             microseconds_between_bursts: 10_000,
             has_motor_values: true,
@@ -394,12 +395,22 @@ mod tests {
         };
         let mut buffer = [0; 256];
         let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
-        for (age, x) in fired {
-            writer.start_repeated_area(0, *age).expect("room");
-            writer.write_voxel(place_of([*x, 0, 0], SIZE).expect("in the area"), 1.0).expect("room");
+        let mut open = None;
+        for (age, area, place) in fired {
+            if open.replace((*age, *area)) != Some((*age, *area)) {
+                writer.start_repeated_area(*area, *age).expect("room");
+            }
+            let size = sizes[usize::from(*area)];
+            writer.write_voxel(place_of(*place, size).expect("in the area"), 1.0).expect("room");
         }
         let length = writer.finish().len();
-        agent.state.on_frame(&buffer[..length], Instant::now())
+        agent.state.on_frame(&buffer[..length], now)
+    }
+
+    /// A burst of the sliders: age and column of each voxel, at the highest value
+    fn slide(agent: &mut FeagiAgent, state: BrainState, burst: u32, fired: &[(u8, u32)]) -> Option<AgentEvent> {
+        let fired: Vec<_> = fired.iter().map(|&(age, x)| (age, 0, [x, 0, 0])).collect();
+        frame(agent, state, burst, SensorNote::Nothing, &[SIZE], &fired, Instant::now())
     }
 
     /// Difference, brightness and contrast: their values and which were commanded
@@ -419,16 +430,16 @@ mod tests {
     fn commands_add_up_until_taken_and_are_given_once() {
         let mut agent = agent_of(request()).unwrap();
         assert_eq!(agent.take_sliders(0), None, "no brain yet");
-        register(&mut agent);
-        frame(&mut agent, BrainState::Running, 100, &[]);
+        register(&mut agent, &[SIZE]);
+        slide(&mut agent, BrainState::Running, 100, &[]);
         // Two bursts in one frame, then a second frame before the take
-        frame(&mut agent, BrainState::Running, 103, &[(0, 0), (2, 1)]);
-        frame(&mut agent, BrainState::Running, 104, &[(0, 2)]);
+        slide(&mut agent, BrainState::Running, 103, &[(0, 0), (2, 1)]);
+        slide(&mut agent, BrainState::Running, 104, &[(0, 2)]);
         assert_eq!(take(&mut agent), ([1.0; 3], [true; 3]));
         // A double frame, and a silent burst
-        assert!(frame(&mut agent, BrainState::Running, 104, &[(0, 2)]).is_none());
+        assert!(slide(&mut agent, BrainState::Running, 104, &[(0, 2)]).is_none());
         assert_eq!(take(&mut agent), ([1.0; 3], [false; 3]));
-        frame(&mut agent, BrainState::Running, 105, &[]);
+        slide(&mut agent, BrainState::Running, 105, &[]);
         assert_eq!(take(&mut agent), ([1.0; 3], [false; 3]));
         assert_eq!(agent.motor_values(0, 0), None);
         assert_eq!(agent.changed_channels(0), None);
@@ -437,21 +448,21 @@ mod tests {
     #[test]
     fn values_hold_through_a_pause_and_a_loss_drops_the_commands() {
         let mut agent = agent_of(request()).unwrap();
-        register(&mut agent);
-        frame(&mut agent, BrainState::Running, 100, &[(0, 0)]);
-        assert!(matches!(frame(&mut agent, BrainState::Paused, 100, &[]), Some(AgentEvent::Paused)));
+        register(&mut agent, &[SIZE]);
+        slide(&mut agent, BrainState::Running, 100, &[(0, 0)]);
+        assert!(matches!(slide(&mut agent, BrainState::Paused, 100, &[]), Some(AgentEvent::Paused)));
         assert_eq!(take(&mut agent), ([1.0, 0.5, 0.5], [true, false, false]));
         // What was commanded before the pause ended isn't taken
-        frame(&mut agent, BrainState::Running, 110, &[(3, 1)]);
+        slide(&mut agent, BrainState::Running, 110, &[(3, 1)]);
         assert_eq!(take(&mut agent), ([1.0, 0.5, 0.5], [false; 3]));
 
-        frame(&mut agent, BrainState::Running, 111, &[(0, 1)]);
+        slide(&mut agent, BrainState::Running, 111, &[(0, 1)]);
         let lost = agent.state.on_time(Instant::now() + Duration::from_secs(1)).expect("silent");
         assert!(matches!(lost, AgentEvent::Lost(LostReason::Silence)));
         agent.keep(lost);
         assert_eq!(agent.take_sliders(0), None);
         // The same registration goes on
-        frame(&mut agent, BrainState::Running, 112, &[]);
+        slide(&mut agent, BrainState::Running, 112, &[]);
         assert_eq!(take(&mut agent), ([1.0, 1.0, 0.5], [false; 3]));
     }
 
@@ -462,11 +473,11 @@ mod tests {
         assert!(agent.set_sliders_start(0, start));
         assert!(!agent.set_sliders_start(1, start));
         for _ in 0..2 {
-            register(&mut agent);
+            register(&mut agent, &[SIZE]);
             assert_eq!(agent.take_sliders(0), Some(start));
-            frame(&mut agent, BrainState::Running, 100, &[(0, 1)]);
+            slide(&mut agent, BrainState::Running, 100, &[(0, 1)]);
             assert_eq!(take(&mut agent), ([0.1, 1.0, 0.4], [false, true, false]));
-            frame(&mut agent, BrainState::Running, 101, &[(0, 2)]);
+            slide(&mut agent, BrainState::Running, 101, &[(0, 2)]);
         }
     }
 
@@ -488,7 +499,7 @@ mod tests {
     const SIZE_AREA: [u32; 3] = [2, 1, 10];
     const PLANE: [u32; 3] = [16, 8, 1];
     const COLUMNS: [u32; 3] = [4, 1, 10];
-    const NOTHING: [bool; 3] = [false; 3];
+    const NOTHING: [Option<f32>; 3] = [None; 3];
 
     impl Gaze {
         fn new(centre: [u32; 3]) -> Self {
@@ -507,53 +518,16 @@ mod tests {
         }
 
         fn register(&mut self) {
-            let node = FeagiNodeID::new_random();
-            let registration = AcceptedRegistration {
-                skipped_kinds: 0,
-                session: core::num::NonZeroU32::MIN,
-                time_ms: 0,
-                areas: [(0, self.centre), (1, SIZE_AREA)]
-                    .map(|(area, size)| RegisteredArea { unit: 0, area, size })
-                    .into_iter()
-                    .collect(),
-                stimulated_areas: Default::default(),
-                has_death_signal: false,
-                created: Default::default(),
-            };
-            let registered = Registered {
-                sensor_key: sensor_key(node, node),
-                registration,
-            };
-            self.agent.state.registered(registered, Instant::now());
+            register(&mut self.agent, &[self.centre, SIZE_AREA]);
         }
 
-        /// The next burst, with the newest first: age, area and place of each voxel, those of an area together
+        /// The next burst, which says that the agent's sensor data was used
         fn frame(&mut self, state: BrainState, fired: &[(u8, u16, [u32; 3])]) -> Option<AgentEvent> {
             self.burst += 10;
-            let header = BrainHeader {
-                state,
-                session: 1,
-                burst: self.burst,
-                sensor_note: SensorNote::Used(1),
-                refused: None,
-                microseconds_between_bursts: 10_000,
-                has_motor_values: true,
-                time_ms: 0,
-            };
-            let mut buffer = [0; 256];
-            let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
-            let mut open = None;
-            for (age, area, place) in fired {
-                let size = if *area == 0 { self.centre } else { SIZE_AREA };
-                if open.replace((*age, *area)) != Some((*age, *area)) {
-                    writer.start_repeated_area(*area, *age).expect("room");
-                }
-                writer.write_voxel(place_of(*place, size).expect("in the area"), 1.0).expect("room");
-            }
-            let length = writer.finish().len();
             let now = Instant::now();
             self.agent.state.motion.sent(1, self.agent.state.time(now));
-            let event = self.agent.state.on_frame(&buffer[..length], now);
+            let sizes = [self.centre, SIZE_AREA];
+            let event = frame(&mut self.agent, state, self.burst, SensorNote::Used(1), &sizes, fired, now);
             if let Some(event @ AgentEvent::Lost(_)) = event {
                 self.agent.keep(event);
                 return None;
@@ -566,10 +540,10 @@ mod tests {
             assert!(self.agent.allow_motion());
         }
 
-        /// x, y and size of a channel, and which were commanded
-        fn take(&mut self, channel: u16) -> ([f32; 3], [bool; 3]) {
-            let (state, fired) = self.agent.take_gaze(0, channel).expect("a gaze");
-            ([state.x(), state.y(), state.size()], fired)
+        /// What a channel was commanded, as x, y and size
+        fn take(&mut self, channel: u16) -> [Option<f32>; 3] {
+            let GazeCommands { x, y, size } = self.agent.take_gaze(0, channel).expect("a gaze");
+            [x, y, size]
         }
     }
 
@@ -588,15 +562,15 @@ mod tests {
         let mut gaze = Gaze::new(PLANE);
         gaze.allow();
         gaze.frame(BrainState::Running, &[(0, 0, [15, 7, 0]), (0, 1, [1, 0, 0])]);
-        assert_eq!(gaze.take(0), ([1.0, 1.0, 0.5], [true, true, false]));
-        assert_eq!(gaze.take(1), ([1.0, 1.0, 1.0], [true, true, true]));
-        assert_eq!(gaze.take(1), ([1.0, 1.0, 1.0], NOTHING), "given once");
+        assert_eq!(gaze.take(0), [Some(1.0), Some(1.0), None], "the size never commanded");
+        assert_eq!(gaze.take(1), [Some(1.0); 3]);
+        assert_eq!(gaze.take(1), NOTHING, "given once");
         // A silent burst, and a double frame
         gaze.frame(BrainState::Running, &[]);
-        assert_eq!(gaze.take(0).1, NOTHING);
+        assert_eq!(gaze.take(0), NOTHING);
         gaze.burst -= 10;
         assert!(gaze.frame(BrainState::Running, &[(0, 0, [0, 0, 0])]).is_none());
-        assert_eq!(gaze.take(0), ([1.0, 1.0, 0.5], NOTHING));
+        assert_eq!(gaze.take(0), NOTHING);
         assert_eq!(gaze.agent.take_gaze(0, 2), None);
         assert_eq!(gaze.agent.take_gaze(1, 0), None);
         assert_eq!(gaze.agent.take_sliders(0), None);
@@ -609,11 +583,11 @@ mod tests {
         // x of the first channel, then before the take y of the second
         gaze.frame(BrainState::Running, &[(0, 0, [0, 0, 0])]);
         gaze.frame(BrainState::Running, &[(0, 0, [3, 0, 9])]);
-        assert_eq!(gaze.take(0), ([1.0, 0.5, 0.5], [true, false, false]));
-        assert_eq!(gaze.take(1), ([0.5, 0.0, 0.5], [false, true, false]));
+        assert_eq!(gaze.take(0), [Some(1.0), None, None]);
+        assert_eq!(gaze.take(1), [None, Some(0.0), None]);
         gaze.frame(BrainState::Running, &[(0, 1, [0, 0, 9])]);
-        assert_eq!(gaze.take(0), ([1.0, 0.5, 0.0], [false, false, true]));
-        assert_eq!(gaze.take(1).1, NOTHING);
+        assert_eq!(gaze.take(0), [None, None, Some(0.0)]);
+        assert_eq!(gaze.take(1), NOTHING);
     }
 
     #[test]
@@ -622,12 +596,10 @@ mod tests {
             let mut gaze = Gaze::new(centre);
             let command = [(0, 0, [0, 0, 0]), (0, 0, [1, 0, 0]), (0, 1, [0, 0, 0])];
             let denied = |gaze: &mut Gaze| assert_eq!(gaze.agent.take_gaze(0, 0), None);
-            let fresh = ([0.5; 3], NOTHING);
-
             gaze.frame(BrainState::Running, &command);
             denied(&mut gaze);
             gaze.allow();
-            assert_eq!(gaze.take(0), fresh, "denied commands");
+            assert_eq!(gaze.take(0), NOTHING, "denied commands");
 
             // A pause with a command not yet taken
             gaze.frame(BrainState::Running, &command);
@@ -636,7 +608,7 @@ mod tests {
             gaze.frame(BrainState::Running, &command);
             denied(&mut gaze);
             gaze.allow();
-            assert_eq!(gaze.take(0), fresh, "after a pause");
+            assert_eq!(gaze.take(0), NOTHING, "after a pause");
 
             // A permission that runs out
             gaze.frame(BrainState::Running, &command);
@@ -645,23 +617,23 @@ mod tests {
             }
             denied(&mut gaze);
             gaze.allow();
-            assert_eq!(gaze.take(0), fresh, "after the permission ran out");
+            assert_eq!(gaze.take(0), NOTHING, "after the permission ran out");
 
             // The first frame after allowing gives its own burst only. Later ones give what was missed
             gaze.frame(BrainState::Running, &[(2, 1, [0, 0, 0])]);
-            assert_eq!(gaze.take(0).1, NOTHING, "from before allowing");
+            assert_eq!(gaze.take(0), NOTHING, "from before allowing");
             gaze.frame(BrainState::Running, &[(2, 1, [0, 0, 0])]);
-            assert_eq!(gaze.take(0).1, [false, false, true], "missed while allowed");
+            assert_eq!(gaze.take(0), [None, None, Some(1.0)], "missed while allowed");
             gaze.frame(BrainState::Paused, &[]);
             gaze.allow();
             gaze.frame(BrainState::Running, &command);
-            assert_eq!(gaze.take(0).1, [true; 3], "fresh after a resume");
+            assert!(gaze.take(0).iter().all(Option::is_some), "fresh after a resume");
 
             gaze.frame(BrainState::Running, &command);
             gaze.register();
             denied(&mut gaze);
             gaze.allow();
-            assert_eq!(gaze.take(0), fresh, "after a new registration");
+            assert_eq!(gaze.take(0), NOTHING, "after a new registration");
         }
     }
 
