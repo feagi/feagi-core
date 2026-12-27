@@ -2838,12 +2838,22 @@ mod missing_units;
 
 use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnectNMEnum;
 use crate::basis::cortical_area::processing::memory::CSTProcessingMemoryNMEnum;
+use crate::basis::cortical_area::foundation::power::CSTFoundationPowerNMEnum;
+use crate::basis::cortical_area::foundation::CTFoundationEnum;
 use crate::basis::cortical_area::processing::CTProcessingEnum;
+use crate::data::genomes::file::GENOME_FILE_HEADER_LENGTH;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped::Period as MemoryPeriod;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryNeuronState;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataNeuronInternal;
+use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use crate::basis::cortical_area::CorticalTypedEnum;
 use crate::data::genomes::file::{GenomeFileKind, GenomeFileLoadError, StoredDataPlace};
 use crate::data::genomes::genome_builder::tests::{counters_not_default, neuron_not_default};
 use crate::data::genomes::storage::GenomeStorageFull;
 use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use feagi_basis::neurons::CorticalAreaNeuronCount;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisStorageOrGenerator};
@@ -2885,6 +2895,14 @@ fn keeps_learned_forms_genome(converted: bool) -> (GenomeStorageLite<F>, Ids) {
 /// The genome with learned data: in memory areas and plastic connections, and in a connectome everywhere. `missing` values are
 /// left out of the data of the area or connection it names
 fn keeps_learned_forms_full(genome: GenomeStorageLite<F>, connectome: bool, missing: (u32, u32)) -> GenomeStorageFull<F> {
+    keeps_learned_forms_changed(genome, connectome, missing, |_, _| {})
+}
+
+type MemoryModel = NMFeagiLegacyMemoryQuantStandard32Bit;
+type MemoryChange = fn(&mut NeurogenesisGeneratorUniformDefault<F, MemoryModel>, &mut Vec<NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel>>);
+
+/// [`keeps_learned_forms_full`], with `change` made to the start data and the neurons of each memory area
+fn keeps_learned_forms_changed(genome: GenomeStorageLite<F>, connectome: bool, missing: (u32, u32), change: MemoryChange) -> GenomeStorageFull<F> {
     let (missing_neurons, missing_synapses) = missing;
     let cortical_areas = genome
         .cortical_areas
@@ -2899,7 +2917,9 @@ fn keeps_learned_forms_full(genome: GenomeStorageLite<F>, connectome: bool, miss
                     let mut neurons: Vec<_> = (0..count).map(|_| generator.neuron_internal.clone()).collect();
                     neurons[0] = neuron_not_default();
                     let internal = NMFeagiLegacyMemoryDataCorticalInternal::new(counters_not_default(), true);
-                    let storage = NeurogenesisByStorage::from_generator(generator, internal, neurons).unwrap();
+                    let mut start = generator.clone();
+                    change(&mut start, &mut neurons);
+                    let storage = NeurogenesisByStorage::from_generator(&start, internal, neurons).unwrap();
                     *method = NeurogenesisStorageOrGenerator::Storage(storage);
                 }
                 CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(CSTProcessingInterconnectNMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(method))))
@@ -2917,6 +2937,14 @@ fn keeps_learned_forms_full(genome: GenomeStorageLite<F>, connectome: bool, miss
                         neurons,
                         generator.start_data(),
                     );
+                    *method = NeurogenesisStorageOrGenerator::Storage(storage);
+                }
+                // Its neurons have no saved bytes
+                CorticalTypedEnum::Foundation(CTFoundationEnum::Power(CSTFoundationPowerNMEnum::ExclusivePower(NMExclusivePowerQuantEnum::Float32(method)))) if connectome => {
+                    let NeurogenesisStorageOrGenerator::Generator(generator) = method else { panic!("not a generator") };
+                    let count = generator.neuron_layout.get_number_neurons_to_allocate_for().quant_to_usize();
+                    let neurons = (0..count).map(|_| generator.neuron_internal.clone()).collect();
+                    let storage = NeurogenesisByStorage::from_generator(generator, generator.cortical_internal.clone(), neurons).unwrap();
                     *method = NeurogenesisStorageOrGenerator::Storage(storage);
                 }
                 _ => {}
@@ -3038,6 +3066,122 @@ fn keeps_learned_forms_each_loader_refuses_the_other_kinds_and_data_that_does_no
         let Some(GenomeFileLoadError::StoredDataMismatch(place)) = full(&bytes, GenomeFileKind::Connectome) else { panic!("loaded") };
         assert_eq!(matches!(place, StoredDataPlace::Area(_)), is_area, "{place}");
     }
+}
+
+/// Fails instead of waiting for ever if `work` does not end
+fn ends_in_time(work: impl FnOnce() + Send + 'static) {
+    let started = Instant::now();
+    let worker = std::thread::spawn(work);
+    while !worker.is_finished() {
+        assert!(started.elapsed() < Duration::from_secs(120), "loading did not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Err(panic) = worker.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// A learned file with other content, and its checksum made valid again
+fn keeps_learned_forms_resealed(file: &[u8], content: &[u8]) -> Vec<u8> {
+    let mut bytes = file[..GENOME_FILE_HEADER_LENGTH - 4].to_vec();
+    bytes.extend_from_slice(&crc32fast::hash(content).to_le_bytes());
+    bytes.extend_from_slice(content);
+    bytes
+}
+
+/// Both learned files of the test genome, with their kinds
+fn keeps_learned_forms_files() -> [(GenomeFileKind, Vec<u8>); 2] {
+    [(GenomeFileKind::GenomePlus, false), (GenomeFileKind::Connectome, true)].map(|(kind, connectome)| {
+        // Few memory slots, so that every byte of the file can be damaged in turn
+        let mut genome = keeps_learned_forms_genome(false).0;
+        for area in genome.cortical_areas.values_mut() {
+            if let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(generator)))) =
+                &mut area.neurogenesis
+            {
+                generator.neuron_layout = NeuronLayoutLinear::new(CorticalAreaNeuronCount::quant_from_usize_unchecked(4));
+            }
+        }
+        let file = keeps_learned_forms_full(genome, connectome, (0, 0)).to_learned_file_bytes(kind).unwrap();
+        (kind, file)
+    })
+}
+
+#[test]
+fn keeps_learned_forms_a_cut_learned_file_is_an_error() {
+    ends_in_time(|| {
+        for (kind, file) in keeps_learned_forms_files() {
+            let content = &file[GENOME_FILE_HEADER_LENGTH..];
+            for length in 0..content.len() {
+                let cut = keeps_learned_forms_resealed(&file, &content[..length]);
+                assert!(matches!(GenomeStorageFull::<F>::from_learned_file_bytes(&cut, kind), Err(GenomeFileLoadError::Decode(_))), "{kind:?} cut at {length}");
+                let cut = &file[..GENOME_FILE_HEADER_LENGTH + length];
+                assert!(matches!(GenomeStorageFull::<F>::from_learned_file_bytes(cut, kind), Err(GenomeFileLoadError::ChecksumMismatch { .. })), "{kind:?} cut at {length}");
+            }
+        }
+    });
+}
+
+#[test]
+fn keeps_learned_forms_changed_bytes_and_huge_counts_end_quickly() {
+    ends_in_time(|| {
+        // The largest number a count can be written as
+        const HUGE: [u8; 10] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
+        for (kind, file) in keeps_learned_forms_files() {
+            let content = &file[GENOME_FILE_HEADER_LENGTH..];
+            for position in 0..content.len() {
+                for change in [content[position] ^ 0xFF, 0x00, 0x01, 0x7F, 0x80, content[position].wrapping_add(1)] {
+                    let mut damaged = content.to_vec();
+                    damaged[position] = change;
+                    let _ = GenomeStorageFull::<F>::from_learned_file_bytes(&keeps_learned_forms_resealed(&file, &damaged), kind);
+                }
+                let mut damaged = content.to_vec();
+                damaged.splice(position..=position, HUGE);
+                let _ = GenomeStorageFull::<F>::from_learned_file_bytes(&keeps_learned_forms_resealed(&file, &damaged), kind);
+            }
+        }
+    });
+}
+
+#[test]
+fn keeps_learned_forms_a_weight_no_learning_makes_is_refused() {
+    let [_, (kind, file)] = keeps_learned_forms_files();
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    // The first synapse's weight and trace
+    let learned: Vec<u8> = [0.25f32.to_le_bytes(), 0.5f32.to_le_bytes()].concat();
+    let at = content.windows(learned.len()).position(|window| window == learned).unwrap();
+    for (offset, value) in [(0, f32::NAN), (0, -1.0), (4, f32::NAN)] {
+        let mut damaged = content.to_vec();
+        damaged[at + offset..at + offset + 4].copy_from_slice(&value.to_le_bytes());
+        let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&keeps_learned_forms_resealed(&file, &damaged), kind);
+        assert!(matches!(loaded, Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Entry(_)))), "{offset} {value}");
+    }
+}
+
+/// If the connectome of the test genome with this change is refused for one of its areas
+fn keeps_learned_forms_refuses(change: MemoryChange) -> bool {
+    let full = keeps_learned_forms_changed(keeps_learned_forms_genome(false).0, true, (0, 0), change);
+    let bytes = full.to_learned_file_bytes(GenomeFileKind::Connectome).unwrap();
+    let loaded = GenomeStorageFull::<F>::from_learned_file_bytes(&bytes, GenomeFileKind::Connectome);
+    matches!(loaded, Err(GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::Area(_))))
+}
+
+#[test]
+fn keeps_learned_forms_memory_neurons_no_save_writes_are_refused() {
+    assert!(!keeps_learned_forms_refuses(|_, _| {}));
+    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].memory.lifespan = MemoryPeriod::new(f32::NAN)));
+    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].memory.initial_lifespan = MemoryPeriod::new(-1.0)));
+    assert!(keeps_learned_forms_refuses(|_, neurons| neurons[0].refractory_countdown = MemoryPeriod::new(0.5)));
+    // Two neurons of one pattern
+    assert!(keeps_learned_forms_refuses(|_, neurons| {
+        neurons[0].memory.state = MemoryNeuronState::ShortTerm;
+        neurons[1] = neurons[0].clone();
+    }));
+}
+
+#[test]
+fn keeps_learned_forms_a_start_no_save_writes_is_refused() {
+    assert!(keeps_learned_forms_refuses(|start, _| start.cortical_internal.is_learning_frozen = true));
+    assert!(keeps_learned_forms_refuses(|start, _| start.neuron_internal.consecutive_fires = 1));
 }
 
 //endregion

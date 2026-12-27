@@ -43,10 +43,17 @@ impl<FIQ: FeagiIndexQuantization, SM: SynapseV2VModelDefinition> VoxelToVoxelSyn
         generator: &VoxelToVoxelSynaptogenesisGenerator<FIQ, SM>,
         data: VoxelToVoxelInternalData<SM>,
     ) -> Result<Self, VoxelToVoxelSynaptogenesisValidationError> {
+        let mut synapses = data.synapses;
+        // A loaded list of items without bytes holds one of them, for as many as the rule says
+        if core::mem::size_of::<SM::SynapseDataInternal>() == 0 && synapses.0.len() == 1 {
+            if let Some(item) = synapses.0.pop() {
+                synapses.0 = alloc::vec![item; generator.connectivity_rule().number_of_neuron_pairs().quant_to_usize()];
+            }
+        }
         let storage = Self::new(
             generator.connectivity_rule().clone(),
             VoxelToVoxelSynaptogenesisStorageParameters {
-                synapse_internal_data: data.synapses,
+                synapse_internal_data: synapses,
                 axon_bundle_properties: generator.axon_bundle_properties().clone(),
                 axon_bundle_internal: data.axon_bundle,
                 axon_bundle_scratch: generator.axon_bundle_scratch().clone(),
@@ -158,7 +165,9 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
 /// The internal data of every synapse of an axon bundle, in synapse index order. Used 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct VoxelToVoxelSynapseInternalStorage<SM: SynapseV2VModelDefinition>(pub Vec<SM::SynapseDataInternal>);
+pub struct VoxelToVoxelSynapseInternalStorage<SM: SynapseV2VModelDefinition>(
+    #[serde(with = "crate::zero_size_list_serde")] pub Vec<SM::SynapseDataInternal>,
+);
 
 impl<SM: SynapseV2VModelDefinition> PartialEq for VoxelToVoxelSynapseInternalStorage<SM> {
     fn eq(&self, other: &Self) -> bool {

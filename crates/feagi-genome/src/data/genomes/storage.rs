@@ -188,6 +188,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
 // TODO this seems redudant?
 pub(crate) mod sealed {
+    use crate::basis::cortical_area::processing::memory::stored_memory_is_possible;
     use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
     use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
@@ -273,7 +274,7 @@ pub(crate) mod sealed {
         }
 
         fn neurons_match_layout<FIQ: FeagiIndexQuantization>(neurogenesis: &CorticalTypedStorageOrGenerator<FIQ>) -> bool {
-            neurogenesis.stored_neurons_match_layout()
+            neurogenesis.stored_neurons_match_layout() && stored_memory_is_possible::<FIQ>(neurogenesis)
         }
 
         fn mapper<FIQ: FeagiIndexQuantization>(
@@ -327,6 +328,10 @@ pub(crate) mod sealed {
                     Ok(SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage))))
                 }
                 (SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)), SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(data))) => {
+                    // Learning keeps a weight at 0 or above, and neither value can become NaN
+                    if data.synapses.0.iter().any(|synapse| !(synapse.weight >= 0.0) || synapse.trace.is_nan()) {
+                        return Err(StoredSynapsesMismatch);
+                    }
                     let storage = VoxelToVoxelSynaptogenesisStorage::from_generator(&generator, data)?;
                     Ok(SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(VoxelToVoxelSynaptogenesisStorageOrGenerator::Storage(storage))))
                 }

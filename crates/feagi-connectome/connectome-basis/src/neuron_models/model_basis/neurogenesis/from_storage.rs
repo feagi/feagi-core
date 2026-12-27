@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::mem::size_of;
 use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
@@ -26,6 +27,7 @@ where
     cortical_properties: NM::CorticalDataProperties,
     cortical_internal: NM::CorticalDataInternal,
     cortical_variance: NM::CorticalDataVariance,
+    #[serde(with = "crate::zero_size_list_serde")]
     neuron_internal: Vec<NM::NeuronDataInternal>, // TODO dont use vec!
     /// The start data of the generator this was made from
     generator_start: NeurogenesisOtherDataForStorageOf<FIQ, NM>,
@@ -118,7 +120,9 @@ where
     }
 
     fn check_against_layout(&self, layout: &NeuronLayoutOf<FIQ, NM>) -> Result<(), NeurogenesisValidationError> {
-        if layout.get_number_neurons_to_allocate_for().quant_to_usize() != self.neuron_internal.len() {
+        let (neurons, held) = (layout.get_number_neurons_to_allocate_for().quant_to_usize(), self.neuron_internal.len());
+        // Items without bytes are all alike, and a loaded list holds one of them for all neurons
+        if held != neurons && !(size_of::<NM::NeuronDataInternal>() == 0 && held == neurons.min(1)) {
             return Err(NeurogenesisValidationError::StorageSizeMismatch);
         }
         Ok(())
@@ -129,7 +133,8 @@ where
         layout: &NeuronLayoutOf<FIQ, NM>,
         index: &CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
     ) -> (NM::NeuronDataInternal, NM::NeuronDataScratch) {
-        let internal = self.neuron_internal[index.quant_to_usize()].clone();
+        let at = if size_of::<NM::NeuronDataInternal>() == 0 { 0 } else { index.quant_to_usize() };
+        let internal = self.neuron_internal[at].clone();
         let scratch = NM::generate_neuron_scratch(index, layout, &internal);
         (internal, scratch)
     }
