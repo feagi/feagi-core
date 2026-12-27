@@ -404,7 +404,7 @@ fn sliders_silence_and_short_buffers() {
 
 /// Which sliders were commanded, as difference, brightness and contrast
 fn commanded(state: &SlidersState) -> [bool; 3] {
-    [state.difference_fired(), state.brightness_fired(), state.contrast_fired()]
+    [state.difference_commanded(), state.brightness_commanded(), state.contrast_commanded()]
 }
 
 #[test]

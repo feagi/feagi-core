@@ -34,7 +34,7 @@ fn command(agent: &mut FeagiAgent, width: u32, voxels: &[(u32, u32)]) -> Sliders
         agent.send();
         next_burst(agent);
         let sliders = agent.take_sliders(SLIDERS).expect("connected");
-        if sliders.difference_fired() || sliders.brightness_fired() || sliders.contrast_fired() {
+        if sliders.difference_commanded() || sliders.brightness_commanded() || sliders.contrast_commanded() {
             return sliders;
         }
         assert!(start.elapsed() < LIMIT, "no command");
@@ -61,7 +61,7 @@ fn an_absolute_voxel_sets_only_its_slider() {
             [sliders.difference(), sliders.difference_upper(), sliders.brightness(), sliders.contrast()],
             [0.2, 0.3, 1.0, 0.6]
         );
-        assert!(sliders.brightness_fired() && !sliders.difference_fired() && !sliders.contrast_fired());
+        assert!(sliders.brightness_commanded() && !sliders.difference_commanded() && !sliders.contrast_commanded());
     });
 }
 
@@ -71,6 +71,6 @@ fn an_incremental_voxel_nudges_its_slider_from_the_start_value() {
         // Contrast down, fully
         let sliders = command(agent, 6, &[(5, 0)]);
         assert_eq!([sliders.difference(), sliders.brightness(), sliders.contrast()], [0.2, 0.4, 0.0]);
-        assert!(sliders.contrast_fired() && !sliders.difference_fired() && !sliders.brightness_fired());
+        assert!(sliders.contrast_commanded() && !sliders.difference_commanded() && !sliders.brightness_commanded());
     });
 }

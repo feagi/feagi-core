@@ -250,9 +250,8 @@ impl FeagiAgent {
         Some((*state, fired))
     }
 
-    /// The image sliders of a unit, with which of them got a command since the last take: apply only those. Only received
-    /// commands count: bursts that were missed or left out by a motor rate aren't replayed. None while the brain is lost,
-    /// and for another kind of unit
+    /// The sliders of a unit and which got a command since the last take: apply only those, missed bursts aren't replayed.
+    /// None while the brain is lost, and for another kind of unit
     pub fn take_sliders(&mut self, unit: usize) -> Option<SlidersState> {
         if !self.state.link.is_connected() {
             return None;
@@ -408,7 +407,11 @@ mod tests {
         let sliders = agent.take_sliders(0).expect("sliders");
         (
             [sliders.difference(), sliders.brightness(), sliders.contrast()],
-            [sliders.difference_fired(), sliders.brightness_fired(), sliders.contrast_fired()],
+            [
+                sliders.difference_commanded(),
+                sliders.brightness_commanded(),
+                sliders.contrast_commanded(),
+            ],
         )
     }
 
@@ -438,7 +441,7 @@ mod tests {
         frame(&mut agent, BrainState::Running, 100, &[(0, 0)]);
         assert!(matches!(frame(&mut agent, BrainState::Paused, 100, &[]), Some(AgentEvent::Paused)));
         assert_eq!(take(&mut agent), ([1.0, 0.5, 0.5], [true, false, false]));
-        // What fired before the pause ended isn't taken
+        // What was commanded before the pause ended isn't taken
         frame(&mut agent, BrainState::Running, 110, &[(3, 1)]);
         assert_eq!(take(&mut agent), ([1.0, 0.5, 0.5], [false; 3]));
 

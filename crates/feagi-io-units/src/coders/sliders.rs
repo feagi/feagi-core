@@ -15,9 +15,9 @@ const ABSOLUTE_COLUMNS: usize = 3;
 /// Scratch columns of an incremental area: up and down for each slider.
 const INCREMENTAL_COLUMNS: usize = 6;
 
-const FIRED_DIFFERENCE: u8 = 1;
-const FIRED_BRIGHTNESS: u8 = 2;
-const FIRED_CONTRAST: u8 = 4;
+const COMMANDED_DIFFERENCE: u8 = 1;
+const COMMANDED_BRIGHTNESS: u8 = 2;
+const COMMANDED_CONTRAST: u8 = 4;
 
 /// What the decoder keeps of the sliders between bursts.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -26,7 +26,7 @@ pub struct SlidersState {
     difference_upper: f32,
     brightness: f32,
     contrast: f32,
-    fired: u8,
+    commanded: u8,
 }
 
 impl SlidersState {
@@ -36,7 +36,7 @@ impl SlidersState {
             difference_upper: START_VALUE,
             brightness: START_VALUE,
             contrast: START_VALUE,
-            fired: 0,
+            commanded: 0,
         }
     }
 
@@ -51,29 +51,29 @@ impl SlidersState {
             difference_upper,
             brightness,
             contrast,
-            fired: 0,
+            commanded: 0,
         })
     }
 
     /// Voxels set or nudged the difference and its upper limit since the last [`Self::take`]
-    pub const fn difference_fired(&self) -> bool {
-        self.fired & FIRED_DIFFERENCE != 0
+    pub const fn difference_commanded(&self) -> bool {
+        self.commanded & COMMANDED_DIFFERENCE != 0
     }
 
     /// Voxels set or nudged the brightness since the last [`Self::take`]
-    pub const fn brightness_fired(&self) -> bool {
-        self.fired & FIRED_BRIGHTNESS != 0
+    pub const fn brightness_commanded(&self) -> bool {
+        self.commanded & COMMANDED_BRIGHTNESS != 0
     }
 
     /// Voxels set or nudged the contrast since the last [`Self::take`]
-    pub const fn contrast_fired(&self) -> bool {
-        self.fired & FIRED_CONTRAST != 0
+    pub const fn contrast_commanded(&self) -> bool {
+        self.commanded & COMMANDED_CONTRAST != 0
     }
 
-    /// A copy with what fired, which these sliders then forget. The values stay
+    /// A copy with what was commanded, which these sliders then forget. The values stay
     pub fn take(&mut self) -> Self {
         let taken = *self;
-        self.fired = 0;
+        self.commanded = 0;
         taken
     }
 
@@ -159,15 +159,15 @@ impl SlidersLayout {
                 if let Some(value) = read(0) {
                     state.difference = value.clamp(0.0, 1.0);
                     state.difference_upper = DIFFERENCE_UPPER;
-                    state.fired |= FIRED_DIFFERENCE;
+                    state.commanded |= COMMANDED_DIFFERENCE;
                 }
                 if let Some(value) = read(1) {
                     state.brightness = value.clamp(0.0, 1.0);
-                    state.fired |= FIRED_BRIGHTNESS;
+                    state.commanded |= COMMANDED_BRIGHTNESS;
                 }
                 if let Some(value) = read(2) {
                     state.contrast = value.clamp(0.0, 1.0);
-                    state.fired |= FIRED_CONTRAST;
+                    state.commanded |= COMMANDED_CONTRAST;
                 }
             }
             Frames::Incremental => {
@@ -182,15 +182,15 @@ impl SlidersLayout {
                 if let Some(value) = difference {
                     state.difference = value;
                     state.difference_upper = DIFFERENCE_UPPER;
-                    state.fired |= FIRED_DIFFERENCE;
+                    state.commanded |= COMMANDED_DIFFERENCE;
                 }
                 if let Some(value) = brightness {
                     state.brightness = value;
-                    state.fired |= FIRED_BRIGHTNESS;
+                    state.commanded |= COMMANDED_BRIGHTNESS;
                 }
                 if let Some(value) = contrast {
                     state.contrast = value;
-                    state.fired |= FIRED_CONTRAST;
+                    state.commanded |= COMMANDED_CONTRAST;
                 }
             }
         }
